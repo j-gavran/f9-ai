@@ -300,7 +300,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
         ["daemon", "start", "--port=9749"],  # its daemon, with Lens
         ["cli", "--quiet", "list_projects", "--format", "json", "--limit", "500"],  # what it has indexed: none
     ]
-    runner = Runner("bob", "pc9", {}, 0.0, {CODE: None}, None)
+    runner = Runner("bob", "pc9", {CODE: None}, None)
     daemon.pool.runners[runner.token] = runner
     url = "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML/-/tree/main"
     added = call(master, master.bob, "/api/code", {"url": url}).json()
@@ -440,7 +440,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert call(master, master.mine, "/api/code/update", {"repo": FULL}).json()["state"] == "updating"
     wait_for(lambda: repo_of(master, master.bob, FULL)["state"] == "failed")
     assert "No runner of" in repo_of(master, master.bob, FULL)["error"]  # the master runs none here
-    old = Runner("carol", "laptop", {}, 0.0, {}, None)  # of a version from before the code base
+    old = Runner("carol", "laptop", {}, None)  # of a version from before the code base
     daemon.pool.runners[old.token] = old
     carol = daemon.board.user_token("carol")
     call(master, carol, "/api/code/update", {"repo": FULL})
@@ -526,7 +526,7 @@ def test_a_branch_of_a_repository_is_an_entry_of_its_own_beside_it_with_its_own_
     code.mkdir()
     cache = tmp_path / "cbm"
     daemon.code = CodeBase(code, daemon.board, daemon.pool, Memory(str(fake_cbm(tmp_path)), cache, code, 9749))
-    runner = Runner("bob", "pc9", {}, 0.0, {CODE: None}, None)
+    runner = Runner("bob", "pc9", {CODE: None}, None)
     daemon.pool.runners[runner.token] = runner
     url = "https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML"
     state = {"commit": "a" * 40, "subject": "First", "committed": 1.0, "branches": ["dev", "feature/fit", "main"]}

@@ -27,7 +27,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
 from f9_swarm.swarm.copies import NAME, is_copy
 from f9_swarm.swarm.hub import NotFound
-from f9_swarm.swarm.pool import GONE, YOURS, Pool
+from f9_swarm.swarm.pool import GONE, NO_BUDGET, YOURS, Pool
 from f9_swarm.swarm.powers import Forbidden
 
 MODULE = "f9_swarm.swarm.subagent"  # the process of a subagent, on the runner the pool picks
@@ -38,7 +38,7 @@ TASK_CHARS = 100_000  # the longest task
 SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
 NOBODY = "nobody pledges it"  # why no runner takes an agent on a Claude or CERN model, until someone pledges it
 NO_PC = "no pc serves it"  # why none takes one on a model of the GPU pcs, until a master puts a pc back
-LASTING = (NOBODY, NO_PC)  # what no runner coming back mends: what is started on such a model would wait for good
+LASTING = (NOBODY, NO_PC, NO_BUDGET)  # what no runner coming back mends: started on such a model, it waits for good
 
 
 @dataclass
@@ -109,12 +109,14 @@ class Subagents:
         found = self.pool.supply().get(model)
         if found is None:
             return "no agent runs on it"
-        if not found.get("agents"):
-            return NO_PC if "hosts" in found else NOBODY
+        if "hosts" in found:
+            if not found.get("agents"):
+                return NO_PC
+            return None if found.get("online") else "no runner reaches the GPU pcs now"
+        if not found.get("users"):
+            return NOBODY
         if not found.get("online"):
-            if "hosts" in found:
-                return "no runner reaches the GPU pcs now"
-            return str(found.get("why") or "no runner of those who pledge it runs now")
+            return str(found.get("why") or "no runner of those who pledge it runs now")  # such as no budget for it
         return None
 
     def start(self, user: str, data: dict[str, Any]) -> dict[str, Any]:

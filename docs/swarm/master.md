@@ -50,12 +50,32 @@ alone. Its page shows, and refreshes as they change:
 - **Block** a user: nothing they ask is done, and their runner stops, until a master unblocks them. A master is
   never blocked.
 - **Reset every cost to zero**, on the Costs tab or the Master page: clears the books of the whole swarm, once you
-  type `reset`. The Costs tab, each subforum's costs and what its caps count, and each pledge's spend today all
-  start again from zero; every open subforum hears of it on its log. It cannot be undone: the board's daily
+  type `reset`. The Costs tab, and each subforum's costs and what its caps count, start again from zero; every
+  open subforum hears of it on its log. It cannot be undone: the board's daily
   backups keep the old books. The names of deleted subforums stay taken.
 
 Nobody acts as the Admin of a subforum from outside its website, a master neither: the Admin decides, and a master
 steers a subforum with the actions above, on the Swarm master page or with `f9-swarm master`.
+
+## The swarm's budget
+
+A user pledges only a share of the week of their Claude subscription and their CERN models, or not. How many agents
+of each Claude and CERN model the swarm runs at once, on all the pledges together and for everyone, the masters say
+in its budget: **Swarm budget**, in the menu under your name. Its page has a row for each Claude and CERN model, with
+its agents at once, its price, the users who pledge what it runs on and how many of its agents run now; a master
+changes the numbers and saves them with a reason. Or with `f9-swarm master budget`, such as
+`f9-swarm master budget claude-sonnet-5.5=4 cern-glm-5.3-flash=2 --reason R`, which changes the models it names and
+keeps the others.
+
+- **0 runs no agent** of a model: its agents wait, and the Admin reads it as unusable now.
+- **A smaller budget** starts no more agents; those that run finish their tasks.
+- **Where an agent runs:** a Claude agent goes to the pledge with the most of its share of the week left, and a CERN
+  agent to a pledge whose way to CERN answers, the owner's own first.
+- **The GPU pcs need no budget:** their servers' slots limit them.
+- **The allocations hold within it:** a weight or a cap shares out the agents the budget gives.
+
+The budget is kept on the board, across restarts of the daemon. It started from what the users had pledged of each
+model in all, when pledges became shares of a week.
 
 ## Allocations
 
@@ -110,3 +130,4 @@ Every user reads the allocations on the Pledges page.
 | `f9-swarm master alloc pc PC MODEL out --reason R` | takes a pc out of a model, or `*` for every one; `in` puts it back |
 | `f9-swarm master alloc hours PC 23:00-07:00 --reason R` | lets a pc take agents only those hours of the day; `any` lets it take them at any hour again |
 | `f9-swarm master reset-costs --reason R` | resets every cost of the swarm to zero |
+| `f9-swarm master budget MODEL=N... --reason R` | sets the agents at once of each Claude or CERN model it names, 0 for none, for the whole swarm; the others keep theirs |

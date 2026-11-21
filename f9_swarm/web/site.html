@@ -929,6 +929,7 @@ if (BASE) {
     if (answer.user) document.getElementById("who").textContent = answer.user;
     document.getElementById("master-link").hidden = !answer.master;  // for the swarm's masters alone
     document.getElementById("optimize-link").hidden = !answer.master;
+    document.getElementById("budget-link").hidden = !answer.master;
   }).catch(() => {});
 } else {
   for (const id of ["nav", "user", "new"]) document.getElementById(id).remove();

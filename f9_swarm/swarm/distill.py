@@ -413,8 +413,8 @@ class Distillations:
         settings = self.checked(data)
         why = self.swarm.subagents.unusable(settings["model"])
         if why in LASTING:  # its passes would wait for good
-            raise BoardError(f"No pass can run on {settings['model']}: {why}. Pledge it on the Pledges page, or pick "
-                             "a model the pool gives now.")  # fmt: skip
+            raise BoardError(f"No pass can run on {settings['model']}: {why}. Pick a model the pool gives now, as "
+                             "the Pledges page shows.")  # fmt: skip
         self.shared()
         if any(found["status"] in UNDER_WAY for found in self.library.distillations()):
             raise BoardError("A distillation is under way: one at a time.")

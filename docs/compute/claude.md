@@ -45,25 +45,27 @@ A run on a Claude model cannot be resumed: start a new one, with the earlier rep
 ## Your Claude subscription
 
 Anthropic counts what a Claude login uses in two windows: the 5 hours since its first request, and the week. A model
-such as Fable may have a weekly share of its own. Your pledge gives the swarm, with `f9-swarm login` or under **Your
-pledge** on the website:
+such as Fable may have a weekly share of its own. Your pledge, with `f9-swarm login` or under **Your pledge** on the
+website, is one number: the percent of the week of your subscription the swarm may use, 0 for none. It gives every
+Claude model of the swarm. How many agents of each model run at once, on all pledges together, the swarm's masters
+say in [its budget](../swarm/master.md#the-swarms-budget). Your pledge gives the swarm:
 
 - **All of each 5 hours.** The swarm uses the 5-hour window to its end.
-- **A share of the week**, 50% unless you say otherwise. The swarm starts no agent on your login once it used that
-  share of the week itself, or of the model's weekly share, whatever you used yourself: at 95% of your own use with
-  little of it the swarm's, it goes on until the week is all used. Agents that run finish, and may pass it a little.
+- **The share of the week you pledge.** The swarm starts no agent on your login once it used that share of the week
+  itself, or of the model's weekly share, whatever you used yourself: at 95% of your own use with little of it the
+  swarm's, it goes on until the week is all used. Agents that run finish, and may pass it a little.
   Anthropic says what your account used, not who used it, so the daemon counts the swarm's part: each rise of the
   week between two readings, ten minutes apart, in which an agent of the swarm ran on your login. A rise in which you
   used it too counts as the swarm's: it stops a little early, never late. The count starts anew each week and is
   kept over a restart of the daemon. The Admin of your own subforum runs on your login until the week is all used,
   whatever the share.
-- **Dollars a day of extra usage**, none unless you say. A limit of your subscription met, of the 5 hours, of the
-  week or of a model's weekly share, the subscription is spent until it resets. Claude Code then goes on on extra
-  usage, which Anthropic bills by the token, if it is on for your account, at claude.ai. Of that, the swarm spends at
-  most the dollars a day you pledge. Each agent may spend a quarter of them at most, which the daemon gives it as it
-  starts from what is left of the day's, and stops itself once it spent it: it may pass it by the request it is in.
-  With none pledged, an agent stops as Claude Code says that its requests are paid. On a key of Anthropic's API,
-  where every token is paid, the dollars a day are all the swarm may spend.
+- **The most left first.** Each Claude agent goes to the pledge with the most of its share of the week left: a
+  pledge of 60% of which the swarm used 10% before one of 30% it has not touched.
+- **Nothing beyond the subscription.** A limit of your subscription met, of the 5 hours, of the week or of a model's
+  weekly share, the subscription is spent until it resets, and the swarm starts no agent on your login. Claude Code
+  would go on on extra usage, which Anthropic bills by the token when it is on for your account: an agent of the
+  swarm stops itself as Claude Code says that its requests are paid, as at a limit. On a key of Anthropic's API, where
+  every token is paid, your login takes no agent.
 
 How the swarm knows:
 
@@ -72,21 +74,18 @@ How the swarm knows:
   tells the daemon only the percentages, when the windows reset, and whether extra usage is on for your account with
   what it spent this month. Anthropic answers a client about 30 times an hour, your own tools included, so the runner
   asks rarely, and waits an hour when refused.
-- **Each session says what it pays.** Claude Code tells a session when its requests go on extra usage, and on which
-  key it runs. The session counts what those requests cost at the model's prices, and the board keeps it beside what
-  the session cost, so that the dollars of your day count everything the swarm ran on your login: the agents of every
-  subforum, your Admin's wakes and the subagents.
-- **What the website shows.** The Pledges page shows each user's share of the week, what is left of their 5 hours and
-  of their week, when each resets, their extra usage of the day and whether it is on for their account, and why the
-  swarm starts no agent on their login now.
+- **Each session says when it would pay.** Claude Code tells a session when its requests go on extra usage, and on
+  which key it runs. The swarm gives each of its agents nothing to pay beyond the subscription, so the session stops
+  itself there, and its runner tells the daemon. A session of your own, outside the swarm, has no such cap.
+- **What the website shows.** The Pledges page shows each user's share of the week and what the swarm used of it,
+  what is left of their 5 hours and of their week, when each resets, and why the swarm starts no agent on their login
+  now.
 
 When a session meets a limit it may not go past, Claude Code says so: a `rate_limit_event` that is rejected, then a
 result such as "You've hit your limit"; or the session stops itself at what it may pay. What happens next:
 
 - **An agent of a subforum** ends without a report. Its work stays on its branch, and its task goes back to open
   without counting as a failed run. Its runner tells the daemon, which counts your subscription spent until the limit
-  resets, or for half an hour when Claude Code did not say when: the task goes on on extra usage, if you pledge some
-  and it is on for your account, else on another user's pledge, or waits.
-- **The Admin's wake** fails, and the next round wakes the Admin on extra usage, or on a pledge of its model if one
-  has room.
+  resets, or for half an hour when Claude Code did not say when: the task goes on on another user's pledge, or waits.
+- **The Admin's wake** fails, and the next round wakes the Admin on a pledge of its model if one has room.
 - **A subagent** of `start_agent` ends, and its report says your login met its limit.

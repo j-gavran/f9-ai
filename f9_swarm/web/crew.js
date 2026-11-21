@@ -13,7 +13,8 @@ const CrewEditor = (() => {
   const price = (item) => (item && item.price ? item.price[0] : 0);
 
   // What the swarm has of model `name`: of a model of the GPU pcs, the agents its pcs run at once, pledged by F9; of
-  // a Claude or CERN model, what its users pledge. Nothing on a swarm of your own, whose accounts are yours.
+  // a Claude or CERN model, the agents at once the masters' budget gives it, on what its users pledge. Nothing on a
+  // swarm of your own, whose accounts are yours.
   function supply(options, name) {
     if (!options.supply) return "";
     const local = Object.values(options.supply).filter((found) => found.backend === "local");
@@ -29,8 +30,10 @@ const CrewEditor = (() => {
       const where = `${found.agents} at once on ${found.hosts.length} pc${found.hosts.length === 1 ? "" : "s"}, pledged by ${found.users.join(", ")}`;
       return found.online ? `${where}; ${found.running ?? 0} running now${free}` : `${where}; no runner reaches them now`;
     }
-    if (!found.agents) return "nobody pledges it yet: agents on it wait for a pledge";
-    return `${found.agents} at once pledged by ${found.users.join(", ")}; ${found.online} online now${free}`;
+    if (!found.users.length) return "nobody pledges it yet: agents on it wait for a pledge";
+    if (!found.agents) return `the masters' budget gives it no agent yet: agents on it wait for one; pledged by ${found.users.join(", ")}`;
+    const where = `${found.agents} at once in the masters' budget, pledged by ${found.users.join(", ")}`;
+    return found.online ? `${where}; ${found.running ?? 0} running now${free}` : `${where}; none now: ${found.why || "no runner gives it"}`;
   }
 
   // What is free now of model `name`, for its option in a list: " (3 free)", or nothing on a swarm of your own.

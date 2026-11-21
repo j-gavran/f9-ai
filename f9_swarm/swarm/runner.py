@@ -58,7 +58,7 @@ from f9_swarm.swarm.indico import IndicoError, IndicoTools
 from f9_swarm.swarm.indico import get as indico_get
 from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_swarm.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, state_to_json
+from f9_swarm.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
 from f9_swarm.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_swarm.swarm.translate import usage_of
 
@@ -242,8 +242,9 @@ class Runner:
         self.runner = str(answer["runner"])
         self.forums = Path(str(answer.get("forums") or self.forums))
         self._ready_at = time.time()
-        given = ", ".join(f"{name} x{count}" for name, count in (answer.get("pledge") or {}).items())
-        logger.info(f"Signed in with the swarm, giving {given or 'nothing but the GPU pcs'}: your pledge")
+        pledge = answer.get("pledge") or {}
+        given = pledge_text({"quota_pct": float(pledge.get("quota_pct") or 0), "cern": bool(pledge.get("cern"))})
+        logger.info(f"Signed in with the swarm, giving {given}: your pledge")
 
     def lease(self, model: str) -> dict[str, Any]:
         """Ask the daemon's pool for a lease of a slot of local `model`, for a request of your endpoint: in your fair

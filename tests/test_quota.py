@@ -256,9 +256,9 @@ def test_an_agent_at_the_limit_leaves_it_for_its_runner(tmp_path, monkeypatch):
     assert tell(UsageLimit("It may pay no more.", "five_hour", NOW, extra=True)) and told(tmp_path)["extra"] is True
 
 
-def pool_of(tmp_path, share=50.0, extra=0.0):
-    """Return a pool of Claude and CERN models, whose user pledges them with `share` of the week of their Claude
-    subscription and `extra` dollars a day of extra usage, and their runner.
+def pool_of(tmp_path, share=50.0):
+    """Return a pool of Claude and CERN models, whose user pledges `share` of the week of their Claude subscription and
+    their CERN models, and their runner; the masters' budget gives opus five agents at once, fable one and glm two.
     """
     board = Board(tmp_path / "board.db")
     models = {
@@ -267,7 +267,8 @@ def pool_of(tmp_path, share=50.0, extra=0.0):
         "glm": CernModel(name="glm", family="glm", id="glm-x", context=32768),
     }
     pool = Pool(models, board)
-    board.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, extra, share)
+    board.set_pledge("ann", share, True)
+    pool.set_budget({"opus": 5, "fable": 1, "glm": 2})
     return pool, pool.hello("ann", "pc18", {}, None)
 
 
@@ -304,7 +305,7 @@ def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_wee
     reading = read(55)
     assert not pool.admits("a", "ann", "opus", None) and pool.admits("a", "ann", "glm", None)  # CERN goes on
     listed = pool.listing()[0]
-    assert listed["quota"] == reading and listed["quota_pct"] == 50.0 and listed["extra_usd"] == 0.0
+    assert listed["quota"] == reading and listed["quota_pct"] == 50.0 and listed["cern"] is True
     assert listed["quota_why"].startswith("the swarm's weekly use is at 50%, and it stops at 50%")
     supply = pool.supply()["opus"]
     assert (supply["online"], supply["free"]) == (0, 0)
@@ -313,7 +314,7 @@ def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_wee
     assert pool.start("a", "ann", "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == "ann"
     with pytest.raises(RuntimeError, match="the Claude login of ann: the swarm's weekly use is at 50%"):
         pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)
-    pool.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 0, 70)  # a larger share: at once
+    pool.set_pledge("ann", 70, True)  # a larger share: at once
     assert runner.quota_pct == 70.0 and pool.admits("a", "ann", "opus", None)
     assert pool.board.pledge_of("ann")["quota_pct"] == 70.0
     read(55, fable=10)
@@ -321,9 +322,9 @@ def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_wee
     assert not pool.admits("a", "ann", "fable", None) and pool.admits("a", "ann", "opus", None)
     reading = read(100)  # all of the week
 
-    with pytest.raises(RuntimeError, match=r"No runner can take .*weekly limit is used up, .*pledges no extra usage"):
+    with pytest.raises(RuntimeError, match=r"No runner can take .*weekly limit is used up, .*pays nothing beyond"):
         pool.start("a", "ann", "wake2", "m", [], {}, tmp_path / "log", "opus", True, own=True)
-    pool.set_pledge("ann", {"glm": 2}, 0, 70)  # Claude no more: its runner reads the quota no more
+    pool.set_pledge("ann", 0, True)  # Claude no more: its runner reads the quota no more
     assert not pool.poll(runner.token, {}, 0)["quota"] and pool.listing()[0]["quota"] is None
 
 
@@ -354,41 +355,34 @@ def test_an_agent_at_the_usage_limit_keeps_its_login_off_until_the_limit_resets(
     assert runner.limit["until"] == early
 
 
-def test_a_pledge_pays_extra_usage_up_to_its_dollars_of_the_day_a_part_to_each_agent(tmp_path):
+def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to_the_most_share_left(tmp_path):
     pool, runner = pool_of(tmp_path)
     now = time.time()
     spent = {"read": now, "windows": {"five_hour": at(100, now + 3600), "seven_day": at(20, now + 86400)}}
     pool.poll(runner.token, {"quota": spent}, 0)
-    assert not pool.admits("a", "ann", "opus", None)  # the 5 hours spent, and no extra usage pledged
-    assert pool.listing()[0]["quota_why"].endswith(", and its user pledges no extra usage")
-    pool.set_pledge("ann", {"opus": 5, "fable": 1, "glm": 2}, 4.0, 50)
-    assert runner.extra_usd == 4.0 and pool.admits("a", "ann", "opus", None)  # on extra usage now
-    log = tmp_path / "log"
-    for key in ("t1", "t2", "t3", "t4"):
-        pool.start("a", "ann", key, "m", [], {}, log, "opus", False)
-        assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "1"  # a quarter of the day's dollars, at most
-    assert pool.processes["a/t1"].extra == 1.0 and not pool.admits("a", "ann", "opus", None)
-    why = pool.listing()[0]["quota_why"]
-    assert why.endswith("the rest of the $4 of extra usage a day its user pledges is with agents that run")
-    pool.start("a", "ann", "c1", "m", [], {}, log, "glm", False)  # a CERN model pays nothing of it
-    assert EXTRA_VARIABLE not in runner.jobs[-1]["env"] and pool.processes["a/c1"].extra == 0.0
-    pool.board.scope("a").record_usage("w", "opus", "claude", usd=0.5, runner="ann", extra_usd=0.4)  # t1 paid $0.40
-    pool.poll(runner.token, {"exits": {"a/t1": 0}}, 0)  # and ended: what it paid counts at once
-    assert pool.listing()[0]["extra_today"] == 0.4 and pool.admits("a", "ann", "opus", None)
-    pool.start("a", "ann", "t5", "m", [], {}, log, "opus", False)
-    assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "0.6"  # what is left: $4, less $0.40 paid and $3 given
-    pool.board.scope("a").record_usage("w", "opus", "claude", usd=5.0, runner="ann", extra_usd=3.6)  # the others
-    pool.poll(runner.token, {"exits": {f"a/{key}": 0 for key in ("t2", "t3", "t4", "t5")}}, 0)
-    assert not pool.admits("a", "ann", "opus", None)
-    assert pool.listing()[0]["quota_why"].endswith(", and the swarm spent the $4 of extra usage a day its user pledges")
+    assert not pool.admits("a", "ann", "opus", None)  # the 5 hours spent: no extra usage
+    assert pool.listing()[0]["quota_why"].endswith(", and the swarm pays nothing beyond a subscription")
     spent["windows"]["five_hour"] = at(40, now + 3600)  # the 5 hours reset: the subscription again
     pool.poll(runner.token, {"quota": spent}, 0)
-    assert pool.admits("a", "ann", "opus", None)
-    pool.start("a", "ann", "t6", "m", [], {}, log, "opus", False)
+    log = tmp_path / "log"
+    assert pool.start("a", "ann", "t1", "m", [], {}, log, "opus", False) == "ann"
     assert runner.jobs[-1]["env"][EXTRA_VARIABLE] == "0"  # it stops itself if the subscription is spent again
-    pool.board.scope("a").record_usage("w", "opus", "claude", usd=1.0, runner="bob", extra_usd=1.0)
-    pool.forget_spend()
-    assert pool.extra_today("ann") == 4.0  # another login's extra usage is not ann's
+    pool.start("a", "ann", "c1", "m", [], {}, log, "glm", False)  # a CERN model: nothing of the kind
+    assert EXTRA_VARIABLE not in runner.jobs[-1]["env"]
+    pool.board.set_pledge("bob", 80.0, False)  # a second pledge of Claude, and no CERN
+    bob = pool.hello("bob", "pc17", {}, None)
+    assert pool.start("a", "ann", "t2", "m", [], {}, log, "opus", False) == "bob"  # 80% of his week left, 50% of hers
+    assert pool.start("a", "ann", "c2", "m", [], {}, log, "glm", False) == "ann"  # her CERN models alone
+    bob.swarm = {"read": now, "windows": {"seven_day": {"seen": 60.0, "swarm": 40.0, "resets": now + 86400}}}
+    assert pool.start("a", "ann", "t3", "m", [], {}, log, "opus", False) == "ann"  # his 40% left, her 50%
+    assert pool.admits("a", "ann", "opus", None) and not pool.admits("a", "ann", "glm", None)  # 2 of 2 run on glm
+    pool.set_budget({"opus": 3, "glm": 2})  # a smaller budget: what runs finishes
+    assert not pool.admits("a", "ann", "opus", None) and pool.supply()["opus"]["free"] == 0
+    with pytest.raises(RuntimeError, match="No runner can take a process on opus"):
+        pool.start("a", "ann", "t4", "m", [], {}, log, "opus", False)
+    assert pool.start("a", "ann", "wake", "m", [], {}, log, "opus", True, own=True) == "ann"  # its own: no budget's
+    pool.set_budget({"glm": 2})
+    assert pool.supply()["fable"]["why"] == "the masters' budget gives it no agent"
 
 
 class Ended:

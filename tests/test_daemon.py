@@ -5,12 +5,14 @@ import getpass
 import json
 import shutil
 import socket
+import sqlite3
 import struct
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -35,11 +37,22 @@ from f9_swarm.swarm.daemon import Swarm
 from f9_swarm.swarm.lifecycle import time_left
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink, ask
 from f9_swarm.swarm.mcp import Session
-from f9_swarm.swarm.pool import GONE, MAX_PLEDGE, Pool, check_pledge, state_to_json
+from f9_swarm.swarm.pool import (
+    GONE,
+    MAX_BUDGET,
+    Pool,
+    check_budget,
+    check_pledge,
+    load_budget,
+    pledge_text,
+    state_to_json,
+)
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.runner import Runner
 
 ME = getpass.getuser()
+CLAUDE = SimpleNamespace(backend="claude", family="c")  # a Claude model, as the pool tells one
+OPUS = SimpleNamespace(backend="claude", family="opus")  # and another
 QUOTA = {"mode": "quota", "admin": {"models": ["claude"]}, "models": ["local", "claude"]}  # it hires on every model
 
 
@@ -132,10 +145,13 @@ def admin_of(daemon: Swarm, url: str, forum: str) -> HubClient:
 
 @pytest.fixture
 def runner(swarm):
-    """Return a runner of the user running the tests, who pledges Claude for two agents, running in a thread."""
+    """Return a runner of the user running the tests, who pledges half the week of their Claude subscription, running
+    in a thread; the masters' budget gives Claude two agents at once.
+    """
     daemon, config, url = swarm
     token = sign_in(daemon)
-    daemon.board.set_pledge(ME, {"claude": 2}, 0.0)
+    daemon.board.set_pledge(ME, 50.0, False)
+    daemon.pool.set_budget({"claude": 2})
     link = DaemonLink(config.daemon, [], config.state_dir, base=url)
     running = Runner(config, link, token)
     thread = threading.Thread(target=running.run, daemon=True)
@@ -461,7 +477,11 @@ def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner
     assert front["user"] == ME and "threads" not in front  # the posts are each subforum's own, and a topic's
     assert {forum["forum"] for forum in front["forums"]} == {first, second}
     assert {forum["owner"] for forum in front["forums"]} == {ME, "bob"}
-    assert front["runners"][0]["user"] == ME and front["runners"][0]["pledge"] == {"claude": 2}
+    assert front["runners"][0]["user"] == ME and (front["runners"][0]["quota_pct"], front["runners"][0]["cern"]) == (
+        50.0,
+        False,
+    )
+    assert front["budget"] == {"claude": 2} and front["pledges"][ME]["quota_pct"] == 50.0
     assert "io" in {item["topic"] for item in front["topics"]}
     page = httpx.get(f"{url}/")
     assert page.status_code == 200 and "{{style}}" not in page.text and "/api/front" in page.text
@@ -708,10 +728,13 @@ def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
 
 
 def pledged(tmp_path, agents=1):
-    """Return a pool of one model, with a runner of the user running the tests, who pledges `agents` on it."""
+    """Return a pool of one Claude model, with a runner of the user running the tests, who pledges half the week of
+    their Claude subscription; the masters' budget gives the model `agents` at once.
+    """
     board = Board_(tmp_path)
-    pool = Pool({"claude": object()}, board)
-    board.set_pledge(ME, {"claude": agents}, 0.0)
+    pool = Pool({"claude": CLAUDE}, board)
+    board.set_pledge(ME, 50.0, False)
+    pool.set_budget({"claude": agents})
     return pool, pool.hello(ME, "pc", {}, None)
 
 
@@ -782,44 +805,40 @@ def test_a_process_the_runner_runs_and_the_pool_does_not_know_is_killed(tmp_path
     assert answer["jobs"] == [{"kind": "kill", "key": "a/t9"}]
 
 
-def test_a_pledge_names_claude_and_cern_models_of_the_config(config_file):
-    models = load_config(config_file()).models
-    assert check_pledge(models, {"claude": "5"}, "2") == ({"claude": 5}, 2.0, 50.0)  # half the week, unless said
-    assert check_pledge(models, {"claude": 0}, None, "100") == ({}, 0.0, 100.0)  # none of it: the GPU pcs alone
-    assert check_pledge(models, {"claude": 5}, 0, None)[2] == 50.0
-    for pledge, extra, why in (
-        ({"m": 1}, 0, "F9 pledges"), ({"nope": 1}, 0, "not a model"), ({"claude": MAX_PLEDGE + 1}, 0, "0 to 20"),
-        ({"claude": -1}, 0, "0 to 20"), ({"claude": True}, 0, "number of agents"), ({"claude": 5}, -1, "for none"),
-        ({"claude": 5}, "lots", "extra usage of a day is a number of dollars"), ({"claude": 5}, True, "for none"),
-        ([], 0, "maps each model"), ({"claude": 4}, 0, "at least 5 agents at once in all, not 4"),
+def test_a_pledge_is_a_share_of_a_claude_week_and_the_cern_models_and_the_budget_names_their_models(config_file):
+    assert check_pledge("40", True) == (40.0, True) and check_pledge(0, False) == (0.0, False)  # 0: no Claude
+    for share, cern, why in (
+        (101, False, "0 to 100 percent"), (-1, False, "0 to 100"), (True, False, "0 to 100"), ("half", False, "a percent"),
+        (50, "yes", "true or false"),
     ):  # fmt: skip
         with pytest.raises(ValueError, match=why):
-            check_pledge(models, pledge, extra)
-    for share, why in ((0, "1 to 100 percent, not 0"), (101, "1 to 100"), (True, "1 to 100"), ("half", "a percent")):
+            check_pledge(share, cern)
+    both = {"quota_pct": 40.0, "cern": True}
+    assert pledge_text(both) == "40% of the week of the Claude subscription and the CERN models"
+    assert pledge_text({"quota_pct": 0.0, "cern": False}) == "nothing but the GPU pcs"
+    models = load_config(config_file()).models
+    assert check_budget(models, {"claude": "5"}) == {"claude": 5} and check_budget(models, {"claude": 0}) == {}
+    for budget, why in (
+        ({"m": 1}, "the GPU pcs need no budget"), ({"nope": 1}, "no Claude or CERN model"),
+        ({"claude": MAX_BUDGET + 1}, "0 to 100 agents"), ({"claude": -1}, "0 to 100"), ({"claude": True}, "number of"),
+        ({"claude": "lots"}, "number of agents"), ([], "maps each Claude and CERN model"),
+    ):  # fmt: skip
         with pytest.raises(ValueError, match=why):
-            check_pledge(models, {"claude": 5}, 0, share)
+            check_budget(models, budget)
+    assert load_budget(models, '{"claude": 3, "gone": 2, "m": 1}') == {"claude": 3}  # what no longer holds goes
+    assert load_budget(models, "not json") == {} == load_budget(models, "")
 
 
 def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swarm, runner):
     daemon, _, url = swarm
-    assert daemon.pool.runner(runner.runner).pledge == {"claude": 2}  # the board's, at its hello
+    found = daemon.pool.runner(runner.runner)
+    assert (found.quota_pct, found.cern) == (50.0, False)  # the board's, at its hello
     mine = httpx.get(f"{url}/api/pledge", params={"token": runner.token}).json()
-    assert mine["pledge"]["models"] == {"claude": 2} and mine["runner"]["host"] == runner.host
-    assert [model["name"] for model in mine["models"]] == ["claude"]  # the GPU pcs need no pledge
-    assert mine["pledge"]["extra_usd"] == 0.0 == mine["extra_today"]  # no extra usage unless said
-    answer = httpx.post(
-        f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 6}, "extra_usd": 3}
-    )
-    assert answer.status_code == 200 and answer.json()["pledge"]["models"] == {"claude": 6}
-    assert (daemon.pool.runner(runner.runner).pledge, daemon.pool.runner(runner.runner).extra_usd) == (
-        {"claude": 6},
-        3.0,
-    )
-    assert daemon.board.pledge_of(ME)["quota_pct"] == 50.0 == daemon.pool.runner(runner.runner).quota_pct
-    share = {"models": {"claude": 6}, "quota_pct": 30}  # without its extra usage: the dollars it had
-    kept = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json=share).json()["pledge"]
-    assert (kept["quota_pct"], kept["extra_usd"]) == (30, 3.0)
-    assert daemon.pool.runner(runner.runner).quota_pct == 30.0
+    assert (mine["pledge"]["quota_pct"], mine["pledge"]["cern"], mine["runner"]["host"]) == (50.0, False, runner.host)
+    assert mine["budget"] == {"claude": 2}  # the masters' budget: how many agents of each model run, for everyone
+    answer = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"quota_pct": 30})
+    assert answer.status_code == 200 and answer.json()["pledge"]["quota_pct"] == 30.0
+    assert daemon.pool.runner(runner.runner).quota_pct == 30.0 and not daemon.board.pledge_of(ME)["cern"]
     # Its user pledges Claude, so their runner reads the quota: here a login without a token, which it says.
     wait_for(lambda: (daemon.pool.runner(runner.runner).quota or {}).get("error"))
     assert daemon.pool.runner(runner.runner).quota == {
@@ -827,26 +846,28 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
         "windows": {},
         "error": "Claude Code is not logged in here",
     }
-    same = {"models": {"claude": 6}, "extra_usd": 3}  # without one: the share it had
-    assert (
-        httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json=same).json()["pledge"]["quota_pct"] == 30
-    )
-    none = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={**same, "quota_pct": 0})
-    assert none.status_code == 400 and "1 to 100 percent" in none.json()["error"]
-    few = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"claude": 2}})
-    assert few.status_code == 400 and "at least 5 agents at once in all" in few.json()["error"]
-    assert daemon.board.pledge_of(ME)["extra_usd"] == 3.0 == daemon.pool.listing()[0]["extra_usd"]
-    refused = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"models": {"m": 2}})
-    assert refused.status_code == 400 and "F9 pledges" in refused.json()["error"]
-    assert daemon.board.pledge_of(ME)["models"] == {"claude": 6}
+    kept = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"cern": True}).json()["pledge"]
+    assert (kept["quota_pct"], kept["cern"]) == (30.0, True) and daemon.pool.runner(
+        runner.runner
+    ).cern  # the share kept
+    none = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"quota_pct": 0})  # no Claude
+    assert none.status_code == 200 and daemon.pool.runner(runner.runner).quota_pct == 0.0
+    refused = httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"quota_pct": 101})
+    assert refused.status_code == 400 and "0 to 100 percent" in refused.json()["error"]
+    assert daemon.board.pledge_of(ME)["quota_pct"] == 0.0 == daemon.pool.listing()[0]["quota_pct"]
+    assert daemon.pool.listing()[0]["cern"] is True
     assert httpx.get(f"{url}/api/pledge", params={"token": "nope"}).status_code == 403
-    daemon.board.set_pledge("bob", {"claude": 4}, 0.0)
+    httpx.post(f"{url}/api/pledge", params={"token": runner.token}, json={"quota_pct": 50, "cern": False})
+    daemon.board.set_pledge("bob", 20.0, False)
     supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
     assert supply["claude"] == {
-        "backend": "claude", "agents": 10, "users": ["bob", ME], "online": 6, "running": 0, "free": 6, "why": None,
-    }  # fmt: skip
+        "backend": "claude", "agents": 2, "users": ["bob", ME], "online": 2, "running": 0, "free": 2, "why": None,
+    }  # fmt: skip  # the budget's agents, on every pledge of Claude
     assert supply["m"]["users"] == ["F9"] and supply["m"]["hosts"] == ["a", "b"] and "small" in supply
     assert supply["m"]["agents"] == 2  # one slot on each of its two pcs
+    daemon.pool.set_budget({})
+    supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
+    assert (supply["claude"]["online"], supply["claude"]["why"]) == (0, "the masters' budget gives it no agent")
 
 
 def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkeypatch, tmp_path):
@@ -863,41 +884,40 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
         return next(answers)
 
     assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
-    assert asked[0] == "Pledge your Claude account to the swarm? Its agents then work on every user's subforums. [y/N] "
+    share = (
+        "How much of the week of your Claude subscription do you pledge to the swarm, in percent? Its agents then work "
+        "on every user's subforums. 0 for none"
+    )
+    assert asked[0] == f"{share} [0]: "
     assert asked[1] == "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone? [y/N] "
     assert asked[2] == "Add your Indico API token, for the protected Indico events you can see? [y/N] "
     del asked[-2:]
-    assert daemon.board.pledge_of(ME)["models"] == {} and started
+    assert daemon.board.pledge_of(ME) == {**daemon.board.pledge_of(ME), "quota_pct": 0.0, "cern": False} and started
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     assert "ATLAS Search is not added; `f9-swarm login` asks again." in out
     assert "Indico is not added; `f9-swarm login` asks again." in out
-    answers = iter(
-        ["y", "maybe", "y", "30", "3", "5", "0", "40%", "7", "", ""]
-    )  # a Claude pledge: five agents at least
+    answers = iter(["half", "101", "40%", "", ""])  # a share of the week, a percent
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     del asked[-2:]  # ATLAS Search and Indico, asked last
-    extra = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none [0]: "
-    assert asked.count("  claude, agents at once [0]: ") == 5 and asked[-1] == extra
-    share = "At most what percent of the week of your Claude subscription may it use? [50]: "
-    assert asked.count(share) == 2  # 0 is no share: 1 to 100
-    pledge = daemon.board.pledge_of(ME)
-    assert (pledge["models"], pledge["extra_usd"], pledge["quota_pct"]) == ({"claude": 5}, 7.0, 40.0)
+    assert asked[-3:] == [f"{share} [0]: "] * 3 and daemon.board.pledge_of(ME)["quota_pct"] == 40.0
     out = capsys.readouterr().out
-    assert out.count("Give a number from 0 to 20.") == 3 and "Answer y or n." not in out
-    assert "at least 5 agents at once in all, not 3: give more." in out and "Give a percent from 1 to 100." in out
-    said = "You pledge claude x5, up to 40% of the week of your Claude subscription and $7 a day of extra usage once"
-    assert f"{said} it is spent." in out
-    answers = iter(["perhaps", "", "", "", "", "", ""])  # again: what you pledged is the default
+    assert out.count("Give a percent from 0, for none, to 100.") == 2
+    assert "You pledge 40% of the week of the Claude subscription." in out
+    config.models["glm"] = CernModel(name="glm", family="glm", id="glm-x", context=32768)  # and a CERN model
+    answers = iter(["", "maybe", "y", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     del asked[-2:]
-    assert asked[-5:-2] == [asked[0].replace("[y/N]", "[Y/n]")] * 2 + ["  claude, agents at once [5]: "]
-    assert asked[-2] == share.replace("[50]", "[40]")
-    assert asked[-1].endswith("[7]: ") and daemon.board.pledge_of(ME)["models"] == {"claude": 5}
-    assert "Answer y or n." in capsys.readouterr().out
-    answers = iter(["n", "", ""])  # and no means none
+    cern = "Pledge your CERN AI Gateway models to the swarm, on your key and tunnel? [y/N] "
+    assert asked[-3:] == [f"{share} [40]: ", cern, cern] and daemon.board.pledge_of(ME)["cern"] is True
+    out = capsys.readouterr().out
+    assert "Not usable from here yet: No CERN API key in " in out and "Answer y or n." in out  # it waits for one
+    assert "$CERN_API_KEY. A pledge of it waits for that." in out  # one full stop
+    assert "You pledge 40% of the week of the Claude subscription and the CERN models." in out
+    answers = iter(["0", "n", "", ""])  # and 0 and no mean none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert daemon.board.pledge_of(ME)["models"] == {}
+    assert asked[-3] == cern.replace("[y/N]", "[Y/n]")
+    assert (daemon.board.pledge_of(ME)["quota_pct"], daemon.board.pledge_of(ME)["cern"]) == (0.0, False)
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
 
 
@@ -1221,7 +1241,7 @@ def test_the_front_page_has_the_costs_of_every_subforum_and_outside_the_boards(s
     daemon._front = None
     front = httpx.get(f"{url}/api/front", params={"token": token}).json()
     assert "spend" not in front  # on the Costs page, not on the side of every page
-    assert [(found["user"], found["client"], found["calls"]) for found in front["sessions"]] == [(ME, "Claude Code", 0)]
+    assert front["mcp"] == [{"user": ME, "clients": ["Claude Code"], "sessions": 1, "calls": 0, "open": 1}]
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
 
 
@@ -1288,11 +1308,60 @@ def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():
         forums.check_name("loss-nan", ["loss-nan"])
 
 
+def test_the_pledges_of_agents_by_model_turn_once_into_shares_and_the_masters_budget(tmp_path, config_file):
+    path = tmp_path / "board.db"
+    old = sqlite3.connect(path)  # a board of before: agents at once by model, and dollars of extra usage
+    old.execute(
+        "CREATE TABLE pledges (name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL,"
+        " quota_pct REAL NOT NULL DEFAULT 50, extra_usd REAL NOT NULL DEFAULT 0)"
+    )
+    rows = [
+        ("ann", '{"claude": 3, "glm": 2}', 40.0, 5.0), ("bob", '{"glm": 1}', 50.0, 0.0), ("carol", "{}", 50.0, 0.0),
+        ("dave", '{"claude": 2, "glm": 0}', 70.0, 0.0),
+    ]  # fmt: skip
+    old.executemany("INSERT INTO pledges (name, models, updated, quota_pct, extra_usd) VALUES (?, ?, 0, ?, ?)", rows)
+    old.commit()
+    old.close()
+    board = Board_(tmp_path)
+    glm = CernModel(name="glm", family="glm", id="glm-x", context=32768)
+    models = {**load_config(config_file()).models, "glm": glm}
+    pool = Pool(models, board)
+    assert pool.budget == {"claude": 5, "glm": 3}  # the masters' budget starts from what was pledged in all
+    turned = {user: (pledge["quota_pct"], pledge["cern"]) for user, pledge in board.pledges().items()}
+    assert turned == {"ann": (40.0, True), "bob": (0.0, True), "carol": (0.0, False), "dave": (70.0, False)}
+    assert board._all("SELECT DISTINCT models, extra_usd FROM pledges") == [{"models": "{}", "extra_usd": 0.0}]
+    board.set_pledge("bob", 20.0, True)
+    pool.set_budget({"claude": 1})
+    again = Pool(models, board)  # the daemon starts again: nothing turns twice
+    assert again.budget == {"claude": 1} and board.pledge_of("bob")["quota_pct"] == 20.0
+    (tmp_path / "new").mkdir()
+    fresh = Board_(tmp_path / "new")  # a board made new: its pledges are shares from the start
+    fresh.set_pledge("ann", 30.0, False)
+    assert Pool(models, fresh).budget == {} and fresh.pledge_of("ann")["quota_pct"] == 30.0
+
+
+def test_the_front_page_shows_each_user_of_mcp_of_the_last_day_once(swarm):
+    daemon, _, _ = swarm
+    board = daemon.board
+    board.keep_session("0" * 16, ME, "mcp", "VS Code", calls=2, ended=True)
+    board.keep_session("1" * 16, ME, "mcp", "Claude Code", calls=3)
+    board.keep_session("2" * 16, ME, "mcp", "Claude Code", calls=1)
+    board.keep_session("3" * 16, "bob", "mcp", "Claude Code", calls=1)
+    board.keep_session("4" * 16, "carol", "mcp", "Claude Code", calls=9)
+    board._db.execute("UPDATE sessions SET seen = seen - 90000 WHERE user = 'carol'")  # a day and more ago
+    board._db.execute("UPDATE sessions SET seen = seen - 600 WHERE user = 'bob'")  # quiet for ten minutes: over
+    assert sorted(daemon.mcp_users(), key=lambda found: found["user"] != "bob") == [
+        {"user": "bob", "clients": ["Claude Code"], "sessions": 1, "calls": 1, "open": 0},
+        {"user": ME, "clients": ["Claude Code", "VS Code"], "sessions": 3, "calls": 6, "open": 2},
+    ]
+
+
 def test_the_pool_says_why_the_runners_of_a_pledged_model_do_not_give_it(tmp_path):
     board = Board_(tmp_path)
     glm = CernModel(name="glm", family="glm", id="glm-x", context=32768)
     pool = Pool({"glm": glm}, board)
-    board.set_pledge("bob", {"glm": 2}, 0.0)
+    board.set_pledge("bob", 0.0, True)
+    pool.set_budget({"glm": 2})
     runner = pool.hello("bob", "pc17", {"glm": "The eduVPN tunnel to CERN does not run on this machine"}, None)
     assert pool.supply()["glm"] == {
         "backend": "cern", "agents": 2, "users": ["bob"], "online": 0, "running": 0, "free": 0,
@@ -1307,13 +1376,14 @@ def test_the_pool_says_why_the_runners_of_a_pledged_model_do_not_give_it(tmp_pat
 
 def test_the_admins_wake_runs_on_its_owners_account_without_a_pledge(tmp_path):
     board = Board_(tmp_path)
-    pool = Pool({"claude": object(), "opus": object()}, board)
-    board.set_pledge(ME, {"claude": 1}, 0.0)
-    board.set_pledge("bob", {"opus": 2}, 0.0)
+    pool = Pool({"claude": CLAUDE, "opus": OPUS}, board)
+    board.set_pledge(ME, 0.0, False)  # no Claude of yours for the swarm
+    board.set_pledge("bob", 50.0, False)
+    pool.set_budget({"claude": 1, "opus": 2})
     pool.hello("bob", "pc17", {}, None)
     runner = pool.hello(ME, "pc18", {}, 1800000000.0)
     with pytest.raises(RuntimeError, match="No runner can take"):
-        pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "opus", True)  # an agent on opus needs a pledge
+        pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "opus", True)  # an agent of yours needs your pledge
     assert pool.start("a", ME, "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == ME  # the wake not
     assert pool.processes["a/wake"].runner == runner.token  # on the owner's runner, never on bob's
     assert pool.start("a", ME, "wake2", "m", [], {}, tmp_path / "log", "claude", True, own=True) == ME
@@ -1358,12 +1428,12 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     daemon.pool.poll(runner.token, {"ready": {}, "cern_ends": 1800000000.0}, 0)  # its session, with its readiness
     assert [found["cern_ends"] for found in daemon.front(ME)["runners"]] == [1800000000.0]
     page = httpx.get(f"{url}/", params={"token": token}).text
-    assert "<th>CERN VPN</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
+    assert "<th>CERN models</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
     assert "no answer from CERN" in page  # its runner's check that the gateway answers
-    assert "<th>Claude subscription</th>" in page and "% left</b>" in page and "runner.quota_why" in page
+    assert "<th>Claude subscription</th>" in page and "the account's ${label}" in page and "runner.quota_why" in page
     assert (
-        "<th>Extra usage</th>" in page and "runner.extra_today" in page and "extra usage is off for the account" in page
-    )
-    assert 'name="quota" type="number" min="1" max="100"' in page  # your pledge's share of the week
-    assert "percent of the week of your Claude subscription\n" in page and "subscription; of each 5 hours" not in page
-    assert 'name="extra" type="number" min="0"' in page and "extra_usd: extra ?" in page  # and its extra usage
+        "<th>Extra usage</th>" not in page and "extra_usd" not in page
+    )  # the swarm pays nothing beyond a subscription
+    assert 'name="quota" type="number" min="0" max="100"' in page  # your pledge's share of the week, 0 for none
+    assert "percent of the week of your Claude subscription, 0 for none" in page
+    assert 'name="cern" type="checkbox"' in page and "cern: given ? given.checked" in page  # your CERN models or not

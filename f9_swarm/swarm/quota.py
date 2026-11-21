@@ -1,17 +1,16 @@
 """What the Claude login of a user has left of its subscription, as Anthropic counts it, and what that leaves the swarm.
 
 A Claude subscription has limits in two windows: the 5 hours since its first request, and the week, with a weekly
-share of its own for a model such as Fable. A pledge of a Claude account gives the swarm all of each 5 hours, and a
-share of the week, half unless its user says otherwise: the daemon's pool starts no agent on the login once the swarm
-itself used that share of the week, or of the weekly share of the agent's model, whatever its user used. Agents that
+share of its own for a model such as Fable. A pledge of a Claude account gives the swarm all of each 5 hours, and the
+share of the week its user pledges: the daemon's pool starts no agent on the login once the swarm itself used that
+share of the week, or of the weekly share of the agent's model, whatever its user used. Agents that
 run go on, and may pass it a little. Anthropic says what the whole account used, not who used it: the daemon counts
 the swarm's part itself, see `attribute`. The user's own use stops the swarm only once the week is all used.
 
-Once the subscription is spent, a limit met until it resets, Claude Code goes on on extra usage, which Anthropic bills
-by the token while the account has it on; on a key of Anthropic's API, every token is paid. Of that, the swarm spends
-at most the dollars a day its user pledges, none unless they say: the pool gives each agent on the login a part of
-what is left of the day's, EXTRA_SHARE of them at most, in EXTRA_VARIABLE of its environment, and the agent's session
-stops itself once it spent it, as at a limit; it may pass it by the request it is in.
+Once the subscription is spent, a limit met until it resets, Claude Code would go on on extra usage, which Anthropic
+bills by the token while the account has it on; on a key of Anthropic's API, every token is paid. The swarm pays
+nothing of that: the pool gives each of its agents 0 dollars in EXTRA_VARIABLE of its environment, and the agent's
+session stops itself at the limit; a session of its user's own, without it, has no cap of the swarm's.
 
 The runner of a user who pledges Claude reads the subscription every QUOTA_SECONDS, with the access token of their
 Claude Code login where Claude Code keeps it, which it never renews; it tells the daemon the percentages used, when
@@ -47,10 +46,10 @@ HOLD_SECONDS = 1800.0  # how long a login's subscription counts as spent after a
 LIMIT_EXIT = 75  # the exit code of an agent's process that met a limit of its Claude login it may not go past
 LIMIT_FILE = "usage-limit.json"  # in the TMPDIR of that process: the limit it met, for its runner
 EXTRA_VARIABLE = "F9_SWARM_EXTRA_USD"  # the dollars an agent may pay on top of its login's subscription, as given
-EXTRA_SHARE = 0.25  # of a login's dollars a day of extra usage, the most one agent gets: so that several share them
 CENT = 0.01  # less than this left of the dollars of extra usage is none
 FIVE_HOURS = "five_hour"  # the window of the 5 hours, all of which the swarm may use
-WINDOWS = (FIVE_HOURS, "seven_day")  # the windows that count for every model; a model's weekly share, for its own
+WEEK = "seven_day"  # the window of the week, of which the swarm may use the share its user pledges
+WINDOWS = (FIVE_HOURS, WEEK)  # the windows that count for every model; a model's weekly share, for its own
 SHARES = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet"}  # Anthropic's windows of a model's weekly share
 NAMES = {
     "five_hour": "5-hour", "seven_day": "weekly", "seven_day_overage_included": "weekly", "overage": "extra usage",

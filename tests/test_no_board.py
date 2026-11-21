@@ -526,16 +526,17 @@ def test_a_copy_holds_your_folder_as_it_is_and_brings_back_the_agents_changes(tm
 
 @pytest.fixture
 def pool(config_file, tmp_path):
-    """Return a pool of the test models with two runners: yours, which pledges two agents on glm, and bob's, which
-    pledges three on Claude.
+    """Return a pool of the test models with two runners: yours, which pledges your CERN models, and bob's, which
+    pledges half the week of his Claude subscription; the masters' budget gives glm two agents and Claude three.
     """
     config = load_config(
         config_file(models={**BASE["models"], "glm": GLM}, daemon={"subagents": str(tmp_path / "subagents")})
     )
     board = Board(tmp_path / "board.db", 100, 1500)
-    board.set_pledge(ME, {"glm": 2}, 0.0)
-    board.set_pledge("bob", {"claude": 3}, 0.0)
+    board.set_pledge(ME, 0.0, True)
+    board.set_pledge("bob", 50.0, False)
     found = Pool(config.models, board)
+    found.set_budget({"glm": 2, "claude": 3})
     mine = found.hello(ME, "pc", {}, None)
     bobs = found.hello("bob", "pc2", {}, None)
     yield SimpleNamespace(pool=found, config=config, board=board, mine=mine, bobs=bobs)
@@ -722,9 +723,8 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         {"forum": f"~{ME}", "actor": research["id"], "model": "claude", "tier": "claude", "input_tokens": 200,
          "usd": 0.25, "requests": 1, "role": "subagent", "runner": "bob", "client": "VS Code"},
     ]  # fmt: skip  # as your own use, on bob's pledge, which pays it
-    assert pool.board.extra_by("bob", 0) == pytest.approx(
-        0.3
-    )  # of it, what bob's login paid on top of its subscription
+    paid = pool.board._all("SELECT SUM(extra_usd) AS usd FROM usage WHERE runner = 'bob'")[0]["usd"]
+    assert paid == pytest.approx(0.3)  # of it, what bob's login paid on top of its subscription
     calls = pool.board._all("SELECT tool, SUM(calls) AS n, via FROM tools GROUP BY tool, via ORDER BY tool")
     assert calls == [
         {"tool": "knowledge_search", "n": 2, "via": "agent"},
@@ -1237,7 +1237,8 @@ def test_a_session_without_a_cern_key_is_answered_on_a_pledge(swarm, runner, ups
     config.models["glm"] = CernModel("glm", "glm", "glm-x", 8192, 4096)  # of the daemon and of your runner
     config.cern.url, config.cern.proxy = f"{upstream.root}/v1", ""
     [mine] = daemon.pool.runners.values()
-    mine.pledge["glm"] = 2  # your pledge of it
+    mine.cern = True  # your pledge of your CERN models
+    daemon.pool.set_budget({**daemon.pool.budget, "glm": 2})
     carol = daemon.pool.hello("carol", "pc9", {"glm": "no key"}, None)
     theirs = {"Authorization": f"Bearer {carol.token}"}
     assert httpx.post(f"{url}/runner/route", json={"model": "m"}, headers=theirs).status_code == 400  # leased slots

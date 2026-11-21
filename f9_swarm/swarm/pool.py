@@ -1,9 +1,10 @@
 """The pool of the swarm's daemon: the runners of the users, what each pledged, and the work handed to them.
 
-Every user pledges what their account brings, with `f9-swarm login` or on the website: Claude on their login and the
-CERN models on their key and tunnel, each for a number of agents at once; of Claude, a share of the week of its
-subscription, and the dollars a day of extra usage it may spend once the subscription is spent, see `quota`. Their
-runner gives it while it runs. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
+Every user pledges what their account brings, with `f9-swarm login` or on the website: a share of the week of their
+Claude subscription, see `quota`, and their CERN models, on their key and tunnel; never dollars beyond the subscription.
+Their runner gives it while it runs. The swarm's masters give its budget: how many agents at once of each Claude and
+CERN model the whole swarm runs, for everyone; an agent on Claude goes to the login of a pledge with the most of its
+share of the week left. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
 servers have a free slot. The pool hands the processes of every subforum to the runners, as fairly as it can between
 the users: a subforum takes a slot of a model that another user waits for only while its owner holds fewer of that
 model, in all their subforums, than the other user does; between the subforums of one user, the same by subforum.
@@ -11,7 +12,6 @@ model, in all their subforums, than the other user does; between the subforums o
 
 import base64
 import dataclasses
-import datetime as dt
 import json
 import secrets
 import threading
@@ -27,17 +27,16 @@ from f9_swarm.log import logger
 from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
 from f9_swarm.swarm.allocations import ALL, SETTING, Allocations, taken_out, who_of
-from f9_swarm.swarm.board import SHARE, YOURS, Board, BoardError
+from f9_swarm.swarm.board import YOURS, Board, BoardError
 from f9_swarm.swarm.codebase import CODE
 from f9_swarm.swarm.executor import Executor
 from f9_swarm.swarm.knowledge import MAX_BYTES
-from f9_swarm.swarm.quota import CENT, EXTRA_SHARE, EXTRA_VARIABLE, LIMIT_EXIT, attribute, blocked, clock, hold
+from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, WEEK, attribute, blocked, clock, hold
 from f9_swarm.swarm.reservations import Reservation
 from f9_swarm.swarm.roles import slots
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
 DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
-SPEND_SECONDS = 30.0  # how long the dollars of extra usage a Claude login spent today are reused
 GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
@@ -51,8 +50,10 @@ TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tu
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
 FILE_BYTES = MAX_BYTES  # of such a file, at most: the knowledge base's
 UNLIMITED = 1_000_000
-MAX_PLEDGE = 20  # agents at once a user may pledge on one model
-MIN_CLAUDE = 5  # agents at once in all, on the Claude models, of a pledge of a Claude account
+BUDGET = "budget"  # the setting of the whole board that holds the masters' budget: agents at once by model
+MAX_BUDGET = 100  # agents at once of one model the masters' budget gives at most
+NO_EXTRA = "the swarm pays nothing beyond a subscription"  # why a spent login takes no agent
+NO_BUDGET = "the masters' budget gives it no agent"  # why no runner takes one on a Claude or CERN model, until they do
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this long, while no later probe knows it
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
@@ -80,51 +81,72 @@ def state_from_json(data: dict[str, Any]) -> HostState:
     )  # fmt: skip
 
 
-def check_pledge(
-    models: dict[str, Any], pledge: Any, extra_usd: Any, quota_pct: Any = SHARE
-) -> tuple[dict[str, int], float, float]:
-    """Return `pledge`, agents at once by model, `extra_usd` and `quota_pct`, checked: Claude and CERN models of the
-    swarm, 0 to MAX_PLEDGE agents each; the dollars a day of extra usage the swarm may spend once the Claude login's
-    subscription is spent, 0 for none, or more; and 1 to 100 percent of the week of that subscription, the share the
-    swarm may use of it. The GPU pcs need no pledge.
+def check_pledge(quota_pct: Any, cern: Any) -> tuple[float, bool]:
+    """Return `quota_pct`, the share of the week of a Claude subscription the swarm may use, 0 to 100 percent, 0 for
+    none; and `cern`, whether it may use the CERN models on the user's key and tunnel; checked. The GPU pcs need no
+    pledge, and the masters' budget says how many agents of each model run.
     """
-    if not isinstance(pledge, dict):
-        raise ValueError("A pledge maps each model to the agents it runs at once.")
+    try:
+        share = float(quota_pct)
+    except (TypeError, ValueError):
+        raise ValueError(f"The share of your Claude week is a percent, not {quota_pct!r}.") from None
+    if isinstance(quota_pct, bool) or not 0 <= share <= 100:
+        raise ValueError(f"The share of your Claude week is 0 to 100 percent, 0 for none, not {quota_pct}.")
+    if not isinstance(cern, bool):
+        raise ValueError(f"Whether you pledge your CERN models is true or false, not {cern!r}.")
+    return share, cern
+
+
+def pledge_text(pledge: dict[str, Any]) -> str:
+    """Return what `pledge` gives the swarm, in a line: a share of the week of a Claude subscription, and the CERN
+    models.
+    """
+    parts = [f"{pledge['quota_pct']:g}% of the week of the Claude subscription"] if pledge["quota_pct"] else []
+    parts += ["the CERN models"] if pledge["cern"] else []
+    return " and ".join(parts) or "nothing but the GPU pcs"
+
+
+def check_budget(models: dict[str, Any], budget: Any) -> dict[str, int]:
+    """Return the masters' `budget`, agents at once by model for the whole swarm, checked: Claude and CERN models of
+    the swarm, 0 to MAX_BUDGET agents each; a model it leaves out runs no agent.
+    """
+    if not isinstance(budget, dict):
+        raise ValueError("A budget maps each Claude and CERN model to the agents the swarm runs of it at once.")
     found = {}
-    for name, count in pledge.items():
+    for name, count in budget.items():
         model = models.get(name)
-        if model is None:
-            raise ValueError(f"The pledge names {name or 'no model'}, which is not a model of the swarm.")
-        if isinstance(model, LocalModel):
-            raise ValueError(f"{name} runs on the GPU pcs, which {GPU_OWNER} pledges: it needs no pledge of yours.")
+        if model is None or isinstance(model, LocalModel):
+            raise ValueError(
+                f"{name or 'No model'} is no Claude or CERN model of the swarm: the GPU pcs need no budget."
+            )
         if isinstance(count, bool) or not isinstance(count, int | str):
-            raise ValueError(f"The pledge of {name} is a number of agents, not {count!r}.")
+            raise ValueError(f"The budget of {name} is a number of agents, not {count!r}.")
         try:
             agents = int(count)
         except ValueError:
-            raise ValueError(f"The pledge of {name} is a number of agents, not {count!r}.") from None
-        if not 0 <= agents <= MAX_PLEDGE:
-            raise ValueError(f"The pledge of {name} is 0 to {MAX_PLEDGE} agents at once, not {agents}.")
+            raise ValueError(f"The budget of {name} is a number of agents, not {count!r}.") from None
+        if not 0 <= agents <= MAX_BUDGET:
+            raise ValueError(f"The budget of {name} is 0 to {MAX_BUDGET} agents at once, not {agents}.")
         if agents:
             found[str(name)] = agents
-    claude = sum(count for name, count in found.items() if getattr(models[name], "backend", "") == "claude")
-    if 0 < claude < MIN_CLAUDE:
-        raise ValueError(
-            f"A pledge of your Claude account is at least {MIN_CLAUDE} agents at once in all, not {claude}."
-        )
+    return found
+
+
+def load_budget(models: dict[str, Any], text: str) -> dict[str, int]:
+    """Return the masters' budget as the board keeps it, `text`, without what no longer holds, such as a model that
+    left the config since.
+    """
     try:
-        extra = float(extra_usd or 0)
-    except (TypeError, ValueError):
-        raise ValueError(f"The extra usage of a day is a number of dollars, not {extra_usd!r}.") from None
-    if isinstance(extra_usd, bool) or not extra >= 0 or extra == float("inf"):
-        raise ValueError(f"The extra usage of a day is 0 dollars, for none, or more, not {extra_usd}.")
-    try:
-        share = float(SHARE if quota_pct is None else quota_pct)
-    except (TypeError, ValueError):
-        raise ValueError(f"The share of your Claude week is a percent, not {quota_pct!r}.") from None
-    if isinstance(quota_pct, bool) or not 1 <= share <= 100:
-        raise ValueError(f"The share of your Claude week is 1 to 100 percent, not {quota_pct}.")
-    return found, extra, share
+        kept = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    found: dict[str, int] = {}
+    for name, count in kept.items() if isinstance(kept, dict) else []:
+        try:
+            found.update(check_budget(models, {name: count}))
+        except ValueError:
+            continue
+    return found
 
 
 @dataclass
@@ -143,7 +165,6 @@ class Process:
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
     lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
     metered: float = 0.0  # until when its GPU time is counted, of a slot of a local model outside the boards
-    extra: float = 0.0  # the dollars it may pay on top of its Claude login's subscription, given as it started
 
 
 @dataclass
@@ -166,8 +187,6 @@ class Runner:
 
     user: str
     host: str
-    pledge: dict[str, int]  # agents at once, by model
-    extra_usd: float  # dollars a day of extra usage its user's Claude login may pay once its subscription is spent
     ready: dict[str, str | None]  # by model, or LOCAL: why it cannot be used now, None when it can
     cern_ends: float | None  # when the eduVPN session to CERN of its user ends, None before their first sign-in
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
@@ -179,7 +198,8 @@ class Runner:
     draining: bool = False  # a master drains it: it takes no new process, and those it runs finish
     restarts: bool = False  # of a version that restarts itself when a master asks
     restart: bool = False  # a master asked it to restart, once it runs nothing: it takes no new work meanwhile
-    quota_pct: float = SHARE  # the share of the week of its user's Claude subscription the swarm may use, in percent
+    quota_pct: float = 0.0  # the share of the week of its user's Claude subscription the swarm may use, in percent
+    cern: bool = False  # whether the swarm may use its user's CERN models
     quota: dict[str, Any] | None = None  # what its user's Claude login used of its quota, as the runner last read it
     limit: dict[str, Any] | None = None  # a limit an agent on the login met: its subscription spent until it resets
     swarm: dict[str, Any] = field(default_factory=dict)  # what the swarm used of the week of the login, see SWARM_USE
@@ -203,9 +223,15 @@ class Pool:
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
         self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
         self.speeds = Speeds()  # how fast each server worked, from the counters the probes read
-        self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars of extra usage today)
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
+        # The masters' budget, agents at once by model: from the agents the pledges gave in all, as they were turned
+        # into shares, when the masters gave none yet.
+        claude = [name for name, model in models.items() if getattr(model, "backend", "") == "claude"]
+        totals = board.migrate_pledges(claude, [name for name, model in models.items() if isinstance(model, CernModel)])
+        if totals and not board.swarm_setting(BUDGET):
+            board.set_swarm_setting(BUDGET, json.dumps(totals))
+        self.budget = load_budget(models, board.swarm_setting(BUDGET))
         self.reserved = reservations.load(board.swarm_setting(reservations.SETTING))  # the pcs the users reserve
         self._reserving = threading.Lock()  # one change of the reservations at a time, with the board's copy
         self._kept_off: dict[tuple[str, str], float] = {}  # (pc, model) of a reserved pc: when asked to stop last
@@ -336,10 +362,9 @@ class Pool:
         when a master asks. One runner per user: an earlier one is told to stop, and the processes it ran are over.
         """
         pledge = self.board.pledge_of(user)
-        models = {name: int(count) for name, count in pledge["models"].items() if name in self.models}
         runner = Runner(
-            user, host, models, float(pledge["extra_usd"]), ready, cern_ends, restarts=restarts,
-            quota_pct=float(pledge["quota_pct"]),
+            user, host, ready, cern_ends, restarts=restarts, quota_pct=float(pledge["quota_pct"]),
+            cern=bool(pledge["cern"]),
         )  # fmt: skip
         try:  # what the swarm used of their week, over a restart of the daemon
             kept = json.loads(self.board.scope(f"{YOURS}{user}").get(SWARM_USE) or "{}")
@@ -359,26 +384,36 @@ class Pool:
         with self._lock:
             return self.runners.get(token)
 
-    def set_pledge(self, user: str, pledge: Any, extra_usd: Any, quota_pct: Any = SHARE) -> dict[str, Any]:
-        """Keep what `user` pledges, agents at once by model, the dollars a day of extra usage and the share of the
-        week of their Claude subscription, and return it: their runner gives it from now on. Processes beyond a smaller
-        pledge run to their end, with what they may pay.
+    def set_pledge(self, user: str, quota_pct: Any, cern: Any) -> dict[str, Any]:
+        """Keep what `user` pledges, the share of the week of their Claude subscription and their CERN models or not,
+        and return it: their runner gives it from now on. Processes beyond a smaller pledge run to their end.
         """
-        models, extra, share = check_pledge(self.models, pledge, extra_usd, quota_pct)
-        self.board.set_pledge(user, models, extra, share)
+        share, given = check_pledge(quota_pct, cern)
+        self.board.set_pledge(user, share, given)
         with self._changed:
             for runner in self.runners.values():
                 if runner.user == user:
-                    runner.pledge, runner.extra_usd, runner.quota_pct = dict(models), extra, share
+                    runner.quota_pct, runner.cern = share, given
             self._changed.notify_all()
         return self.board.pledge_of(user)
+
+    def set_budget(self, budget: Any) -> dict[str, int]:
+        """Keep the masters' `budget`, agents at once by Claude and CERN model for the whole swarm, and return it: the
+        pool starts no more than that from now on. Processes beyond a smaller budget run to their end.
+        """
+        found = check_budget(self.models, budget)
+        self.board.set_swarm_setting(BUDGET, json.dumps(found))
+        with self._changed:
+            self.budget = found
+            self._changed.notify_all()
+        return dict(found)
 
     def supply(self) -> dict[str, dict[str, Any]]:
         """Return what the swarm has of each model agents run on, for picking a crew: of a model of the GPU pcs, which
         {GPU_OWNER} pledges, the agents its pcs run at once, the pcs, and whether a runner reaches them now; of a Claude or
-        CERN model, the agents at once its users pledge, who they are, how many of those agents a runner gives now, and
-        why a runner of theirs that does not give it cannot, such as a tunnel to CERN that does not run there. Of each,
-        too, how many agents of every subforum run on it now, and how many more could: free.
+        CERN model, the agents at once the masters' budget gives it, the users who pledge it, whether a runner gives
+        it now, and why not, such as a tunnel to CERN that does not run, or a login whose share of the week is used.
+        Of each, too, how many agents of every subforum run on it now, and how many more could: free.
         """
         pledges = self.board.pledges()
         with self._lock:
@@ -397,19 +432,22 @@ class Pool:
                             "online": reached, "running": running, "free": max(0, agents - running) if reached else 0,
                         }  # fmt: skip
                     continue
-                users = sorted(user for user, pledge in pledges.items() if pledge["models"].get(name))
-                barred = {r.token: self._barred(r, name) for r in runners if r.pledge.get(name)}
-                online = sum(
-                    r.pledge.get(name, 0) for r in runners if r.ready.get(name) is None and not barred.get(r.token)
+                claude = self._claude(name)
+                users = sorted(
+                    user for user, given in pledges.items() if (given["quota_pct"] if claude else given["cern"])
                 )
-                why = next((r.ready[name] for r in runners if r.pledge.get(name) and r.ready.get(name)), None)
+                givers = [runner for runner in runners if self._gives(runner, name)]
+                barred = {runner.token: self._barred(runner, name) for runner in givers}
+                agents = self.budget.get(name, 0)
+                online = agents if any(r.ready.get(name) is None and not barred[r.token] for r in givers) else 0
+                why = next((r.ready[name] for r in givers if r.ready.get(name)), None)
                 spent = next(
-                    (f"the Claude login of {r.user}: {barred[r.token]}" for r in runners if barred.get(r.token)), None
+                    (f"the Claude login of {r.user}: {barred[r.token]}" for r in givers if barred[r.token]), None
                 )
                 found[name] = {
-                    "backend": model.backend, "agents": sum(int(pledges[user]["models"][name]) for user in users),
-                    "users": users, "online": online, "running": running, "free": max(0, online - running),
-                    "why": why or spent,
+                    "backend": model.backend, "agents": agents, "users": users, "online": online, "running": running,
+                    "free": max(0, online - running),
+                    "why": NO_BUDGET if not agents else why or spent,
                 }  # fmt: skip
             return found
 
@@ -432,8 +470,6 @@ class Pool:
                         runner.claude_seen = time.time()  # it ran on the login until now
                     if int(code) == LIMIT_EXIT and self._claude(process.model):
                         self._hold(runner, limits.get(key))  # before its subforum hears the code, and starts another
-                    if process.extra:
-                        self._spent.pop(runner.user, None)  # it told what it paid before it ended: read it anew
                     self._count(process)
                     process.code = int(code)
             if any(p.runner == token and p.code is None and self._claude(p.model) for p in self.processes.values()):
@@ -486,23 +522,21 @@ class Pool:
             if (runner.stop or restart) and self.runners.get(token) is runner:
                 self._drop(runner)  # a master disconnected it, or restarts it: it hears so now, and stops
             answer = {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why, "restart": restart}
-            answer["quota"] = self._gives_claude(runner)  # it reads its user's Claude quota while they pledge Claude
+            answer["quota"] = runner.quota_pct > 0  # it reads its user's Claude quota while they pledge Claude
             return {**answer, "out": self._out()}  # the pcs its servers leave out now
 
     def _hold(self, runner: Runner, told: Any) -> None:
         """Know the subscription of the Claude login of `runner` spent until the limit that one of its agents met,
-        `told`, resets, under the lock, or for a while, when it does not say when: the login takes agents only on extra
-        usage meanwhile, if its user pledges some and the account has it.
+        `told`, resets, under the lock, or for a while, when it does not say when: the login takes no agent meanwhile,
+        as the swarm pays nothing beyond a subscription.
         """
         limit = hold(told if isinstance(told, dict) else None, time.time())
         if runner.limit is None or float(runner.limit["until"]) < limit["until"]:
             runner.limit = limit
         now = time.time()
-        why = blocked(None, runner.limit, 100.0, runner.limit["share"], now, *self._extra(runner))
+        why = blocked(None, runner.limit, 100.0, runner.limit["share"], now, 0.0, NO_EXTRA)
         until = clock(float(runner.limit["until"]), now)
-        logger.info(
-            f"The Claude login of {runner.user}: {why or f'its subscription is spent until {until}, on extra usage'}"
-        )
+        logger.info(f"The Claude login of {runner.user}: {why or f'its subscription is spent until {until}'}")
 
     def _idle(self, runner: Runner) -> bool:
         """Return whether `runner` runs nothing for the swarm now, under the lock: no process, lease or job."""
@@ -555,21 +589,19 @@ class Pool:
             found = []
             for runner in self.runners.values():
                 running = [p.key for p in self.processes.values() if p.runner == runner.token and p.code is None]
-                claude = self._gives_claude(runner)
+                claude = runner.quota_pct > 0
                 why = None
                 swarm = runner.swarm.get("windows") or {}
                 if claude:
                     why = blocked(
-                        runner.quota, runner.limit, runner.quota_pct, "", time.time(), *self._extra(runner), swarm=swarm
+                        runner.quota, runner.limit, runner.quota_pct, "", time.time(), 0.0, NO_EXTRA, swarm=swarm
                     )
                 found.append({
-                    "user": runner.user, "host": runner.host, "pledge": runner.pledge, "extra_usd": runner.extra_usd,
+                    "user": runner.user, "host": runner.host, "quota_pct": runner.quota_pct, "cern": runner.cern,
                     "ready": runner.ready, "cern_ends": runner.cern_ends, "running": len(running),
                     "since": runner.started, "draining": runner.draining, "restarts": runner.restarts,
-                    "restarting": runner.restart, "quota_pct": runner.quota_pct,
-                    "quota": runner.quota if claude else None, "quota_why": why,
+                    "restarting": runner.restart, "quota": runner.quota if claude else None, "quota_why": why,
                     "swarm_use": {name: window["swarm"] for name, window in swarm.items()} if claude else {},
-                    "extra_today": self.extra_today(runner.user) if claude else 0.0,
                 })  # fmt: skip
             return found
 
@@ -682,68 +714,46 @@ class Pool:
 
     # What a subforum may start, and where.
 
-    def forget_spend(self) -> None:
-        """Forget the dollars of extra usage each Claude login spent today, as reused: the books were cleared."""
-        with self._lock:
-            self._spent.clear()
-
-    def extra_today(self, user: str) -> float:
-        """Return the dollars of extra usage that the Claude login of `user` spent on the swarm's work since midnight,
-        reused for SPEND_SECONDS.
-        """
-        now = time.time()
-        when, dollars = self._spent.get(user, (0.0, 0.0))
-        if now - when > SPEND_SECONDS:
-            midnight = dt.datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-            dollars = self.board.extra_by(user, midnight)
-            self._spent[user] = (now, dollars)
-        return dollars
-
     def _takes(self, runner: Runner, model: str) -> int:
         """Return how many more processes on `model` `runner` takes now, under the lock: for a local model any, while
-        it reaches the GPU pcs, since their servers' slots limit it; else what is left of its pledge for the model,
-        while the model is ready there and, of a Claude model, its login may take one.
+        it reaches the GPU pcs, since their servers' slots limit it; else, while its user pledges what the model runs
+        on, the model is ready there and, of a Claude model, its login may take one, what is left of the masters'
+        budget for the model, for the whole swarm.
         """
         if runner.draining or runner.restart or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
             return 0 if runner.ready.get(LOCAL) else UNLIMITED
-        if runner.pledge.get(model, 0) <= 0 or runner.ready.get(model) is not None:
+        if not self._gives(runner, model) or runner.ready.get(model) is not None:
             return 0
         if self._barred(runner, model) is not None:
             return 0  # its Claude login used the share of the week its user pledges, or its subscription is spent
-        busy = sum(
-            1
-            for p in self.processes.values()
-            if p.runner == runner.token and p.model == model and p.code is None and not p.own
-        )
-        return max(0, runner.pledge.get(model, 0) - busy)
+        return max(0, self.budget.get(model, 0) - self._paid(model))
 
     def _claude(self, model: str) -> bool:
         """Return whether `model` runs on a Claude login, whose quota counts."""
         return getattr(self.models.get(model), "backend", "") == "claude"
 
-    def _gives_claude(self, runner: Runner) -> bool:
-        """Return whether the user of `runner` pledges a Claude model."""
-        return any(count > 0 and self._claude(name) for name, count in runner.pledge.items())
-
-    def _extra(self, runner: Runner) -> tuple[float, str]:
-        """Return the dollars a new process on the Claude login of `runner` may pay on top of its subscription, under
-        the lock, and why none when none: what is left of the dollars a day of extra usage its user pledges, after
-        what the login spent on the swarm today and what the processes that run on it may still pay; EXTRA_SHARE of
-        the day's at most.
+    def _gives(self, runner: Runner, model: str) -> bool:
+        """Return whether the user of `runner` pledges what `model` runs on: a share of the week of their Claude login
+        for a Claude model, their CERN models for a CERN one.
         """
-        if runner.extra_usd <= 0:
-            return 0.0, "its user pledges no extra usage"
-        today = self.extra_today(runner.user)
-        given = sum(p.extra for p in self.processes.values() if p.runner == runner.token and p.code is None)
-        left = runner.extra_usd - today - given
-        if left >= CENT:
-            return round(min(left, runner.extra_usd * EXTRA_SHARE), 4), ""
-        cap = f"${runner.extra_usd:g} of extra usage a day its user pledges"
-        if today + CENT > runner.extra_usd:
-            return 0.0, f"the swarm spent the {cap}"
-        return 0.0, f"the rest of the {cap} is with agents that run"
+        if self._claude(model):
+            return runner.quota_pct > 0
+        return runner.cern and isinstance(self.models.get(model), CernModel)
+
+    def _paid(self, model: str) -> int:
+        """Return how many processes on `model` the masters' budget counts, under the lock: those that run but on an
+        owner's own account, such as the Admin's wake.
+        """
+        return sum(1 for p in self.processes.values() if p.model == model and p.code is None and not p.own)
+
+    def _left(self, runner: Runner) -> float:
+        """Return what is left of the share of the week of the Claude login of `runner` that its user pledges, in
+        percent: the share, less what the swarm itself used of the week (see quota.attribute).
+        """
+        week = (runner.swarm.get("windows") or {}).get(WEEK) or {}
+        return runner.quota_pct - float(week.get("swarm") or 0)
 
     def _attribute(self, runner: Runner, reading: dict[str, Any]) -> None:
         """Count what the swarm used of the week of the Claude login of `runner` since its last reading, as `reading`,
@@ -761,14 +771,14 @@ class Pool:
     def _barred(self, runner: Runner, model: str, own: bool = False) -> str | None:
         """Return why the Claude login of `runner` takes no agent on `model` now, None when it does or when `model` is
         no Claude model: the share of the week its user pledges or more is used, or all of it for a process `own` of
-        theirs, such as their Admin's wake; or its subscription is spent, and a new process may pay nothing on top.
+        theirs, such as their Admin's wake; or its subscription is spent: the swarm pays nothing beyond it.
         """
         if not self._claude(model):
             return None
         family = str(getattr(self.models[model], "family", ""))
         share = 100.0 if own else runner.quota_pct
         swarm = runner.swarm.get("windows")
-        return blocked(runner.quota, runner.limit, share, family, time.time(), *self._extra(runner), swarm=swarm)
+        return blocked(runner.quota, runner.limit, share, family, time.time(), 0.0, NO_EXTRA, swarm=swarm)
 
     def _ready(self, runner: Runner, model: str) -> bool:
         """Return whether `runner` can run a process on `model` at all, under the lock: a local model while it reaches
@@ -1057,8 +1067,9 @@ class Pool:
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
         model: str, owner_only: bool, own: bool = False, sandbox: str = "",
     ) -> str:  # fmt: skip
-        """Hand process `key` of subforum `forum` to a runner, the owner's first, else the one with the most room;
-        return the runner's user. A process `own` runs on the owner's runner and account, such as the Admin's wake:
+        """Hand process `key` of subforum `forum` to a runner, and return the runner's user: on a Claude model, to the
+        login of a pledge with the most of its share of the week left; else to the owner's first, then the one with the
+        most room. A process `own` runs on the owner's runner and account, such as the Admin's wake:
         it needs the model ready there, and no pledge. On another user's runner it is sandboxed, and writes the
         subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent.
         """
@@ -1075,25 +1086,22 @@ class Pool:
                     continue
                 # Its own, such as the Admin's wake: on its owner's login while any of the week is left.
                 barred = self._barred(runner, model, own)
-                if barred is not None and (own or runner.pledge.get(model, 0) > 0):
+                if barred is not None and (own or self._gives(runner, model)):
                     spent.append(f"the Claude login of {runner.user}: {barred}")
                 if own:
                     room = 1 if self._ready(runner, model) and barred is None else 0
                 else:
                     room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
                 if room > 0:
-                    candidates.append((runner.user != owner, -room, runner.started, runner))
+                    left = -self._left(runner) if self._claude(model) and not own else 0.0
+                    candidates.append((left, runner.user != owner, -room, runner.started, runner))
             if not candidates:
                 why = f": {'; '.join(spent)}" if spent else ""
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now{why}.")
-            runner = min(candidates, key=lambda item: item[:3])[3]
-            extra = 0.0
+            runner = min(candidates, key=lambda item: item[:4])[4]
             if self._claude(model):
-                extra = self._extra(runner)[0]
-                env = {**env, EXTRA_VARIABLE: f"{extra:g}"}  # what its session may pay on top of the subscription
-            self.processes[name] = Process(
-                forum, key, model, runner.token, runner.user, own=own, owner=owner, extra=extra
-            )
+                env = {**env, EXTRA_VARIABLE: "0"}  # nothing on top of the subscription: its session stops at a limit
+            self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
                 "env": env, "log": str(log), "model": model, "sandbox": sandbox,
@@ -1221,16 +1229,15 @@ class Pool:
     def through_cern(self, url: str, timeout: float) -> tuple[str, str, bytes]:
         """Return how a runner fetched `url`, a file of CDS, through its tunnel to CERN, as CDS lets CERN's network in
         without its bot check: "done", what came (its address, media type and charset, as JSON) and its bytes; or
-        "fail" and why. Of a runner whose user pledges a CERN model, and so gives the swarm their way to CERN, and
+        "fail" and why. Of a runner whose user pledges their CERN models, and so gives the swarm their way to CERN, and
         whose tunnel runs now: the newest such.
         """
-        cern = [name for name, model in self.models.items() if isinstance(model, CernModel)]
         with self._lock:
             runner = self._newest(
                 [
                     found
                     for found in self.runners.values()
-                    if TUNNEL in found.ready and found.ready[TUNNEL] is None and any(found.pledge.get(m) for m in cern)
+                    if found.cern and TUNNEL in found.ready and found.ready[TUNNEL] is None
                 ]
             )
         if runner is None:

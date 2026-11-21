@@ -54,13 +54,14 @@ remove one.
   below. [More](docs/start/without-a-board.md#f9-swarm-mcp-your-own-claude-code)
 - **Claude Code on the swarm's models**: `f9-swarm chat`.
 - **Your Claude subscription, pledged**: log in to Claude Code once (`claude`), then `f9-swarm login` asks what
-  percent of your weekly limit the swarm may use, and how many dollars a day of extra usage, none by default.
+  percent of your weekly limit the swarm may use, 0 for none. The swarm pays nothing beyond your subscription, and its
+  masters say how many agents of each model run.
 - **VS Code's chat**: `f9-swarm endpoint` prints the two steps that put the swarm's models in VS Code's model
   picker, and `f9-swarm endpoint --tools` adds the swarm's tools.
   [More](docs/start/without-a-board.md#vs-codes-own-chat-and-your-runners-endpoint)
 - **CERN AI Gateway**, its models free: make a key at <https://aigw.cern.ch/ui/?page=api-keys>, store it with
   `f9-swarm cern key`, and sign in to CERN's eduVPN with `f9-swarm cern vpn login`, every 12 hours.
-  `f9-swarm login` then asks which of its models you pledge. [More](docs/compute/cern.md)
+  `f9-swarm login` then asks whether you pledge its models. [More](docs/compute/cern.md)
 - **ATLAS Search**, ATLAS OpenSearch, for ATLAS members: mint a personal access token at
   <https://mcp-portal.af.uchicago.edu/tokens/> and paste it when `f9-swarm login` asks. [More](docs/swarm/atlas.md)
 - **Indico**, the protected events you can see too: create a token at <https://indico.cern.ch/user/tokens/> with

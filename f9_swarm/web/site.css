@@ -244,7 +244,6 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .crew-head span { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .drop { padding: 2px 0; color: var(--muted); }
 .drop:hover { color: var(--bad); border-color: var(--bad); }
-.pledge-row { display: grid; grid-template-columns: minmax(0, 1.4fr) 90px minmax(0, 2fr); gap: 8px; align-items: center; }
 .warning { border-left: 4px solid var(--warn); }
 .bar-end { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 /* The menu under your name, at the end of the top bar: your pledge, and the Swarm master page for the masters. */
@@ -272,7 +271,7 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .stats strong { display: block; font-size: 20px; line-height: 1.2; }
 .stats span { color: var(--muted); font-size: 12px; }
 @media (max-width: 640px) { .stats { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 640px) { .crew-row, .crew-row.quota, .pledge-row { grid-template-columns: 1fr 1fr; } .crew-head { display: none; } }
+@media (max-width: 640px) { .crew-row, .crew-row.quota { grid-template-columns: 1fr 1fr; } .crew-head { display: none; } }
 .host-server { padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .host-server:last-child { border-bottom: 0; }
 .math { overflow-x: auto; overflow-y: hidden; }  /* an equation of its own lines, wider than its box */

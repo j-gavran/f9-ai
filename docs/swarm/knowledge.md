@@ -59,7 +59,7 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   it names one, else the record, titled with its report number, such as *Search for doubly-charged Higgs bosons
   ... (ATLAS-CONF-2016-051)*, with its PDF: INSPIRE's copy, found by the report number, or else CDS's own file,
   which a runner fetches through its tunnel to CERN, as CDS lets CERN's network in. Only the runner of a user who
-  pledges a CERN model does, and through its tunnel it fetches nothing but `cds.cern.ch`. Without either, the
+  pledges the CERN models does, and through its tunnel it fetches nothing but `cds.cern.ch`. Without either, the
   record and its abstract.
 - **A web page**, such as a thread of root-forum.cern.ch: its readable text, in Markdown, without scripts, menus and
   forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
