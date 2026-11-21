@@ -30,6 +30,11 @@ which every user and every agent reads.
   fetches it and checks the branch out as it is on the remote. Whatever was changed in the folder is dropped, so a
   repository of the code base is always a branch of its remote. Everyone sees the new code at once, and its index
   follows.
+- **Updated by itself.** Every `swarm.code_update_minutes`, 30 by default, the daemon brings each repository to its
+  branch's latest commit: by the runner of who added it or updated it last, whose ssh key reaches its remote, or of
+  anyone for a remote over https. A repository whose commit moved is indexed again; one that did not move costs a
+  fetch alone. The board's log says each move. Its branch is the one selected for it, main unless its users chose
+  another, such as athena's `next`.
 - **Branches of their own.** Add a repository that is in already again with another branch, or click **Add beside**
   with a branch chosen on its row, and that branch is an entry of its own beside it, `NAME@BRANCH`, such as
   `ijs-f9-ljubljana/SeeSawML@dev`: its own clone, in `SeeSawML@dev` beside the repository's folder, a branch's slashes
@@ -88,12 +93,18 @@ there, as they reach its model servers.
 Every agent of a subforum and its Admin, every subagent of a user, and a user's own Claude Code, chat and VS Code
 through [`f9-swarm mcp`](../start/without-a-board.md) read the code base through the daemon. They have every tool of
 codebase-memory-mcp that reads an index, by its name with `code_` before it, as codebase-memory-mcp describes it, its
-`project` a repository of the code base:
+`project` a repository of the code base. Those graph tools read the index of each repository's selected branch alone,
+and each answer begins with the branch and the commit the index was made from, and where the branch is now when it
+moved since. `code_read` and `code_grep` read any branch of its remote, straight from git, without moving the shared
+checkout: a branch the clone lacks, such as one pushed a minute ago, is fetched first. Each of their answers begins with
+the branch and the commit it read, which may differ from the one an agent needs:
 
 | Tool | What it does |
 |---|---|
 | `code_list_projects` | the repositories, with their branch, commit and index |
-| `code_read` | a file of a repository, page by page, or the entries of a folder |
+| `code_read` | a file of a repository, page by page, or the entries of a folder: of its selected branch, or of any other with `branch` |
+| `code_grep` | its text with git grep, an extended regular expression: of its selected branch, or of any other with `branch` |
+| `code_branches` | the branches of its remote, the latest first, with their commits, and what its checkout and its index are of |
 | `code_search_graph` | its symbols, by words, by meaning, or by name, with their files and lines |
 | `code_search_code` | its text, ranked by the graph |
 | `code_query_graph` | a Cypher query of its graph, read only |

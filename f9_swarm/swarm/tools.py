@@ -445,13 +445,35 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "code_read": (
         "Read a file of a repository of the code base, page by page with offset; or the entries of a folder of it, "
-        "its root without path. Its folders are shared copies of their remotes, which the users update: read them, "
-        "never change them; change code in your working directory.",
+        "its root without path: of its selected branch, main unless its users chose another, or of any other branch "
+        "straight from git, fetched first if the code base lacks it. Its first line names the branch and the commit. "
+        "Its folders are shared copies of their remotes: read them, never change them; change code in your working "
+        "directory.",
         {
             "project": {"type": "string", "description": PROJECT},
             "path": {"type": "string", "description": "The file or folder in the repository, such as src/fit.py"},
             "offset": {"type": "integer", "description": "The character to read from, for the next page"},
+            "branch": {"type": "string", "description": "Another branch of its remote, such as dev"},
         },
+        ["project"],
+    ),
+    "code_grep": (
+        "Search the text of a repository of the code base with git grep, an extended regular expression: its "
+        "selected branch, or any other branch, fetched first if the code base lacks it, within a path if given. Its "
+        "first line names the branch and the commit searched, which may differ from the one you need.",
+        {
+            "project": {"type": "string", "description": PROJECT},
+            "pattern": {"type": "string", "description": "An extended regular expression, such as 'def (fit|train)'"},
+            "branch": {"type": "string", "description": "Another branch of its remote, such as dev"},
+            "path": {"type": "string", "description": "A folder or file to search within, such as src"},
+        },
+        ["project", "pattern"],
+    ),
+    "code_branches": (
+        "List the branches of a repository's remote, the latest first, each with its commit and date; and the branch "
+        "its checkout and its index are of, at what commits. The graph tools read the index of the selected branch "
+        "alone; code_read and code_grep read any branch.",
+        {"project": {"type": "string", "description": PROJECT}},
         ["project"],
     ),
     **tool_specs(),  # the tools of codebase-memory-mcp that read its index of a repository
@@ -754,7 +776,7 @@ def board_tools(
     return {**tools, "report": REPORTS[kind]}
 
 
-CODE_TOOLS = ("code_list_projects", "code_read", *TOOLS)  # every agent's and user's
+CODE_TOOLS = ("code_list_projects", "code_read", "code_grep", "code_branches", *TOOLS)  # every agent's and user's
 # What a client of an MCP server is told of its tools at the start of a session, when Claude Code shows it their names
 # alone: of the knowledge base, and of the code base.
 KNOWLEDGE_GUIDE = (
@@ -767,9 +789,13 @@ CODE_GUIDE = (
     "The code base: the git repositories the users added, such as the group's analysis code and athena, indexed by "
     "codebase-memory-mcp. Every code_ tool takes a repository as its project: its name, such as atlas/athena, its "
     "last part, such as athena, or a branch added as an entry of its own, such as SeeSawML@dev. Start with "
-    "code_list_projects, then code_get_architecture for a repository's overview. Find symbols with code_search_graph "
-    "and text with code_search_code, follow what calls what with code_trace_path, and read a symbol with "
-    "code_get_code_snippet and a file with code_read. code_query_graph runs Cypher on the graph; code_detect_changes "
+    "code_list_projects, then code_get_architecture for a repository's overview. The graph tools read the index of "
+    "each repository's selected branch, main unless its users chose another, and each answer names its commit and "
+    "where the branch is now: find symbols with code_search_graph and text with code_search_code, follow what calls "
+    "what with code_trace_path, and read a symbol with code_get_code_snippet. Any branch: read a file with code_read "
+    "and search its text with code_grep, each with branch, and list the branches with code_branches; each answer "
+    "names the commit it read, which may differ from the one you need. code_query_graph runs Cypher on the graph; "
+    "code_detect_changes "
     "shows what a branch's commits reach, with base_branch main; code_compare_graphs compares a repository with a "
     "branch or a fork of it; code_index_status, code_check_index_coverage and code_get_graph_schema describe an index; "
     "code_manage_adr reads a repository's decision record. The repositories are shared copies: never change them."
@@ -830,8 +856,14 @@ class CodeTools:
         lines = [repo_line(found) for found in self.client.get("/api/code")["repos"]]
         return "\n".join(lines) or "The code base has no repository yet: a user adds one on its page of the website."
 
-    def _code_read(self, project: str, path: str = "", offset: int = 0) -> str:
-        return str(self.client.get("/api/code/read", repo=project, file=path, offset=int(offset)))
+    def _code_read(self, project: str, path: str = "", offset: int = 0, branch: str = "") -> str:
+        return str(self.client.get("/api/code/read", repo=project, file=path, offset=int(offset), branch=branch))
+
+    def _code_grep(self, project: str, pattern: str, branch: str = "", path: str = "") -> str:
+        return str(self.client.get("/api/code/grep", repo=project, pattern=pattern, branch=branch, path=path))
+
+    def _code_branches(self, project: str) -> str:
+        return str(self.client.get("/api/code/branches", repo=project))
 
     def _code_tool(self, tool: str, arguments: dict[str, Any]) -> str:
         """Return the answer of codebase-memory-mcp's tool `tool` with `arguments`, through the daemon."""

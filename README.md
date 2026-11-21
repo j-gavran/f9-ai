@@ -69,7 +69,8 @@ remove one.
   the scope *Everything (only GET)* and paste it when `f9-swarm login` asks. Adding an event's address to the
   knowledge base adds every talk of it. [More](docs/swarm/indico.md)
 - **Code base**: `f9-swarm code add URL`, or the website's Code base tab. Your runner clones the repository with
-  your ssh key, and every agent, and your Claude Code, can then search it. [More](docs/swarm/code-base.md)
+  your ssh key, and every agent, and your Claude Code, can then search it, any branch of it too; the daemon brings
+  it to its branch's latest commit every `swarm.code_update_minutes`. [More](docs/swarm/code-base.md)
 
 <details>
 <summary>Every tool of <code>f9-swarm mcp</code></summary>
@@ -87,7 +88,9 @@ remove one.
 | `code_trace_path` | what calls what, and data flow |
 | `code_get_code_snippet` | read a symbol |
 | `code_get_file_outline` | the declarations of a file |
-| `code_read` | read a file, page by page |
+| `code_read` | read a file, page by page, of any branch |
+| `code_grep` | search the text of any branch with git grep |
+| `code_branches` | the branches, and what the index is of |
 | `code_query_graph` | read-only Cypher on the graph |
 | `code_detect_changes` | what a branch's commits reach |
 | `code_compare_graphs` | compare a repository with a branch or a fork of it |

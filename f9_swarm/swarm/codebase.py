@@ -70,6 +70,9 @@ PROJECT = (
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
 LISTED = 500  # entries of a folder that code_read lists at most
+GREP_LINES = 200  # matching lines that code_grep gives at most
+BRANCHES_LISTED = 200  # branches that code_branches lists at most, the latest first
+TICK_SECONDS = 60.0  # how often the code base looks for repositories to bring to their branch's latest commit
 # A repository's name, its path on its host, such as atlas/athena: parts of letters, digits, '.', '_' and '-', each
 # from a letter or a digit, so that none goes up a folder.
 NAME = re.compile(r"^(?=.{1,200}$)[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
@@ -158,8 +161,9 @@ class Repo:
     committed: float = 0.0
     branches: list[str] = field(default_factory=list)  # the remote's branches, as of the last fetch
     submodules: list[dict[str, str]] = field(default_factory=list)  # left out: the path and URL of each, to add
-    graph: dict[str, Any] = field(default_factory=dict)  # its index: state (indexing, ready, failed), nodes, edges
+    graph: dict[str, Any] = field(default_factory=dict)  # its index: state, nodes, edges, and its branch and commit
     project: str = ""  # its name in codebase-memory-mcp, which has no slashes, such as atlas-athena
+    checked: float = 0.0  # when the swarm last tried to bring it to its branch's latest commit by itself
 
     @property
     def busy(self) -> bool:
@@ -325,6 +329,9 @@ def run_job(job: dict[str, Any], code_dir: str) -> list[Any]:
             found = clone(folder, remote, branch, GIT_SECONDS)
         elif action == "sync":
             found = sync(folder, remote, branch, GIT_SECONDS)
+        elif action == "fetch":  # the remote's branches, its checkout as it is
+            git(folder, ["fetch", "--prune", "origin"], GIT_SECONDS)
+            found = state_of(folder, GIT_SECONDS)
         else:
             raise CodeError(f"No action {action} of the code base.")
         return ["done", 0, json.dumps(found)]
@@ -395,8 +402,11 @@ class CodeBase:
     of the user who asks; and their indexes, which codebase-memory-mcp makes here, one at a time, and reads.
     """
 
-    def __init__(self, folder: Path, board: "Board", pool: "Pool", memory: Memory | None = None) -> None:
+    def __init__(
+        self, folder: Path, board: "Board", pool: "Pool", memory: Memory | None = None, update_seconds: float = 0.0
+    ) -> None:
         self.folder = folder
+        self.update_seconds = update_seconds  # how often each repository goes to its branch's latest commit; 0: never
         self.board = board
         self.pool = pool
         self.memory = memory
@@ -413,6 +423,8 @@ class CodeBase:
                 self._queue.put(repo.name)
         self._save()
         threading.Thread(target=self._index_forever, daemon=True, name="code-indexes").start()
+        if update_seconds > 0:
+            threading.Thread(target=self._fresh_forever, daemon=True, name="code-updates").start()
 
     def _start(self) -> set[str]:
         """Start codebase-memory-mcp's daemon; return the repositories it has indexed, by their projects, none without
@@ -592,23 +604,75 @@ class CodeBase:
             "branch": branch,
         }
         status, _, output = self.pool.git(user, job, GIT_SECONDS)
+        changed = False
         with self._lock:
             if name not in self.repos:
                 return
-            if status != "done":
+            if status != "done" and action != "fetch":
                 repo.state, repo.error = "failed", output
-            else:
+            elif status == "done":
                 found = json.loads(output)
-                repo.state, repo.error, repo.updated, repo.updated_by = "ready", "", time.time(), user
+                changed = found["commit"] != repo.commit or repo.graph.get("state") != "ready"  # else its index holds
+                if action != "fetch":  # a fetch moves the remote's branches alone, not its checkout
+                    repo.state, repo.error, repo.updated, repo.updated_by = "ready", "", time.time(), user
                 repo.branch, repo.commit, repo.subject = found["branch"], found["commit"], found["subject"]
                 repo.committed, repo.branches = found["committed"], found["branches"]
                 repo.submodules = list(found.get("submodules") or [])  # none from a runner of a version before
-                repo.graph = {**repo.graph, "state": "indexing", "error": ""}
+                if changed and action != "fetch":
+                    repo.graph = {**repo.graph, "state": "indexing", "error": ""}
         self._save()
-        if status == "done":
+        if status == "done" and changed and action != "fetch":
             self._queue.put(name)
-        else:
+        elif status != "done":
             logger.warning(f"The code base's {action} of {name} for {user} failed: {output[:300]}")
+
+    def _runner_for(self, repo: Repo) -> str:
+        """Return the user whose runner fetches `repo` for the swarm itself, "" when none runs: of who added it or
+        updated it last, whose ssh key reaches its remote; of anyone for a remote over https, which needs no key.
+        """
+        running = [str(found["user"]) for found in self.pool.listing()]
+        for user in (repo.added_by, repo.updated_by):
+            if user in running:
+                return user
+        return running[0] if running and repo.remote.startswith("https://") else ""
+
+    def _fresh_forever(self) -> None:
+        """Bring each repository to its branch's latest commit every `update_seconds`, as long as the daemon runs,
+        one at a time: its index is made again once its commit changed.
+        """
+        while True:
+            time.sleep(TICK_SECONDS)
+            with self._lock:
+                due = [repo.name for repo in self.repos.values()
+                       if not repo.busy and time.time() - max(repo.updated, repo.checked) >= self.update_seconds]  # fmt: skip
+            for name in due:
+                try:
+                    self._refresh(name)
+                except Exception as e:  # noqa: BLE001  one repository that fails must not stop the others
+                    logger.warning(f"{name} was not brought to its branch's latest commit: {e}")
+
+    def _refresh(self, name: str) -> None:
+        """Bring repository `name` to its branch's latest commit, by the runner of a user who may fetch it."""
+        with self._lock:
+            repo = self.repos.get(name)
+            if repo is None or repo.busy:
+                return
+            repo.checked = time.time()
+        user = self._runner_for(repo)
+        with self._lock:
+            if not user or repo.busy or name not in self.repos:
+                user = ""  # no runner reaches it now, or a user updates it: the next round tries again
+            else:
+                was, branch = repo.commit, repo.branch
+                repo.state, repo.error = "updating", ""
+        self._save()
+        if not user:
+            return
+        self._git(user, name, "sync", branch)
+        with self._lock:
+            now = self.repos[name].commit if name in self.repos else was
+        if now != was:
+            self.board.log(KIND, "swarm", name, f"The swarm brought {name} to the latest {branch}, {now[:8]}")
 
     def _index_forever(self) -> None:
         """Index the repositories that wait, one at a time, as long as the daemon runs."""
@@ -625,7 +689,7 @@ class CodeBase:
             repo = self.repos.get(name)
         if repo is None:
             return
-        graph: dict[str, Any] = {"state": "failed", "built": time.time(), "commit": repo.commit}
+        graph: dict[str, Any] = {"state": "failed", "built": time.time(), "commit": repo.commit, "branch": repo.branch}
         if self.memory is None:
             graph["error"] = "The swarm has no codebase-memory-mcp: set swarm.cbm in its config."
         else:
@@ -660,9 +724,12 @@ class CodeBase:
             raise CodeError("The agents read a decision record; the users write it, in Lens.")
         properties = SCHEMAS[name]["inputSchema"]["properties"]
         asked = {key: value for key, value in arguments.items() if key in properties and key not in HIDDEN}
+        heads = []
         for key in REPOS:
             if key in properties:
-                asked[key] = self._indexed(self.resolve(str(asked.get(key) or ""))).project
+                repo = self._indexed(self.resolve(str(asked.get(key) or "")))
+                asked[key] = repo.project
+                heads.append(index_line(repo))
         base = str(asked.get("base_branch") or "")
         if base and not base.startswith("origin/"):  # a clone holds its own branch alone: the others are the remote's
             asked["base_branch"] = f"origin/{base}"
@@ -670,8 +737,8 @@ class CodeBase:
             raise CodeError("The swarm has no codebase-memory-mcp: set swarm.cbm in its config.")
         said = self.memory.tool(name, asked, QUERY_SECONDS).strip() or "codebase-memory-mcp found nothing."
         if len(said) > ANSWER_CHARS:
-            return f"{said[:ANSWER_CHARS]}\n[... cut at {ANSWER_CHARS} of {len(said)} characters: narrow it, or page]"
-        return said
+            said = f"{said[:ANSWER_CHARS]}\n[... cut at {ANSWER_CHARS} of {len(said)} characters: narrow it, or page]"
+        return "\n".join([*heads, said])
 
     def _indexed(self, name: str) -> Repo:
         """Return repository `name`, CodeError when it has no index yet."""
@@ -680,32 +747,153 @@ class CodeBase:
             raise CodeError(f"{name} has no index yet: {repo.graph.get('error') or 'it is indexed after its clone'}.")
         return repo
 
-    def read(self, name: str, path: str = "", offset: int = 0) -> str:
-        """Return file `path` of repository `name`, a page from `offset`; or a folder's entries, its root without
-        `path`. Nothing of its .git, nor outside it.
+    def read(self, name: str, path: str = "", offset: int = 0, branch: str = "") -> str:
+        """Return file `path` of repository `name`, a page from `offset`, or a folder's entries, its root without
+        `path`: of its checkout, or of another `branch` of its remote straight from git, which moves its checkout
+        nothing. Its first line names the branch and the commit. Nothing of its .git, nor outside it.
         """
         name = self.resolve(name)
-        root = (self.folder / folder_of(self._get(name).name)).resolve()
-        target = (root / path.strip().lstrip("/")).resolve()
+        repo = self._get(name)
+        root = (self.folder / folder_of(repo.name)).resolve()
+        clean = path.strip().strip("/")
+        if ".." in Path(clean).parts or ".git" in Path(clean).parts:
+            raise CodeError(f"{path} is no file of {name}.")
+        chosen = branch_of(branch) if branch.strip() else repo.branch
+        if chosen != repo.branch:
+            return self._read_branch(name, root, chosen, clean, offset)
+        head = f"{name}, {repo.branch} at {repo.commit[:8]}"
+        target = (root / clean).resolve()
         if not target.is_relative_to(root) or ".git" in target.relative_to(root).parts:
             raise CodeError(f"{path} is no file of {name}.")
         if target.is_dir():
             entries = sorted(target.iterdir(), key=lambda entry: (not entry.is_dir(), entry.name))
             listed = [f"{entry.name}/" if entry.is_dir() else entry.name for entry in entries if entry.name != ".git"]
-            more = f"\n... and {len(listed) - LISTED} more" if len(listed) > LISTED else ""
-            where = target.relative_to(root).as_posix() if target != root else "its root"
-            return f"{name}, {where}:\n" + "\n".join(listed[:LISTED]) + more
+            return listing_text(head, clean, listed)
         if not target.is_file():
             raise CodeError(f"{path} is no file of {name}.")
-        data = target.read_bytes()
-        if b"\0" in data[:8000]:
-            return f"{path} of {name} is a binary file of {len(data)} bytes."
-        text = data.decode("utf-8", errors="replace")
-        start = max(0, int(offset))
-        page = text[start : start + READ_CHARS]
-        left = len(text) - start - len(page)
-        more = f"\n\n[{left} more characters: read on with offset {start + len(page)}]" if left > 0 else ""
-        return page + more
+        return page_text(head, clean, target.read_bytes(), offset)
+
+    def _commit(self, name: str, root: Path, branch: str) -> str:
+        """Return the commit of `branch` of repository `name`'s remote, as its clone has it: fetched first by a runner
+        when the clone lacks it, such as a branch pushed since its last fetch. CodeError when its remote has none.
+        """
+        ref = f"refs/remotes/origin/{branch}"
+        for fetched in (False, True):
+            try:
+                return git(root, ["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], QUERY_SECONDS).strip()
+            except CodeError:
+                if fetched:
+                    break
+            repo = self._get(name)
+            user = self._runner_for(repo)
+            if not user or repo.busy:
+                break
+            self._git(user, name, "fetch", "")  # the remote's branches, its checkout and its index as they are
+        branches = ", ".join(self._get(name).branches[:20]) or "none known"
+        raise CodeError(f"{name} has no branch {branch} on its remote. Its branches: {branches}.")
+
+    def _read_branch(self, name: str, root: Path, branch: str, path: str, offset: int) -> str:
+        """Return `path` of `branch` of repository `name`, as `read` does, straight from git."""
+        commit = self._commit(name, root, branch)
+        head = f"{name}, {branch} at {commit[:8]}"
+        spec = f"{commit}:{path}" if path else f"{commit}:"
+        try:
+            kind = git(root, ["cat-file", "-t", spec], QUERY_SECONDS).strip()
+        except CodeError:
+            raise CodeError(f"{path} is no file of {name} on {branch}.") from None
+        if kind == "tree":
+            listed = []
+            for line in git(root, ["ls-tree", spec], QUERY_SECONDS).splitlines():
+                meta, _, entry = line.partition("\t")
+                listed.append(f"{entry}/" if meta.split()[1] == "tree" else entry)
+            listed.sort(key=lambda entry: (not entry.endswith("/"), entry))
+            return listing_text(head, path, listed)
+        done = subprocess.run(
+            ["git", *GUARDS, "-c", f"safe.directory={root}", "cat-file", "blob", spec],
+            cwd=root, capture_output=True, timeout=QUERY_SECONDS, check=False,
+        )  # fmt: skip
+        if done.returncode != 0:
+            raise CodeError(f"{path} is no file of {name} on {branch}.")
+        return page_text(head, path, done.stdout, offset)
+
+    def grep(self, name: str, pattern: str, branch: str = "", path: str = "") -> str:
+        """Return the lines of repository `name` that match `pattern`, an extended regular expression, with git grep:
+        on its checked-out branch, or on another `branch` of its remote, within `path` if given; its first line names
+        the branch and the commit searched.
+        """
+        name = self.resolve(name)
+        repo = self._get(name)
+        root = (self.folder / folder_of(repo.name)).resolve()
+        if not pattern.strip():
+            raise CodeError("Give a pattern to search for.")
+        clean = path.strip().strip("/")
+        if ".." in Path(clean).parts:
+            raise CodeError(f"{path} is no folder of {name}.")
+        chosen = branch_of(branch) if branch.strip() else repo.branch
+        commit = repo.commit if chosen == repo.branch else self._commit(name, root, chosen)
+        done = subprocess.run(
+            ["git", *GUARDS, "-c", f"safe.directory={root}", "grep", "-n", "-I", "-E", "-e", pattern, commit, "--",
+             clean or "."],
+            cwd=root, capture_output=True, text=True, timeout=QUERY_SECONDS, check=False,
+        )  # fmt: skip
+        head = f"{name}, {chosen} at {commit[:8]}"
+        if done.returncode == 1:
+            return f"{head}: no line matches {pattern}."
+        if done.returncode != 0:
+            raise CodeError(f"git grep failed: {done.stderr.strip()[-OUTPUT_CHARS:]}")
+        lines = [line.removeprefix(f"{commit}:") for line in done.stdout.splitlines()]
+        more = f"\n... and {len(lines) - GREP_LINES} more lines: narrow it with path" if len(lines) > GREP_LINES else ""
+        text = "\n".join(lines[:GREP_LINES])[:ANSWER_CHARS]
+        return f"{head}, {len(lines)} matching line{'' if len(lines) == 1 else 's'}:\n{text}{more}"
+
+    def branches(self, name: str) -> str:
+        """Return the branches of repository `name`'s remote, as its clone last fetched them, the latest first, each
+        with its commit and date; and the branch its checkout and its index are of, at what commits.
+        """
+        name = self.resolve(name)
+        repo = self._get(name)
+        root = (self.folder / folder_of(repo.name)).resolve()
+        listed = git(root, ["for-each-ref", "--sort=-committerdate",
+                            "--format=%(refname:lstrip=3)\t%(objectname:short=8)\t%(committerdate:short)\t%(subject)",
+                            "refs/remotes/origin/"], QUERY_SECONDS).splitlines()  # fmt: skip
+        found = [line.replace("\t", " ", 2).replace("\t", ": ", 1) for line in listed if not line.startswith("HEAD\t")]
+        more = f"\n... and {len(found) - BRANCHES_LISTED} more" if len(found) > BRANCHES_LISTED else ""
+        heads = [f"{name}: its checkout is {repo.branch} at {repo.commit[:8]}", index_line(repo)]
+        return "\n".join([*heads, "Its remote's branches, the latest first:", *found[:BRANCHES_LISTED]]) + more
+
+
+def index_line(repo: Repo) -> str:
+    """Return what the index of `repo` is of, in a line: the branch and the commit it was made from, and where the
+    branch is now when it moved since; the graph tools read the index alone.
+    """
+    graph = repo.graph
+    if graph.get("state") != "ready":
+        return (
+            f"{repo.name} has no index for the graph tools yet: {graph.get('error') or graph.get('state') or 'none'}."
+        )
+    branch, commit = str(graph.get("branch") or repo.branch), str(graph.get("commit") or repo.commit)
+    line = f"The index of {repo.name}, which the graph tools read, is of {branch} at {commit[:8]}"
+    if commit and repo.commit and commit != repo.commit:
+        line += f"; {repo.branch} is at {repo.commit[:8]} now, and the index is made again"
+    return f"{line}."
+
+
+def listing_text(head: str, path: str, listed: list[str]) -> str:
+    """Return the entries `listed` of folder `path`, its root when empty, under `head`."""
+    more = f"\n... and {len(listed) - LISTED} more" if len(listed) > LISTED else ""
+    return f"{head}, {path or 'its root'}:\n" + "\n".join(listed[:LISTED]) + more
+
+
+def page_text(head: str, path: str, data: bytes, offset: int) -> str:
+    """Return a page of file `path`, `data`, from character `offset`, under `head`."""
+    if b"\0" in data[:8000]:
+        return f"{head}, {path}: a binary file of {len(data)} bytes."
+    text = data.decode("utf-8", errors="replace")
+    start = max(0, int(offset))
+    page = text[start : start + READ_CHARS]
+    left = len(text) - start - len(page)
+    more = f"\n\n[{left} more characters: read on with offset {start + len(page)}]" if left > 0 else ""
+    return f"{head}, {path}:\n{page}{more}"
 
 
 def tool_specs() -> dict[str, tuple[str, dict[str, Any], list[str]]]:
@@ -730,6 +918,9 @@ def tool_specs() -> dict[str, tuple[str, dict[str, Any], list[str]]]:
             if tool == "manage_adr"
             else SCHEMAS[tool]["description"]
         )
-        description = f"{described} codebase-memory-mcp's {tool}, on a repository of the swarm's code base."
+        description = (
+            f"{described} codebase-memory-mcp's {tool}, on a repository of the swarm's code base: of the index of its "
+            "selected branch, main unless its users chose another, at the commit its answer names."
+        )
         specs[name] = (description, properties, list(schema.get("required") or []))
     return specs

@@ -51,7 +51,9 @@ def test_every_agents_tool_shows_in_a_line_under_who_has_it_and_whole_on_asking(
         f"\n    {'code_trace_path':<32} {tokens:>5}  Trace callers/callees, data flow, or cross-service paths.\n" in out
     )
     admin_part = out[out.index("\nThe Admin's:") :]
-    assert "As above: rewire, code_list_projects, code_read, code_search_graph," in admin_part  # named, not again
+    assert (
+        "As above: rewire, code_list_projects, code_read, code_grep, code_branches," in admin_part
+    )  # named, not again
     assert "\n    report (work) " in out and "As above: report (rollup)." in out  # as work's
     assert len(max(out.splitlines(), key=len)) <= tool_list.WIDTH  # lines a terminal shows whole
     assert cli.main(["list-all-tools", "--config", path, "code_trace_path"]) == 0
@@ -93,7 +95,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
     assert (
-        "As above: the same 26 tools as for Server swarm of a Claude agent of a subforum, on a task of review." in out
+        "As above: the same 28 tools as for Server swarm of a Claude agent of a subforum, on a task of review." in out
     )
     assert "mcp__SERVER__NAME" in out and "mcp__swarm__report" in FINISHING  # as member.py names the board's server
     assert cli.main(["list-all-mcp-tools", "--config", str(path), "mcp__swarm__report"]) == 0  # by Claude Code's name

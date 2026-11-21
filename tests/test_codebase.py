@@ -357,19 +357,24 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     def tool(token, name, arguments):
         return call(master, token, "/api/code/tool", {"tool": name, "arguments": arguments})
 
+    indexed = f"The index of {FULL}, which the graph tools read, is of main at aaaaaaaa.\n"  # what each answer is of
     said = tool(master.bob, "search_graph", {"project": "SeeSawML", "query": "fit", "bogus": 1}).json()
     assert (
-        said == f'search_graph {{"project": "{PROJECT}", "query": "fit"}}'
+        said == f'{indexed}search_graph {{"project": "{PROJECT}", "query": "fit"}}'
     )  # its last part, and no parameter it lacks
     assert tool(master.bob, "trace_path", {"project": PROJECT, "function_name": "fit"}).json() == (
-        f'trace_path {{"function_name": "fit", "project": "{PROJECT}"}}'
+        f'{indexed}trace_path {{"function_name": "fit", "project": "{PROJECT}"}}'
     )  # by its project too, as codebase-memory-mcp's answers name it
     changes = tool(master.bob, "detect_changes", {"project": FULL, "since": "HEAD~3", "config_path": "/etc/passwd"})
-    assert changes.json() == f'detect_changes {{"project": "{PROJECT}", "since": "HEAD~3"}}'  # no file of any path
+    assert (
+        changes.json() == f'{indexed}detect_changes {{"project": "{PROJECT}", "since": "HEAD~3"}}'
+    )  # no file of any path
     compared = tool(master.bob, "compare_graphs", {"base_project": FULL, "target_project": "SeeSawML"}).json()
-    assert compared == f'compare_graphs {{"base_project": "{PROJECT}", "target_project": "{PROJECT}"}}'
+    assert (
+        compared == f'{indexed}{indexed}compare_graphs {{"base_project": "{PROJECT}", "target_project": "{PROJECT}"}}'
+    )
     record = tool(master.bob, "manage_adr", {"project": FULL, "mode": "get"}).json()
-    assert record == f'manage_adr {{"mode": "get", "project": "{PROJECT}"}}'
+    assert record == f'{indexed}manage_adr {{"mode": "get", "project": "{PROJECT}"}}'
     written = tool(master.bob, "manage_adr", {"project": FULL, "mode": "update", "content": "Ours"})
     assert written.status_code == 400
     assert written.json()["error"] == "The agents read a decision record; the users write it, in Lens."
@@ -380,23 +385,26 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert tool(master.bob, "search_graph", {"project": "Nope", "query": "fit"}).status_code == 404
     huge = tool(master.bob, "search_graph", {"project": FULL, "query": "huge"}).json()
     cut = f"[... cut at {codebase.ANSWER_CHARS} of 40000 characters: narrow it, or page]"
-    assert huge == "x" * codebase.ANSWER_CHARS + "\n" + cut
+    assert huge == indexed + "x" * codebase.ANSWER_CHARS + "\n" + cut
     monkeypatch.setattr(codebase, "QUERY_SECONDS", 1.0)
     slow = tool(master.bob, "search_graph", {"project": FULL, "query": "slow"})
     assert slow.status_code == 400 and slow.json()["error"] == "codebase-memory-mcp's search_graph took more than 1 s."
     monkeypatch.setattr(codebase, "QUERY_SECONDS", 60.0)
     text = get(master, master.bob, "/api/code/read", repo=FULL, file="src/fit.py").json()
-    assert text.startswith("def fit():") and text.endswith(
+    head = f"{FULL}, main at aaaaaaaa, src/fit.py:\n"  # its branch and commit first
+    assert text.startswith(f"{head}def fit():") and text.endswith(
         f"more characters: read on with offset {codebase.READ_CHARS}]"
     )
     whole = (folder / "src" / "fit.py").read_text()
     following = get(
         master, master.bob, "/api/code/read", repo=FULL, file="src/fit.py", offset=codebase.READ_CHARS
     ).json()
-    assert following == whole[codebase.READ_CHARS : 2 * codebase.READ_CHARS] + (
+    assert following == head + whole[codebase.READ_CHARS : 2 * codebase.READ_CHARS] + (
         f"\n\n[{len(whole) - 2 * codebase.READ_CHARS} more characters: read on with offset {2 * codebase.READ_CHARS}]"
     )  # the next page
-    assert get(master, master.bob, "/api/code/read", repo=FULL).json() == f"{FULL}, its root:\nsrc/"  # no .git
+    assert (
+        get(master, master.bob, "/api/code/read", repo=FULL).json() == f"{FULL}, main at aaaaaaaa, its root:\nsrc/"
+    )  # no .git
     for path in ("../../outside.txt", ".git/config", "src/none.py"):  # outside it, its .git, none
         assert get(master, master.bob, "/api/code/read", repo=FULL, file=path).status_code == 400
     assert get(master, master.bob, "/api/code/read", repo="Nope", file="a").status_code == 404
@@ -482,13 +490,13 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert "SeeSawML" in printed and "index of 10 nodes and 3 edges; added by bob" in printed
     assert "tool" in printed and f"from git@github.com:org/tool.git, in {code / 'org' / 'tool'}" in printed
     assert code_commands._act(SimpleNamespace(code_command="search", repo=FULL, query="fit"), link, master.bob) == 0
-    assert capsys.readouterr().out == f'search_graph {{"project": "{PROJECT}", "query": "fit"}}\n'
+    assert capsys.readouterr().out == f'{indexed}search_graph {{"project": "{PROJECT}", "query": "fit"}}\n'
     traced = json.dumps({"project": FULL, "function_name": "fit"})
     assert (
         code_commands._act(SimpleNamespace(code_command="tool", name="trace_path", arguments=traced), link, master.bob)
         == 0
     )
-    assert capsys.readouterr().out == f'trace_path {{"function_name": "fit", "project": "{PROJECT}"}}\n'
+    assert capsys.readouterr().out == f'{indexed}trace_path {{"function_name": "fit", "project": "{PROJECT}"}}\n'
     with pytest.raises(ValueError, match="is no JSON object of arguments"):
         code_commands._act(SimpleNamespace(code_command="tool", name="trace_path", arguments="[1]"), link, master.bob)
     # Who added it, or a master, removes it, through their runner, with its index; nobody else.
@@ -574,10 +582,15 @@ def test_a_branch_of_a_repository_is_an_entry_of_its_own_beside_it_with_its_own_
     cloned("ijs-f9-ljubljana/SeeSawML@feature/fit", "feature/fit", group / "SeeSawML@feature~fit")  # no branch has '~'
     compared = tool("compare_graphs", {"base_project": "SeeSawML", "target_project": "SeeSawML@dev"}).json()
     assert compared == (
+        "The index of ijs-f9-ljubljana/SeeSawML, which the graph tools read, is of main at aaaaaaaa.\n"
+        "The index of ijs-f9-ljubljana/SeeSawML@dev, which the graph tools read, is of dev at aaaaaaaa.\n"
         'compare_graphs {"base_project": "ijs-f9-ljubljana-SeeSawML", "target_project": "ijs-f9-ljubljana-SeeSawML-dev"}'
-    )  # what the branch changed
+    )  # what the branch changed, each index with its branch and commit
     changes = tool("detect_changes", {"project": "SeeSawML@dev", "base_branch": "main"}).json()
-    assert changes == 'detect_changes {"base_branch": "origin/main", "project": "ijs-f9-ljubljana-SeeSawML-dev"}'
+    assert changes == (
+        "The index of ijs-f9-ljubljana/SeeSawML@dev, which the graph tools read, is of dev at aaaaaaaa.\n"
+        'detect_changes {"base_branch": "origin/main", "project": "ijs-f9-ljubljana-SeeSawML-dev"}'
+    )
     assert tool("detect_changes", {"project": "SeeSawML@dev", "base_branch": "origin/main"}).json() == changes
     for name in ("dev", "fit", "SeeSawML@fit", "feature/fit", "SeeSawML@feature"):  # whole parts, its branch whole
         assert tool("search_graph", {"project": name, "query": "x"}).status_code == 404, name
@@ -744,7 +757,7 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
         "tool (default branch; index not made, failed) from git@x:tool.git, in /ceph/code/tool"
     )
     assert tools._code_read("SeeSawML", "src", 7) == "x" * 50  # whole: the call of a tool cuts it, as any other
-    assert asked_of[-1] == ("GET", "/api/code/read", {"repo": "SeeSawML", "file": "src", "offset": 7})
+    assert asked_of[-1] == ("GET", "/api/code/read", {"repo": "SeeSawML", "file": "src", "offset": 7, "branch": ""})
     for name, tool in TOOLS.items():  # each of codebase-memory-mcp's, through the daemon
         assert getattr(tools, f"_{name}")(project=" atlas/athena ", limit=3) == "y" * 50
         assert asked_of[-1] == (
@@ -760,13 +773,15 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
     assert repo_line(repos[0]).startswith("SeeSawML (main at aaaaaaaa")
     shared = ResourceTools(tmp_path, "none", None, SimpleNamespace(get=got, post=posted))
     assert shared.call("code_trace_path", json.dumps({"project": "x", "function_name": "fit"})) == "y" * 50
-    assert set(CODE_TOOLS) == {"code_list_projects", "code_read", *TOOLS} and set(CODE_TOOLS) <= set(SPECS) & set(
-        SOURCE_SPECS
-    )
+    assert set(CODE_TOOLS) == {"code_list_projects", "code_read", "code_grep", "code_branches", *TOOLS}
+    assert set(CODE_TOOLS) <= set(SPECS) & set(SOURCE_SPECS)
     specs = tool_specs()
     for name, tool in TOOLS.items():  # as codebase-memory-mcp describes them, of a repository of the code base
         description, properties, required = specs[name]
-        assert description.endswith(f"codebase-memory-mcp's {tool}, on a repository of the swarm's code base.")
+        assert description.endswith(
+            f"codebase-memory-mcp's {tool}, on a repository of the swarm's code base: of the index of its selected "
+            "branch, main unless its users chose another, at the commit its answer names."
+        )
         assert required == SCHEMAS[tool]["inputSchema"].get("required", [])
         for key in ("project", "base_project", "target_project"):
             if key in SCHEMAS[tool]["inputSchema"]["properties"]:
@@ -851,7 +866,7 @@ def test_the_admin_reads_the_code_base_too_and_its_manual_says_so_when_the_swarm
         "/api/code/tool {'tool': 'search_graph', 'arguments': {'project': 'SeeSawML', 'query': 'fit'}}"
     )
     assert tools.call("code_read", json.dumps({"project": "SeeSawML", "path": "src/fit.py"})) == (
-        "/api/code/read {'repo': 'SeeSawML', 'file': 'src/fit.py', 'offset': 0}"
+        "/api/code/read {'repo': 'SeeSawML', 'file': 'src/fit.py', 'offset': 0, 'branch': ''}"
     )
     with_code = load_config(config_file(swarm={"code_dir": str(tmp_path / "code")}))
     assert CODE_BASE in manual_of(with_code) and CODE_BASE in wake.instructions(with_code)  # Claude's and the others'
