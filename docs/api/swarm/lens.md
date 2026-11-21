@@ -1,5 +1,5 @@
 # Lens
 
-::: f9_swarm.swarm.lens
+::: f9_ai.swarm.lens
     options:
         show_root_heading: true

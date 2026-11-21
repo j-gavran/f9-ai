@@ -2,17 +2,17 @@
 
 The models for the agents are GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp build](llama.md) on
 ceph; with them, an embedding model, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
-knowledge base's PDFs and images for [Docling](../swarm/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
+knowledge base's PDFs and images for [Docling](../sources/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
 each, one at a time, as each takes most of it; the embedding model and the vision model share the GPUs of 8 GB,
 which serve nothing else.
 
-Which pcs serve which model is the admin's choice, in `config.yaml`: the swarm's `hosts`, and the `hosts` of each
-model, its first choice first. `f9-swarm hosts` and the website's **Compute** page show them as they are now. A pc
+Which pcs serve which model is the admin's choice, in `config.yaml`: F9 AI's `hosts`, and the `hosts` of each
+model, its first choice first. `f9-ai hosts` and the website's **Compute** page show them as they are now. A pc
 serves the model a run asks for, and another once that server has stopped, idle for 10 minutes (`idle_timeout`).
 Each model lists its pcs in another order, so runs of different models starting together load on different pcs, and
 a pc that loads one model is not started on for another. The context of each is as long as the GPU holds next to it.
 
-| Name | Model | Build | GPU it needs | Role in the swarm |
+| Name | Model | Build | GPU it needs | Role in a swarm |
 |---|---|---|---|---|
 | `qwen3.8-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | 24 GB | the default: workers, reviewers, staff |
 | `qwen3.8-27b-dynamic-v31` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | for crews that pick it: twice as fast, one agent at a time with 144k |
@@ -39,7 +39,7 @@ embedding model (6.6 GB with both busy). The GPUs that serve it share the pages 
 once.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than
-Qwen3.8-27B, which then took all of them; it stays the default of `f9-swarm run` and of the crew the website
+Qwen3.8-27B, which then took all of them; it stays the default of `f9-ai run` and of the crew the website
 suggests.
 Since each subforum's owner picks the models of its crew, the others are back for the crews that pick them,
 with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B and Thinking Machines' Inkling 2 Mini. Their
@@ -134,7 +134,7 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
 
 1. Put the GGUF file on ceph, under the layout of its Hugging Face repository.
 2. Add an entry under `models` in `config.yaml`, with a free `port` and the `hosts` that may serve it.
-3. Start it once (`f9-swarm server start PC --model NAME`) and read the memory it takes from
-   `f9-swarm check`. Set `vram_mib` a little above it. With `--metrics` in its `args`, `f9-swarm check` and the
+3. Start it once (`f9-ai server start PC --model NAME`) and read the memory it takes from
+   `f9-ai check`. Set `vram_mib` a little above it. With `--metrics` in its `args`, `f9-ai check` and the
    Compute page show how fast it generates and reads.
 4. Check that its chat template handles tools: run a small task with `--model NAME -v`.

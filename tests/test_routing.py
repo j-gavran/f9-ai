@@ -4,10 +4,10 @@ import pytest
 from test_crew import ROLES, end_processes, make_swarm
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.tools import SwarmTools
 
 SKILLS = {
     "find-sources": {

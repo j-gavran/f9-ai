@@ -9,20 +9,20 @@ from conftest import BASE
 from test_long_runs import FakeProcess
 from test_teamwork import Direct
 
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.cli import main as cli
-from f9_swarm.config import load_config, parse_crew
-from f9_swarm.swarm import admin as admin_module
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import forums, lifecycle
-from f9_swarm.swarm import wake as wake_module
-from f9_swarm.swarm.admin import SPECS, WAKE, AdminTools, briefing, order_file, write_private
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, told
-from f9_swarm.swarm.roles import DeskModels, desk_text
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.cli import main as cli
+from f9_ai.config import load_config, parse_crew
+from f9_ai.swarm import admin as admin_module
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import forums, lifecycle
+from f9_ai.swarm import wake as wake_module
+from f9_ai.swarm.admin import SPECS, WAKE, AdminTools, briefing, order_file, write_private
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, told
+from f9_ai.swarm.roles import DeskModels, desk_text
 
 MODELS = {**BASE["models"], "big": {"backend": "claude", "family": "c", "id": "claude-big", "effort": "high"}}
 ROLES = {
@@ -407,8 +407,8 @@ def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
     assert stat.S_IMODE(mcp.stat().st_mode) == 0o600
     server = json.loads(mcp.read_text())["mcpServers"]["admin"]
     assert server["args"][-2:] == [str(hub.directory), "admin"]
-    assert server["env"]["F9_SWARM_TOKEN"] == (hub.directory / "admin.token").read_text().strip()
-    assert server["env"]["F9_SWARM_TOKEN"] not in arguments
+    assert server["env"]["F9_AI_TOKEN"] == (hub.directory / "admin.token").read_text().strip()
+    assert server["env"]["F9_AI_TOKEN"] not in arguments
     assert arguments[-1].startswith("Your briefing:\n\n# Goal\nFind the NaN\n")
     last = json.loads(hub.board.get("last_wake"))
     assert (last["model"], last["status"], last["usd"], last["final"]) == ("big", "done", 0.0042, "main is in cli.py.")
@@ -601,7 +601,7 @@ def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_too
         wake_module, "connect", lambda config, model, effort, run, store, out: connected.append(model) or Model()
     )
     monkeypatch.setattr(wake_module, "api_client", lambda directory, token: Direct(hub, ADMIN))
-    monkeypatch.setenv("F9_SWARM_TOKEN", "the Admin's")
+    monkeypatch.setenv("F9_AI_TOKEN", "the Admin's")
     result = wake_module.wake(hub.directory, stamp)
     assert connected == ["m"] and result["status"] == "done" and result["model"] == "m" and result["usd"] == 0
     assert result["final"] == "The blocker needs data: asked the worker." and result["input_tokens"] == 900
@@ -706,10 +706,10 @@ def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_act_as_o
     capsys, monkeypatch
 ):
     monkeypatch.setattr(forums, "current", lambda config: None)  # the swarm's manual, not that of your last subforum
-    guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_swarm.md").read_text()
+    guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_ai.md").read_text()
     assert "You act for a subforum only when its owner, your user, asks you\nto: with the `swarm` tool" in guide
     assert "which opens one for them once they confirm it in a dialog it shows them" in guide
-    assert "f9-swarm talk NAME" in guide and "f9-swarm hire" not in guide
+    assert "f9-ai talk NAME" in guide and "f9-ai hire" not in guide
     assert cli.main(["manual"]) == 0  # the manual every Admin follows, with its skills: no commands of an Admin
     out = capsys.readouterr().out
     assert out.startswith(admin_module.MANUAL) and "At the terminal" not in out

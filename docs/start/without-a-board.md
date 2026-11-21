@@ -1,36 +1,36 @@
 # Without a board
 
-The swarm shares the group's resources: the models on the GPU pcs, those of the CERN AI Gateway and Claude, the
+F9 AI shares the group's resources: the models on the GPU pcs, those of the CERN AI Gateway and Claude, the
 knowledge base, arXiv and ATLAS Search. A subforum uses them as a crew on a board. You can also use them the
 classical way, as one assistant at your terminal or in your editor: no board, no Admin, no crew. Nothing here
 opens a subforum.
 
-Four ways, all of them as you. Log in first, with `f9-swarm login`: it sets your pledge, what your Claude and CERN
-accounts give the swarm, and starts your runner. The swarm then shares it all, as for a board: every way can use
+Four ways, all of them as you. Log in first, with `f9-ai login`: it sets your pledge, what your Claude and CERN
+accounts give F9 AI, and starts your runner. F9 AI then shares it all, as for a board: every way can use
 every model, local, CERN or Claude, from the whole pool, in your fair share. Your use without a board is one more
 share of yours, beside your subforums, under the masters' allocations.
 
 - **Your own session**, the chat, your editor's assistant or a run, is yours: it runs on your machine.
-    - **A local model:** each request leases a slot of the GPU pcs from the swarm's pool first. When your turn has
+    - **A local model:** each request leases a slot of the GPU pcs from F9 AI's pool first. When your turn has
       not come, it waits, up to 15 minutes.
     - **A CERN model:** on your own key, when your runner has one. Else the daemon passes each request to the runner
       of a pledge of the model with room, which answers it on its key, and the answer back as it comes.
     - **A Claude model:** on your own Claude login. A Claude login serves Claude Code alone, so no pledge answers
-      your session's requests. Without a login, `f9-swarm run` runs its agent on a pledge, as below; the chat
+      your session's requests. Without a login, `f9-ai run` runs its agent on a pledge, as below; the chat
       offers the local and CERN models, and its agents on Claude come from the pledges.
 - **Its agents**, those it starts with `start_agent`, and a run on Claude without your login, come from the whole
-  pledge of the swarm, as a board's agents do. The pool places each on a runner whose pledge gives its model: a
+  pledge of F9 AI, as a board's agents do. The pool places each on a runner whose pledge gives its model: a
   pledger's Claude login or CERN key, or any runner for a local model. It runs whole there, as that user, sandboxed
   on another user's runner, as a task of another user's subforum is: it writes its own copy alone.
     - **No file tools (mode none)**, such as research in the knowledge base: nothing more.
-    - **Reads or changes files:** it works on its own copy of your folder, made when it starts, in the swarm's
+    - **Reads or changes files:** it works on its own copy of your folder, made when it starts, in F9 AI's
       shared folder of copies, `daemon.subagents`, beside that of the subforums, which every runner reaches:
       `subagents/<you>/<id>/repo`. The copy is one git repository at its top: the repository your
       folder is in, with its history, your uncommitted changes and new files; or, when the folder is in none, the
       folder alone, in a repository of its own. Repositories nested in it come along as plain files of the copy, so
       that one repository holds every change. What a repository ignores stays out of it.
-    - **Its folder** is the one it is given; else the chat's, or the folder of `f9-swarm mcp -C`; else your
-      editor's workspace folder, which VS Code gives the swarm's tools when they ask; else where they run. Never
+    - **Its folder** is the one it is given; else the chat's, or the folder of `f9-ai mcp -C`; else your
+      editor's workspace folder, which VS Code gives F9 AI's tools when they ask; else where they run. Never
       your home folder, nor one that holds it, in any mode: its copy would be too large, and readable by the
       group. Such an agent, or a run, is refused, with the folder to give instead: your project's.
     - **What it changed goes into your folder once it is done**: your files changed, new files made and gone ones
@@ -38,31 +38,31 @@ share of yours, beside your subforums, under the masters' allocations.
       as it hears the agent is done, or your runner within a minute when no session did, and only on the machine
       the copy came from, as each pc has a `/data0` of its own; a run on a pledge does it at its end. Changes that
       no longer apply as a whole, such as to lines you changed since, leave your files as they were: the patch is
-      then beside your runs (`~/.local/state/f9-swarm/subagents/`), for `git apply` at the top. An agent that did
+      then beside your runs (`~/.local/state/f9-ai/subagents/`), for `git apply` at the top. An agent that did
       not end done, such as one stopped, leaves its patch there too. Your folder never gets a `.git` of the
       swarm's.
     - Its report comes back through the daemon.
 
 | | What it is | Its models |
 |---|---|---|
-| `f9-swarm chat` | Claude Code's terminal, on a model of the swarm | local, CERN, or Claude on your login |
-| `f9-swarm mcp` | the swarm's tools for your own Claude Code | your Claude, plus agents on the swarm's models |
-| VS Code's own chat, through your runner's endpoint | the swarm's models in VS Code's model picker; OpenAI's and Anthropic's APIs for other editors | local and CERN |
-| `f9-swarm run` | one agent on a task | local, CERN or Claude |
+| `f9-ai chat` | Claude Code's terminal, on a model of F9 AI | local, CERN, or Claude on your login |
+| `f9-ai mcp` | F9 AI's tools for your own Claude Code | your Claude, plus agents on F9 AI's models |
+| VS Code's own chat, through your runner's endpoint | F9 AI's models in VS Code's model picker; OpenAI's and Anthropic's APIs for other editors | local and CERN |
+| `f9-ai run` | one agent on a task | local, CERN or Claude |
 
-All four give the knowledge base and, when you added it, ATLAS Search. The agent of `f9-swarm run` and the agents
+All four give the knowledge base and, when you added it, ATLAS Search. The agent of `f9-ai run` and the agents
 you start search arXiv too; your Claude Code searches the web itself.
 
 A copy of your folder is readable by the group, as a subforum's repository is: give an agent with files no folder
 that holds what others must not read. A copy is removed a day after its agent ended.
 
-## `f9-swarm chat`
+## `f9-ai chat`
 
 ```bash
-f9-swarm chat                       # pick a model from the list
-f9-swarm chat --model qwen3.8-27b   # or name it
-f9-swarm chat --model cern-glm-5.3-flash -C ~/proj -- --resume
-f9-swarm chat --model qwen3.8-27b --window 65536   # the tokens of one request, which it compacts before
+f9-ai chat                          # pick a model from the list
+f9-ai chat --model qwen3.8-27b      # or name it
+f9-ai chat --model cern-glm-5.3-flash -C ~/proj -- --resume
+f9-ai chat --model qwen3.8-27b --window 65536      # the tokens of one request, which it compacts before
 ```
 
 It opens Claude Code's terminal, and it works as Claude Code does: the same commands, tools, permissions and
@@ -75,7 +75,7 @@ subagents. Only the model differs:
   CERN.
 - **A Claude model** runs on your own Claude login, as `claude` does, and costs what Claude costs.
 
-Either way the chat has the swarm's tools, from `f9-swarm mcp`: the shared sources, and agents on the swarm's
+Either way the chat has F9 AI's tools, from `f9-ai mcp`: the shared sources, and agents on F9 AI's
 models, Claude's too, which it starts to work side by side. Options after `--` go to `claude`. Claude Code must be
 installed, see [Setup](install.md).
 
@@ -88,40 +88,40 @@ tokens of every request, and keeps replies under 16,384 tokens. No model of the 
 search, which is Anthropic's own; its WebFetch works. A request longer than its server's slot comes back as the
 context too full, as Anthropic's API says it.
 
-## `f9-swarm mcp`: your own Claude Code
+## `f9-ai mcp`: your own Claude Code
 
 ```bash
-claude mcp add f9-swarm -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-swarm mcp
+claude mcp add f9-ai -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-ai mcp
 ```
 
-Your Claude Code then has the tools of server `f9-swarm`:
+Your Claude Code then has the tools of server `f9-ai`:
 
 | Tool | What it does |
 |---|---|
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
-| `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../swarm/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
-| ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
-| `models` | the swarm's models: where each runs, what it costs, and as the daemon says, how many of its agents are free now, or why none runs on it, such as the masters' budget; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
-| `start_agent` | an agent of the swarm on a task, in the background: on a model of the swarm, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
+| `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../sources/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
+| ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../sources/atlas.md) |
+| `models` | F9 AI's models: where each runs, what it costs, and as the daemon says, how many of its agents are free now, or why none runs on it, such as the masters' budget; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
+| `start_agent` | an agent of F9 AI on a task, in the background: on a model of F9 AI, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
 | `agent_status` | the agents you started, a line each; with their ids, each one waiting for its turn, running, or its report, with the patch of what it changed; it waits for them, up to 10 minutes |
 | `stop_agent` | stops one |
-| `reserve_pc` | keeps the swarm off the GPU of a pc you need: from now for 30 minutes, as `f9-swarm complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
-| `release_pc` | gives a pc you reserved back to the swarm before then, or cancels your next reservation of it |
+| `reserve_pc` | keeps F9 AI off the GPU of a pc you need: from now for 30 minutes, as `f9-ai complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
+| `release_pc` | gives a pc you reserved back to F9 AI before then, or cancels your next reservation of it |
 | `swarm` | plays the Admin of one of your subforums from your Claude Code, in place of its headless Admin, which the hub then wakes no more; see [Play its Admin from Claude Code](../swarm/running.md#play-its-admin-from-claude-code) |
 
-An agent of `start_agent` runs as `f9-swarm run` does, on the runner the pool picked; its transcript stays there.
+An agent of `start_agent` runs as `f9-ai run` does, on the runner the pool picked; its transcript stays there.
 
 Claude Code shows Claude only the server's instructions and its tools' names when a session starts, and loads a
-tool's description and parameters when Claude searches for it. The instructions of `f9-swarm` say what each part is
+tool's description and parameters when Claude searches for it. The instructions of `f9-ai` say what each part is
 for and where to start, such as `code_list_projects` and `code_get_architecture` for the code base, and
 `knowledge_search`, `code_list_projects`, `code_search_graph` and `start_agent` load at once.
-[`f9-swarm list-all-mcp-tools`](commands.md#f9-swarm-list-all-tools-and-list-all-mcp-tools) shows both. A session
-keeps the tools its server had when it started: after the swarm gains a tool, reconnect `f9-swarm` with `/mcp`, or
+[`f9-ai list-all-mcp-tools`](commands.md#f9-ai-list-all-tools-and-list-all-mcp-tools) shows both. A session
+keeps the tools its server had when it started: after F9 AI gains a tool, reconnect `f9-ai` with `/mcp`, or
 start a new session.
 
-## `f9-swarm run`
+## `f9-ai run`
 
-`f9-swarm run` needs your login, in the shared config (`daemon.login_first`), and on a local or CERN model your
+`f9-ai run` needs your login, in the shared config (`daemon.login_first`), and on a local or CERN model your
 runner: its agent goes through your runner's endpoint, as your chat does, in your fair share. On Claude it runs on
 your own Claude login, as before. Without one, it runs on a pledge of the model, as an agent of `start_agent`: on a
 copy of its folder, whose changes it applies to the folder at its end; when they no longer apply, as you changed the
@@ -129,36 +129,36 @@ same lines meanwhile, it says where the patch is. `--host` runs on that pc direc
 
 ## VS Code's own chat, and your runner's endpoint
 
-Your runner serves the swarm's local and CERN models on `127.0.0.1` of its machine, port 8095 or the next free one,
+Your runner serves F9 AI's local and CERN models on `127.0.0.1` of its machine, port 8095 or the next free one,
 for you alone, with OpenAI's API and Anthropic's: it answers your own user on this machine whatever key a program
-gives, and another user's program only with your key, of `f9-swarm endpoint --show-key`. VS Code's own chat uses them as models of its own, from its
+gives, and another user's program only with your key, of `f9-ai endpoint --show-key`. VS Code's own chat uses them as models of its own, from its
 model picker: no other extension, and no GitHub account (VS Code 1.122 or later).
 
 ```bash
-f9-swarm endpoint --json     # the swarm's models for VS Code, to paste
-f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS Code runs on this machine
+f9-ai endpoint --json     # F9 AI's models for VS Code, to paste
+f9-ai endpoint --vscode      # or written into VS Code's settings here, when VS Code runs on this machine
 ```
 
 - **Paste them:** in VS Code, run **Chat: Manage Language Models**, then **Add Models** and **Custom Endpoint**. It
-  asks for a name, such as `F9 Swarm`; an API key: any word, such as `f9`, as the endpoint knows you by your user;
+  asks for a name, such as `F9 AI`; an API key: any word, such as `f9`, as the endpoint knows you by your user;
   and the API type: **Chat Completions**. In the `chatLanguageModels.json` it then opens, put what `--json` prints
   in place of its new entry. Its models then show in the chat's model picker as `qwen3.8-27b (F9, local)`,
   `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of one request on a free GPU, and tools.
-- **The swarm's tools**, its knowledge base, ATLAS Search and agents, in the chat's Agent mode: run
-  `f9-swarm endpoint --tools` on the pc. It adds their server, `f9-swarm mcp`, to `~/.copilot/mcp-config.json`
+- **F9 AI's tools**, its knowledge base, ATLAS Search and agents, in the chat's Agent mode: run
+  `f9-ai endpoint --tools` on the pc. It adds their server, `f9-ai mcp`, to `~/.copilot/mcp-config.json`
   there, which VS Code's chat connected to the pc reads, as **MCP: Open Remote User Configuration** shows, in
-  Copilot's format, `mcpServers`. Reload VS Code's window: **MCP: List Servers** then shows `f9-swarm`.
+  Copilot's format, `mcpServers`. Reload VS Code's window: **MCP: List Servers** then shows `f9-ai`.
 - **`--vscode`** writes them itself, when VS Code runs on this machine: into its `~/.config/Code/User`, or the
-  `chatLanguageModels.json` or `User` folder at PATH, in place of an earlier list of the swarm's.
+  `chatLanguageModels.json` or `User` folder at PATH, in place of an earlier list of F9 AI's.
 - **Over Remote-SSH**, VS Code keeps its settings on your laptop, not on the pc: paste them there, as above. If its
   chat does not reach the endpoint, forward port 8095 in VS Code's Ports view.
 - **Without a GitHub account**, VS Code's titles and commit messages take a model of its own: set
-  `chat.utilityModel` and `chat.utilitySmallModel` to models of the swarm, such as qwen3.8-27b.
-- **Claude Code** on a model of the swarm: `f9-swarm chat`.
+  `chat.utilityModel` and `chat.utilitySmallModel` to models of F9 AI, such as qwen3.8-27b.
+- **Claude Code** on a model of F9 AI: `f9-ai chat`.
 - **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, any key,
-  and a model of `f9-swarm endpoint`.
+  and a model of `f9-ai endpoint`.
 
-A request names a model. A local one starts on a free GPU when it is not up, as for `f9-swarm run`, and its server
+A request names a model. A local one starts on a free GPU when it is not up, as for `f9-ai run`, and its server
 answers through the ssh tunnel: llama.cpp speaks both APIs. A CERN one goes to the gateway through the eduVPN
 tunnel, Anthropic's API translated to OpenAI's on the way. A request for a model the endpoint has not, such as
 Claude Code's own small one, gets the first of `agent.models`. The endpoint leases each slot of the GPU pcs from

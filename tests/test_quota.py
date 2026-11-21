@@ -8,12 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from f9_swarm.agents.claude import ClaudeModel, UsageLimit
-from f9_swarm.cern.gateway import CernModel
-from f9_swarm.swarm import quota
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.pool import Pool
-from f9_swarm.swarm.quota import (
+from f9_ai.agents.claude import ClaudeModel, UsageLimit
+from f9_ai.cern.gateway import CernModel
+from f9_ai.swarm import quota
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.pool import Pool
+from f9_ai.swarm.quota import (
     EXTRA_VARIABLE,
     HOLD_SECONDS,
     LIMIT_EXIT,
@@ -30,7 +30,7 @@ from f9_swarm.swarm.quota import (
     tell,
     told,
 )
-from f9_swarm.swarm.quota import fetch as ask_anthropic  # the real one: the tests' own refuses
+from f9_ai.swarm.quota import fetch as ask_anthropic  # the real one: the tests' own refuses
 
 NOW = 1_800_000_000.0
 SOON = "2027-01-15T09:00:00+00:00"  # in an hour of NOW
@@ -88,14 +88,14 @@ def test_a_login_takes_no_agent_once_the_swarm_used_the_share_of_the_week_pledge
     assert blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=10)) is None  # its user used 85%
     assert blocked(reading, None, 50, "claude-opus", NOW) is None  # nothing counted of the swarm yet
     why = blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=50))
-    assert why is not None and why.startswith("the swarm's weekly use is at 50%, and it stops at 50%, until ")
+    assert why is not None and why.startswith("F9 AI's weekly use is at 50%, and it stops at 50%, until ")
     assert blocked(reading, None, 60, "claude-opus", NOW, swarm=swarm(seven_day=50)) is None  # a larger share
     assert blocked(reading, None, 50, "claude-opus", NOW + 86400, swarm=swarm(seven_day=50)) is None  # a new week
     reading["windows"] = {"seven_day": at(80, 0.0)}  # a window whose reset Anthropic did not say counts while read
     assert "weekly use is at 80%" in str(blocked(reading, None, 50, "claude-opus", NOW, swarm=swarm(seven_day=80)))
     reading["windows"] = {"five_hour": at(10), "fable": at(70, NOW + 86400 * 3)}  # Fable's weekly share
     fable = swarm(fable=70)
-    assert "the swarm's Fable weekly use is at 70%" in str(blocked(reading, None, 50, "claude-fable", NOW, swarm=fable))
+    assert "F9 AI's Fable weekly use is at 70%" in str(blocked(reading, None, 50, "claude-fable", NOW, swarm=fable))
     assert blocked(reading, None, 50, "claude-opus", NOW, swarm=fable) is None  # another model's share
     assert blocked(reading, None, 100, "claude-fable", NOW, swarm=fable) is None  # the owner's own: until all spent
     assert blocked(None, None, 1, "claude-opus", NOW) is None  # nothing read: the limits still hold
@@ -306,13 +306,13 @@ def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_wee
     assert not pool.admits("a", "ann", "opus", None) and pool.admits("a", "ann", "glm", None)  # CERN goes on
     listed = pool.listing()[0]
     assert listed["quota"] == reading and listed["quota_pct"] == 50.0 and listed["cern"] is True
-    assert listed["quota_why"].startswith("the swarm's weekly use is at 50%, and it stops at 50%")
+    assert listed["quota_why"].startswith("F9 AI's weekly use is at 50%, and it stops at 50%")
     supply = pool.supply()["opus"]
     assert (supply["online"], supply["free"]) == (0, 0)
-    assert supply["why"].startswith("the Claude login of ann: the swarm's weekly use is at 50%")
+    assert supply["why"].startswith("the Claude login of ann: F9 AI's weekly use is at 50%")
     # The Admin's wake, on its owner's login: while any of the week is left, whatever the share.
     assert pool.start("a", "ann", "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True) == "ann"
-    with pytest.raises(RuntimeError, match="the Claude login of ann: the swarm's weekly use is at 50%"):
+    with pytest.raises(RuntimeError, match="the Claude login of ann: F9 AI's weekly use is at 50%"):
         pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)
     pool.set_pledge("ann", 70, True)  # a larger share: at once
     assert runner.quota_pct == 70.0 and pool.admits("a", "ann", "opus", None)
@@ -361,7 +361,7 @@ def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to
     spent = {"read": now, "windows": {"five_hour": at(100, now + 3600), "seven_day": at(20, now + 86400)}}
     pool.poll(runner.token, {"quota": spent}, 0)
     assert not pool.admits("a", "ann", "opus", None)  # the 5 hours spent: no extra usage
-    assert pool.listing()[0]["quota_why"].endswith(", and the swarm pays nothing beyond a subscription")
+    assert pool.listing()[0]["quota_why"].endswith(", and F9 AI pays nothing beyond a subscription")
     spent["windows"]["five_hour"] = at(40, now + 3600)  # the 5 hours reset: the subscription again
     pool.poll(runner.token, {"quota": spent}, 0)
     log = tmp_path / "log"
@@ -402,8 +402,8 @@ class Ended:
 
 
 def test_the_runner_tells_the_daemon_the_limit_a_process_met_and_reads_the_quota_soon(config_file, tmp_path):
-    from f9_swarm.config import load_config
-    from f9_swarm.swarm.runner import Runner
+    from f9_ai.config import load_config
+    from f9_ai.swarm.runner import Runner
 
     runner = Runner(load_config(config_file()), None, "")
     runner.scratch = tmp_path / "scratch"

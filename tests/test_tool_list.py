@@ -1,20 +1,20 @@
-"""`f9-swarm list-all-tools` and `list-all-mcp-tools`: what the agents and the clients of the MCP servers carry with
+"""`f9-ai list-all-tools` and `list-all-mcp-tools`: what the agents and the clients of the MCP servers carry with
 every request, each tool in a line under who has it, and a tool whole, as its model or client gets it, on asking.
 """
 
 import json
 from types import SimpleNamespace
 
-from f9_swarm.agents.tools import MODE_TOOLS, ToolsConfig
-from f9_swarm.cli import main as cli
-from f9_swarm.cli import tool_list
-from f9_swarm.config import load_config
-from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.member import FINISHING
-from f9_swarm.swarm.resources import AssistantTools
-from f9_swarm.swarm.tools import SPECS, SwarmTools
+from f9_ai.agents.tools import MODE_TOOLS, ToolsConfig
+from f9_ai.cli import main as cli
+from f9_ai.cli import tool_list
+from f9_ai.config import load_config
+from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.mcp import BoardServer
+from f9_ai.swarm.member import FINISHING
+from f9_ai.swarm.resources import AssistantTools
+from f9_ai.swarm.tools import SPECS, SwarmTools
 
 FAKE_ATLAS = SimpleNamespace(specs={"aos_search": ("Search ATLAS. More.", {"type": "object", "properties": {}})})
 
@@ -87,10 +87,10 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     start = len(instructions) + sum(len(json.dumps(entry)) for entry in upfront)
     start += sum(len(entry["name"]) for entry in yours if entry not in upfront)
     chars = sum(len(json.dumps(entry)) for entry in yours)
-    assert row("your own Claude Code and VS Code: f9-swarm mcp", len(yours), chars) + f" {start // 4:>13,}\n" in out
+    assert row("your own Claude Code and VS Code: f9-ai mcp", len(yours), chars) + f" {start // 4:>13,}\n" in out
     assert "tools   tokens  at its start\n" in out and "the Admin of a subforum on Claude" in out
     assert f"What Claude reads of it when a session starts ({len(instructions):,} characters):" in out
-    assert "    | F9 Swarm: the F9 group's shared resources." in out  # its instructions, as Claude reads them
+    assert "    | F9 AI: the F9 group's gateway to AI." in out  # its instructions, as Claude reads them
     for name in ("knowledge_search", "code_list_projects", "code_search_graph", "start_agent"):
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
@@ -106,11 +106,11 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     first = whole[whole.index("{") : whole.index("\n}\n") + 2]
     assert json.loads(first) == report and report["_meta"] == {"anthropic/alwaysLoad": True}
     assert whole.count("report, for Server swarm") == 16  # each kind's, rollup's the same as work's
-    monkeypatch.setattr(tool_list, "atlas_tools", lambda config: FAKE_ATLAS)  # its own server, and f9-swarm mcp's too
+    monkeypatch.setattr(tool_list, "atlas_tools", lambda config: FAKE_ATLAS)  # its own server, and f9-ai mcp's too
     assert cli.main(["list-all-mcp-tools", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert (
         "\nATLAS Search's, on the servers of agents and subagents, for a user who added their token: 1 tools" in out
         and "ATLAS Search's tools are not listed" not in out
     )
-    assert "aos_describe first, to pick a scope" in out  # the instructions of f9-swarm mcp tell of it
+    assert "aos_describe first, to pick a scope" in out  # the instructions of f9-ai mcp tell of it

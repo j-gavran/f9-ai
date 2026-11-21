@@ -7,11 +7,11 @@ from test_integration import ADMIN, change, make_team
 from test_shared_work import git, work
 from test_teamwork import Direct
 
-from f9_swarm.config import load_config
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.powers import Actor
+from f9_ai.config import load_config
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import briefing
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.powers import Actor
 
 DEPUTY = {"deputy": {"kinds": ["decide"], "rank": "staff", "mode": "read"}}
 

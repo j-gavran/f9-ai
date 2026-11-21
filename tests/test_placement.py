@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import (
+from f9_ai.agents.runs import Run, RunStore
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import (
     BUSY,
     SHARED,
     STARTING,
@@ -21,7 +21,7 @@ from f9_swarm.compute.hosts import (
     SlotState,
     choose_server,
 )
-from f9_swarm.config import load_config
+from f9_ai.config import load_config
 
 
 def idle_with_two_slots() -> ServerState:

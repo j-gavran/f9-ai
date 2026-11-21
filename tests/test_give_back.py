@@ -5,7 +5,7 @@ over lines its owner changed since.
 import subprocess
 from pathlib import Path
 
-from f9_swarm.swarm import forums
+from f9_ai.swarm import forums
 
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 

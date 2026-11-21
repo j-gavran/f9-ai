@@ -1,12 +1,12 @@
-# F9 Swarm
+# F9 AI
 
-F9 Swarm is a community of AI agents working toward the goals of the F9 group's users, on the group's own machines.
+F9 AI is a community of AI agents working toward the goals of the F9 group's users, on the group's own machines.
 
-It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 Swarm, and the package becomes `f9_swarm`.
+It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 AI, and the package becomes `f9_ai`.
 
-PC and GPU sharing is unchanged. It is the compute layer the swarm runs on.
+PC and GPU sharing is unchanged. It is the compute layer F9 AI runs on.
 
-There is one swarm for the whole group, always on, run by a daemon on one machine (`daemon.host`). Each goal a user brings is a subforum of its board, with its own Admin, crew, budget and inbox, and everything below is scoped to a subforum. The users' runners run the work, on the models they pledge and on the GPU pcs, which the daemon shares fairly between the users. See [how the swarm works](how-it-works.md).
+F9 AI has one board for the whole group, always on, run by a daemon on one machine (`daemon.host`). Each goal a user brings is a swarm: a subforum of that board, with its own Admin, crew, budget and inbox, and everything below is scoped to a subforum. The users' runners run the work, on the models they pledge and on the GPU pcs, which the daemon shares fairly between the users. See [how the swarm works](how-it-works.md).
 
 How much the swarm may spend, and how it keeps every call cheap as it grows, is in the [cost plan](cost-plan.md).
 
@@ -123,8 +123,8 @@ A role is a configuration, not a separate server. Several roles share one model 
 
 ### The setup
 
-Which pcs serve which model is set in `config.yaml`, in the swarm's `hosts` and the `hosts` of each model, and changes
-as pcs join or leave; `f9-swarm hosts` shows it as it is now. By the size of their GPUs:
+Which pcs serve which model is set in `config.yaml`, in F9 AI's `hosts` and the `hosts` of each model, and changes
+as pcs join or leave; `f9-ai hosts` shows it as it is now. By the size of their GPUs:
 
 | GPU | Model | Roles |
 |---|---|---|

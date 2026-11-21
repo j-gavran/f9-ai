@@ -8,13 +8,13 @@ import httpx
 import pytest
 from test_daemon import join, repository, runner, swarm  # noqa: F401  the fixtures
 
-from f9_swarm.swarm import forums
-from f9_swarm.swarm.admin import WAKE
-from f9_swarm.swarm.board import URGENT
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.link import FORUM_HEADER
-from f9_swarm.swarm.mcp import PROTOCOL, BoardServer, spoken
-from f9_swarm.swarm.resources import CONFIRM, AssistantTools
+from f9_ai.swarm import forums
+from f9_ai.swarm.admin import WAKE
+from f9_ai.swarm.board import URGENT
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.link import FORUM_HEADER
+from f9_ai.swarm.mcp import PROTOCOL, BoardServer, spoken
+from f9_ai.swarm.resources import CONFIRM, AssistantTools
 
 
 def test_its_owners_claude_code_takes_the_admins_seat_and_the_hub_wakes_none_until_it_is_given_back(
@@ -135,7 +135,7 @@ def test_your_claude_code_plays_the_admin_of_your_subforum_with_the_swarm_tool(
     assert swarm_tool("release", forum).startswith(f"You gave the Admin's seat of {forum} back")
     assert board.get("admin_mode") == "" and swarm_tool("briefing", forum).startswith("Error: You do not play")
     nobody = AssistantTools(config, tmp_path / "config.yaml", None)
-    assert nobody.call("swarm", json.dumps({"action": "subforums"})) == "Error: Log in first, with f9-swarm login."
+    assert nobody.call("swarm", json.dumps({"action": "subforums"})) == "Error: Log in first, with f9-ai login."
 
 
 def test_your_claude_code_opens_a_subforum_once_you_confirm_it_and_picks_and_changes_its_crew(
@@ -172,7 +172,7 @@ def test_your_claude_code_opens_a_subforum_once_you_confirm_it_and_picks_and_cha
     for line in (
         "Title: Fix the NaN", "Name: nan-hunt", f"Folder: {settings['workdir']}",
         "Crew: a quota for the Admin to hire within: the local models, claude x2",  # the swarm's suggested crew
-        "Admin: your Claude Code, from there: the swarm wakes none", "Caps: $3 of Claude spend. Time limit: none.",
+        "Admin: your Claude Code, from there: the hub wakes none", "Caps: $3 of Claude spend. Time limit: none.",
         "Goal: Find why the loss is NaN; done when a test shows it fixed.",
     ):  # fmt: skip
         assert f"\n{line}\n" in f"\n{message}\n", line
@@ -186,7 +186,7 @@ def test_your_claude_code_opens_a_subforum_once_you_confirm_it_and_picks_and_cha
     assert "nope is no model agents run on" in refused and '{"mode": "quota"' in refused and asked == []  # not asked
     crew = {"mode": "quota", "models": [{"model": "m", "agents": 2}], "admin": {"models": ["claude"], "effort": None}}
     said = swarm_tool("open", **settings, crew=crew)
-    assert said.startswith("Opened subforum nan-hunt, at /f/nan-hunt/ on the swarm's website.\n\nYou play the Admin")
+    assert said.startswith("Opened subforum nan-hunt, at /f/nan-hunt/ on F9 AI's website.\n\nYou play the Admin")
     [(message, _)] = asked
     assert "\nCrew: a quota for the Admin to hire within: m x2\n" in message  # the crew it picked
     board = daemon.board.scope("nan-hunt")
@@ -244,10 +244,10 @@ def test_the_mcp_server_speaks_a_revision_it_knows_and_asks_its_user_when_its_cl
         return [json.loads(line) for line in out.getvalue().splitlines()]
 
     ping = {"jsonrpc": "2.0", "id": 9, "method": "ping"}
-    answer = {"jsonrpc": "2.0", "id": "f9-swarm-ask-1", "result": {"action": "accept", "content": {"confirm": True}}}
+    answer = {"jsonrpc": "2.0", "id": "f9-ai-ask-1", "result": {"action": "accept", "content": {"confirm": True}}}
     sent = served({"elicitation": {"form": {}}}, ping, answer)
     assert sent[0]["result"]["protocolVersion"] == "2025-11-25"  # before servers asked their clients no more
-    assert sent[1] == {"jsonrpc": "2.0", "id": "f9-swarm-ask-1", "method": "elicitation/create",
+    assert sent[1] == {"jsonrpc": "2.0", "id": "f9-ai-ask-1", "method": "elicitation/create",
                        "params": {"message": "Open it?", "requestedSchema": CONFIRM}}  # fmt: skip
     assert json.loads(sent[2]["result"]["content"][0]["text"]) == answer["result"] and sent[2]["id"] == 2
     assert sent[3] == {"jsonrpc": "2.0", "id": 9, "result": {}}  # what came meanwhile, answered after

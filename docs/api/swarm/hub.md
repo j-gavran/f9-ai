@@ -1,5 +1,5 @@
 # Hub
 
-::: f9_swarm.swarm.hub
+::: f9_ai.swarm.hub
     options:
         show_root_heading: true

@@ -14,13 +14,13 @@ from typing import Any
 import pytest
 import yaml
 
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import load_config
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.quota import QuotaError
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.config import load_config
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.quota import QuotaError
 
 # A small config: one local model on hosts a and b, a second one on b only, and a Claude model.
 BASE: dict[str, Any] = {
@@ -61,7 +61,7 @@ def alive(pid: int, wait: float = 0.0) -> bool:
 def swarm_refs() -> set[str]:
     """Return the swarm branches and refs of the repository the tests run from."""
     found = subprocess.run(
-        ["git", "-C", str(REPOSITORY), "for-each-ref", "--format=%(refname)", "refs/heads/swarm/", "refs/f9-swarm/"],
+        ["git", "-C", str(REPOSITORY), "for-each-ref", "--format=%(refname)", "refs/heads/swarm/", "refs/f9-ai/"],
         capture_output=True, text=True,
     )  # fmt: skip
     return set(found.stdout.split())
@@ -79,7 +79,7 @@ def repository_untouched() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def plan_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan for idle agents without the grace a live swarm gives the Admin's setup: a test of the grace sets it."""
-    monkeypatch.setattr("f9_swarm.swarm.crew.PLAN_GRACE", 0.0)
+    monkeypatch.setattr("f9_ai.swarm.crew.PLAN_GRACE", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -104,7 +104,7 @@ def no_claude_login(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
     def refuse(token: str) -> dict[str, Any]:
         raise QuotaError("A test never asks Anthropic.")
 
-    monkeypatch.setattr("f9_swarm.swarm.quota.fetch", refuse)
+    monkeypatch.setattr("f9_ai.swarm.quota.fetch", refuse)
 
 
 @pytest.fixture(autouse=True)

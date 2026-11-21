@@ -4,13 +4,13 @@ from typing import Any
 
 import pytest
 
-from f9_swarm.board_graph.graph import WorkGraph, input_state, work_graph
-from f9_swarm.board_graph.reading import briefing_lines, changes_of, frontier_text, result_text
-from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
-from f9_swarm.swarm.admin import AdminTools, briefing
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.tools import STAFF, board_tools
+from f9_ai.board_graph.graph import WorkGraph, input_state, work_graph
+from f9_ai.board_graph.reading import briefing_lines, changes_of, frontier_text, result_text
+from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
+from f9_ai.swarm.admin import AdminTools, briefing
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.tools import STAFF, board_tools
 
 TASK: dict[str, Any] = {"after": [], "parent": None, "result": None, "post": None, "kind": "work", "subforum": "loss", "role": "worker",
         "assignee": None, "status": "open", "updated": 1.0}  # fmt: skip
@@ -248,8 +248,8 @@ def test_the_admin_lists_each_tasks_role_area_and_inputs_and_its_briefing_has_th
 
 
 def test_a_task_reads_each_result_it_builds_on_whole_and_where_its_work_is():
-    body = "First line.\n" + "x" * 2000 + "\nChanges: commit abc123 on branch t7, see them with `f9-swarm diff 7`."
+    body = "First line.\n" + "x" * 2000 + "\nChanges: commit abc123 on branch t7, see them with `f9-ai diff 7`."
     found = result_text(body, 1500)
-    assert len(found) <= 1500 and found.startswith("First line.") and found.endswith("`f9-swarm diff 7`.")
+    assert len(found) <= 1500 and found.startswith("First line.") and found.endswith("`f9-ai diff 7`.")
     assert result_text("Short.\nChanges: commit a on branch t1.", 1500) == "Short.\nChanges: commit a on branch t1."
     assert result_text("y" * 2000, 1500).endswith("\n...") and changes_of("no branch") is None

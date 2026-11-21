@@ -9,8 +9,8 @@ from urllib.parse import quote
 
 import pytest
 
-from f9_swarm.swarm import knowledge as knowledge_module
-from f9_swarm.swarm.knowledge import Knowledge, KnowledgeError, Page, page_text, public, unpack
+from f9_ai.swarm import knowledge as knowledge_module
+from f9_ai.swarm.knowledge import Knowledge, KnowledgeError, Page, page_text, public, unpack
 
 API = knowledge_module.ARXIV_API
 SOURCE = knowledge_module.ARXIV_SOURCE
@@ -1431,7 +1431,7 @@ def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_re
 
 
 def test_a_document_that_cites_hundreds_of_others_reads_with_its_connections_counted_not_listed():
-    from f9_swarm.swarm.tools import LINKS_SHOWN, connections_text
+    from f9_ai.swarm.tools import LINKS_SHOWN, connections_text
 
     links = [{"id": f"arxiv-{n}", "title": f"Cited paper {n}", "kind": "cites"} for n in range(572)]
     links += [{"id": f"arxiv-c{n}", "title": f"Citing paper {n}", "kind": "cited by"} for n in range(97)]

@@ -1,5 +1,5 @@
 # Optimize
 
-::: f9_swarm.swarm.optimize
+::: f9_ai.swarm.optimize
     options:
         show_root_heading: true

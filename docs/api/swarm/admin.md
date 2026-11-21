@@ -1,5 +1,5 @@
 # Admin
 
-::: f9_swarm.swarm.admin
+::: f9_ai.swarm.admin
     options:
         show_root_heading: true

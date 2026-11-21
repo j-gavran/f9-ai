@@ -1,4 +1,4 @@
-# F9 Swarm: Cost Plan
+# F9 AI: Cost Plan
 
 This document is the plan for keeping the swarm cheap as it grows larger and runs longer. It builds on the [design](design.md), especially its delegation principle: every job goes to the cheapest tier that can do it reliably.
 
@@ -59,7 +59,7 @@ Nothing gets optimized until the swarm can see its own costs.
 | Waste: duplicate tasks, budget-exhausted tasks, idle agent-hours | Work paid for that produced nothing |
 
 **Build a cost dashboard per session.** It shows spend by tier, role and task, and progress per cost over time.
-Built: the Costs page of the website and `f9-swarm status` show it, and each final report keeps it.
+Built: the Costs page of the website and `f9-ai status` show it, and each final report keeps it.
 
 **Done when:** a reference session has run end to end and produced a baseline for every metric above.
 

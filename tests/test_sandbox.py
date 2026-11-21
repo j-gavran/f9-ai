@@ -9,9 +9,9 @@ import shutil
 import pytest
 from conftest import alive
 
-from f9_swarm.agents import sandbox
-from f9_swarm.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
-from f9_swarm.agents.tools import Tools, ToolsConfig
+from f9_ai.agents import sandbox
+from f9_ai.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
+from f9_ai.agents.tools import Tools, ToolsConfig
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")

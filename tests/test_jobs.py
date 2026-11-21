@@ -11,13 +11,13 @@ import pytest
 from test_crew import ROLES, add_task, finish, make_swarm
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm import jobs, member
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.executor import LocalExecutor
-from f9_swarm.swarm.jobs import parse_probe, probe_command, ssh_name
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.tools import SwarmTools, board_tools
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm import jobs, member
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.executor import LocalExecutor
+from f9_ai.swarm.jobs import parse_probe, probe_command, ssh_name
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.tools import SwarmTools, board_tools
 
 HERE = socket.gethostname().split(".")[0]  # this pc, where the jobs of these tests run
 

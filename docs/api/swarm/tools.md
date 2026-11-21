@@ -1,5 +1,5 @@
 # Tools
 
-::: f9_swarm.swarm.tools
+::: f9_ai.swarm.tools
     options:
         show_root_heading: true

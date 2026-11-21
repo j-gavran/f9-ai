@@ -1,5 +1,5 @@
 # Code
 
-::: f9_swarm.cli.code
+::: f9_ai.cli.code
     options:
         show_root_heading: true

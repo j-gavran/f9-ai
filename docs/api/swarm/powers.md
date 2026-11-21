@@ -1,5 +1,5 @@
 # Powers
 
-::: f9_swarm.swarm.powers
+::: f9_ai.swarm.powers
     options:
         show_root_heading: true

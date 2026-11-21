@@ -10,24 +10,24 @@ from test_crew import ROLES, STAFF, add_task, make_swarm
 from test_team_loop import Scripted
 from test_teamwork import Direct
 
-from f9_swarm.agents.runs import Run
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError, compact
-from f9_swarm.cli import daemon as daemon_cli
-from f9_swarm.config import load_config
-from f9_swarm.swarm import mcp as mcp_module
-from f9_swarm.swarm import member, runner
-from f9_swarm.swarm import subagent as subagent_module
-from f9_swarm.swarm import tools as tools_module
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.hub import route
-from f9_swarm.swarm.indico import IndicoError
-from f9_swarm.swarm.pool import ATLAS
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.services import Relayed, relayed
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.runs import Run
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError, compact
+from f9_ai.cli import daemon as daemon_cli
+from f9_ai.config import load_config
+from f9_ai.swarm import mcp as mcp_module
+from f9_ai.swarm import member, runner
+from f9_ai.swarm import subagent as subagent_module
+from f9_ai.swarm import tools as tools_module
+from f9_ai.swarm.admin import briefing
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.hub import route
+from f9_ai.swarm.indico import IndicoError
+from f9_ai.swarm.pool import ATLAS
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.services import Relayed, relayed
+from f9_ai.swarm.tools import SwarmTools
 
 TOKEN = "pat-of-tests"  # noqa: S105  the fake server's, no real one
 
@@ -296,13 +296,13 @@ def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(conf
             return "Done."
 
     monkeypatch.setattr(subagent_module, "ClaudeSession", Session)
-    monkeypatch.setenv("F9_SWARM_TOKEN", "the-subagents")
-    monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("F9_AI_TOKEN", "the-subagents")
+    monkeypatch.setenv("F9_AI_API", "http://127.0.0.1:1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     subagent_module.work(config, client, "claude", "none", tmp_path, None, "Find the ttH analyses.")
     [(allowed, written)] = seen
-    assert "mcp__f9-swarm__aos_search" in allowed and not any(name.startswith("mcp__atlas__") for name in allowed)
-    assert list(written["mcpServers"]) == ["f9-swarm"]  # its own server alone: no token of anyone's
+    assert "mcp__f9-ai__aos_search" in allowed and not any(name.startswith("mcp__atlas__") for name in allowed)
+    assert list(written["mcpServers"]) == ["f9-ai"]  # its own server alone: no token of anyone's
     carried = []
 
     class Loop:  # the agent's loop on a local model, with the tools it gets
@@ -320,7 +320,7 @@ def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(conf
 
 def test_a_runner_says_whether_its_user_added_atlas_search(config, monkeypatch):
     monkeypatch.setattr(runner.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
-    assert runner.readiness(config)[ATLAS] == "no token of ATLAS Search: `f9-swarm login` adds it"
+    assert runner.readiness(config)[ATLAS] == "no token of ATLAS Search: `f9-ai login` adds it"
     config.atlas.token_path(config.cern.private()).write_text(f"{TOKEN}\n")
     assert runner.readiness(config)[ATLAS] is None
 

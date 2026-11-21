@@ -10,14 +10,14 @@ from test_integration import ADMIN, accept, change, make_team
 from test_shared_work import call, git, work
 from test_teamwork import Direct
 
-from f9_swarm.agents.claude import ClaudeModel, SessionOptions, session_command
-from f9_swarm.config import ClaudeConfig
-from f9_swarm.swarm import lifecycle, member
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.checks import FIX_TITLE, checks_lines, facts
-from f9_swarm.swarm.lifecycle import scratch_of
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.roles import CrewAgent
+from f9_ai.agents.claude import ClaudeModel, SessionOptions, session_command
+from f9_ai.config import ClaudeConfig
+from f9_ai.swarm import lifecycle, member
+from f9_ai.swarm.admin import briefing
+from f9_ai.swarm.checks import FIX_TITLE, checks_lines, facts
+from f9_ai.swarm.lifecycle import scratch_of
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.roles import CrewAgent
 
 IMPORTS = f"{sys.executable} -B -c 'import calc'"  # the check: calc.py must be valid Python
 

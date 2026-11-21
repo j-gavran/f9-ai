@@ -1,5 +1,5 @@
 # Transcript
 
-::: f9_swarm.agents.transcript
+::: f9_ai.agents.transcript
     options:
         show_root_heading: true

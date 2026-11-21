@@ -2,10 +2,10 @@ import json
 
 import pytest
 
-from f9_swarm.cli import main as cli
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import GpuInfo, HostState, ServerState
-from f9_swarm.config import load_config
+from f9_ai.cli import main as cli
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import GpuInfo, HostState, ServerState
+from f9_ai.config import load_config
 
 
 def test_check_reports_every_host(config_file, monkeypatch, capsys):

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.agents.agent import Directive, system_prompt
-from f9_swarm.agents.claude import (
+from f9_ai.agents.agent import Directive, system_prompt
+from f9_ai.agents.claude import (
     ClaudeConfig,
     ClaudeModel,
     ClaudeSession,
@@ -14,7 +14,7 @@ from f9_swarm.agents.claude import (
     UsageLimit,
     session_command,
 )
-from f9_swarm.agents.runs import Run, RunStore
+from f9_ai.agents.runs import Run, RunStore
 
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 MODEL = ClaudeModel(name="haiku", family="claude", id="claude-test")

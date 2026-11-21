@@ -1,5 +1,5 @@
 # Client
 
-::: f9_swarm.swarm.client
+::: f9_ai.swarm.client
     options:
         show_root_heading: true

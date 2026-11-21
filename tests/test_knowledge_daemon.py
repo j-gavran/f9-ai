@@ -10,27 +10,27 @@ import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
 from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, png_bytes, tar, typed
 
-from f9_swarm.agents.runs import Run
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.cli import daemon as cli_daemon
-from f9_swarm.cli import knowledge as knowledge_cli
-from f9_swarm.cli import main as cli
-from f9_swarm.compute.hosts import HostUnavailable
-from f9_swarm.config import load_config
-from f9_swarm.swarm import daemon as daemon_module
-from f9_swarm.swarm import knowledge as knowledge_module
-from f9_swarm.swarm import member
-from f9_swarm.swarm import pool as pool_module
-from f9_swarm.swarm import runner as runner_module
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
-from f9_swarm.swarm.knowledge import Knowledge, Page
-from f9_swarm.swarm.link import DaemonLink
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.roles import Skill
-from f9_swarm.swarm.runner import Runner
-from f9_swarm.swarm.services import Relayed
-from f9_swarm.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
+from f9_ai.agents.runs import Run
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.cli import daemon as cli_daemon
+from f9_ai.cli import knowledge as knowledge_cli
+from f9_ai.cli import main as cli
+from f9_ai.compute.hosts import HostUnavailable
+from f9_ai.config import load_config
+from f9_ai.swarm import daemon as daemon_module
+from f9_ai.swarm import knowledge as knowledge_module
+from f9_ai.swarm import member
+from f9_ai.swarm import pool as pool_module
+from f9_ai.swarm import runner as runner_module
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.indico import SPECS as INDICO_SPECS
+from f9_ai.swarm.knowledge import Knowledge, Page
+from f9_ai.swarm.link import DaemonLink
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.roles import Skill
+from f9_ai.swarm.runner import Runner
+from f9_ai.swarm.services import Relayed
+from f9_ai.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
 
 RESEARCH = Skill(
     "research", "Keep the knowledge base.", "Search it first.", tools=["arxiv_search", "knowledge_add",

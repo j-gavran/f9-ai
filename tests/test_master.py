@@ -1,4 +1,4 @@
-"""The swarm's masters steer the whole swarm: every subforum, process, server, runner and user, each action with a
+"""F9 AI's masters steer the whole swarm: every subforum, process, server, runner and user, each action with a
 reason that their log keeps and the subforum concerned hears.
 """
 
@@ -11,13 +11,13 @@ import httpx
 import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
 
-from f9_swarm.cli import master as master_commands
-from f9_swarm.compute import hosts
-from f9_swarm.swarm import runner as runner_module
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink
-from f9_swarm.swarm.pool import LOCAL, MAX_BUDGET, Process, Runner
-from f9_swarm.swarm.powers import Forbidden
+from f9_ai.cli import master as master_commands
+from f9_ai.compute import hosts
+from f9_ai.swarm import runner as runner_module
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink
+from f9_ai.swarm.pool import LOCAL, MAX_BUDGET, Process, Runner
+from f9_ai.swarm.powers import Forbidden
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_a_master_pauses_resumes_stops_and_caps_any_subforum_and_its_owner_hears
     assert paused["status"] == "paused" and paused["paused_by"] == f"{ME}: pc04 is needed for a training run"
     state = call(master, master.bob, f"/f/{forum}/api/state").json()
     assert state["status"] == "paused" and state["paused_by"].endswith("training run")  # its owner sees why
-    heard = f"The swarm's master {ME} paused subforum {forum} of bob: the tasks that run finish, and nothing new starts"
+    heard = f"F9 AI's master {ME} paused subforum {forum} of bob: the tasks that run finish, and nothing new starts"
     assert logged(board) == [f"{heard}: pc04 is needed for a training run"]
     assert logged(daemon.board) == logged(board)  # and the masters' log keeps it
     capped = call(master, master.mine, f"{path}/budget", {"budget_usd": 5, "reason": "a day's worth"}).json()
@@ -108,7 +108,7 @@ def test_a_master_deletes_a_subforum_of_another_user_once_its_name_is_typed(mast
     assert call(master, master.mine, path, {"reason": "abandoned", "confirm": "other"}).status_code == 400
     deleted = call(master, master.mine, path, {"reason": "abandoned", "confirm": forum}).json()
     assert deleted["deleted"] == forum and forum not in daemon.board.forums()
-    assert logged(daemon.board) == [f"The swarm's master {ME} deleted subforum {forum} of bob: abandoned"]
+    assert logged(daemon.board) == [f"F9 AI's master {ME} deleted subforum {forum} of bob: abandoned"]
     mine = join(daemon, master.config, master.mine, repository(daemon.forums.parent / "mine"))
     with pytest.raises(Forbidden, match="not yours"):
         daemon.delete_forum(mine, "bob", master=True)  # no one but a master deletes another's, even asking as one
@@ -132,9 +132,7 @@ def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks
     killed = call(master, master.mine, path, {"key": f"{forum}/t{task}", "reason": "it loops"}).json()
     assert killed == {"killed": [f"{forum}/t{task}"], "cancelled": []}
     assert runner.jobs == [{"kind": "kill", "key": f"{forum}/t{task}"}]
-    assert logged(board) == [
-        f"The swarm's master {ME} killed the process of task t{task} of subforum {forum}: it loops"
-    ]
+    assert logged(board) == [f"F9 AI's master {ME} killed the process of task t{task} of subforum {forum}: it loops"]
     runner.jobs.clear()
     pool.processes[f"{forum}/t{task}"].code = -9
     ended = call(master, master.mine, path, {"forum": forum, "terminate": True, "cancel": True, "reason": "wrong plan"})
@@ -156,9 +154,9 @@ def test_a_master_stops_a_server_through_the_runner_whose_user_started_it(master
     path = "/api/master/servers/stop"
     asked = call(master, master.mine, path, {"host": "b", "model": "small", "reason": "pc b is needed"}).json()
     assert asked == {"asked": ["bob"]} and away.jobs == []
-    why = f"the swarm's master {ME} asked: pc b is needed"  # the runner's log says it
+    why = f"F9 AI's master {ME} asked: pc b is needed"  # the runner's log says it
     assert reaching.jobs == [{"kind": "stop_server", "host": "b", "model": "small", "why": why}]
-    assert logged(daemon.board) == [f"The swarm's master {ME} stopped the server of small on b: pc b is needed"]
+    assert logged(daemon.board) == [f"F9 AI's master {ME} stopped the server of small on b: pc b is needed"]
     assert call(master, master.mine, path, {"host": "a", "model": "small", "reason": "x"}).status_code == 404
     stopped = []
     monkeypatch.setattr(hosts.Server, "stop", lambda server: stopped.append((server.host.name, server.name)) or "ok")
@@ -259,7 +257,7 @@ def test_a_master_sets_the_admin_of_any_subforum_as_its_owner_would(master, caps
     crew = json.loads(daemon.board.scope(forum).get("crew"))
     assert crew["admin"] == {"models": ["claude"], "effort": "high"} and crew["mode"] == "quota"  # the rest as it was
     assert logged(daemon.board.scope(forum)) == [
-        f"The swarm's master {ME} set the crew of subforum {forum}: its Admin on claude at effort high: it needs one"
+        f"F9 AI's master {ME} set the crew of subforum {forum}: its Admin on claude at effort high: it needs one"
     ]
     assert call(master, master.mine, "/api/master").json()["forums"][0]["admin"]["models"] == ["claude"]
     unsaid = call(master, master.mine, path, {"reason": "x"})
@@ -281,7 +279,7 @@ def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     board.set("wake_asked", "")
     asked = call(master, master.mine, f"/api/master/forums/{forum}/wake", {"reason": "it sleeps on a blocker"})
     assert asked.status_code == 200 and board.get("wake_asked") == ME
-    assert logged(board) == [f"The swarm's master {ME} woke the Admin of subforum {forum}: it sleeps on a blocker"]
+    assert logged(board) == [f"F9 AI's master {ME} woke the Admin of subforum {forum}: it sleeps on a blocker"]
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     args = argparse.Namespace(master_command="wake", forum=forum, reason="from the command line")
     assert master_commands._act(args, link, master.mine) == 0 and board.get("wake_asked") == ME
@@ -300,19 +298,19 @@ def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(mast
     path = "/api/master/budget"
     assert call(master, master.bob, path, {"reason": "mine", "budget": {"claude": 9}}).status_code == 403
     refused = call(master, master.mine, path, {"reason": "more", "budget": {"nope": 2}})
-    assert refused.status_code == 400 and "no model of the swarm that agents run on" in refused.json()["error"]
+    assert refused.status_code == 400 and "no model of F9 AI that agents run on" in refused.json()["error"]
     assert call(master, master.mine, path, {"budget": {"claude": 4}}).status_code == 400  # without a reason
     done = call(master, master.mine, path, {"reason": "a busy week", "budget": {"claude": 4}}).json()
     assert done == {"budget": {"claude": 4}} and daemon.pool.budget == {"claude": 4}
     assert json.loads(daemon.board.swarm_setting("budget")) == {"claude": 4}  # kept for the daemon's next start
-    assert logged(daemon.board)[0] == f"The swarm's master {ME} set the swarm's budget to claude x4: a busy week"
+    assert logged(daemon.board)[0] == f"F9 AI's master {ME} set the agent budget to claude x4: a busy week"
     daemon.board.set_pledge("bob", 30.0, False)
     claude = [model for model in call(master, master.mine, "/api/master").json()["models"] if model["name"] == "claude"]
     assert claude[0]["users"] == ["bob"]  # who pledges what it runs on
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     more = argparse.Namespace(master_command="budget", agents=["claude=6"], reason="more")  # the command line
     assert master_commands._act(more, link, master.mine) == 0 and daemon.pool.budget == {"claude": 6}
-    assert capsys.readouterr().out == "The swarm's budget now: claude x6.\n"
+    assert capsys.readouterr().out == "The agent budget now: claude x6.\n"
     wrong = argparse.Namespace(master_command="budget", agents=["claude"], reason="more")
     assert master_commands._act(wrong, link, master.mine) == 2 and daemon.pool.budget == {"claude": 6}
     assert "Give each model as MODEL=N, such as claude-opus=4, not claude." in capsys.readouterr().err
@@ -343,7 +341,7 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     path = "/api/master/costs/reset"
     assert call(master, master.bob, path, {"reason": "mine", "confirm": "reset"}).status_code == 403
     unsure = call(master, master.mine, path, {"reason": "a new month"})
-    assert unsure.status_code == 400 and "Type reset to clear every cost of the swarm" in unsure.json()["error"]
+    assert unsure.status_code == 400 and "Type reset to clear every cost of F9 AI" in unsure.json()["error"]
     assert daemon.costs()["total"]["usd"] == 1.75  # nothing cleared yet
     done = call(master, master.mine, path, {"reason": "a new month", "confirm": "reset"}).json()
     assert done == {"reset": True, "calls": 2, "gpu": 1}
@@ -352,7 +350,7 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     assert costs["by_forum"] == costs["by_model"] == costs["by_user"] == []
     assert board.spend()["usd"] == 0 and board.spend()["gpu_hours"] == 0  # the subforum's own costs, and its caps
     assert gone in daemon.board.forum_names()  # a deleted subforum's name stays taken
-    heard = f"The swarm's master {ME} reset every cost of the swarm to zero (2 calls and 1 records of GPU time cleared)"
+    heard = f"F9 AI's master {ME} reset every cost of F9 AI to zero (2 calls and 1 records of GPU time cleared)"
     assert logged(daemon.board)[0].startswith(heard) and logged(daemon.board)[0].endswith(": a new month")
     assert logged(board)[0] == logged(daemon.board)[0]  # the open subforum hears it: its caps count anew
     seen = call(master, master.mine, "/api/master").json()
@@ -361,7 +359,7 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     board.record_usage("w1", "claude", "claude", output_tokens=1, usd=0.5, runner="bob")
     args = argparse.Namespace(master_command="reset-costs", reason="again")
     assert master_commands._act(args, link, master.mine) == 0  # the command is the word
-    assert capsys.readouterr().out == "Every cost of the swarm is zero now: 1 calls and 0 GPU records cleared.\n"
+    assert capsys.readouterr().out == "Every cost of F9 AI is zero now: 1 calls and 0 GPU records cleared.\n"
     assert daemon.costs()["total"]["usd"] == 0
 
 
@@ -373,7 +371,7 @@ def test_a_master_restarts_a_runner_once_it_runs_nothing(master):
     pool.set_budget({"claude": 2})
     path = "/api/master/runners/bob/restart"
     refused = call(master, master.mine, path, {"reason": "the new code"})
-    assert refused.status_code == 400 and "bob restarts it once, with `f9-swarm runner stop`" in refused.json()["error"]
+    assert refused.status_code == 400 and "bob restarts it once, with `f9-ai runner stop`" in refused.json()["error"]
     old.restarts = True
     assert pool.start(master.forum, "bob", "t1", "m", [], {}, daemon.directory / "log", "claude", False) == "bob"
     assert call(master, master.mine, path, {"reason": "the new code"}).json()["action"] == "restart"
@@ -425,7 +423,7 @@ def test_a_runner_restarts_itself_when_a_master_asks(master, monkeypatch):
     monkeypatch.setattr(runner_module, "load_config", lambda path: config)
     monkeypatch.setattr(runner_module.os, "execv", lambda path, args: started.append(args))
     assert runner_module.main(["my.yaml"]) == 0
-    assert started == [[runner_module.sys.executable, "-m", "f9_swarm.swarm.runner", "my.yaml"]]  # the same command
+    assert started == [[runner_module.sys.executable, "-m", "f9_ai.swarm.runner", "my.yaml"]]  # the same command
 
 
 def test_the_daemon_says_which_pcs_are_out_of_models_now_to_users_and_subagents(master):
@@ -442,7 +440,7 @@ def test_the_daemon_says_which_pcs_are_out_of_models_now_to_users_and_subagents(
 
 
 def test_a_call_the_daemon_does_not_answer_in_time_says_so_and_goes_once(master, monkeypatch):
-    from f9_swarm.swarm import link as link_module
+    from f9_ai.swarm import link as link_module
 
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     monkeypatch.setattr(link_module, "RETRY_WAIT", 0.0)
@@ -474,7 +472,7 @@ def test_a_call_the_daemon_does_not_answer_in_time_says_so_and_goes_once(master,
 
 def test_the_runners_proxy_answers_an_error_of_the_daemon_as_an_error(monkeypatch):
     def forward(method, path, headers, body):
-        raise HubError("The swarm's daemon gave no answer to /api/x within 1800 s.")
+        raise HubError("The F9 AI daemon gave no answer to /api/x within 1800 s.")
 
     proxy = runner_module.Proxy(SimpleNamespace(forward=forward))
     threading.Thread(target=proxy.serve_forever, daemon=True).start()

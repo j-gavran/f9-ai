@@ -10,10 +10,10 @@ import pytest
 from test_daemon import ME, swarm  # noqa: F401  the fixture
 from test_master import call, master  # noqa: F401  the fixture
 
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.library import Library
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.library import Library
 
-FRONT = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "front.html"
+FRONT = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "front.html"
 OLD_ROLES = """CREATE TABLE roles (
     id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, like TEXT NOT NULL, description TEXT NOT NULL,
     prompt TEXT NOT NULL, models TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL, forum TEXT NOT NULL DEFAULT '',

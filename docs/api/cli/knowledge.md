@@ -1,5 +1,5 @@
 # Knowledge
 
-::: f9_swarm.cli.knowledge
+::: f9_ai.cli.knowledge
     options:
         show_root_heading: true

@@ -7,16 +7,16 @@ import pytest
 from test_crew import ROLES, add_task, make_swarm
 from test_teamwork import Direct, number
 
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.swarm import member
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.swarm import member
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.tools import SwarmTools
 
 W1, W2, W3 = Actor("worker-1", "member"), Actor("worker-2", "member"), Actor("worker-3", "member")
 ADMIN = Actor("admin", "admin")

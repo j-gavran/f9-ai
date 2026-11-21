@@ -19,25 +19,25 @@ import httpx
 import pytest
 from test_crew import ROLES, FakeProcess, make_swarm
 
-from f9_swarm.atlas.search import AtlasConfig
-from f9_swarm.cern.gateway import CernModel, GatewayError
-from f9_swarm.cli import daemon as cli_daemon
-from f9_swarm.cli import main as cli
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import load_config
-from f9_swarm.indico import IndicoConfig
-from f9_swarm.swarm import branches, copies, forums
-from f9_swarm.swarm import daemon as daemon_module
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import runner as runner_module
-from f9_swarm.swarm.board import URGENT, BoardError
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.daemon import Swarm
-from f9_swarm.swarm.lifecycle import time_left
-from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink, ask
-from f9_swarm.swarm.mcp import Session
-from f9_swarm.swarm.pool import (
+from f9_ai.atlas.search import AtlasConfig
+from f9_ai.cern.gateway import CernModel, GatewayError
+from f9_ai.cli import daemon as cli_daemon
+from f9_ai.cli import main as cli
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.config import load_config
+from f9_ai.indico import IndicoConfig
+from f9_ai.swarm import branches, copies, forums
+from f9_ai.swarm import daemon as daemon_module
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import runner as runner_module
+from f9_ai.swarm.board import URGENT, BoardError
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.daemon import Swarm
+from f9_ai.swarm.lifecycle import time_left
+from f9_ai.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink, ask
+from f9_ai.swarm.mcp import Session
+from f9_ai.swarm.pool import (
     GONE,
     MAX_BUDGET,
     Pool,
@@ -47,9 +47,9 @@ from f9_swarm.swarm.pool import (
     pledge_text,
     state_to_json,
 )
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.runner import Runner
-from f9_swarm.swarm.subagents import Subagent
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.runner import Runner
+from f9_ai.swarm.subagents import Subagent
 
 ME = getpass.getuser()
 CLAUDE = SimpleNamespace(backend="claude", family="c")  # a Claude model, as the pool tells one
@@ -233,12 +233,12 @@ def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_
     wait_for(lambda: FakeProcess.started)
     process = FakeProcess.started[-1]
     assert process.command[-4:] == [str(daemon.forums / forum), str(task), "claude", str(daemon.config_file)]
-    assert process.env["F9_SWARM_API"] == runner.api and "F9_SWARM_SANDBOX" not in process.env
-    assert process.env["TMPDIR"].startswith(f"/tmp/f9-swarm-{ME}/scratch/")
+    assert process.env["F9_AI_API"] == runner.api and "F9_AI_SANDBOX" not in process.env
+    assert process.env["TMPDIR"].startswith(f"/tmp/f9-ai-{ME}/scratch/")
     assert hub.board.get_task(task)["status"] == "working"
     assert daemon.pool.where(forum, f"t{task}") == ME
     # The agent reaches the API through the runner.
-    worker = HubClient(0, process.env["F9_SWARM_TOKEN"], base=runner.api)
+    worker = HubClient(0, process.env["F9_AI_TOKEN"], base=runner.api)
     assert worker.get("/api/me")["name"] == hub.board.get_task(task)["assignee"]
     process.code = 1  # it dies before it reports
     wait_for(lambda: hub.board.get_task(task)["status"] == "open" or hub.board.get_task(task)["attempts"] == 2)
@@ -251,8 +251,8 @@ def test_the_tasks_of_another_users_subforum_run_sandboxed(swarm, runner, tmp_pa
     hub.crew.hire("admin", "worker", "claude")
     hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
     wait_for(lambda: FakeProcess.started)
-    assert FakeProcess.started[-1].env["F9_SWARM_SANDBOX"] == str(daemon.forums / forum)
-    assert FakeProcess.started[-1].env["F9_SWARM_HIDE"] == str(config.cern.private())  # wherever it is
+    assert FakeProcess.started[-1].env["F9_AI_SANDBOX"] == str(daemon.forums / forum)
+    assert FakeProcess.started[-1].env["F9_AI_HIDE"] == str(config.cern.private())  # wherever it is
 
 
 def test_a_subforum_that_runs_on_its_owners_runner_waits_for_it(swarm, runner, tmp_path):
@@ -348,7 +348,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.record_tools("w2", {"swarm/post": 2, "atlas/aos_search": 2}, "board")  # as the board kept a Claude agent's
     board.record_tools("admin", {"admin/search": 1, "admin/accept": 1}, "board")  # and the Admin's, at first
     own.record_tools(ME, {"knowledge_search": 2}, "mcp", "VS Code")
-    own.record_tools(ME, {"read_file": 2}, "session", "f9-swarm run")  # as your runner's endpoint counted them
+    own.record_tools(ME, {"read_file": 2}, "session", "f9-ai run")  # as your runner's endpoint counted them
     now = time.time()
     daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
                                 "runner": ME, "status": "failed", "created": now, "started": now, "ended": now,
@@ -657,7 +657,7 @@ def test_a_deleted_subforum_is_yours_no_more_and_the_board_link_needs_none(swarm
     assert out.count("http://") == 1 and "/?token=" in out and "/f/" not in out  # the front page
     assert cli.main(["status", *options]) == 1
     captured = capsys.readouterr()
-    assert "Name the subforum with --swarm: its name, on the swarm's website." in captured.out + captured.err
+    assert "Name the subforum with --swarm: its name, on F9 AI's website." in captured.out + captured.err
 
 
 def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allows_it(
@@ -698,7 +698,7 @@ def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allow
         wait_for(lambda: any(found["body"] == "And the scheduler?" for found in board.messages(ME, other="admin")))
         admin.post("/api/messages", {"to": ME, "body": "The scheduler is next."})
 
-    monkeypatch.setattr("f9_swarm.cli.swarm.TALK_POLL", 0.05)
+    monkeypatch.setattr("f9_ai.cli.swarm.TALK_POLL", 0.05)
     thread = threading.Thread(target=answer)
     thread.start()
     assert cli.main(["talk", forum, "And the scheduler?", "--wait", "20", *options]) == 0  # it waits for the answer
@@ -868,7 +868,7 @@ def test_a_pledge_is_a_share_of_a_claude_week_and_the_cern_models_and_the_budget
     assert check_budget(models, {"claude": "5"}) == {"claude": 5} and check_budget(models, {"claude": 0}) == {}
     assert check_budget(models, {"m": "1", "small": 0}) == {"m": 1, "small": 0}  # a local model at 0 runs none
     for budget, why in (
-        ({"nope": 1}, "no model of the swarm that agents run on"),
+        ({"nope": 1}, "no model of F9 AI that agents run on"),
         ({"claude": MAX_BUDGET + 1}, "0 to 100 agents"), ({"claude": -1}, "0 to 100"), ({"claude": True}, "number of"),
         ({"claude": "lots"}, "number of agents"), ([], "maps each model agents run on"),
     ):  # fmt: skip
@@ -934,7 +934,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
 
     assert cli_daemon.login(config, daemon.config_file, ask) == 0  # nothing is pledged unless you say so
     share = (
-        "How much of the week of your Claude subscription do you pledge to the swarm, in percent? Its agents then work "
+        "How much of the week of your Claude subscription do you pledge to F9 AI, in percent? Its agents then work "
         "on every user's subforums. 0 for none"
     )
     assert asked[0] == f"{share} [0]: "
@@ -944,8 +944,8 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert daemon.board.pledge_of(ME) == {**daemon.board.pledge_of(ME), "quota_pct": 0.0, "cern": False} and started
     out = capsys.readouterr().out
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
-    assert "ATLAS Search is not added; `f9-swarm login` asks again." in out
-    assert "Indico is not added; `f9-swarm login` asks again." in out
+    assert "ATLAS Search is not added; `f9-ai login` asks again." in out
+    assert "Indico is not added; `f9-ai login` asks again." in out
     answers = iter(["half", "101", "40%", "", ""])  # a share of the week, a percent
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     del asked[-2:]  # ATLAS Search and Indico, asked last
@@ -957,7 +957,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     answers = iter(["", "maybe", "y", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
     del asked[-2:]
-    cern = "Pledge your CERN AI Gateway models to the swarm, on your key and tunnel? [y/N] "
+    cern = "Pledge your CERN AI Gateway models to F9 AI, on your key and tunnel? [y/N] "
     assert asked[-3:] == [f"{share} [40]: ", cern, cern] and daemon.board.pledge_of(ME)["cern"] is True
     out = capsys.readouterr().out
     assert "Not usable from here yet: No CERN API key in " in out and "Answer y or n." in out  # it waits for one
@@ -971,7 +971,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
 
 
 def Board_(tmp_path):
-    from f9_swarm.swarm.board import Board
+    from f9_ai.swarm.board import Board
 
     return Board(tmp_path / "board.db")
 
@@ -1004,13 +1004,13 @@ def test_a_daemon_that_does_not_run_is_told_quickly(config_file, tmp_path):
     settings = DaemonConfig(socket.gethostname(), str(tmp_path), free_port(), str(tmp_path))
     link = DaemonLink(settings, [], config.state_dir)
     started = time.monotonic()
-    with pytest.raises(HubError, match="its owner starts it with `f9-swarm daemon start`"):
+    with pytest.raises(HubError, match="its owner starts it with `f9-ai daemon start`"):
         link.call("GET", "/health", "", retry=0.5)
     assert time.monotonic() - started < 10
 
 
 def test_a_tunnel_takes_the_port_it_prefers_when_it_is_free():
-    from f9_swarm.compute.tunnel import local_port
+    from f9_ai.compute.tunnel import local_port
 
     free = free_port()
     assert local_port(free) == free
@@ -1023,7 +1023,7 @@ def test_a_tunnel_takes_the_port_it_prefers_when_it_is_free():
 
 
 def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fake_claude):
-    from f9_swarm.swarm.runner import claude_login
+    from f9_ai.swarm.runner import claude_login
 
     command, _ = fake_claude
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -1065,7 +1065,7 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     assert runner_module.readiness(config)[runner_module.TUNNEL] is None  # its way to CERN, which needs no key
 
     def no_tunnel(settings):
-        raise GatewayError("The eduVPN session is over: sign in again with `f9-swarm cern vpn login`.")
+        raise GatewayError("The eduVPN session is over: sign in again with `f9-ai cern vpn login`.")
 
     monkeypatch.setattr(runner_module, "proxy_url", no_tunnel)
     assert runner_module.readiness(config)[runner_module.TUNNEL].startswith("The eduVPN session is over")
@@ -1179,10 +1179,10 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert daemon.hubs[forum].desk.mode() == "headless" and float(board.get("budget_usd")) == 3.0
     assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
     assert 'name="external"> Allow external communication</label>' in front  # what it does, on hover
-    assert "can message its Admin with f9-swarm talk NAME" in front and '"prompts"${' in front
+    assert "can message its Admin with f9-ai talk NAME" in front and '"prompts"${' in front
     assert ' disabled" : ""}> Use optimized prompts</label>' in front  # it says why it is off, on hover
     page = httpx.get(f"{url}/f/{forum}/").text  # its owner's caps and stop, and what its side panel tells
-    assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-swarm talk" in page
+    assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-ai talk" in page
     assert board.get("check") == "" and board.get("finding_checks") == ""  # its Admin decides them
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
@@ -1332,7 +1332,7 @@ def test_a_repository_without_a_commit_is_copied_with_a_first_one_to_branch_from
 
 
 def test_a_copy_of_a_repository_has_its_submodules_and_so_have_the_worktrees_of_the_work(tmp_path):
-    from f9_swarm.swarm.branches import checkout, drop, start_integration, worktree
+    from f9_ai.swarm.branches import checkout, drop, start_integration, worktree
 
     def git(path, *args):
         command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]
@@ -1541,10 +1541,8 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     assert "<th>CERN models</th>" in page and "runner.cern_ends" in page and 'id="notice"' not in page
     assert "no answer from CERN" in page  # its runner's check that the gateway answers
     assert "<th>Claude subscription</th>" in page and "the account's ${label}" in page and "runner.quota_why" in page
-    assert (
-        "<th>Extra usage</th>" not in page and "extra_usd" not in page
-    )  # the swarm pays nothing beyond a subscription
+    assert "<th>Extra usage</th>" not in page and "extra_usd" not in page  # F9 AI pays nothing beyond a subscription
     assert 'name="quota" type="number" min="0" max="100"' in page  # your pledge's share of the week, 0 for none
     assert "percent of the week of your Claude subscription, 0 for none" in page
-    assert "The share counts what the swarm itself used" not in page and "; the swarm used ${Math.round(" in page
+    assert "The share counts what F9 AI itself used" not in page and "; F9 AI used ${Math.round(" in page
     assert 'name="cern" type="checkbox"' in page and "cern: given ? given.checked" in page  # your CERN models or not

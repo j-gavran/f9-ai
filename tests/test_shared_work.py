@@ -7,19 +7,19 @@ import pytest
 from test_crew import ROLES, add_task, end_processes, make_swarm
 from test_teamwork import Direct
 
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.agents.runs import Run
-from f9_swarm.agents.sandbox import RUN_VARIABLE
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.cli.swarm import show_diff
-from f9_swarm.compute import hosts
-from f9_swarm.config import load_config
-from f9_swarm.swarm import member
-from f9_swarm.swarm.branches import branch_of, commit, merge, tree_of, worktree
-from f9_swarm.swarm.indico import SPECS as INDICO_SPECS
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.quota import EXTRA_VARIABLE
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.agents.runs import Run
+from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.cli.swarm import show_diff
+from f9_ai.compute import hosts
+from f9_ai.config import load_config
+from f9_ai.swarm import member
+from f9_ai.swarm.branches import branch_of, commit, merge, tree_of, worktree
+from f9_ai.swarm.indico import SPECS as INDICO_SPECS
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.quota import EXTRA_VARIABLE
+from f9_ai.swarm.tools import SwarmTools
 
 
 def git(repo, *args):
@@ -94,9 +94,7 @@ def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, cap
     assert (repo / "calc.py").read_text() == "x = 1\n"  # the checkout of the user stays as it was
     # Nothing changed after the post: the report still names the commit of the work.
     conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
-    assert conclusion["body"].endswith(
-        f"Changes: commit {head} on branch {branch}, see them with `f9-swarm diff {task}`."
-    )
+    assert conclusion["body"].endswith(f"Changes: commit {head} on branch {branch}, see them with `f9-ai diff {task}`.")
     hub.board.update_task(task, assignee="worker-9")  # as after a retry: the branch keeps the first agent's name
     assert show_diff(Direct(hub, Actor("admin", "admin")), hub.directory, task) == 0
     assert "+x = 2" in capsys.readouterr().out

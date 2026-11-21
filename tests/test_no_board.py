@@ -1,5 +1,5 @@
 """The swarm without a board: its shared sources and models for one agent, your own Claude Code, your editor and
-`f9-swarm chat`."""
+`f9-ai chat`."""
 
 import base64
 import contextlib
@@ -24,28 +24,28 @@ from conftest import BASE
 from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
-from f9_swarm.agents.claude import UsageLimit
-from f9_swarm.agents.runs import Run
-from f9_swarm.agents.sandbox import RUN_VARIABLE
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.cern.gateway import CernModel
-from f9_swarm.cli import chat as chat_module
-from f9_swarm.cli import main as cli
-from f9_swarm.config import load_config
-from f9_swarm.swarm import copies, member, translate
-from f9_swarm.swarm import endpoint as endpoint_module
-from f9_swarm.swarm import pool as pool_module
-from f9_swarm.swarm import quota as quota_module
-from f9_swarm.swarm import subagent as subagent_module
-from f9_swarm.swarm.board import Board, BoardError, client_name
-from f9_swarm.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
-from f9_swarm.swarm.hub import NotFound
-from f9_swarm.swarm.mcp import BoardServer, Session
-from f9_swarm.swarm.pool import LOCAL, ROUTE_WAIT, Pool
-from f9_swarm.swarm.powers import Forbidden
-from f9_swarm.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
-from f9_swarm.swarm.relays import Relays
-from f9_swarm.swarm.resources import (
+from f9_ai.agents.claude import UsageLimit
+from f9_ai.agents.runs import Run
+from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.cern.gateway import CernModel
+from f9_ai.cli import chat as chat_module
+from f9_ai.cli import main as cli
+from f9_ai.config import load_config
+from f9_ai.swarm import copies, member, translate
+from f9_ai.swarm import endpoint as endpoint_module
+from f9_ai.swarm import pool as pool_module
+from f9_ai.swarm import quota as quota_module
+from f9_ai.swarm import subagent as subagent_module
+from f9_ai.swarm.board import Board, BoardError, client_name
+from f9_ai.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
+from f9_ai.swarm.hub import NotFound
+from f9_ai.swarm.mcp import BoardServer, Session
+from f9_ai.swarm.pool import LOCAL, ROUTE_WAIT, Pool
+from f9_ai.swarm.powers import Forbidden
+from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
+from f9_ai.swarm.relays import Relays
+from f9_ai.swarm.resources import (
     AGENTS_GUIDE,
     ATLAS_GUIDE,
     SWARM_GUIDE,
@@ -53,9 +53,9 @@ from f9_swarm.swarm.resources import (
     ResourceTools,
     user_client,
 )  # fmt: skip
-from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
-from f9_swarm.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
-from f9_swarm.swarm.translate import called_tools
+from f9_ai.swarm.subagents import KEEP_SECONDS, Subagents
+from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
+from f9_ai.swarm.translate import called_tools
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
 # A turn of Claude Code that brings back the results of the tools it ran, as Anthropic's API has them.
@@ -65,7 +65,7 @@ RESULTS = [
         {"type": "text", "text": "Reading it."},
         {"type": "tool_use", "id": "t1", "name": "Read", "input": {}},
         {"type": "tool_use", "id": "t2", "name": "Read", "input": {}},
-        {"type": "tool_use", "id": "t3", "name": "mcp__f9-swarm__knowledge_search", "input": {}},
+        {"type": "tool_use", "id": "t3", "name": "mcp__f9-ai__knowledge_search", "input": {}},
         {"type": "tool_use", "id": "t4", "name": "mcp__github__get_issue", "input": {}},
     ]},
     {"role": "user", "content": [
@@ -233,15 +233,15 @@ def test_claude_codes_system_messages_among_the_turns_go_to_the_system_prompt():
     ]  # the roles alternate
     assert "system" not in translate.normalized({"messages": []})
     searched = {
-        "tools": [{"name": "mcp__f9-swarm__models", "input_schema": {}, "defer_loading": True}],
+        "tools": [{"name": "mcp__f9-ai__models", "input_schema": {}, "defer_loading": True}],
         "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [
-            {"type": "tool_reference", "tool_name": "mcp__f9-swarm__models"}]}]}],
+            {"type": "tool_reference", "tool_name": "mcp__f9-ai__models"}]}]}],
     }  # fmt: skip
     loaded = translate.normalized(searched)  # Claude Code's tool search, which only Anthropic's API expands
     assert loaded["messages"][0]["content"][0]["content"] == [
-        {"type": "text", "text": "The tool mcp__f9-swarm__models is loaded: call it."}
+        {"type": "text", "text": "The tool mcp__f9-ai__models is loaded: call it."}
     ]
-    assert loaded["tools"] == [{"name": "mcp__f9-swarm__models", "input_schema": {}}]  # every tool at once
+    assert loaded["tools"] == [{"name": "mcp__f9-ai__models", "input_schema": {}}]  # every tool at once
 
 
 def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
@@ -433,7 +433,7 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
             return list(agents.values())
 
     tools = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)
-    assert tools.call("start_agent", json.dumps({"task": "x"})).startswith("Error: Log in first, with f9-swarm login")
+    assert tools.call("start_agent", json.dumps({"task": "x"})).startswith("Error: Log in first, with f9-ai login")
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=proj)
     names = [schema["function"]["name"] for schema in tools.schemas()]
     assert {"models", "start_agent", "agent_status", "stop_agent", "knowledge_search"} <= set(names)
@@ -475,19 +475,17 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
         tool["name"] for tool in served["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
     }
     assert upfront == {"knowledge_search", "code_list_projects", "code_search_graph", "start_agent"}  # at once
-    server = BoardServer(tools)  # as `f9-swarm mcp` wires it: the client that starts an agent is told
+    server = BoardServer(tools)  # as `f9-ai mcp` wires it: the client that starts an agent is told
     tools.asker = lambda: client_name(server.client_name)
     hello = server.answer(
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Visual Studio Code"}}}
     )
     told = hello["result"]["instructions"] if hello is not None else ""  # what Claude Code shows at a session's start
-    assert told.startswith("F9 Swarm: the F9 group's shared resources.") and told.endswith(
-        f"{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
-    )
+    assert told.startswith("F9 AI: the F9 group's gateway to AI.") and told.endswith(f"{AGENTS_GUIDE}\n\n{SWARM_GUIDE}")
     assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
     assert "arxiv" not in told.lower()  # your Claude Code searches the web itself
     sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
-    assert sources.startswith("F9 Swarm's shared sources:") and AGENTS_GUIDE not in sources and CODE_GUIDE in sources
+    assert sources.startswith("F9 AI's shared sources:") and AGENTS_GUIDE not in sources and CODE_GUIDE in sources
     assert f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in sources  # it has arXiv's search
     tools.call("start_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
     assert started[-1]["client"] == "VS Code"
@@ -594,7 +592,7 @@ def test_your_own_session_leases_slots_of_the_gpu_pcs_in_your_fair_share(pool):
     found = pool.pool
 
     def bob_runs(key: str) -> None:
-        found.start("talk", "bob", key, "f9_swarm.swarm.member", [], {}, Path("log"), "m", False)  # bob's subforum
+        found.start("talk", "bob", key, "f9_ai.swarm.member", [], {}, Path("log"), "m", False)  # bob's subforum
 
     first = found.lease(pool.mine.token, "m", 2)
     assert first is not None and found.processes[f"~{ME}/{first}"].lease  # one of the two slots, in your share
@@ -617,9 +615,9 @@ def test_the_pool_counts_the_gpu_time_that_no_hub_counts(pool, monkeypatch):
     monkeypatch.setattr(pool_module, "time", SimpleNamespace(time=lambda: clock.now, monotonic=time.monotonic))
     lease = found.lease(pool.mine.token, "m", 4)
     log = Path("log")
-    found.start(f"~{ME}", ME, "a1", "f9_swarm.swarm.subagent", [], {}, log, "m", True)  # your subagent
-    found.start("talk", "bob", "t1", "f9_swarm.swarm.member", [], {}, log, "m", False)  # a task: its hub counts it
-    found.start("talk", "bob", "wake", "f9_swarm.swarm.wake", [], {}, log, "m", False, own=True)  # its Admin's wake
+    found.start(f"~{ME}", ME, "a1", "f9_ai.swarm.subagent", [], {}, log, "m", True)  # your subagent
+    found.start("talk", "bob", "t1", "f9_ai.swarm.member", [], {}, log, "m", False)  # a task: its hub counts it
+    found.start("talk", "bob", "wake", "f9_ai.swarm.wake", [], {}, log, "m", False, own=True)  # its Admin's wake
     carol = found.hello("carol", "pc3", {"glm": "no key"}, None)
     assert "lease" in found.route(carol.token, "glm")  # on CERN: no GPU of ours
     for process in found.processes.values():
@@ -636,7 +634,7 @@ def test_the_pool_counts_the_gpu_time_that_no_hub_counts(pool, monkeypatch):
     assert found.meter() == {(f"~{ME}", "m"): 15.0, ("talk", "m"): 30.0}  # to its end, and the wake goes on
     assert found.meter() == {}  # nothing more till time goes on
     other = found.lease(pool.mine.token, "m", 4)
-    found.start(f"~{ME}", ME, "a2", "f9_swarm.swarm.subagent", [], {}, log, "m", True)
+    found.start(f"~{ME}", ME, "a2", "f9_ai.swarm.subagent", [], {}, log, "m", True)
     found.processes[f"~{ME}/{other}"].started = found.processes[f"~{ME}/a2"].started = 1120.0
     clock.now = 1130.0
     found.end_lease(ME, other)  # its request over
@@ -703,7 +701,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     agents = Subagents(found, pool.config, lambda model: 2, pool.board)
     yours = Path(pool.config.daemon.subagents) / ME
 
-    def copy(name: str) -> str:  # as f9-swarm makes it, on your machine
+    def copy(name: str) -> str:  # as f9-ai makes it, on your machine
         (yours / name / "repo").mkdir(parents=True)
         return str(yours / name)
 
@@ -724,15 +722,15 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert "token" not in research  # its token is its own, never shown
     [job] = pool.bobs.jobs
     assert (job["module"], job["forum"], job["owner"], job["args"]) == (
-        "f9_swarm.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-", "."]
+        "f9_ai.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-", "."]
     )  # fmt: skip
-    assert job["env"]["F9_SWARM_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
-    assert "F9_SWARM_SUBAGENT_CAP" not in job["env"]  # no cap of dollars
+    assert job["env"]["F9_AI_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
+    assert "F9_AI_SUBAGENT_CAP" not in job["env"]  # no cap of dollars
     assert job["env"][EXTRA_VARIABLE] == "0"  # bob pledges no extra usage: it stops if his subscription is spent
     capped = agents.start(ME, {"task": "Distil the board.", "model": "claude", "mode": "none", "cap_usd": 7.5})
-    assert pool.bobs.jobs[-1]["env"]["F9_SWARM_SUBAGENT_CAP"] == "7.5"  # its Claude session stops itself there
+    assert pool.bobs.jobs[-1]["env"]["F9_AI_SUBAGENT_CAP"] == "7.5"  # its Claude session stops itself there
     agents.stop(ME, capped["id"])  # it holds no slot of bob's pledge for the rest
-    assert job["log"] == f"/tmp/f9-swarm-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
+    assert job["log"] == f"/tmp/f9-ai-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
     coding = agents.start(ME, {**write, "copy": copy("0000000000cc")})
     assert coding["runner"] == ME and pool.mine.jobs[-1]["args"][3:] == [str(yours / "0000000000cc"), "-", "."]
     claude = agents.start(
@@ -747,7 +745,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert agents.agents[waiting["id"]].status == "running" and agents.listing(ME)[-1]["status"] == "waiting"
     token = agents.agents[research["id"]].token
     told = {"prompt_tokens": 100, "cached_tokens": 50, "completion_tokens": 10, "usd": 0.5, "turns": 2,
-            "tools": {"mcp__f9-swarm__knowledge_search": 2, "Read": 1}, "extra_usd": 0.1}  # fmt: skip
+            "tools": {"mcp__f9-ai__knowledge_search": 2, "Read": 1}, "extra_usd": 0.1}  # fmt: skip
     assert agents.progress(token, told) == {"stop": None}
     assert agents.progress(token, told) == {"stop": None}  # the same again: nothing more
     with pytest.raises(Forbidden):
@@ -832,10 +830,10 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
 
     monkeypatch.setattr(subagent_module, "HubClient", Daemon)
     upstream.plain = True  # the gateway answers in a line
-    monkeypatch.setenv("F9_SWARM_CONFIG", str(path))
-    monkeypatch.setenv("F9_SWARM_TOKEN", "agent-token")
-    monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
-    monkeypatch.setenv("F9_SWARM_SUBAGENT_TASK", "Say hi.")
+    monkeypatch.setenv("F9_AI_CONFIG", str(path))
+    monkeypatch.setenv("F9_AI_TOKEN", "agent-token")
+    monkeypatch.setenv("F9_AI_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("F9_AI_SUBAGENT_TASK", "Say hi.")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     assert subagent_module.main(["a1", "glm", "none", "-", "-", "."]) == 0
     [(where, report)] = sent
@@ -894,7 +892,7 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
         wait_for(lambda: told)
         assert told == [
             ("m", "Claude Code", {"input_tokens": 1000, "output_tokens": 100}, {"Read": 2, "mcp__github__get_issue": 1})
-        ]  # for the swarm's books: what it used, and the tools whose results it brought; the swarm's MCP server's aside
+        ]  # for F9 AI's books: what it used, and the tools whose results it brought; F9 AI's MCP server's aside
         asked.clear()
         httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": RESULTS}, headers=key)
         assert asked == ["route glm"] and upstream.seen[-1][1]["auth"] == "Bearer cern-key"  # on your own CERN key
@@ -923,10 +921,10 @@ def test_a_request_brings_back_the_results_of_the_tools_its_client_ran():
         {"role": "assistant", "content": None, "tool_calls": [
             {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}},
             {"id": "c2", "type": "function", "function": {"name": "knowledge_search", "arguments": "{}"}},
-            {"id": "c3", "type": "function", "function": {"name": "mcp_f9-swarm_knowledge_read", "arguments": "{}"}},
+            {"id": "c3", "type": "function", "function": {"name": "mcp_f9-ai_knowledge_read", "arguments": "{}"}},
         ]},
         *({"role": "tool", "tool_call_id": f"c{n}", "content": "x"} for n in range(1, 4)),
-    ]  # fmt: skip  # f9-swarm run's, in OpenAI's API, its tools by their own names; and VS Code's of the swarm's server
+    ]  # fmt: skip  # f9-ai run's, in OpenAI's API, its tools by their own names; and VS Code's of the swarm's server
     assert called_tools({"messages": run}) == {"read_file": 1, "knowledge_search": 1}
     assert called_tools({"messages": run[:4]}) == {"read_file": 1}  # the results it brought alone
     partly = [*RESULTS[:2], {"role": "user", "content": [RESULTS[2]["content"][0]]}]
@@ -951,10 +949,10 @@ def test_the_endpoint_finds_what_an_answer_used_as_it_passes():
     body = json.dumps({"content": [], "usage": {"input_tokens": 5, "output_tokens": 2}}).encode()
     assert b"".join(whole.watch(iter([body[:10], body[10:]]), "application/json")) == body
     assert whole.usage() == {"input_tokens": 5, "output_tokens": 2}
-    said = ("claude-cli/2.1.322 (external, cli)", "GitHubCopilotChat/0.31.0", "Visual Studio Code", "f9-swarm",
+    said = ("claude-cli/2.1.322 (external, cli)", "GitHubCopilotChat/0.31.0", "Visual Studio Code", "f9-ai",
             "VS Code", "Claude Code", "curl/8.5.0", "")  # fmt: skip
     assert [client_name(name) for name in said] == [
-        "Claude Code", "VS Code", "VS Code", "f9-swarm run", "VS Code", "Claude Code", "curl", "other"
+        "Claude Code", "VS Code", "VS Code", "f9-ai run", "VS Code", "Claude Code", "curl", "other"
     ]  # fmt: skip  # named once, and the same when named again
     run = Run.new("x", "none", Path("."), "")
     run.earlier = [{"role": "assistant", "tool_calls": [{"function": {"name": "read"}}]}]  # before a compaction
@@ -985,7 +983,7 @@ def test_your_mcp_server_tells_the_daemon_of_its_session():
             return ""
 
     server = BoardServer(Tools())
-    server.session = Session(Daemon())  # as `f9-swarm mcp` has it
+    server.session = Session(Daemon())  # as `f9-ai mcp` has it
     asked = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "claude-code"}}},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "knowledge_search", "arguments": {}}},
@@ -1010,10 +1008,10 @@ def test_your_mcp_server_tells_the_daemon_of_its_session():
 
 def test_chat_and_the_mcp_server_need_you_logged_in(config, tmp_path, monkeypatch, capsys):
     args = SimpleNamespace(model="m", small_model=None, workdir=str(tmp_path), claude_args=[])
-    with pytest.raises(ValueError, match="Log in first, with `f9-swarm login`"):
+    with pytest.raises(ValueError, match="Log in first, with `f9-ai login`"):
         chat_module.chat(args, config, tmp_path / "config.yaml")
     assert cli.main(["mcp", "--config", str(tmp_path / "config.yaml")]) == 1
-    assert "Log in first, with `f9-swarm login`" in capsys.readouterr().err
+    assert "Log in first, with `f9-ai login`" in capsys.readouterr().err
 
 
 def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_path, monkeypatch):
@@ -1025,7 +1023,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     monkeypatch.setenv("ANTHROPIC_API_KEY", "yours")
     monkeypatch.delenv("CLAUDE_CODE_MAX_OUTPUT_TOKENS", raising=False)  # as you may have set it for Claude
     models = config.models
-    with pytest.raises(ValueError, match="Your runner serves the swarm's models to the chat"):
+    with pytest.raises(ValueError, match="Your runner serves F9 AI's models to the chat"):
         chat_module.chat_command(config, tmp_path / "config.yaml", models["m"], models["m"], tmp_path, [])
     path = endpoint_module.endpoint_file(config)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1051,12 +1049,12 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     assert "ANTHROPIC_API_KEY" not in env  # your own Claude's key would win over the endpoint
     assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "8192"  # it compacts in time: the window of the model is its own
     assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"  # its /model picker lists the swarm's
-    assert env["ENABLE_TOOL_SEARCH"] == "false"  # the swarm's tools at once: no model here loads them later
+    assert env["ENABLE_TOOL_SEARCH"] == "false"  # F9 AI's tools at once: no model here loads them later
     assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no claude.ai connectors without the claude.ai login
     assert chat_module.window(models["m"]) is None  # a local model whose args set no context
     servers = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]
-    assert servers["f9-swarm"]["args"][:3] == ["-m", "f9_swarm.cli.main", "mcp"]  # the swarm's tools in the chat
-    assert "on glm, a model of the F9 swarm" in argv[argv.index("--append-system-prompt") + 1]
+    assert servers["f9-ai"]["args"][:3] == ["-m", "f9_ai.cli.main", "mcp"]  # F9 AI's tools in the chat
+    assert "on glm, a model of F9 AI" in argv[argv.index("--append-system-prompt") + 1]
     claude, env = chat_module.chat_command(
         config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
     )
@@ -1117,18 +1115,16 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     out = capsys.readouterr().out
     assert "Your endpoint: http://127.0.0.1:18095" in out and "Custom Endpoint" in out and "Remote-SSH" in out
     assert "an API key: any word, such as f9, as the endpoint knows you by your user here" in out
-    assert "f9-swarm endpoint --tools" in out and "MCP: Open Remote User Configuration" in out  # and the swarm's tools
+    assert "f9-ai endpoint --tools" in out and "MCP: Open Remote User Configuration" in out  # and F9 AI's tools
     tools = tmp_path / "copilot" / "mcp-config.json"  # Copilot's, which VS Code's chat connected here reads
     tools.parent.mkdir()
-    pasted = {"type": "stdio", "command": "f9-swarm", "args": ["mcp"]}  # VS Code's format, which Copilot ignores
-    tools.write_text(json.dumps({"servers": {"f9-swarm": pasted}, "mcpServers": {"github": {"type": "http"}}}))
-    assert (
-        cli.main([*args, "--tools", str(tools)]) == 0 and "MCP: List Servers shows f9-swarm" in capsys.readouterr().out
-    )
+    pasted = {"type": "stdio", "command": "f9-ai", "args": ["mcp"]}  # VS Code's format, which Copilot ignores
+    tools.write_text(json.dumps({"servers": {"f9-ai": pasted}, "mcpServers": {"github": {"type": "http"}}}))
+    assert cli.main([*args, "--tools", str(tools)]) == 0 and "MCP: List Servers shows f9-ai" in capsys.readouterr().out
     written = json.loads(tools.read_text())
     assert "servers" not in written and written["mcpServers"]["github"] == {"type": "http"}  # the others kept
-    server = written["mcpServers"]["f9-swarm"]
-    assert (server["type"], server["args"][-1], server["tools"]) == ("local", "mcp", ["*"])  # f9-swarm mcp, all tools
+    server = written["mcpServers"]["f9-ai"]
+    assert (server["type"], server["args"][-1], server["tools"]) == ("local", "mcp", ["*"])  # f9-ai mcp, all tools
     tools.write_text("[]")
     assert cli.main([*args, "--tools", str(tools)]) == 1 and "add the server by hand" in capsys.readouterr().err
     assert "the-key" not in out  # unless asked
@@ -1139,7 +1135,7 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     assert cli.main([*args, "--json"]) == 0
     provider = json.loads(capsys.readouterr().out)
     assert {key: provider[key] for key in ("name", "vendor", "apiKey", "apiType")} == {
-        "name": "F9 Swarm",
+        "name": "F9 AI",
         "vendor": "customendpoint",
         "apiKey": "f9",
         "apiType": "chat-completions",
@@ -1152,9 +1148,9 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     }  # fmt: skip
     user = tmp_path / "Code" / "User"  # VS Code's, on the machine it runs on
     user.mkdir(parents=True)
-    (user / "chatLanguageModels.json").write_text(json.dumps([{"name": "Mistral"}, {"name": "F9 Swarm", "old": 1}]))
+    (user / "chatLanguageModels.json").write_text(json.dumps([{"name": "Mistral"}, {"name": "F9 AI", "old": 1}]))
     assert cli.main([*args, "--vscode", str(user)]) == 0
-    assert "The swarm's models are in VS Code's chat now" in capsys.readouterr().out
+    assert "F9 AI's models are in VS Code's chat now" in capsys.readouterr().out
     written = user / "chatLanguageModels.json"
     assert json.loads(written.read_text()) == [{"name": "Mistral"}, provider]  # the others kept, the old one replaced
     assert stat.S_IMODE(written.stat().st_mode) == 0o600  # it holds your key
@@ -1201,7 +1197,7 @@ def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, 
     (copy / "repo").mkdir(parents=True)
     bobs = {"task": "Fix a.py", "model": "claude", "mode": "write", "workdir": "/data0/bob/proj", "copy": str(copy)}
     assert daemon.subagents.start("bob", bobs)["runner"] == ME  # bob's agent, on your pledge of Claude
-    wait_for(lambda: any(found.env.get("F9_SWARM_SANDBOX") == str(copy) for found in FakeProcess.started))
+    wait_for(lambda: any(found.env.get("F9_AI_SANDBOX") == str(copy) for found in FakeProcess.started))
 
 
 def test_an_agent_never_lands_on_a_model_the_pool_cannot_run(swarm, runner):  # noqa: F811
@@ -1229,11 +1225,11 @@ def test_a_run_uses_the_swarms_models_through_your_runner_once_you_are_logged_in
     run = ["run", "--config", str(path), "--model", "glm", "-m", "none", "Done?"]
     with pytest.raises(SystemExit):
         cli.main(run)
-    assert "Log in first, with `f9-swarm login`" in capsys.readouterr().err  # every use of the models is shared
+    assert "Log in first, with `f9-ai login`" in capsys.readouterr().err  # every use of the models is shared
     monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
     with pytest.raises(SystemExit):
         cli.main(run)
-    assert "start it with `f9-swarm runner start`" in capsys.readouterr().err
+    assert "start it with `f9-ai runner start`" in capsys.readouterr().err
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     try:
@@ -1337,10 +1333,10 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
             return "Done."
 
     monkeypatch.setattr(subagent_module, "ClaudeSession", Session)
-    monkeypatch.setenv("F9_SWARM_CONFIG", str(path))
-    monkeypatch.setenv("F9_SWARM_TOKEN", "agent-token")
-    monkeypatch.setenv("F9_SWARM_API", "http://127.0.0.1:1")
-    monkeypatch.setenv("F9_SWARM_SUBAGENT_TASK", "Fix a.py.")
+    monkeypatch.setenv("F9_AI_CONFIG", str(path))
+    monkeypatch.setenv("F9_AI_TOKEN", "agent-token")
+    monkeypatch.setenv("F9_AI_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("F9_AI_SUBAGENT_TASK", "Fix a.py.")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(subagent_module.HubClient, "post", lambda client, where, data: {"taken": True})
     proj = tmp_path / "proj"
@@ -1349,15 +1345,15 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)
     assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
     assert seen[-1].settings is None  # on its own user's runner: as theirs, unconfined
-    server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-swarm"]
-    assert "mcp__f9-swarm__run" in seen[-1].mcp_tools  # without bash: its commands check in run's sandbox
+    server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-ai"]
+    assert "mcp__f9-ai__run" in seen[-1].mcp_tools  # without bash: its commands check in run's sandbox
     assert server["env"][RUN_VARIABLE] == str(copy / "repo") and server["env"]["TMPDIR"] == str(tmp_path)
-    monkeypatch.setenv("F9_SWARM_SANDBOX", str(copy))  # the runner of another user sets it: its copy alone
+    monkeypatch.setenv("F9_AI_SANDBOX", str(copy))  # the runner of another user sets it: its copy alone
     assert subagent_module.main(["a2", "claude", "write", str(copy), "-", "."]) == 0
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
-    monkeypatch.setenv("F9_SWARM_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
+    monkeypatch.setenv("F9_AI_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
     monkeypatch.setenv(EXTRA_VARIABLE, "0.75")  # what the pool gave it to pay on top of the Claude subscription
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
     assert caps == [0.0, 0.0, 12.5]  # claude.run_usd, 0: no cap of its own; then its own cap
@@ -1469,10 +1465,10 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
         },
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": call},
         {"jsonrpc": "2.0", "id": 3, "method": "ping"},  # while the server waits for its roots: answered after
-        {"jsonrpc": "2.0", "id": "f9-swarm-roots-1", "result": roots},
+        {"jsonrpc": "2.0", "id": "f9-ai-roots-1", "result": roots},
         {"jsonrpc": "2.0", "method": "notifications/roots/list_changed"},
         {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": call},
-        {"jsonrpc": "2.0", "id": "f9-swarm-roots-2", "result": {"roots": []}},  # none now
+        {"jsonrpc": "2.0", "id": "f9-ai-roots-2", "result": {"roots": []}},  # none now
     ]
     out = io.StringIO()
     server.serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
@@ -1506,9 +1502,9 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
     assert places.server(model, {}).host.name == "a" and chosen == [["a", "b"]]
     assert places.server(model, found).host.name == "b" and chosen[-1] == ["b"]  # a went out: another server
     assert places.server(model, {}, "a").host.name == "a" and chosen[-1] == ["a"]  # the pc a run names
-    with pytest.raises(endpoint_module.HostUnavailable, match="the swarm's masters took a out of m"):
+    with pytest.raises(endpoint_module.HostUnavailable, match="F9 AI's masters took a out of m"):
         places.hosts(model, found, "a")
-    with pytest.raises(ValueError, match="z is no pc of the swarm"):
+    with pytest.raises(ValueError, match="z is no pc of F9 AI"):
         places.hosts(model, {}, "z")
     asked: list[str] = []
 
@@ -1529,7 +1525,7 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
         headers = {"x-api-key": "secret", endpoint_module.HOST_HEADER: "a"}
         url = f"http://127.0.0.1:{endpoint.server_address[1]}/v1/messages"
         answer = httpx.post(url, json={"model": "m", "messages": []}, headers=headers)
-        assert answer.status_code == 503 and "the swarm's masters took a out of m" in answer.text
+        assert answer.status_code == 503 and "F9 AI's masters took a out of m" in answer.text
         assert asked == []  # refused before it waits for its turn
     finally:
         endpoint.shutdown()
@@ -1566,7 +1562,7 @@ def test_a_run_on_a_pc_you_name_goes_through_your_runner_too(config_file, tmp_pa
     run = ["run", "--config", str(path), "--model", "m", "--host", "b", "-m", "none", "Done?"]
     with pytest.raises(SystemExit):
         cli.main(run)
-    assert "start it with `f9-swarm runner start`" in capsys.readouterr().err  # no pc of its own choosing
+    assert "start it with `f9-ai runner start`" in capsys.readouterr().err  # no pc of its own choosing
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     try:

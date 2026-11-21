@@ -1,5 +1,5 @@
 # Crew
 
-::: f9_swarm.swarm.crew
+::: f9_ai.swarm.crew
     options:
         show_root_heading: true

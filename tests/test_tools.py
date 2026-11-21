@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import alive
 
-from f9_swarm.agents.tools import MODE_TOOLS, TOOL_SPECS, Tools, ToolsConfig, truncate, wait_reading
+from f9_ai.agents.tools import MODE_TOOLS, TOOL_SPECS, Tools, ToolsConfig, truncate, wait_reading
 
 KILLED = "[timed out after 1s and was killed, with every process it started]"
 

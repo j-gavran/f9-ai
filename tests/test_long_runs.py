@@ -2,14 +2,14 @@ import time
 
 import pytest
 
-from f9_swarm.config import load_config
-from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import AdminDesk
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, route
-from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_ai.config import load_config
+from f9_ai.swarm import crew as crew_module
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.admin import AdminDesk
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.hub import Hub, route
+from f9_ai.swarm.powers import Actor, Forbidden
 
 ROLES = {"worker": {"mode": "read"}, "scribe": {"kinds": ["summary"], "mode": "none"}}
 CREW = {"admin": {"models": ["claude"]}, "models": ["local", "claude"]}

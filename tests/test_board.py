@@ -4,9 +4,9 @@ from typing import Any
 
 import pytest
 
-from f9_swarm.swarm import board as board_module
-from f9_swarm.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
-from f9_swarm.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
+from f9_ai.swarm import board as board_module
+from f9_ai.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
+from f9_ai.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
 
 
 @pytest.fixture

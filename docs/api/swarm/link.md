@@ -1,5 +1,5 @@
 # Link
 
-::: f9_swarm.swarm.link
+::: f9_ai.swarm.link
     options:
         show_root_heading: true

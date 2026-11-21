@@ -1,5 +1,5 @@
 # Master
 
-::: f9_swarm.cli.master
+::: f9_ai.cli.master
     options:
         show_root_heading: true

@@ -7,10 +7,10 @@ from test_crew import ROLES, make_swarm
 from test_shared_work import Script, call, git, work
 from test_teamwork import Direct
 
-from f9_swarm.cli.swarm import show_diff
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.branches import (
+from f9_ai.cli.swarm import show_diff
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import briefing
+from f9_ai.swarm.branches import (
     CONFLICT,
     branch_of,
     integration_tree,
@@ -20,7 +20,7 @@ from f9_swarm.swarm.branches import (
     tree_of,
     worktree,
 )
-from f9_swarm.swarm.powers import Actor
+from f9_ai.swarm.powers import Actor
 
 ADMIN = Actor("admin", "admin")
 START = "x = 1\ny = 1\n"

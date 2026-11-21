@@ -1,19 +1,19 @@
 # How It Works
 
 This page is about the machinery under every agent: the GPU pcs, their model servers and the agent loop. A run of
-`f9-swarm run` does all of it on your machine. In the swarm, a runner does the same for each task it takes, on
-its user's machine, and the swarm's pool decides which runner takes which task.
+`f9-ai run` does all of it on your machine. In a swarm, a runner does the same for each task it takes, on
+its user's machine, and F9 AI's pool decides which runner takes which task.
 
 ```text
 this machine                                 GPU pc (one of hosts in config.yaml)
-f9-swarm     -- ssh: probe, start ------->   remote.py supervisor, in screen, one per model
+f9-ai        -- ssh: probe, start ------->   remote.py supervisor, in screen, one per model
              -- ssh tunnel: chat -------->   llama-server on 127.0.0.1, one port per model
 tools run here, on local files               binary and models read from /ceph
 ```
 
 ## A run, step by step
 
-1. **Probe.** `f9-swarm` probes the pcs that serve the run's model, all at once, over ssh. It sends
+1. **Probe.** `f9-ai` probes the pcs that serve the run's model, all at once, over ssh. It sends
    `remote.py` on stdin, so nothing is installed on the pcs. The probe reports, for every model server of
    the pc, whether it answers, which model it serves, how many clients are connected and what each slot
    is doing; and for the GPU, the memory in use, the load, the power and every process with its user.
@@ -25,7 +25,7 @@ tools run here, on local files               binary and models read from /ceph
    your runs already placed on a server as taking a slot there. Several runs started together therefore
    spread over the free slots: one per idle server first, then a second one per server. A resumed run
    prefers the pc it ran on, whose server still caches its prompt.
-4. **Start.** On a pc whose GPU has room, `f9-swarm` copies `remote.py` to `/tmp/f9-swarm-$USER` and
+4. **Start.** On a pc whose GPU has room, `f9-ai` copies `remote.py` to `/tmp/f9-ai-$USER` and
    starts `remote.py supervise` in a detached `screen` session named after the port. The supervisor runs
    llama-server and waits for it to load.
 5. **Connect.** An ssh tunnel from a free local port to the server's port on the pc stays open for later
@@ -49,21 +49,21 @@ tools run here, on local files               binary and models read from /ceph
   about to start one: the memory it will take is not all in use yet.
 - **Servers of their own kind.** A model may start another program than the configured llama-server (`binary`):
   another build of llama.cpp, as `inkling-2-mini` runs on Unsloth's, or a launcher of another engine, with the
-  program its server then runs on the GPU (`gpu_process`), which the swarm takes for one of its servers. It may
+  program its server then runs on the GPU (`gpu_process`), which F9 AI takes for one of its servers. It may
   need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
   when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
-  a configured server binary is one of the swarm's servers, whoever started it, so the servers on
+  a configured server binary is one of F9 AI's servers, whoever started it, so the servers on
   one GPU do not push each other off.
 - **Reserved pcs.** A user who needs the GPU of a pc reserves it: on the Compute page of the website, from now or
   from a day and hour of its calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00
-  tomorrow for a night, up to a week; with `f9-swarm complain --pc 12`, for 30 minutes from now; or with the
-  `reserve_pc` tool of `f9-swarm mcp`, as their own Claude Code is asked to, from now or from a time to come.
-  While a reservation holds, nothing of the swarm starts on its pc, its servers there stop, and their agents go on
-  on other pcs; one to come leaves the pc to the swarm until it begins. A server the probes still see on a pc
+  tomorrow for a night, up to a week; with `f9-ai complain --pc 12`, for 30 minutes from now; or with the
+  `reserve_pc` tool of `f9-ai mcp`, as their own Claude Code is asked to, from now or from a time to come.
+  While a reservation holds, nothing of F9 AI starts on its pc, its servers there stop, and their agents go on
+  on other pcs; one to come leaves the pc to F9 AI until it begins. A server the probes still see on a pc
   reserved now, such as one that was loading, is asked again to stop every two minutes. A user's reservations of
   one pc that overlap or meet are one; they, or a master, release one early or cancel one to come. Once it ends,
-  the pc is the swarm's again, only while its GPU has room, as above.
+  the pc is F9 AI's again, only while its GPU has room, as above.
 - **The right model.** A server is used only when it serves the expected model: its alias, set with
   `--alias {name}`, or a model file of the same name. This also covers servers started by hand, which
   report their file.
@@ -75,7 +75,7 @@ tools run here, on local files               binary and models read from /ceph
   pc's line, the tokens a second that each request got, while the server worked in the last five minutes; and, in
   the pc's details, what each server did in the latest interval it worked, and since it started: how much, how
   fast, and how many drafted tokens were accepted. A request counts once it ends, so a long one shows in the
-  minute it ends. `f9-swarm check` shows each server's part since it started.
+  minute it ends. `f9-ai check` shows each server's part since it started.
 
 ## The agent loop
 
@@ -98,7 +98,7 @@ tools run here, on local files               binary and models read from /ceph
   thinking. After three such replies the run must report. An empty or cut-off answer gets up to two
   follow-ups.
 - The transcript, with every message, tool call and output, is saved to
-  `~/.local/state/f9-swarm/runs/<id>.json` after every turn, the messages the notes replaced included.
+  `~/.local/state/f9-ai/runs/<id>.json` after every turn, the messages the notes replaced included.
   Runs record their prompt tokens, the part of them the server had cached, and the output tokens, and their
   work: what the transcript grew by, and the output, which a swarm's task budgets count.
 
@@ -109,13 +109,13 @@ tools run here, on local files               binary and models read from /ceph
   never ends.
 - The bash guard is a speed bump, not a sandbox: `full` mode can do anything your user can. It refuses a
   command where one stands, such as `reboot` or `sudo`, and no word of an argument: `pdflatex -halt-on-error`
-  runs. In the swarm, a task
+  runs. In a swarm, a task
   from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
   Claude login and your folders on local disk.
 - A call of `bash` or `run` returns when bash ends. A command still running at its timeout, `max_bash_timeout`
   at most, is killed with every process it started, in the sandbox too. A long job, such as a training, outlives
   its call when it starts in a session of its own with its output in a file, `setsid nohup CMD > LOG 2>&1 &`, as
-  the description of `bash` tells the agents; they read LOG in later calls. In the swarm, the scratch of a task,
+  the description of `bash` tells the agents; they read LOG in later calls. In a swarm, the scratch of a task,
   its `$TMPDIR`, is deleted when the task ends, and so is its worktree: a job that runs past its task needs a
   TMPDIR of its own and its code and output outside both, such as `TMPDIR=DIR setsid nohup CMD > LOG 2>&1 &`.
 - Check the agent's work: read the diff and rerun the tests.

@@ -1,5 +1,5 @@
 # Pool
 
-::: f9_swarm.swarm.pool
+::: f9_ai.swarm.pool
     options:
         show_root_heading: true

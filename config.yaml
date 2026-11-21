@@ -1,6 +1,6 @@
-# f9-swarm configuration. Every setting the harness uses is here; command line flags override the
+# f9-ai configuration. Every setting the harness uses is here; command line flags override the
 # `agent` section. Paths of the model servers are as seen from the GPU hosts. Point at another file
-# with --config or $F9_SWARM_CONFIG.
+# with --config or $F9_AI_CONFIG.
 
 # How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
@@ -15,7 +15,7 @@ server:
   others_max_mib: 500        # memory other users' jobs may take on a GPU, together, with a server still starting
                              # and running next to them; a server gives the GPU up when they take more
   python: python3            # runs the supervisor on the host, standard library only
-  remote_dir: /tmp/f9-swarm-{user}   # supervisor script, state and server logs on each host
+  remote_dir: /tmp/f9-ai-{user}      # supervisor script, state and server logs on each host
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
@@ -360,9 +360,9 @@ models:
     template_kwargs: {enable_thinking: true}
 
 # GPU hosts, tried in the order a model lists them when several are equally good. pc02, pc10 and pc11 have an RTX 2060
-# SUPER (8 GB), which serve the embedding model and the model that reads PDFs for Docling, alone; pc04 and pc12 to pc18 an RTX 4090 (24 GB). A pc joins the swarm when it is named here and in the
+# SUPER (8 GB), which serve the embedding model and the model that reads PDFs for Docling, alone; pc04 and pc12 to pc18 an RTX 4090 (24 GB). A pc joins F9 AI when it is named here and in the
 # hosts of the models it should serve, and leaves when it is taken out of both; the docs name no pc for that reason.
-# The swarm's master takes a pc out of a model, or of every model, for a while, without a restart: `f9-swarm master
+# F9 AI's master takes a pc out of a model, or of every model, for a while, without a restart: `f9-ai master
 # alloc pc PC MODEL|* out|in`, or Allocations on the website's master page. pc17, which its owner uses too, is every
 # model's last choice but pc12.
 hosts:
@@ -387,7 +387,7 @@ hosts:
   - name: pc18
     ssh: f9pc18.ijs.si
 
-# The defaults of `f9-swarm run`, and the settings of every request of an agent to a local model.
+# The defaults of `f9-ai run`, and the settings of every request of an agent to a local model.
 agent:
   models: [qwen3.8-27b-dynamic-v31]  # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
@@ -420,22 +420,22 @@ claude:
 
 # The CERN AI Gateway, https://aigw.cern.ch: the models CERN serves, free with an API key of yours, which agents
 # run on as they do on local models; name them in the crew file to hire agents on them. Outside CERN's network
-# the gateway answers only through eduVPN: `f9-swarm cern vpn login` signs you in, for 12 hours, and starts a
-# tunnel of your own on this machine. `f9-swarm cern check` checks it all. See docs/compute/cern.md.
+# the gateway answers only through eduVPN: `f9-ai cern vpn login` signs you in, for 12 hours, and starts a
+# tunnel of your own on this machine. `f9-ai cern check` checks it all. See docs/compute/cern.md.
 cern:
   url: https://aigw.cern.ch/v1
-  private_dir: ~/.config/f9-swarm-private   # yours alone, by its AFS access list: the key, the sign-in and
+  private_dir: ~/.config/f9-ai-private      # yours alone, by its AFS access list: the key, the sign-in and
                                             # the tunnel
-  key_file: cern-api.key     # in private_dir, where `f9-swarm cern key` stores it; $CERN_API_KEY overrides it
+  key_file: cern-api.key     # in private_dir, where `f9-ai cern key` stores it; $CERN_API_KEY overrides it
   proxy: tunnel              # tunnel: the eduVPN tunnel; "": none, on CERN's network; else the URL of a proxy
   wireproxy: ../bin/wireproxy   # the userspace WireGuard client of the tunnel, github.com/windtf/wireproxy
   request_timeout: 600       # seconds a request may take
 
 # ATLAS Search, the ATLAS OpenSearch knowledge base of ATLAS's documents, papers, meetings, code and tickets, for ATLAS
-# members alone, through the MCP server of the UChicago Analysis Facility. `f9-swarm login` asks whether to add it,
+# members alone, through the MCP server of the UChicago Analysis Facility. `f9-ai login` asks whether to add it,
 # with a personal access token you mint at `tokens`, kept in cern.private_dir. The agents of a subforum whose owner
 # added it get its read-only `tools` when they run on the runner of a user who added it too, with that user's token.
-# What they read goes into their posts and transcripts, which every user of the swarm reads. See docs/swarm/atlas.md.
+# What they read goes into their posts and transcripts, which every user of F9 AI reads. See docs/sources/atlas.md.
 atlas:
   url: https://mcp.af.uchicago.edu/mcp/
   tokens: https://mcp-portal.af.uchicago.edu/tokens/
@@ -444,9 +444,9 @@ atlas:
   timeout: 60                # seconds a request may take
 
 # CERN's Indico, the protected events too, as each user sees them: a user who adds a personal token at
-# `f9-swarm login`, of the scope Everything (only GET), made at `tokens`, keeps it in cern.private_dir. Their agents
+# `f9-ai login`, of the scope Everything (only GET), made at `tokens`, keeps it in cern.private_dir. Their agents
 # read Indico with indico_event and indico_read when they run on the runner of a user who added one too, and the
-# knowledge base takes a protected page or file that they add through their runner. See docs/swarm/indico.md.
+# knowledge base takes a protected page or file that they add through their runner. See docs/sources/indico.md.
 indico:
   url: https://indico.cern.ch
   tokens: https://indico.cern.ch/user/tokens/
@@ -458,7 +458,7 @@ indico:
 # vision model of kind document on the 8 GB GPUs its hosts name, which writes each page with its tables and its
 # formulas in LaTeX, where pdftotext reads the words alone. The pages of a PDF are shared among those pcs, a part
 # each, read at once. A new PDF's text is pdftotext's at once, and Docling's replaces it once a runner has read it.
-# See docs/swarm/knowledge.md.
+# See docs/sources/knowledge.md.
 docling:
   enabled: true
   model: granite-docling-258m
@@ -469,23 +469,23 @@ docling:
   page_seconds: 120          # how long a page may take
   max_pages: 200             # a longer PDF keeps pdftotext's text
 
-# The swarm's daemon: one swarm for every user, always on, on the machine of `host`. Each goal a user brings is a subforum of its one
+# The F9 AI daemon: one for every user, always on, on the machine of `host`. Each goal a user brings is a swarm, a subforum of its one
 # board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of
 # its machine: users and runners reach it through ssh tunnels of their own.
 daemon:
   host: f9pc12.ijs.si
-  dir: /data0/jang/swarm     # on that machine: the board, the daemon's log and the login socket
+  dir: /data0/jang/f9-ai     # on that machine: the board, the daemon's log and the login socket
   port: 8480
   forums: /ceph/grid/home/atlas/jang/local_llm/forums   # each subforum's copy of its repository and files, group f9
   subagents: /ceph/grid/home/atlas/jang/local_llm/subagents   # the copies agents work on without a board, group f9
   poll_seconds: 20           # a runner's poll waits this long for work
-  backups: /ceph/grid/home/atlas/jang/local_llm/swarm-backups   # a copy of the board a day, private: it holds tokens
+  backups: /ceph/grid/home/atlas/jang/local_llm/f9-ai-backups   # a copy of the board a day, private: it holds tokens
   keep_backups: 14
-  masters: [jang]            # who steers the whole swarm on its Master page: every subforum, job, pc and user
-  endpoint_port: 8095        # your runner's endpoint of the swarm's models on 127.0.0.1, or the next free port; 0: none
-  login_first: true          # every use of the swarm's models, f9-swarm run too, needs your login: shared by pledge
+  masters: [jang]            # who steers F9 AI on its Master page: every subforum, job, pc and user
+  endpoint_port: 8095        # your runner's endpoint of F9 AI's models on 127.0.0.1, or the next free port; 0: none
+  login_first: true          # every use of F9 AI's models, f9-ai run too, needs your login: shared by pledge
 
-# Prompt optimization, on its page for the swarm's masters: the defaults that the page changes. A distillation reads
+# Prompt optimization, on its page for F9 AI's masters: the defaults that the page changes. A distillation reads
 # the whole board, its checks, reviews and decisions, and writes better prompts, which a master reviews before any
 # subforum takes them.
 optimize:
@@ -496,11 +496,11 @@ optimize:
   admin_words: 3000                   # the words of the Admin's manual, at most
   skill_words: 5000                   # the words of a skill's know-how, at most: swarm-architect has some 4000
 
-# The swarm: its settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
+# Swarms: these settings hold for every subforum. Without the daemon, a swarm of your own runs in a hub process on
 # your machine.
 swarm:
-  dir: /tmp/f9-swarm-{user}/swarms   # a swarm of your own: local disk, not AFS, for its board, logs and tokens
-  skip_hosts: []             # pcs the swarm leaves alone
+  dir: /tmp/f9-ai-{user}/swarms      # a swarm of your own: local disk, not AFS, for its board, logs and tokens
+  skip_hosts: []             # pcs F9 AI leaves alone
   knowledge_dir: /ceph/grid/home/atlas/jang/local_llm/knowledge_base  # the knowledge base: papers with their TeX,
                              # web pages and PDFs, sources only, with their summaries. Every user reads it; the daemon
                              # writes it, for the agents whose skills keep it; its index is beside the board
@@ -512,11 +512,11 @@ swarm:
   cbm: /ceph/grid/home/atlas/jang/local_llm/codebase-memory-mcp/v0.12.1/codebase-memory-mcp  # indexes them, from the
                              # code alone; its tools read the indexes, for every agent and user
   cbm_port: 9749             # its Lens, on 127.0.0.1 of the daemon's pc: the website passes it on at lens.localhost
-  # mail_host: localhost     # the SMTP server that takes the swarm's mail, the final reports of subforums for their
+  # mail_host: localhost     # the SMTP server that takes F9 AI's mail, the final reports of subforums for their
                              # owners and the subscribers of recurring swarms: the daemon pc's own Postfix, which
                              # delivers and retries it; "" sends none
   # mail_port: 25
-  # mail_from: ""            # the sender of the swarm's mail; "" for f9-swarm at the daemon's pc
+  # mail_from: ""            # the sender of F9 AI's mail; "" for f9-ai at the daemon's pc
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; the New subforum form, or its
                              # owner's Change its caps, sets one
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; the same
@@ -581,7 +581,7 @@ swarm:
 #                 about an agent), summary (of threads, and the drafts of checkpoints and of the final report) or
 #                 brief (the Admin's briefing). The hub gives a task of each kind to the role that takes it
 #   rank          their powers (default member): member, staff or lead, see `powers` below
-#   mode          the tools of their tasks, as for `f9-swarm run` (default read); agents that write work in
+#   mode          the tools of their tasks, as for `f9-ai run` (default read); agents that write work in
 #                 their own git worktree
 #   max_turns, task_tokens, task_minutes (sized to the contexts of the models: 54k to 160k; a task that reads
 #   its material and plans needs more than one context's worth)
@@ -790,8 +790,8 @@ roles:
 
 # The specialists the Admin may hire by name, and the skills of the agents, are in their own files: each path is
 # relative to this file, and a new subforum keeps a copy of each. The crew of a subforum,
-# its Admin's models and the agents it may have, its owner picks on its website; what each user gives the swarm,
-# they pledge with `f9-swarm login` or on the website, by clicking their name.
+# its Admin's models and the agents it may have, its owner picks on its website; what each user gives F9 AI,
+# they pledge with `f9-ai login` or on the website, by clicking their name.
 specialists: specialists.yaml
 skills: skills.yaml
 
@@ -828,4 +828,4 @@ powers:
   lead: [post, message, report, vote, create_task, assign, nudge, small_reputation]
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
-state_dir: ~/.local/state/f9-swarm
+state_dir: ~/.local/state/f9-ai

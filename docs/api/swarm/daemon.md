@@ -1,5 +1,5 @@
 # Daemon
 
-::: f9_swarm.swarm.daemon
+::: f9_ai.swarm.daemon
     options:
         show_root_heading: true

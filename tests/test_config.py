@@ -4,10 +4,10 @@ import pytest
 import yaml
 from conftest import BASE
 
-from f9_swarm.agents.claude import ClaudeModel
-from f9_swarm.compute.hosts import LocalModel
-from f9_swarm.config import DEFAULT_PATH, load_config
-from f9_swarm.swarm.roles import CrewFile
+from f9_ai.agents.claude import ClaudeModel
+from f9_ai.compute.hosts import LocalModel
+from f9_ai.config import DEFAULT_PATH, load_config
+from f9_ai.swarm.roles import CrewFile
 
 
 def test_repo_config_loads():
@@ -65,7 +65,7 @@ def test_repo_config_loads():
     for local in config.local_models():  # slots of their own: a shared pool fails every request when it runs out
         assert local.binary or ("--kv-unified" not in local.args and "--parallel" in local.args)  # llama.cpp's
     assert isinstance(config.model("claude-haiku-5.5"), ClaudeModel)
-    assert config.state_dir == Path("~/.local/state/f9-swarm").expanduser()
+    assert config.state_dir == Path("~/.local/state/f9-ai").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
     qwen_model = config.models["qwen3.8-27b-dynamic-v31"]
@@ -220,7 +220,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ),
         ({"crew": {"admin": {"models": []}}}, "models must be a non-empty list"),
         ({"crew": {"admin": {"models": ["claude"], "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
-        ({"crew": {"helper": {"models": ["claude"]}}}, "helper: the swarm has no helpers any more"),
+        ({"crew": {"helper": {"models": ["claude"]}}}, "helper: F9 AI has no helpers any more"),
         (
             {"roles": {"worker": {}}, "specialists": {"worker": {"description": "x", "models": ["m"]}}},
             "Specialist worker has the name of a role of the config",

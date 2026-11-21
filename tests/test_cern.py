@@ -23,18 +23,18 @@ import yaml
 from conftest import BASE
 from test_crew import ROLES, add_task, make_swarm
 
-from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.cern import gateway, vpn
-from f9_swarm.cern.gateway import CernClient, CernConfig, CernModel, GatewayError
-from f9_swarm.cli import main as cli
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import DEFAULT_PATH, load_config
-from f9_swarm.swarm import member
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.tools import CODE_TOOLS
+from f9_ai.agents.runs import Run, RunStore
+from f9_ai.cern import gateway, vpn
+from f9_ai.cern.gateway import CernClient, CernConfig, CernModel, GatewayError
+from f9_ai.cli import main as cli
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.config import DEFAULT_PATH, load_config
+from f9_ai.swarm import member
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.tools import CODE_TOOLS
 
 KEY = "sk-test-0123"
 GLM = {
@@ -243,14 +243,14 @@ def test_a_request_carries_the_effort_and_thinks_as_little_as_it_can_when_asked_
 def test_the_key_comes_from_the_model_then_the_environment_then_the_file(tmp_path, monkeypatch):
     monkeypatch.delenv(gateway.KEY_ENV, raising=False)
     settings = settings_of(tmp_path)
-    with pytest.raises(GatewayError, match=r"No CERN API key in .*cern-api\.key: .*`f9-swarm cern key`, or set"):
+    with pytest.raises(GatewayError, match=r"No CERN API key in .*cern-api\.key: .*`f9-ai cern key`, or set"):
         gateway.api_key(settings)
     store_key(tmp_path, key="sk-file")
     assert gateway.api_key(settings) == "sk-file"
     monkeypatch.setenv(gateway.KEY_ENV, " sk-env\n")
     assert (gateway.api_key(settings), gateway.key_source(settings)) == ("sk-env", "$CERN_API_KEY")
     team = glm(key_file="team.key")
-    with pytest.raises(GatewayError, match=r"No CERN API key in .*team\.key: .*`f9-swarm cern key --model glm`\."):
+    with pytest.raises(GatewayError, match=r"No CERN API key in .*team\.key: .*`f9-ai cern key --model glm`\."):
         gateway.api_key(settings, team)  # its own key, which the environment does not stand for
     store_key(tmp_path, "team.key", "sk-team")
     assert gateway.api_key(settings, team) == "sk-team"
@@ -409,13 +409,13 @@ def test_the_wireproxy_config_keeps_the_dns_servers_and_puts_a_password_on_the_p
     config = vpn.wireproxy_config(WIREGUARD, 4567, "pw")
     assert "DNS = 137.138.16.5, 2001:1458:201::53\n" in config  # without the search domain wireproxy refuses
     assert "Endpoint = eduvpn-02.cern.ch:51820\n" in config and "MTU = 1392\n" in config
-    assert config.endswith("\n[http]\nBindAddress = 127.0.0.1:4567\nUsername = f9-swarm\nPassword = pw\n")
+    assert config.endswith("\n[http]\nBindAddress = 127.0.0.1:4567\nUsername = f9-ai\nPassword = pw\n")
 
 
 def test_the_tunnel_starts_once_per_sign_in_and_stops(tunnel_settings):
     first = vpn.up(tunnel_settings)
     assert vpn.up(tunnel_settings) == first  # it runs: the same one
-    assert vpn.proxy_url(tunnel_settings) == f"http://f9-swarm:{first['password']}@127.0.0.1:{first['port']}"
+    assert vpn.proxy_url(tunnel_settings) == f"http://f9-ai:{first['password']}@127.0.0.1:{first['port']}"
     assert gateway.proxy_url(tunnel_settings) == vpn.proxy_url(tunnel_settings)
     config = vpn.host_file(tunnel_settings, "wireproxy.conf")
     assert stat.S_IMODE(config.stat().st_mode) == 0o600 and f"Password = {first['password']}" in config.read_text()
@@ -426,7 +426,7 @@ def test_the_tunnel_starts_once_per_sign_in_and_stops(tunnel_settings):
     assert second["pid"] != first["pid"] and gone(first["pid"])
     assert vpn.down(tunnel_settings) and gone(second["pid"])
     assert vpn.tunnel(tunnel_settings) is None and not vpn.down(tunnel_settings)
-    with pytest.raises(GatewayError, match=r"does not run on this machine: start it with `f9-swarm cern vpn up`"):
+    with pytest.raises(GatewayError, match=r"does not run on this machine: start it with `f9-ai cern vpn up`"):
         vpn.proxy_url(tunnel_settings)
 
 
@@ -799,7 +799,7 @@ def test_cern_vpn_status_says_what_to_do(config_file, tmp_path, capsys):
     path = config_file(cern={"private_dir": str(tmp_path / "private")})
     assert cli.main(["cern", "--config", str(path), "vpn", "status"]) == 1
     out = capsys.readouterr().out
-    assert "session  none: sign in with `f9-swarm cern vpn login`" in out
+    assert "session  none: sign in with `f9-ai cern vpn login`" in out
     assert "tunnel   not running on " in out and "gateway  does not answer" in out
     assert cli.main(["cern", "--config", str(path), "vpn", "up"]) == 1
     assert "No eduVPN session: sign in first" in capsys.readouterr().err

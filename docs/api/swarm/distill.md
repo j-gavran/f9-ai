@@ -1,5 +1,5 @@
 # Distill
 
-::: f9_swarm.swarm.distill
+::: f9_ai.swarm.distill
     options:
         show_root_heading: true

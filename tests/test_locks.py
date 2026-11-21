@@ -11,11 +11,11 @@ from collections.abc import Iterator
 
 import pytest
 
-from f9_swarm.agents import runs as runs_module
-from f9_swarm.agents.runs import RunStore
-from f9_swarm.compute import tunnel as tunnel_module
-from f9_swarm.compute.tunnel import Tunnel
-from f9_swarm.locks import held, local_locks
+from f9_ai.agents import runs as runs_module
+from f9_ai.agents.runs import RunStore
+from f9_ai.compute import tunnel as tunnel_module
+from f9_ai.compute.tunnel import Tunnel
+from f9_ai.locks import held, local_locks
 
 
 @pytest.fixture
@@ -134,7 +134,7 @@ def test_a_run_chooses_its_host_without_the_lock_when_another_holds_it_too_long(
 def test_the_embedder_stays_up_and_a_model_may_keep_its_server_as_long_as_it_likes(config_file):
     from pathlib import Path
 
-    from f9_swarm.config import load_config
+    from f9_ai.config import load_config
 
     shipped = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
     embedder = shipped.models["qwen3-embedding-0.6b"]

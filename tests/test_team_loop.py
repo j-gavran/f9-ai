@@ -9,13 +9,13 @@ import time
 import pytest
 from test_crew import ROLES, add_task, end_processes, make_swarm
 
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.swarm import member
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.swarm import member
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.powers import Actor
 
 SKILLS = {
     "find-sources": {

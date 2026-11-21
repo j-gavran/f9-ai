@@ -1,5 +1,5 @@
 # Member
 
-::: f9_swarm.swarm.member
+::: f9_ai.swarm.member
     options:
         show_root_heading: true

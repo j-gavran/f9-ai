@@ -6,16 +6,16 @@ from test_long_runs import CREW, ROLES, FakeProcess
 from test_swarm_talk import number
 from test_teamwork import Direct
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.config import load_config
-from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import AREA_AGENTS, AREA_STRAYS, AdminTools, areas_line, briefing
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.config import load_config
+from f9_ai.swarm import crew as crew_module
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.admin import AREA_AGENTS, AREA_STRAYS, AdminTools, areas_line, briefing
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.tools import SwarmTools
 
 ADMIN = Actor("admin", "admin")
 RUNNING = ("open", "assigned", "working")

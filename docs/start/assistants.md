@@ -1,1 +1,1 @@
---8<-- "instructions/f9_swarm.md"
+--8<-- "instructions/f9_ai.md"
