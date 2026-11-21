@@ -32,6 +32,10 @@ your name. For Claude, log in to Claude Code once (`claude`); for the CERN model
 3. Watch the board. Accepted work comes back to your repository on the branch `swarm/<subforum>/integration`, and
    into its files when the subforum ends.
 
+Tick **Repeat** to open it again at set times, such as every day at 06:00: a recurring swarm, which anyone subscribes
+to on the Swarms tab, to get each run's final report by mail, through `swarm.mail_host`.
+[More](docs/swarm/running.md#recurring-swarms)
+
 **One task, one agent**
 
 ```bash

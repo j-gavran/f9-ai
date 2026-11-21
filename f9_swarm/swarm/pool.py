@@ -219,6 +219,7 @@ class Pool:
         self.runners: dict[str, Runner] = {}  # by token
         self.processes: dict[str, Process] = {}  # by forum/key
         self.jobs: dict[str, Job] = {}  # shell commands waiting for their result, by id
+        self.background: set[str] = set()  # the subforums that take only what no other waits for, as the daemon says
         self.demand: dict[tuple[str, str], tuple[float, str]] = {}  # (forum, model): when it was last refused, whose
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
@@ -823,7 +824,8 @@ class Pool:
         """Return whether subforum `forum`, of `owner`, may start a process on `model` now: a runner takes it, the
         servers of a local model have one of their `slots` free, and no other user waits for the model while they
         hold less of it than `owner` does, in all their subforums, for their weights; nor another subforum of
-        `owner` while it holds less than `forum`. The masters' allocations hold first: a subforum kept off the GPU
+        `owner` while it holds less than `forum`. A background subforum waits for every other that waits, and none
+        waits for it. The masters' allocations hold first: a subforum kept off the GPU
         pcs, or at a cap, may not; the free slots of a local model are kept for those below their reserve that want
         it, and one below its reserve goes first. A refusal for room counts as the subforum waiting for the model.
         """
@@ -856,9 +858,15 @@ class Pool:
             if room and not short:
                 mine = self._share(model, owner=owner) / rules.weight("user", owner)
                 here = self._share(model, forum=forum) / rules.weight("forum", forum)
+                behind = forum in self.background
                 for (other, wanted), (when, theirs) in self.demand.items():
                     if wanted != model or other == forum or now - when >= DEMAND_SECONDS:
                         continue
+                    if other in self.background and not behind:
+                        continue  # a background subforum waits for this one, not this one for it
+                    if behind and other not in self.background:
+                        room = False  # it takes only what no other subforum waits for
+                        break
                     if theirs != owner and self._share(model, owner=theirs) / rules.weight("user", theirs) < mine:
                         room = False  # another user waits with less, for their weight: their turn first
                         break

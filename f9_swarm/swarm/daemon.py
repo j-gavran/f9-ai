@@ -70,10 +70,12 @@ from f9_swarm.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_swarm.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_swarm.swarm.lifecycle import check_time, files_of, time_left
 from f9_swarm.swarm.link import FORUM_HEADER, prepare_shared
+from f9_swarm.swarm.mail import report_mail, send
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.optimize import Optimizer
 from f9_swarm.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_swarm.swarm.recurring import ROOM_CHARS, Schedules, check_address
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_swarm.swarm.roles import NAME, RESERVED, Skill
 from f9_swarm.swarm.subagents import Subagents
@@ -202,6 +204,10 @@ class Swarm:
         self.library = Library(self.directory / "library.db")
         self.seed_library()
         self.optimizer = Optimizer(self)  # how the swarm learns from its board: distillations, versions
+        # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
+        self.schedules = Schedules(
+            self.board, self.open_forum, self.last_run, self.open_forums, limits.admin_body_chars
+        )
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of the swarm, who steers every subforum, job, pc and user: one of
@@ -526,6 +532,7 @@ class Swarm:
             run_on = str(data.get("run_on") or "any")
             if run_on not in RUN_ON:
                 raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
+            email = check_address(str(data.get("email") or ""))
             repo = directory / "repo"
             workdir = str(repo) if (repo / ".git").exists() else str(data.get("source") or "")
             if not (repo / ".git").exists():
@@ -548,6 +555,9 @@ class Swarm:
                 ("admin_mode", "manual" if data.get("seat") else ""),  # its owner's Claude Code plays the Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
+                ("background", "1" if data.get("background") else ""),  # it takes what no other swarm waits for
+                ("email", email),  # its final report goes there when it closes
+                ("recurring", str(data.get("recurring") or "")),  # the recurring swarm it is a run of
             ):
                 board.set(key, value)
             board.add_actor("admin", "admin")
@@ -582,12 +592,12 @@ class Swarm:
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars, "goal_chars": settings.admin_body_chars,
-            "prompts": self.library.active(),
+            "prompts": self.library.active(), "mail": bool(settings.mail_host),
         }  # fmt: skip
 
-    def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Open a subforum for `user` from the website, with its title and description, the folder it works on if
-        any, its Admin and its crew; and return where it is. Their runner makes its folder, as them.
+    def check_form(self, data: dict[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+        """Return the title, the goal, the folder and the crew settings that `data`, the website's form for a new swarm,
+        gives, checked: before the folder of a subforum is made, and before a recurring swarm keeps them.
         """
         title = " ".join(str(data.get("title") or "").split())
         goal = str(data.get("description") or "").strip()
@@ -600,6 +610,14 @@ class Swarm:
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config)
         check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
+        check_address(str(data.get("email") or ""))
+        return title, goal, workdir, settings
+
+    def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Open a subforum for `user` from the website, with its title and description, the folder it works on if
+        any, its Admin and its crew; and return where it is. Their runner makes its folder, as them.
+        """
+        title, goal, workdir, settings = self.check_form(data)
         try:
             forum = folders.check_name(str(data.get("name") or ""), self.taken_names())
         except ValueError as e:
@@ -619,6 +637,84 @@ class Swarm:
         )  # fmt: skip
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
+
+    def add_recurring(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Keep a recurring swarm of `user` from the website's form for a new swarm, with the times it runs at: each
+        opens a run of it as the form would, whose goal tells what the last run did. Return it as the website lists it.
+        """
+        _, goal, _, _ = self.check_form(data)  # what each run is checked for as it opens, now as well
+        room = self.config.swarm.admin_body_chars - ROOM_CHARS
+        if len(goal) > room:
+            raise BoardError(
+                f"The goal of a recurring swarm is at most {room} characters: each run adds what the last did."
+            )
+        found = self.schedules.add(user, data, self.taken_names())
+        self._front = None  # the website lists it at once
+        return found
+
+    def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume or delete it, which its owner
+        does, or a master deletes; or subscribe them, any user, with the address `data` gives, or unsubscribe them.
+        """
+        found: dict[str, Any]
+        if action == "run":
+            found = {"run": self.schedules.run_now(name, user)}
+        elif action in ("pause", "resume"):
+            self.schedules.pause(name, user, action == "pause")
+            found = {"recurring": name, action: True}
+        elif action == "delete":
+            self.schedules.remove(name, user, self.is_master(user))
+            found = {"deleted": name}
+        elif action in ("subscribe", "unsubscribe"):
+            self.schedules.subscribe(name, user, str(data.get("email") or "") if action == "subscribe" else None)
+            found = {"recurring": name, "subscribed": action == "subscribe"}
+        else:
+            raise NotFound(f"A recurring swarm runs now, pauses, resumes, is deleted or subscribed to: not {action}.")
+        self._front = None
+        return found
+
+    def last_run(self, forum: str) -> dict[str, Any] | None:
+        """Return when run `forum` of a recurring swarm ran, and its final report; None for one the board has no more."""
+        if forum not in self.board.forums():
+            return None
+        board = self.board.scope(forum)
+        signed = board.get_post(int(board.get("report_post") or 0))
+        return {
+            "forum": forum, "started": float(board.get("created") or 0), "closed": float(board.get("closed") or 0),
+            "report": signed["body"] if signed is not None else "",
+        }  # fmt: skip
+
+    def open_forums(self) -> set[str]:
+        """Return the subforums whose hubs run now."""
+        with self._lock:
+            return set(self.hubs)
+
+    def finish(self, forum: str, hub: Hub) -> None:
+        """Shut subforum `forum` down, as its `hub` runs it, then mail its final report to whom asked for it."""
+        hub.shutdown()
+        self.mail_report(forum)
+
+    def mail_report(self, forum: str) -> None:
+        """Mail the final report of subforum `forum`, which closed, to the address its owner gave it, and to the
+        subscribers of the recurring swarm it is a run of; its log says to how many it went, never to whom.
+        """
+        board = self.board.scope(forum)
+        recurring = board.get("recurring")
+        addresses = set(self.schedules.subscribers(recurring)) if recurring else set()
+        if board.get("email"):
+            addresses.add(board.get("email"))
+        if not addresses or not self.config.swarm.mail_host:
+            return
+        subject, text = report_mail(board, forum, recurring)
+        sent = 0
+        for address in sorted(addresses):  # one mail each: no subscriber sees the others' addresses
+            try:
+                send(self.config.swarm, address, subject, text)
+                sent += 1
+            except OSError as e:
+                logger.warning(f"The final report of {forum} was not mailed to one of its addresses: {e}")
+        board.log("mail", "hub", "swarm", f"The final report was mailed to {sent} of {len(addresses)} address(es).")
+        logger.info(f"The final report of {forum} was mailed to {sent} of {len(addresses)} address(es)")
 
     def taken_names(self) -> set[str]:
         """Return the names no new subforum may have: those of the subforums the board has or had, and of the folders
@@ -675,6 +771,7 @@ class Swarm:
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
                 "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),
                 "time": time_left(board), "seat": board.get("admin_mode") == "manual",  # its owner's Claude Code plays it
+                "background": bool(board.get("background")), "recurring": board.get("recurring"),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -1019,7 +1116,10 @@ class Swarm:
         """Return what every page of the website shows, for `user`: the subforums, the topics of every subforum, the
         runners, the pledges, the spend and the masters' allocations.
         """
-        return {**self.front_data(), "user": user, "master": self.is_master(user)}
+        return {
+            **self.front_data(), "user": user, "master": self.is_master(user),
+            "subscribed": self.schedules.subscribed(user),  # the recurring swarms they get the reports of, and where
+        }  # fmt: skip
 
     def mcp_users(self) -> list[dict[str, Any]]:
         """Return the users whose MCP clients the swarm heard of in the last MCP_DAY, one each: their clients, how many
@@ -1047,7 +1147,7 @@ class Swarm:
                 "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
                 "mcp": self.mcp_users(), "budget": self.pool.budget,
-                "allocations": self.pool.allocations.as_dict(),
+                "allocations": self.pool.allocations.as_dict(), "recurring": self.schedules.listing(),
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)
@@ -1271,8 +1371,18 @@ class Swarm:
             self.back_up()
         except (OSError, sqlite3.Error) as e:
             logger.warning(f"The backup of the board failed: {e}")
+        try:
+            self.schedules.step()
+        except (OSError, sqlite3.Error) as e:
+            logger.warning(f"The round of the recurring swarms failed: {e}")
         with self._lock:
             forums = sorted(self.hubs)
+            hubs = dict(self.hubs)
+        background = set()
+        for name, found in hubs.items():
+            if found.board.get("background"):
+                background.add(name)
+        self.pool.background = background  # they take only what no other swarm waits for
         if forums:
             self._turn = (self._turn + 1) % len(forums)
             forums = forums[self._turn :] + forums[: self._turn]
@@ -1285,7 +1395,9 @@ class Swarm:
                     with self._lock:
                         del self.hubs[forum]
                         # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
-                        closing = threading.Thread(target=hub.shutdown, daemon=True, name=f"close-{forum}")
+                        closing = threading.Thread(
+                            target=self.finish, args=(forum, hub), daemon=True, name=f"close-{forum}"
+                        )
                         self._closing[forum] = closing
                         closing.start()  # under the lock: no reopening finds it closed but not yet closing
                     continue
@@ -1958,6 +2070,13 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     self._json(200, swarm.open_forum(swarm.user(token), data))
                 else:
                     self._json(200, swarm.forums_of(swarm.user(token) if query.get("mine") else None))
+                return
+            if parts == ["api", "recurring"]:
+                user = swarm.user(token)
+                self._json(200, swarm.add_recurring(user, data) if method == "POST" else swarm.schedules.listing())
+                return
+            if parts[:2] == ["api", "recurring"] and len(parts) == 4 and method == "POST":
+                self._json(200, swarm.recurring_action(swarm.user(token), parts[2], parts[3], data))
                 return
             if parts[:1] == ["f"] and len(parts) >= 2:
                 forum = parts[1]

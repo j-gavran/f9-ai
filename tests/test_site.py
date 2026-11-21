@@ -395,7 +395,7 @@ def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
     assert 'await (giving ? send("/api/admin/seat", {take: false}) : send("/api/wake", {}));' in site
     assert 'wake.textContent = state.seat ? "Give the Admin back" : "Wake the Admin now";' in site  # its seat back
     assert '<input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>' in front
-    assert 'seat: field("seat").checked' in front
+    assert 'seat: !repeating && field("seat").checked' in front  # not of a recurring swarm, whose runs nobody plays
     assert 'open ? act("Wake Admin", `forums/${name}/wake`) : ""' in front
 
 

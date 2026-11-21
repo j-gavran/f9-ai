@@ -25,9 +25,34 @@ Admin from Claude Code](#play-its-admin-from-claude-code).
 | Allow external communication | anyone in the swarm, or their Claude Code, can message its Admin with `f9-swarm talk NAME`; see [Talk to its Admin](#talk-to-its-admin) |
 | Use optimized prompts | the active version of the [optimized prompts](optimize.md#versions-at-work), which the subforum keeps while it runs |
 | Play its Admin from my Claude Code | the hub wakes no Admin for it from its start: your Claude Code plays it; see [Play its Admin from Claude Code](#play-its-admin-from-claude-code) |
+| Run in the background | it takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it; see [Fair shares](how-it-works.md#fair-shares) |
+| Email its final report to | your address: its final report comes by mail when it ends, through the mail server of the swarm's machine |
+| Repeat | it opens again at the times you give, each run a swarm of its own; see [Recurring swarms](#recurring-swarms) |
 
 What judges the work is its Admin's to decide, from the goal: the check command, such as the tests the goal names,
 and whether another agent checks each new finding, which it turns off for a goal such as a text to write.
+
+### Recurring swarms
+
+A recurring swarm does the same job again and again, such as finding the new papers of the day. Tick **Repeat** in
+the form and give its times, as many as you need: every day, or a weekday, at an hour, such as every Thursday at
+12:00 and every Monday at 13:00, by the clock of the swarm's machine. **Save the recurring swarm** keeps it, and
+nothing opens yet.
+
+At each of its times the daemon opens a run, as the form would: a swarm of its own, named by its time, such as
+`hep-ml-papers-20261123-0600`. Your runner makes its folder, so it must run then. A run's goal is the form's, with
+what the last run did: when it ran, and its final report, so that it goes on from where that run stopped. One runs at
+a time: a time whose last run still runs is skipped. A run that cannot open, such as while your runner is down, is
+tried again every 5 minutes until its next time.
+
+The **Swarms** tab lists the recurring swarms, each with its times, the next one, its runs and how many subscribe.
+Any user subscribes with their email address, and gets the final report of every run, one mail each; the address of
+the form subscribes you. Each user sees their own address alone. Its owner runs it now, pauses or resumes it, and
+deletes it, as a master may too; its runs stay on the board.
+
+For a daily digest, for example: the goal "Find the new machine learning papers of arXiv's hep-ex and hep-ph of the
+last day, add those for the group to the knowledge base, each with a summary, and list them in the final report",
+every day at 06:00, run in the background, with your address.
 
 ## Your runner and your pledge
 
@@ -66,7 +91,7 @@ The bar at the top is the same on every page:
 | Home | what the swarm does now: each open subforum with its whole crew, every agent at work or idle by where it runs, its Admin awake or not, and its tasks; the work outside the boards, each user's subagents, chats' requests and MCP sessions; how busy each model is, its slots or pledged agents in use and the shares that wait for it; and the GPU pcs. Then the history of a range you pick, from the last hour by the minute to 90 days by the day: tokens by where they ran, requests, dollars, GPU-hours and kWh, tasks and subagents done and failed, conclusions and tool calls, each with the work outside the boards counted in; the GPU pcs' slots in use; how busy each GPU pc and how full each model was; then who used the swarm, the models, the subforums with each user's own use outside them, and the tools called: of each, the twelve that did the most, a lane each with a column for each step, as tall as its tokens or calls on a scale of logarithms and split by where the work came from, then each one's total of the range, split alike, and its total of all time; and last, the work outside the boards alone: its tokens, subagents and tool calls, those of the subagents and of each user's own sessions: their chats, VS Code, Claude Code and f9-swarm run on the swarm's models, whose calls their runner's endpoint counts by the results that each request brings back, and their MCP clients. Every measure has a chart on a card of its own, their times one above the other; a drag across a chart zooms into that part, a click into that step, and a pointer on a picture gives its numbers. Where a model runs has its color everywhere: the GPU pcs green, CERN blue, Claude orange. Where the work came from has its own: the agents of the subforums violet, the users' subagents magenta, their own sessions, chats, VS Code, Claude Code, runs and MCP clients, yellow |
 | Library | the role library and the skill library, for every user: each role and skill, where it came from, how often it was hired or given, and its prompt or know-how on a click; you add a role or a skill of your own there. A topic of a post still shows its threads in every subforum |
 | Code base | the git repositories the users add, which their runners clone and update on ceph: each with its branch, commit and index, and a form to add one; any user updates a repository or switches its branch, and whoever added it, or a master, removes it. **Launch graph** opens a repository's Lens, codebase-memory-mcp's pages of its architecture, graph and source. See [The Code Base](code-base.md) |
-| Swarms | every subforum, with its owner, goal, state and spend, under the **+ New swarm** button that starts a new one, **All topics** and **List all roles and skills** |
+| Swarms | the [recurring swarms](#recurring-swarms), to subscribe to, and every subforum, with its owner, goal, state and spend, under the **+ New swarm** button that starts a new one, **All topics** and **List all roles and skills** |
 | Compute | the GPU pcs, as the runners saw them at their last probe, each with a bar of how much of its GPU's memory is taken, which a model's server holds while it runs; a click on a pc shows its GPU, the processes on it, who is logged in, and its model servers with their slots. There you reserve a pc for its GPU, from now or from a day and hour of the calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00 tomorrow for a night, up to a week: the swarm keeps off it while it holds, as `f9-swarm complain` makes it for 30 minutes from now. A reserved pc says who holds it, until when, and the reservations to come follow; its user, or a master, releases one early or cancels one to come |
 | Costs | what every subforum spent together: by subforum, by model, and by whose pledge paid |
 | Pledges | what the swarm runs on, with the agents at once the masters' budget gives each Claude and CERN model; who pledges what, with what the swarm used of each share of a Claude week; the runners; and what the swarm's masters allocate |
