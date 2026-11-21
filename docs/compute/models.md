@@ -21,7 +21,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | for crews that pick it |
-| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-Q4_K_XL, 17.6 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it |
+| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: the longest context with its whole speed |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
@@ -65,17 +65,17 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
 | `nemotron-3.5-bolt-74b-a9b` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
-| `inkling-2-mini` | 144k, one slot; f16 cache; DSpark drafts five tokens at a time | 23.6 GB | 90 tok/s, 43% of the drafts accepted, 67 without the draft; 58 with a 34k-token transcript, 44 at 132k |
+| `inkling-2-mini` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 24.0 GB | 77 tok/s, also with a 30k-token transcript, 59 at 100k, 36 to 39 at 184k; 67 without the draft |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to
   another user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: qwen3.8-27b
-  128k or 96k, nanbeige4.3-33b 48k or 40k, nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini 128k or 96k. A server starts with the largest context the free memory
+  128k or 96k, nanbeige4.3-33b 48k or 40k, nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini 160k or 128k. A server starts with the largest context the free memory
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
-  its first line; Nanbeige4.3-33B did the same with 48k in 27 s, and Inkling 2 Mini found three codes hidden at 10%,
-  50% and 90% of 132k tokens, read in 84 s.
+  its first line; Nanbeige4.3-33B did the same with 48k in 27 s, and Inkling 2 Mini, filled to 184k, found three codes
+  hidden at 10%, 50% and 90% of it, read in two minutes, and took three more turns.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, nemotron-3.5-bolt-74b-a9b and
   inkling-2-mini: an
   agent gets the whole context, and a second agent's request waits for the first's.
@@ -123,8 +123,12 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
   banded FlashAttention computes without writing it out, but only with a 16-bit cache in a single stream. With a
   q8_0 cache, the bias of a batch of prompt tokens against the whole context needed 17.7 GB more, and two slots
   fall back to the same path; so one slot, a 16-bit cache, and batches of 256 tokens (`-ub 256`), as the scratch
-  memory grows with the batch times the context: 144k fit next to its 17.6 GB of weights and its draft, 128k with
-  batches of 512, which read prompts 10% faster.
+  memory grows with the batch times the context. Next to Unsloth's UD-IQ4_XS, 15.7 GB, 192k fit; its UD-Q4_K_XL,
+  as close to the 8-bit weights by Unsloth's measure (mean KLD 0.0107 against 0.0109) and 1.9 GB larger, left room
+  for 144k. The model takes 1M, but no GPU of 24 GB does: its cache alone would take 34 GB. More than 192k fits with
+  some of its experts on the CPU: with those of its last 4 layers, 256k ran at 45 to 58 tok/s and read prompts at
+  half the speed, and failed at 165k for lack of scratch; with those of its 12 layers that run once, 352k ran at 38
+  to 48 tok/s.
 
 ## Adding a model
 
