@@ -27,9 +27,9 @@ from f9_swarm.compute import hosts
 from f9_swarm.compute.hosts import HostState
 from f9_swarm.config import load_config
 from f9_swarm.indico import IndicoConfig
+from f9_swarm.swarm import branches, copies, forums
 from f9_swarm.swarm import daemon as daemon_module
 from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import forums
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.board import URGENT, BoardError
 from f9_swarm.swarm.client import HubClient, HubError
@@ -49,6 +49,7 @@ from f9_swarm.swarm.pool import (
 )
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.runner import Runner
+from f9_swarm.swarm.subagents import Subagent
 
 ME = getpass.getuser()
 CLAUDE = SimpleNamespace(backend="claude", family="c")  # a Claude model, as the pool tells one
@@ -316,6 +317,14 @@ def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     )  # no posts of all
 
 
+def test_how_busy_each_model_is_leaves_out_a_local_model_the_masters_budget_stops(swarm, monkeypatch):
+    daemon, _, _ = swarm
+    monkeypatch.setattr(daemon_module, "capacity_of", lambda model, report, out, skip: 2)  # two slots, up or free
+    assert {row["model"]: row["capacity"] for row in daemon.loads() if row["tier"] == "local"} == {"m": 2, "small": 2}
+    daemon.pool.set_budget({"m": 0, "small": 1})  # the masters keep the crews on small, an agent at a time
+    assert {row["model"]: row["capacity"] for row in daemon.loads() if row["tier"] == "local"} == {"small": 1}
+
+
 def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     daemon, config, url = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
@@ -507,6 +516,43 @@ def test_a_closed_subforum_keeps_its_board(swarm, runner, tmp_path):
     wait_for(lambda: (daemon.forums / forum / "report.md").is_file())
     assert forum not in daemon.hubs and owner.get("/api/state")["status"] == "stopped"
     assert httpx.get(f"{url}/f/{forum}/api/threads", params={"token": runner.token}).status_code == 200
+
+
+def test_a_subforum_that_ends_gives_its_accepted_work_into_the_checkout_it_came_from(
+    swarm, runner, tmp_path, monkeypatch
+):
+    daemon, config, url = swarm
+    monkeypatch.setattr(runner_module, "SYNC_SECONDS", 0.0)
+    checkout = repository(tmp_path / "proj")
+    forum = join(daemon, config, runner.token, checkout, source_host=runner.host)  # as the runner made its copy
+    board = daemon.board.scope(forum)
+    tree = branches.integration_tree(daemon.forums / forum)
+    wait_for(tree.is_dir)  # its hub checked out the integration branch
+    (tree / "calc.py").write_text("x = 2\n")  # its accepted work
+    subprocess.run(
+        ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Fix"], check=True
+    )
+    assert (checkout / "calc.py").read_text() == "x = 1\n"  # nothing goes back while it runs
+    owner = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum})
+    owner.post("/api/stop", {"reason": "done"})
+    wait_for(lambda: board.get("given_back"))
+    assert (checkout / "calc.py").read_text() == "x = 2\n"  # in your files, as a change you commit when you want
+    said = [event["reason"] for event in board.events(limit=50) if event["kind"] == "given"]
+    assert said == [f"Its accepted work is applied in {checkout}: calc.py"]  # on its log
+
+
+def test_the_runner_gives_back_the_changes_of_a_done_agent_that_no_session_took(swarm, runner, tmp_path, monkeypatch):
+    daemon, _, _ = swarm
+    monkeypatch.setattr(runner_module, "SYNC_SECONDS", 0.0)
+    proj = repository(tmp_path / "proj")
+    copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)  # as your session made it, on this machine
+    (copy / copies.REPO / "calc.py").write_text("x = 3\n")  # the agent's work, on whichever runner
+    copies.write_changes(copy)
+    agent = Subagent("ab12cd34", ME, "m", "write", str(proj), "", "Fix calc.py", copy=str(copy), status="done")
+    agent.ended = time.time()
+    daemon.subagents.agents[agent.id] = agent  # done, and no session of yours asked for it
+    wait_for(lambda: (proj / "calc.py").read_text() == "x = 3\n")
+    assert json.loads((copy / copies.GIVEN).read_text())["given"] is True  # once, whoever comes first
 
 
 def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runner, tmp_path, monkeypatch):

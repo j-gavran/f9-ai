@@ -417,9 +417,7 @@ function agentDot(agent, rows) {
 }
 
 function homeCrews(now) {
-  if (!now.forums.length) {
-    return `<div class="empty-note">No subforum is open. <a href="#/new">Open one</a> to put the swarm to work.</div>`;
-  }
+  if (!now.forums.length) return "";
   const rows = now.forums.slice().sort((a, b) => b.crew.filter((x) => x.working).length - a.crew.filter((x) => x.working).length || b.created - a.created).map((forum) => {
     const crew = forum.crew.slice().sort((a, b) => (b.working - a.working) || TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
     const dots = crew.map((agent) => agentDot(agent, [

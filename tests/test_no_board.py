@@ -359,6 +359,43 @@ def test_plain_words_find_the_arxiv_papers_that_have_them_all(config, tmp_path):
     assert searched == ["all:ttH AND all:charm", "ti:ttH"]
 
 
+def test_a_copys_changes_go_back_into_its_folder_once_on_its_own_machine_and_never_over_yours(tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    subprocess.run(["git", "init", "-q", str(proj)], check=True)
+    (proj / "a.py").write_text("x = 1\ny = 1\n")
+    (proj / "gone.txt").write_text("old\n")
+    subprocess.run(["git", "-C", str(proj), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(proj), *copies.IDENTITY, "commit", "-qm", "start"], check=True)
+    shared = tmp_path / "subagents"
+    copy, _ = copies.make_copy(shared, ME, proj)
+    assert copies.give_back(copy) is None  # nothing changed yet
+    repo = copy / copies.REPO
+    (repo / "a.py").write_text("x = 2\ny = 1\n")
+    (repo / "new.txt").write_text("made\n")
+    (repo / "gone.txt").unlink()
+    copies.write_changes(copy)
+    monkeypatch.setattr(copies.socket, "gethostname", lambda: "elsewhere")
+    assert copies.give_back(copy) is None  # a copy of another machine's folder: its /data0 is not this one's
+    monkeypatch.undo()
+    given = copies.give_back(copy)
+    assert given == (True, f"Its changes are applied in {proj}: a.py, gone.txt, new.txt")
+    assert (proj / "a.py").read_text() == "x = 2\ny = 1\n" and (proj / "new.txt").read_text() == "made\n"
+    assert not (proj / "gone.txt").exists()  # as uncommitted changes, which you commit when you want
+    assert copies.give_back(copy) == given  # once: what became of them, told again
+    second, _ = copies.make_copy(shared, ME, proj)
+    (second / copies.REPO / "a.py").write_text("x = 2\ny = 2\n")
+    copies.write_changes(second)
+    (proj / "a.py").write_text("x = 9\ny = 9\n")  # you changed those lines since
+    kept, said = copies.give_back(second)
+    assert not kept and said.startswith(f"Its changes did not apply in {proj} (")
+    assert said.endswith("), so your files are as they were") and (proj / "a.py").read_text() == "x = 9\ny = 9\n"
+    third, _ = copies.make_copy(shared, ME, proj)
+    (third / copies.REPO / "b.txt").write_text("by hand\n")
+    copies.write_changes(third)
+    subprocess.run(["git", "apply", str(third / copies.PATCH)], cwd=proj, check=True)  # you took it yourself
+    assert copies.give_back(third) == (True, f"Its changes are in {proj} already")
+
+
 def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_reports(config, tmp_path):
     started: list[dict[str, Any]] = []
     agents: dict[str, dict[str, Any]] = {}
@@ -415,8 +452,11 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     assert started[1]["workdir"] == str(proj) and copy.parent == tmp_path / "subagents" / ME  # in the shared folder
     report = tools.call("agent_status", json.dumps({"ids": ["a2"]}))
     patch = config.state_dir / "subagents" / "a2.patch"  # yours, kept beside your runs
-    assert f"Its changes, to a.py: the patch {patch}. Review it, and apply it in {proj}" in report
-    assert patch.is_file() and (proj / "a.py").read_text() == "x = 1\n"  # your folder stays as it is, till you apply
+    assert f"Its changes are applied in {proj}: a.py." in report  # done: what it changed is in your folder
+    assert patch.is_file() and (proj / "a.py").read_text() == "x = 2\n"
+    (proj / "a.py").write_text("x = 3\n")  # yours since
+    again = tools.call("agent_status", json.dumps({"ids": ["a2"]}))
+    assert f"Its changes are applied in {proj}: a.py." in again and (proj / "a.py").read_text() == "x = 3\n"  # once
     assert tools.call("agent_status", "{}") == (
         "- a2 done, on claude, mode write, with a patch: Fix a.py\n- a1 done, on glm, mode none: Find the charm paper.\n"
         "agent_status with ids gives their reports."

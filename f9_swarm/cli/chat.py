@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,7 +19,7 @@ from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config, Model
 from f9_swarm.log import logger
 from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.copies import patched_files, repo_root
+from f9_swarm.swarm.copies import give_back
 from f9_swarm.swarm.endpoint import AGENT, chat_models, default_model, endpoint_env, endpoint_of, window
 from f9_swarm.swarm.resources import fetch_patch, start_subagent, user_client
 from f9_swarm.swarm.runner import claude_login
@@ -433,15 +432,11 @@ def pool_run(config: Config, client: HubClient, run: Run, model: Model, effort: 
         return 130
     result = dict(found.get("result") or {})
     patch = fetch_patch(config, found)
-    if patch is not None:
-        top = repo_root(workdir) or workdir
-        applied = subprocess.run(
-            ["git", "apply", "--whitespace=nowarn", str(patch)], cwd=top, capture_output=True, text=True, check=False
-        )
-        if applied.returncode == 0:
-            logger.info(f"Its changes are applied in {top}: {', '.join(patched_files(patch))}")
-        else:
-            logger.warning(f"Its changes did not apply in {top} ({applied.stderr.strip()[:300]}): they are in {patch}")
+    given = give_back(Path(str(found["copy"]))) if patch is not None and found.get("copy") else None
+    if given is not None and given[0]:
+        logger.info(given[1])
+    elif given is not None:
+        logger.warning(f"{given[1]}: they are in {patch}")
     final = str(result.get("final") or "")
     if as_json:
         shown = {**result, "final": final, "patch": str(patch) if patch is not None else ""}

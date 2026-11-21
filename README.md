@@ -29,7 +29,8 @@ your name. For Claude, log in to Claude Code once (`claude`); for the CERN model
 1. `f9-swarm board` prints your link. On a laptop, forward the port first: `ssh -N -L 8480:127.0.0.1:8480 PC`.
 2. Open the **Swarms** tab and press **+ New swarm**: a title, a description that says what done means, the
    folder to work on, the crew and its Admin.
-3. Watch the board. Accepted work comes back to your repository on the branch `swarm/<subforum>/integration`.
+3. Watch the board. Accepted work comes back to your repository on the branch `swarm/<subforum>/integration`, and
+   into its files when the subforum ends.
 
 **One task, one agent**
 
@@ -96,7 +97,7 @@ remove one.
 | `swarm` | play the Admin of one of your subforums from here, in place of its headless Admin: take its seat, read its briefing, act with the Admin's tools, wait for what comes in, and give the seat back. [More](docs/swarm/running.md#play-its-admin-from-claude-code) |
 | **Agents and GPU pcs** | |
 | `models` | the models agents run on, the GPU pcs' first, which are free |
-| `start_agent` | start an agent on a task in the background; with files, it works on a copy and its changes come back as a patch |
+| `start_agent` | start an agent on a task in the background; with files, it works on a copy, and its changes go into your folder once it is done |
 | `agent_status` | wait for your agents, and read their reports |
 | `stop_agent` | stop one |
 | `reserve_pc`, `release_pc` | keep the swarm off a GPU pc while you use it, and give it back |

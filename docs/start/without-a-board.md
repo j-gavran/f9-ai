@@ -33,10 +33,14 @@ share of yours, beside your subforums, under the masters' allocations.
       editor's workspace folder, which VS Code gives the swarm's tools when they ask; else where they run. Never
       your home folder, nor one that holds it, in any mode: its copy would be too large, and readable by the
       group. Such an agent, or a run, is refused, with the folder to give instead: your project's.
-    - **What it changed comes back as a patch**, beside your runs (`~/.local/state/f9-swarm/subagents/`). Your
-      session reviews it and applies it with `git apply` at the top, which reaches into the nested repositories
-      too, and works in a folder without git as well; a run on a pledge applies it at its end. Your folder itself
-      is never touched by an agent elsewhere, and never gets a `.git` of the swarm's.
+    - **What it changed goes into your folder once it is done**: your files changed, new files made and gone ones
+      removed, into the nested repositories too, as changes you commit when you want. Your session puts them there
+      as it hears the agent is done, or your runner within a minute when no session did, and only on the machine
+      the copy came from, as each pc has a `/data0` of its own; a run on a pledge does it at its end. Changes that
+      no longer apply as a whole, such as to lines you changed since, leave your files as they were: the patch is
+      then beside your runs (`~/.local/state/f9-swarm/subagents/`), for `git apply` at the top. An agent that did
+      not end done, such as one stopped, leaves its patch there too. Your folder never gets a `.git` of the
+      swarm's.
     - Its report comes back through the daemon.
 
 | | What it is | Its models |

@@ -2092,6 +2092,7 @@ class Hub:
         self.board.set("started", str(time.time()))
         self.board.set("closed", "")
         self.board.set("time_told", "")  # the wrap-up and the end of the new time are told again
+        self.board.set("given_back", "")  # its new accepted work goes into its owner's checkout as it ends again
         self.board.log("reopen", by, "swarm", f"{by} wrote #{post} in the closed subforum", post=post)
         self.board.raise_item(
             "admin", "reopened",
