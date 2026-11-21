@@ -285,8 +285,8 @@ with its subforum.
   \draw[flow] (mine) -- (copy);
   \draw[flow] (copy) -- (tasks);
   \draw[flow] (tasks) -- (result);
-  \draw[flow] (result.south) -- ++(0,-0.8) -| node[pos=0.25,below,note,text width=10cm]{your runner brings it back,
-    as the branch \texttt{swarm/<name>/integration}: you merge it if you like it} (mine.south);
+  \draw[flow] (result.south) -- ++(0,-0.8) -| node[pos=0.25,below,note,text width=10cm]{your runner brings it back:
+    the branch \texttt{swarm/<name>/integration}, and your files when it ends} (mine.south);
 \end{tikzpicture}
 \end{center}
 
@@ -728,11 +728,12 @@ You can also close it whenever you want, with \emph{Stop it} in the side panel o
 everyone to read, and \cmd{f9-swarm report} shows the final report.
 To go on with a closed subforum, comment on its board or edit its goal: it opens again at once, and its Admin does
 what you ask, with its time limit counted anew.
-The accepted work is in your repository, on the branch \texttt{swarm/<name>/integration}. Look at it, and merge it
-if you like it:
+When it ends, your runner puts the accepted work into your folder's files, as changes you commit if you like them,
+unless they clash with lines you changed since: then your files stay as they were, and the subforum's log says so.
+It is also on the branch \texttt{swarm/<name>/integration}:
 \begin{terminal}
-git log -p swarm/loss-nan-hunt/integration     # what the swarm changed
-git merge swarm/loss-nan-hunt/integration      # take it
+git diff                                       # what the swarm changed in your files
+git log -p swarm/loss-nan-hunt/integration     # how it came about
 \end{terminal}
 
 \begin{careful}[Always read the changes]
@@ -762,7 +763,7 @@ f9-swarm endpoint --json                   # the swarm's models for VS Code's ow
 \end{terminal}
 Each can use every model from the whole swarm, in your fair share. Without a CERN key of your own, someone's pledge
 answers. Agents on Claude run on a pledger's Claude login, as a board's agents do, on a copy of your folder; what
-they change comes back as a patch. The chat itself runs on Claude only with your own Claude login. See
+they change goes into your folder once they are done. The chat itself runs on Claude only with your own Claude login. See
 \texttt{docs/start/without-a-board.md}.
 
 % ---------------------------------------------------------------------------------------------------------------

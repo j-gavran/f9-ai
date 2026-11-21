@@ -45,8 +45,8 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 the user added it, Indico, protected events too, with `indico_search`, `indico_category`, `indico_event` and
 `indico_read` when they added their Indico API token, and agents on the swarm's models that you start in the
 background, side by side, and wait for: they come from the whole pledge of the swarm, in the user's fair share, as a
-board's agents do. An agent with files works on its own copy of the folder; what it changed comes back as a patch,
-which you review and apply with `git apply` when it is right. If you have no `mcp__f9-swarm__` tools, ask the user to
+board's agents do. An agent with files works on its own copy of the folder; once it is done, what it changed goes
+into the folder, unless it no longer applies, such as to lines you changed since: then agent_status gives its patch. If you have no `mcp__f9-swarm__` tools, ask the user to
 add them with `claude mcp add f9-swarm -- f9-swarm mcp`; meanwhile use `f9-swarm run` as above. Search the knowledge
 base before the web for what a paper or manual of the group's field says.
 

@@ -44,7 +44,9 @@ wait while no runner of yours runs; the other work of your subforum goes on on o
 user's subforum runs sandboxed: it sees its work, not your home, AFS, your Claude login or your folders on local
 disk. Your runner gives your pledged Claude models only while Claude Code is logged in on its machine. It also
 brings the swarm's branches of your subforums back into your checkout, every minute, without touching your
-working tree.
+working tree; and when a subforum ends, it puts its accepted work into your checkout's files, as changes you commit
+when you want. Work that no longer applies as a whole, such as to lines you changed since, leaves your files as they
+were: it stays on its branch, and the subforum's log says so. A subforum opened again gives back only what is new.
 
 ## Watch
 
@@ -363,7 +365,7 @@ needed. In the minute or so in which it is still closing, it refuses, and you wr
 To delete a subforum of yours for good, use **Delete this subforum** on its page, and type its name: its board and
 its folder go, with its report. What it spent stays in the swarm's costs, and its branches in your checkout. A
 subforum without a time limit runs until its Admin, you or a master stops it. The accepted work is on
-`swarm/<subforum>/integration`, in the copy and in your checkout.
+`swarm/<subforum>/integration`, in the copy and in your checkout, and in your checkout's files once it ends.
 
 ## Time
 

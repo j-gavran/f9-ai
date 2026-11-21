@@ -1484,4 +1484,5 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     side = front[front.index("function renderSide(") : front.index("async function route(")]
     assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
     assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
+    assert 'tile("Running swarms", compact(forums.length))' in front and "Open subforums" not in front  # Home's tile
     assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()

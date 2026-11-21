@@ -111,9 +111,65 @@ def make_folder(directory: Path, workdir: Path | None, files: dict[str, Path]) -
             if done.returncode != 0:
                 raise HubError(f"Could not make the first commit of the copy: {done.stderr.strip()[:300]}")
         take_submodules(repo, workdir)  # those of your folder: a clone has none checked out
+        subprocess.run(
+            ["git", "-C", str(repo), "update-ref", START, "HEAD"], check=True
+        )  # its work goes back from here
     subprocess.run(["git", "-C", str(repo), "config", "core.sharedRepository", "group"], check=True)
     share(repo)
     return True
+
+
+START = "refs/f9-swarm/start"  # in a subforum's copy: the commit of its owner's it started from
+GIVEN = "refs/f9-swarm/given"  # in it: its accepted work that went into its owner's checkout last
+
+
+def give_back(checkout: Path, repo: Path, forum: str) -> tuple[bool, str]:
+    """Apply the accepted work of subforum `forum`, on the integration branch of its copy `repo`, to the checkout it
+    came from, `checkout`: what the branch has that the checkout did not get yet, as changes to its files, which its
+    owner commits when they want. Return whether it went in, and what became of it, in a line. Work that does not
+    apply as a whole, such as to lines its owner changed since, leaves their files as they were.
+    """
+    branch = f"refs/heads/swarm/{forum}/integration"
+
+    def commit(name: str) -> str:
+        found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", name], capture_output=True)
+        return found.stdout.decode().strip() if found.returncode == 0 else ""
+
+    head = commit(branch)
+    base = commit(GIVEN) or commit(START)
+    if not base and head:  # a copy of before it kept where it started: where its branch left the copy's own
+        found = subprocess.run(["git", "-C", str(repo), "merge-base", "HEAD", head], capture_output=True)
+        base = found.stdout.decode().strip()
+    if not head or not base:
+        return False, f"Its accepted work did not go back: its copy {repo} has no integration branch"
+    diff = subprocess.run(["git", "-C", str(repo), "diff", "--binary", base, head], capture_output=True)
+    if diff.returncode != 0:
+        return False, f"Its accepted work did not go back: {diff.stderr.decode(errors='replace').strip()[:300]}"
+    if not diff.stdout:
+        return True, "It has no accepted work your folder did not get yet"
+    if not (checkout / ".git").exists():
+        return False, f"Its accepted work did not go back: {checkout} is no checkout any more"
+    patch = repo.parent / "given.patch"
+    patch.write_bytes(diff.stdout)
+    done = subprocess.run(
+        ["git", "apply", "--whitespace=nowarn", str(patch)], cwd=checkout, capture_output=True, text=True, check=False
+    )
+    if done.returncode != 0:
+        taken = subprocess.run(["git", "apply", "--reverse", "--check", str(patch)], cwd=checkout, capture_output=True)
+        if taken.returncode == 0:  # its owner took it already, such as with a merge of its branch
+            subprocess.run(["git", "-C", str(repo), "update-ref", GIVEN, head], check=False)
+            return True, f"Its accepted work is in {checkout} already"
+        why = done.stderr.strip().splitlines()[0] if done.stderr.strip() else "git apply failed"
+        return False, (
+            f"Its accepted work did not apply in {checkout} ({why}), so your files are as they were: it is on the "
+            f"branch swarm/{forum}/integration, and in {patch}"
+        )
+    subprocess.run(["git", "-C", str(repo), "update-ref", GIVEN, head], check=False)
+    files = []
+    for line in diff.stdout.decode(errors="replace").splitlines():
+        if line.startswith("diff --git a/"):
+            files.append(line.split(" b/", 1)[-1])
+    return True, f"Its accepted work is applied in {checkout}: {', '.join(files)}"
 
 
 def current_file(config: "Config") -> Path:

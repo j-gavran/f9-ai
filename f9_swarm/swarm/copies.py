@@ -6,23 +6,28 @@ gives its model, on a pledger's Claude login too, as a board's agent does, sandb
 A copy is your folder as it is when the agent starts, as one git repository at its top: the folder you opened, or the
 root of the repository it is in, with its history then. It holds your uncommitted changes and new files, and the
 files of the repositories nested in it, as plain files of its own, each without what its repository ignores. What the
-agent changes, anywhere in it, comes back to you as one patch against it, which `git apply` applies at the top, into
-the nested repositories too; you apply it when you want it. Your files are then readable by the group, as a
-subforum's are.
+agent changes, anywhere in it, comes back as one patch against it, which `git apply` applies at the top, into the
+nested repositories too: once the agent is done, it goes into your folder, on the machine the copy was made on, see
+`give_back`. Your files are then readable by the group, as a subforum's are.
 """
 
 import contextlib
+import json
 import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
+import time
 from pathlib import Path
 
 from f9_swarm.swarm.forums import SHARED_DIR
 
 REPO = "repo"  # the copy itself, in the folder of the copy
 PATCH = "changes.patch"  # what its agent changed, beside it
+ORIGIN = "origin.json"  # where the copy came from: the machine and the folder its changes go back into
+GIVEN = "given.json"  # what became of its changes there: applied, or why not
 BASE = "refs/f9-swarm/base"  # the copy as it was made: the patch is against it
 NAME = re.compile(r"[0-9a-f]{12}")
 MAX_BYTES = 500 * 1024 * 1024  # of the files a copy takes from your folder beyond its repository's history
@@ -188,6 +193,7 @@ def make_copy(shared: Path, user: str, workdir: Path) -> tuple[Path, str]:
             must(git("-C", str(repo), *IDENTITY, "commit", "-q", "--no-verify", "-m", message), "record your files")
         must(git("-C", str(repo), "update-ref", BASE, "HEAD"), "mark the copy's start")
         must(git("-C", str(repo), "config", "core.sharedRepository", "group"), "share the copy")
+        (copy / ORIGIN).write_text(json.dumps({"host": socket.gethostname(), "top": str(top)}))
         share_mine(copy)
     except (CopyError, OSError):
         subprocess.run(["rm", "-rf", str(copy)], check=False)
@@ -210,6 +216,50 @@ def write_changes(copy: Path) -> Path | None:
     path.write_bytes(diff)
     share_mine(copy)
     return path
+
+
+def give_back(copy: Path) -> tuple[bool, str] | None:
+    """Apply what the agent changed in `copy` to the folder the copy was made from, once, on the machine it was made
+    on: your files changed, new ones made and gone ones removed, as changes you commit when you want. Return whether
+    they went in, and what became of them, in a line; None when that is not for this machine to do: no changes, or a
+    copy of another machine's folder, or of before copies said where they came from. Changes that do not apply as a
+    whole, such as to lines you changed since, leave your files as they were.
+    """
+    patch = copy / PATCH
+    try:
+        origin = json.loads((copy / ORIGIN).read_text())
+    except (OSError, ValueError):
+        return None
+    if not patch.is_file() or origin.get("host") != socket.gethostname():
+        return None
+    marker = copy / GIVEN
+    try:
+        os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660))  # once, whoever comes first
+    except FileExistsError:
+        try:
+            kept = json.loads(marker.read_text())
+            return bool(kept["given"]), str(kept["said"])
+        except (OSError, ValueError, KeyError):
+            return False, "Its changes are being applied."
+    top = Path(str(origin["top"]))
+    if not top.is_dir():
+        given, said = False, f"Its changes did not go back: {top} is gone"
+    else:
+        done = subprocess.run(
+            ["git", "apply", "--whitespace=nowarn", str(patch)], cwd=top, capture_output=True, text=True, check=False
+        )
+        given = done.returncode == 0
+        why = done.stderr.strip().splitlines()[0] if done.stderr.strip() else "git apply failed"
+        said = (
+            f"Its changes are applied in {top}: {', '.join(patched_files(patch))}"
+            if given
+            else f"Its changes did not apply in {top} ({why}), so your files are as they were"
+        )
+        taken = subprocess.run(["git", "apply", "--reverse", "--check", str(patch)], cwd=top, capture_output=True)
+        if not given and taken.returncode == 0:  # you took them already, such as with git apply
+            given, said = True, f"Its changes are in {top} already"
+    marker.write_text(json.dumps({"given": given, "said": said, "when": time.time()}))
+    return given, said
 
 
 def patched_files(patch: Path) -> list[str]:

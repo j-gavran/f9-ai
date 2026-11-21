@@ -27,7 +27,7 @@ from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
 from f9_swarm.swarm.admin import AdminTools, manual_of
 from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
+from f9_swarm.swarm.copies import CopyError, give_back, make_copy, patched_files, repo_root
 from f9_swarm.swarm.hub import check_crew, crew_text
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, token_path
@@ -67,7 +67,8 @@ ATLAS_GUIDE = (
 AGENTS_GUIDE = (
     "Agents on the swarm's models: models lists the models, those of the group's GPU pcs first, which are free; "
     "start_agent starts an agent on a task in the background and returns its id at once; agent_status waits for "
-    "agents and gives their reports, with the patch of what each changed; stop_agent stops one. reserve_pc and "
+    "agents and gives their reports; what an agent with files changed goes into your folder once it is done; "
+    "stop_agent stops one. reserve_pc and "
     "release_pc keep the swarm off a GPU pc while you use it yourself."
 )
 SWARM_GUIDE = (
@@ -231,8 +232,9 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Start an agent of the F9 swarm on a task, in the background, and return its id at once: a subagent that "
         "runs on a model of the swarm, local by default, on the runner of a user who pledges it, with the tools of "
         "its mode and the knowledge base, arXiv and ATLAS Search. With files, it works on its own copy of the "
-        "working directory as it is now, your uncommitted changes and the repositories nested in it with it, and "
-        "what it changes comes back as one patch that you review and apply. Start several to work side by side, then wait for them with "
+        "working directory as it is now, your uncommitted changes and the repositories nested in it with it; once "
+        "it is done, what it changed goes into that folder, unless it no longer applies, such as to lines you "
+        "changed since: then its patch stays for you. Start several to work side by side, then wait for them with "
         "agent_status. The agent sees only the task text and the files it reads: name the files, say what done "
         "means and how to check it, and what must not change. One goal per task. A local model is slower and "
         "weaker than you, and a task that fails costs only time: check every result.",
@@ -258,8 +260,8 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "agent_status": (
         "Show the agents you started. Without ids, a line for each, the newest first: its state, model, cost and "
-        "task. With ids, those agents: each one running, or its report once it is over, with its cost and the patch "
-        "of what it changed, a file of yours to review and apply with git apply. With wait, it waits up to that "
+        "task. With ids, those agents: each one running, or its report once it is over, with its cost and what "
+        "became of its changes: in your folder once it is done, else a patch of yours. With wait, it waits up to that "
         "many seconds, at most 600, until those of ids, or all of yours without ids, are over.",
         {
             "ids": {"type": "array", "items": {"type": "string"}, "description": "The agents whose reports you want"},
@@ -650,6 +652,10 @@ class AssistantTools(ResourceTools):
             if not any(agent["status"] in ("waiting", "running") for agent in agents) or time.time() >= deadline:
                 break
             time.sleep(POLL)
+        given = {}  # what a done agent changed, in the folder it worked on a copy of: here, once
+        for agent in agents:
+            if agent["status"] == "done" and agent.get("copy"):
+                given[agent["id"]] = give_back(Path(str(agent["copy"])))
         if not wanted:
             newest = sorted(agents, key=lambda agent: -float(agent.get("created") or 0))
             lines = [summary(agent) for agent in newest]
@@ -657,7 +663,7 @@ class AssistantTools(ResourceTools):
                 "\n".join([*lines, "agent_status with ids gives their reports."]) if lines else "You started no agent."
             )
         missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
-        lines = [describe(agent, fetch_patch(self.swarm, agent)) for agent in agents]
+        lines = [describe(agent, fetch_patch(self.swarm, agent), given.get(agent["id"])) for agent in agents]
         lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
         return "\n\n".join(lines) or "You started no agent."
 
@@ -757,8 +763,10 @@ def summary(agent: dict[str, Any]) -> str:
     return f"- {agent['id']} {state}, on {agent['model']}, mode {agent['mode']}{cost}{patch}: {task}"
 
 
-def describe(agent: dict[str, Any], patch: Path | None = None) -> str:
-    """Return a subagent as agent_status shows it: waiting, running, or its report, with its `patch`."""
+def describe(agent: dict[str, Any], patch: Path | None = None, given: tuple[bool, str] | None = None) -> str:
+    """Return a subagent as agent_status shows it: waiting, running, or its report, with its `patch` and what became
+    of it, `given`: in its folder, or not, and why.
+    """
     where = f"on a copy of {agent['workdir']}" if agent.get("workdir") else "with no files"
     runner = f", on the runner of {agent['runner']}" if agent.get("runner") else ""
     head = f"Agent {agent['id']} on {agent['model']}, mode {agent['mode']}, {where}{runner}"
@@ -771,7 +779,9 @@ def describe(agent: dict[str, Any], patch: Path | None = None) -> str:
     cost = f", ${float(found['cost_usd']):.3f}" if found.get("cost_usd") else ""
     run = f", run {found['id']}" if found.get("id") else ""
     changes = "It changed nothing."
-    if patch is not None:
+    if given is not None:
+        changes = f"{given[1]}." if given[0] else f"{given[1]}: its changes are in {patch or found.get('patch')}."
+    elif patch is not None:
         top = repo_root(Path(agent["workdir"])) or agent["workdir"]
         changes = (
             f"Its changes, to {', '.join(patched_files(patch))}: the patch {patch}. Review it, and apply it in {top} "

@@ -538,6 +538,7 @@ class Swarm:
                 ("status", "starting"),
                 ("workdir", workdir),
                 ("source", str(data.get("source") or "")),
+                ("source_host", str(data.get("source_host") or "")),  # the machine of the source, which gets the work
                 ("budget_usd", str(caps["budget_usd"])),
                 ("budget_gpu_hours", str(caps["budget_gpu_hours"])),
                 ("time_limit_minutes", str(minutes)),
@@ -609,7 +610,11 @@ class Swarm:
         if status != "ok" or code != 0:
             raise BoardError(f"Your runner could not make the folder of the subforum: {output}")
         made = json.loads(output)
-        answer = self.join(user, {**data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"]})
+        answer = self.join(
+            user,
+            {**data, "forum": forum, "goal": goal, "title": title, "source": made["workdir"],
+             "source_host": made.get("host", "")},
+        )  # fmt: skip
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
 
@@ -738,7 +743,8 @@ class Swarm:
 
     def loads(self) -> list[dict[str, Any]]:
         """Return how busy each chat model is now: the processes on it, its slots or the agents its pledges give at once
-        on the runners there are, and the shares that wait for it; the models that have none of these left out.
+        on the runners there are, both no more than the masters' budget gives, and the shares that wait for it; the
+        models that have none of these left out, such as a local one the budget gives no agent.
         """
         loads = self.pool.loads()
         report = host_report(self.hosts, self.pool.states(self.hosts))
@@ -749,6 +755,8 @@ class Swarm:
                 if model.kind != "chat":
                     continue
                 capacity = capacity_of(model, report, self.pool.out_now(), self.config.swarm.skip_hosts)
+                cap = self.pool.budget.get(name)  # the masters' cap of its agents, if any
+                capacity = capacity if cap is None else min(capacity, cap)
             else:
                 capacity = int((supply.get(name) or {}).get("online") or 0)
             load = loads.get(name, {"running": 0, "waiting": 0})
@@ -2011,15 +2019,28 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if answer is None:
                 raise NotFound("Unknown runner: say hello again.")
             polled = pool.runner(token)
-            mine = [forum for forum in swarm.forums_of(polled.user) if forum["status"] in OPEN] if polled else []
-            sources = []
-            for forum in mine:
+            sources, finished = [], []  # the copies of its user's subforums, open or ended with work to give back
+            for forum in swarm.forums_of(polled.user) if polled is not None else []:
                 board = swarm.board.scope(forum["forum"])
-                if board.get("source") and board.get("workdir") != board.get("source"):
-                    sources.append(
-                        {"forum": forum["forum"], "source": board.get("source"), "repo": board.get("workdir")}
-                    )
-            return {**answer, "sources": sources}
+                if not board.get("source") or board.get("workdir") == board.get("source"):
+                    continue  # no copy: worked on in place
+                found = {"forum": forum["forum"], "source": board.get("source"), "repo": board.get("workdir")}
+                if forum["status"] in OPEN:
+                    sources.append(found)
+                elif forum["status"] == "stopped" and not board.get("given_back"):
+                    if polled is not None and board.get("source_host") == polled.host:
+                        finished.append(found)
+            return {**answer, "sources": sources, "finished": finished}
+        if parts == ["given"]:
+            giver = pool.runner(token)
+            name = str(data.get("forum") or "")
+            if giver is None or name not in swarm.board.forums() or swarm.board.scope(name).get("owner") != giver.user:
+                raise NotFound(f"No subforum {name} of this runner's user.")
+            board = swarm.board.scope(name)
+            board.set("given_back", str(time.time()))
+            said = " ".join(str(data.get("said") or "what became of its work went unsaid").split())[:1000]
+            board.log("given", giver.user, "swarm", said)
+            return {"given": bool(data.get("given"))}
         if parts == ["result"]:
             pool.result(token, str(data.get("id", "")), list(data.get("result") or ["fail", None, "no result"]))
             return {"taken": True}

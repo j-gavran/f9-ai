@@ -49,7 +49,7 @@ from f9_swarm.compute.embed import embed
 from f9_swarm.compute.hosts import HostUnavailable, probe_all
 from f9_swarm.config import Config, config_path, load_config
 from f9_swarm.log import logger, setup_logging
-from f9_swarm.swarm import forums
+from f9_swarm.swarm import copies, forums
 from f9_swarm.swarm.client import API_VARIABLE, HubError
 from f9_swarm.swarm.codebase import CODE, run_job
 from f9_swarm.swarm.endpoint import Endpoint, answer, open_endpoint
@@ -60,6 +60,7 @@ from f9_swarm.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_swarm.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
 from f9_swarm.swarm.quota import LIMIT_EXIT, QuotaReader, told
+from f9_swarm.swarm.subagents import KEEP_SECONDS
 from f9_swarm.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
@@ -220,6 +221,7 @@ class Runner:
         self._probing = False
         self._ready_at = 0.0
         self._synced = 0.0
+        self._given = 0.0  # when it last gave work back into the folders it came from
 
     @property
     def api(self) -> str:
@@ -409,6 +411,7 @@ class Runner:
         if answer.get("probe"):
             self.start_probe()
         self.sync(answer.get("sources") or [])
+        self.give_back(answer.get("finished") or [])
         if answer.get("stop"):
             logger.info(f"This runner stops: {answer.get('why') or 'another runner of yours took over'}.")
             self.stop()
@@ -691,7 +694,7 @@ class Runner:
             files = {str(name): Path(str(path)) for name, path in (job.get("files") or {}).items()}
             copied = forums.make_folder(directory, workdir, files)
             forums.set_current(self.config, str(job["forum"]))
-            result = ["ok", 0, json.dumps({"repository": copied, "workdir": str(workdir or "")})]
+            result = ["ok", 0, json.dumps({"repository": copied, "workdir": str(workdir or ""), "host": self.host})]
         except (HubError, OSError, subprocess.SubprocessError) as e:
             if not existed:
                 shutil.rmtree(directory, ignore_errors=True)  # a half-made folder: the next try makes another
@@ -737,6 +740,31 @@ class Runner:
             )
             if done.returncode != 0:
                 logger.warning(f"Could not bring the branches of {forum} into {checkout}: {done.stderr.strip()[:300]}")
+
+    def give_back(self, finished: list[dict[str, Any]]) -> None:
+        """Put work that ended into the folders on this machine it came from, every SYNC_SECONDS: the changes of your
+        agents that are done, when no session of yours did yet (see copies.give_back); and the accepted work of your
+        subforums that ended, `finished`, as the daemon tells (see forums.give_back), which hears what became of it.
+        """
+        if time.time() - self._given < SYNC_SECONDS:
+            return
+        self._given = time.time()
+        try:
+            agents = self.link.call("GET", "/api/subagents", self.token)
+        except HubError:
+            agents = []
+        for agent in agents:
+            recent = time.time() - float(agent.get("ended") or 0) < KEEP_SECONDS  # a copy goes a day after its agent
+            if agent.get("status") == "done" and agent.get("copy") and recent:
+                given = copies.give_back(Path(str(agent["copy"])))
+                if given is not None:
+                    logger.info(f"Agent {agent['id']}: {given[1]}")
+        for found in finished:
+            forum = str(found["forum"])
+            went, said = forums.give_back(Path(str(found["source"])), Path(str(found["repo"])), forum)
+            logger.info(f"Subforum {forum}: {said}")
+            with contextlib.suppress(HubError):
+                self.link.call("POST", "/runner/given", self.runner, {"forum": forum, "given": went, "said": said})
 
     def shutdown(self) -> None:
         """Stop the processes, tell the daemon, and stop serving."""

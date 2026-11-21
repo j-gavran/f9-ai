@@ -73,8 +73,9 @@ f9-swarm tasks       # every task, with who works on it
 yourself at any time, with **Stop it** in the side panel of its page; `f9-swarm report --swarm NAME` prints the final
 report.
 
-The accepted work is in your checkout, on the branch `swarm/<subforum>/integration`. Look at it with
-`git log swarm/<subforum>/integration`, and merge it when you like it.
+The accepted work is in your checkout's files once the subforum ends, as changes you commit when you like them:
+`git status` and `git diff` show them. It is also on the branch `swarm/<subforum>/integration`, the history of how
+it came about.
 
 ## Next
 
