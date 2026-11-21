@@ -10,7 +10,7 @@ from f9_swarm.agents.tools import ToolsConfig
 from f9_swarm.swarm import branches, mcp
 from f9_swarm.swarm.admin import SPECS, AdminTools
 from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
+from f9_swarm.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
 
 
 class FakeHub:
@@ -77,6 +77,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
     assert answers[0]["result"]["protocolVersion"] == "2025-03-26"
     told = answers[0]["result"]["instructions"]  # what Claude Code shows of the server when a session starts
     assert told.startswith("Your subforum's board:") and KNOWLEDGE_GUIDE in told and CODE_GUIDE in told
+    assert ARXIV_GUIDE not in told  # no skill of its gives it arXiv's search
     upfront = {
         tool["name"] for tool in answers[1]["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
     }
@@ -201,3 +202,11 @@ def test_a_claude_session_in_read_or_write_mode_gets_run_from_its_server(tmp_pat
     text = [json.loads(line) for line in out.getvalue().splitlines()][-1]["result"]["content"][0]["text"]
     assert "3" in text and "Read-only file system" in text and (work / "entries.txt").read_text() == "a\nb\nc\n"
     assert hub.posted == []  # the board heard nothing of it
+
+
+def test_a_board_agent_hears_of_arxivs_search_only_when_a_skill_gives_it(tmp_path):
+    task = {"id": 1, "kind": "work", "role_kinds": ["work"], "skill_tools": ["arxiv_search"]}
+    told = SwarmTools(tmp_path, "read", ToolsConfig(), None, task).instructions()
+    assert f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in told
+    plain = SwarmTools(tmp_path, "read", ToolsConfig(), None, {**task, "skill_tools": []}).instructions()
+    assert KNOWLEDGE_GUIDE in plain and ARXIV_GUIDE not in plain

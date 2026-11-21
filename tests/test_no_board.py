@@ -54,7 +54,7 @@ from f9_swarm.swarm.resources import (
     user_client,
 )  # fmt: skip
 from f9_swarm.swarm.subagents import KEEP_SECONDS, Subagents
-from f9_swarm.swarm.tools import CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
+from f9_swarm.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
 from f9_swarm.swarm.translate import called_tools
 
 GLM = {"backend": "cern", "family": "glm", "id": "glm-x", "context": 8192, "max_tokens": 4096}
@@ -440,8 +440,10 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
         f"{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
     )
     assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
+    assert "arxiv" not in told.lower()  # your Claude Code searches the web itself
     sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
     assert sources.startswith("F9 Swarm's shared sources:") and AGENTS_GUIDE not in sources and CODE_GUIDE in sources
+    assert f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in sources  # it has arXiv's search
     tools.call("start_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
     assert started[-1]["client"] == "VS Code"
 

@@ -760,9 +760,9 @@ CODE_TOOLS = ("code_list_projects", "code_read", *TOOLS)  # every agent's and us
 KNOWLEDGE_GUIDE = (
     "The knowledge base: the papers, PDFs, manuals, web pages and forum threads that the F9 group keeps, most with a "
     "summary. When a task needs what an outside source says, search it with knowledge_search before the web or your "
-    "memory, and read a document, a file of it, or the passages that answer a question with knowledge_read; "
-    "arxiv_search searches arXiv itself."
+    "memory, and read a document, a file of it, or the passages that answer a question with knowledge_read."
 )
+ARXIV_GUIDE = "arxiv_search searches arXiv itself."  # told only a client that has the tool
 CODE_GUIDE = (
     "The code base: the git repositories the users added, such as the group's analysis code and athena, indexed by "
     "codebase-memory-mcp. Every code_ tool takes a repository as its project: its name, such as atlas/athena, its "
@@ -1046,9 +1046,11 @@ class SwarmTools(SourceTools, Tools):
 
     def instructions(self) -> str:
         """Return what a Claude agent of a subforum hears of these tools at the start of its session."""
+        has = "arxiv_search" in board_tools(self.task["kind"], self.role_kinds, self.skill_tools)
+        knowledge = f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" if has else KNOWLEDGE_GUIDE
         return (
             "Your subforum's board: read and search it, post what you find, message the other agents, and hand your "
-            f"task in with report, which ends it.\n\n{KNOWLEDGE_GUIDE}\n\n{CODE_GUIDE}"
+            f"task in with report, which ends it.\n\n{knowledge}\n\n{CODE_GUIDE}"
             + (f"\n\n{INDICO_GUIDE}" if self.indico is not None else "")
         )
 

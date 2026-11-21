@@ -33,7 +33,15 @@ from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_swarm.swarm.services import Service
-from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SKILL_SPECS, SPECS, SourceTools
+from f9_swarm.swarm.tools import (
+    ARXIV_GUIDE,
+    CODE_GUIDE,
+    CODE_TOOLS,
+    KNOWLEDGE_GUIDE,
+    SKILL_SPECS,
+    SPECS,
+    SourceTools,
+)
 
 # The shared sources, described for an agent that has no board.
 SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -163,8 +171,11 @@ class ResourceTools(SourceTools, Tools):
         self.atlas = atlas
 
     def instructions(self) -> str:
-        """Return what a client of these tools hears of them at the start of its session."""
-        parts = [self.intro, KNOWLEDGE_GUIDE, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
+        """Return what a client of these tools hears of them at the start of its session: of arXiv's search too, when
+        it has it.
+        """
+        knowledge = f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" if "arxiv_search" in self.sources() else KNOWLEDGE_GUIDE
+        parts = [self.intro, knowledge, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
         return "\n\n".join([*parts, *([INDICO_GUIDE] if self.indico is not None else [])])
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
