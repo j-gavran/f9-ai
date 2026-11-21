@@ -31,6 +31,7 @@ logger = logging.getLogger("f9_swarm.compute.remote")
 STOP_GRACE = 30.0  # seconds between SIGTERM and SIGKILL when stopping the server
 LOG_LINES = 40  # lines of the server log returned by `inspect`
 LOG_TAIL_BYTES = 65536  # read from the end of the log, which grows with every request
+METRICS_PREFIX = "llamacpp:"  # of the names of a llama.cpp server's metrics
 
 
 class Stop(Exception):
@@ -223,6 +224,33 @@ def parse_slots(data: Any) -> list[dict[str, Any]] | None:
     return slots
 
 
+def parse_metrics(text: str) -> dict[str, float] | None:
+    """Return the counters and gauges of a llama.cpp server's Prometheus `/metrics` text, by name, or None when it
+    has none. Those with labels, such as the drafted tokens accepted at each position, are left out.
+    """
+    found = {}
+    for line in text.splitlines():
+        name, _, value = line.partition(" ")
+        number = _number(value) if name.startswith(METRICS_PREFIX) and "{" not in name else None
+        if number is not None:
+            found[name.removeprefix(METRICS_PREFIX)] = number
+    return found or None
+
+
+def metrics(port: int) -> dict[str, float] | None:
+    """Return the counters of the server on `port`, with the `time` they were read, or None when it serves no
+    `/metrics`, as llama.cpp's server does without --metrics.
+    """
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=3) as response:
+            found = parse_metrics(response.read().decode(errors="replace"))
+    except (OSError, http.client.HTTPException):
+        return None
+    if found is not None:
+        found["time"] = time.time()
+    return found
+
+
 def _get(port: int, path: str) -> Any:
     with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3) as response:
         return json.load(response)
@@ -288,6 +316,7 @@ def probe_server(settings: dict[str, Any], server: dict[str, Any], tables: str) 
         "connections": count_connections(tables, port),
         "clients": client_users(tables, port),
         "slots": slots(port) if is_healthy else None,
+        "metrics": metrics(port) if is_healthy else None,
         "supervised": state is not None,
         "server_pid": state["server_pid"] if state else None,
         "missing": missing,

@@ -23,6 +23,7 @@ def test_repo_config_loads():
         "gemma-4-26b-a4b",
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
+        "inkling-2-mini",
     ]  # one at a time
     assert "qwen3.8-27b" not in config.models and "nanbeige4.3-33b" not in config.models  # commented out, for now
     small = ["granite-docling-258m", "qwen3-embedding-0.6b"]
@@ -42,8 +43,8 @@ def test_repo_config_loads():
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
     firsts = [config.models[name].hosts[0] for name in big]
-    assert len(set(firsts)) == len(big)  # models starting together load on different pcs: but pc17, whose owner
-    assert "pc17" not in firsts  # uses it
+    # Models starting together load on different pcs, as far as there are pcs: but pc17 and pc12, whose owners use them.
+    assert set(firsts) == {"pc04", "pc13", "pc14", "pc16", "pc18"}
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     assert not any("maya" in name for name in config.models)  # Project Maya is no longer supported
     assert list(config.roles) == ["planner", "inspector", "deputy", "scribe", "worker"]

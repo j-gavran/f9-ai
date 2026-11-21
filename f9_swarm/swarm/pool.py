@@ -22,6 +22,7 @@ from typing import Any
 
 from f9_swarm.cern.gateway import CernModel
 from f9_swarm.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
+from f9_swarm.compute.speeds import Speeds
 from f9_swarm.log import logger
 from f9_swarm.swarm import reservations
 from f9_swarm.swarm.admin import WAKE
@@ -201,6 +202,7 @@ class Pool:
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
         self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
+        self.speeds = Speeds()  # how fast each server worked, from the counters the probes read
         self._spent: dict[str, tuple[float, float]] = {}  # user: (when, dollars of extra usage today)
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
@@ -462,6 +464,10 @@ class Pool:
             if report.get("probe") is not None:
                 self.probe = (time.time(), list(report["probe"]), list(report.get("hosts") or []))
                 self.probes[runner.user] = self.probe
+                for name, seen in zip(self.probe[2], self.probe[1], strict=False):
+                    for server, found in (seen.get("servers") or {}).items():
+                        if found.get("metrics"):
+                            self.speeds.observe(name, server, found["metrics"])
             if "ready" in report:
                 runner.ready = dict(report["ready"])
                 runner.cern_ends = report["cern_ends"]
@@ -1300,10 +1306,11 @@ class Pool:
     def states(self, hosts: list[Host]) -> list[HostState]:
         """Return the latest probe of each of `hosts`, by the runners: its pc as the latest probe saw it, and each of
         its servers as the latest probe that knows it saw it, within PROBE_SECONDS, as a runner of an older config
-        knows fewer; an error for a host no runner probed.
+        knows fewer; an error for a host no runner probed. Each server has the `speed` it worked at last.
         """
         with self._lock:
             probes = sorted(self.probes.values() or [self.probe], key=lambda probe: probe[0])  # the latest last
+            speeds = dict(self.speeds.latest)
         found: dict[str, dict[str, Any]] = {}
         latest = probes[-1][0] if probes else 0.0
         for when, states, names in probes:
@@ -1319,8 +1326,11 @@ class Pool:
             data = found.get(host.name)
             if data is None:
                 result.append(HostState(error="no runner probed it yet"))
-            else:
-                result.append(state_from_json(data))
+                continue
+            state = state_from_json(data)
+            for name, server in state.servers.items():
+                server.speed = speeds.get((host.name, name))
+            result.append(state)
         return result
 
 

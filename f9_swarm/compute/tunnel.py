@@ -71,16 +71,18 @@ class Tunnel:
         self.lock_name = f"{prefix}.lock"  # on the local disk: the openers are this machine's processes
 
     def running(self) -> tuple[int, int] | None:
-        """Return the pid and local port of the forward, if it runs."""
+        """Return the pid and local port of the forward, if it runs: by the command line of its process, as after a
+        restart of the machine another process may have its pid, which `close` would then kill.
+        """
         try:
             state = json.loads(self.state_file.read_text())
-        except (OSError, ValueError):
+            pid, port = int(state["pid"]), int(state["port"])
+            command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except (OSError, ValueError, KeyError, TypeError):
             return None
-        try:
-            os.kill(int(state["pid"]), 0)
-        except (ProcessLookupError, PermissionError):
+        if f"127.0.0.1:{port}:127.0.0.1:{self.remote_port}".encode() not in command:
             return None
-        return int(state["pid"]), int(state["port"])
+        return pid, port
 
     @property
     def root(self) -> str:

@@ -88,6 +88,31 @@ git pull
 then build and install as above, and rerun the [measurements](models.md#measured) of the models you use:
 a new llama.cpp can change the memory a model takes, and the `vram_mib` of each model must stay above it.
 
+## Unsloth's build, for Inkling 2
+
+Inkling 2 Mini needs code that upstream llama.cpp does not have yet: its looped layers, its attention and its
+DSpark draft model. Unsloth merges those pull requests into a release of its own, such as **b12588-mix-c0c3de8**,
+and publishes the merged source with it; its git branch alone does not have them. So `inkling-2-mini` runs on its
+own build, which its `binary` in `config.yaml` names, and the other models keep the build above. Build it the same
+way, from that source, with the web page of the server left out (`-DLLAMA_USE_PREBUILT_UI=OFF`: the build would
+fetch it, and fails on a source archive):
+
+```bash
+tag=b12588-mix-c0c3de8
+url=https://github.com/unslothai/llama.cpp/releases/download/$tag
+src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth
+cd /data0/$USER && curl -LO $url/llama.cpp-source-$tag.tar.gz && curl -LO $url/llama-prebuilt-sha256.json
+grep -c "$(sha256sum llama.cpp-source-$tag.tar.gz | cut -d' ' -f1)" llama-prebuilt-sha256.json  # 1 or more
+mkdir -p $src && tar xzf llama.cpp-source-$tag.tar.gz -C $src --strip-components=1
+mkdir -p /data0/$USER/llama-build-unsloth && cd /data0/$USER/llama-build-unsloth
+cmake -S $src -B . -G Ninja ...  # the flags of the build above, and -DLLAMA_USE_PREBUILT_UI=OFF
+ninja -j 30 llama-server
+mkdir -p $src/portable && cp bin/llama-server $src/portable/llama-server.new && mv $src/portable/llama-server.new $src/portable/llama-server
+```
+
+It takes about 8 minutes on 32 threads. Once upstream llama.cpp has what Inkling 2 needs, the model can go back to
+the build above, by dropping its `binary`.
+
 ## Download a model
 
 The model files live on ceph in the layout of their Hugging Face repositories, so the source of each is
