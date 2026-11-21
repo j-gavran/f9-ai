@@ -528,14 +528,15 @@ WORKSHOP = {
 }  # fmt: skip
 
 
-def test_an_events_talks_come_with_their_titles_speakers_and_years():
+def test_an_events_talks_come_with_their_titles_speakers_and_days():
     items, left = talks_of(WORKSHOP)
+    day = {"date": "2026-11-09", "year": "2026"}  # of the event, for a talk without its own
     assert items == [
-        {"url": f"{IML}/attachments/1/jets.pdf", "title": "Jet tagging", "authors": ["Bob Roe", "Ann Doe"], "year": "2027"},
-        {"url": f"{IML}/attachments/2/tracks.pptx", "title": "Tracking", "authors": ["Cy Poe"], "year": "2026"},
-        {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], "year": "2026"},
-        {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], "year": "2026"},
-        {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], "year": "2026"},
+        {"url": f"{IML}/attachments/1/jets.pdf", "title": "Jet tagging", "authors": ["Bob Roe", "Ann Doe"], "date": "2027-01-02", "year": "2027"},
+        {"url": f"{IML}/attachments/2/tracks.pptx", "title": "Tracking", "authors": ["Cy Poe"], **day},
+        {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], **day},
+        {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], **day},
+        {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], **day},
     ]  # fmt: skip  # its PDFs, else its other files, else its page; a file of two talks, once
     assert left == [
         "Nothing to read: no file and no abstract",
@@ -573,12 +574,16 @@ def test_the_address_of_an_event_adds_every_talk_in_the_background(kb, web):  # 
     kb.imports["1691500"].join(10)
     kept = {meta["source"]: meta for meta in (kb.get(row[0]) for row in kb._db.execute("SELECT id FROM documents"))}
     jets = kept[f"{IML}/attachments/1/jets.pdf"]
-    assert (jets["title"], jets["authors"], jets["year"]) == ("Jet tagging", ["Bob Roe", "Ann Doe"], "2027")
+    assert (jets["title"], jets["authors"], jets["date"], jets["year"]) == (
+        "Jet tagging", ["Bob Roe", "Ann Doe"], "2027-01-02", "2027"
+    )  # fmt: skip
     assert kept[f"{IML}/contributions/3/"]["title"] == "An abstract alone"
     assert kept[f"{IML}/attachments/7/b.PDF"]["id"] == there["id"] and len(kept) == 5  # the one there, not again
     assert web.asked.count(f"{IML}/attachments/7/b.PDF") == 1
     tracks = kept[f"{IML}/attachments/2/tracks.pptx"]
-    assert (tracks["title"], tracks["authors"], tracks["year"]) == ("Tracking", ["Cy Poe"], "2026")
+    assert (tracks["title"], tracks["authors"], tracks["date"], tracks["year"]) == (
+        "Tracking", ["Cy Poe"], "2026-11-09", "2026"
+    )  # fmt: skip
     assert "Adding 4 file(s) of the 8 talks of Inter-experimental ML workshop 1691500 in the background" in (
         knowledge_module.import_said(found["import"])
     )

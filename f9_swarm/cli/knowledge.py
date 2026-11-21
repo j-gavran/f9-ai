@@ -54,12 +54,12 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     edit = actions.add_parser(
         "edit",
         parents=[common],
-        help="correct a document's title, authors or year, such as a title its source gave wrong",
+        help="correct a document's title, authors or date, such as a title its source gave wrong",
     )
     edit.add_argument("document")
     edit.add_argument("--title", help="its title, as the document gives it")
     edit.add_argument("--authors", help="its authors, separated by semicolons, each as First Last; '' for none")
-    edit.add_argument("--year", help="the year it came out; '' for none")
+    edit.add_argument("--date", help="its day such as 2026-11-19, its month or its year; '' for none")
     edit.add_argument("--reason", required=True, help="why, such as where the right title comes from")
     remove = actions.add_parser("remove", parents=[common], help="move a document to the trash of the knowledge base")
     remove.add_argument("document")
@@ -110,7 +110,8 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     if action == "search":
         found = link.call("GET", f"/api/knowledge/search?{_query(q=args.query, k=args.k, topic=args.topic)}", token)
         for document in found:
-            year = f" {document['year']}" if document["year"] else ""
+            when = document.get("date") or document["year"]
+            year = f" {when}" if when else ""
             _print(f"{document['id']}{year} [{document['kind']}] {document['title']}")
             _print(f"    {document['passage']}")
         if not found:
@@ -120,9 +121,8 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         for document in found["documents"]:
             line = f" — {document['line']}" if document["line"] else ""
             who = document["user"] or document["added_by"] or "?"
-            _print(
-                f"{document['id']}  {document['year'] or '    '}  {document['kind']:<6} {who:<8} {document['title']}{line}"
-            )
+            when = document.get("date") or document["year"]
+            _print(f"{document['id']}  {when:<10}  {document['kind']:<6} {who:<8} {document['title']}{line}")
         if not found["documents"]:
             _print(f"No document has topic {args.topic}." if args.topic else "The knowledge base is empty.")
     elif action == "show":
@@ -145,7 +145,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         )
     elif action == "edit":
         changes: dict[str, Any] = {
-            key: getattr(args, key) for key in ("title", "year") if getattr(args, key) is not None
+            key: getattr(args, key) for key in ("title", "date") if getattr(args, key) is not None
         }
         if args.authors is not None:
             changes["authors"] = [name.strip() for name in args.authors.split(";") if name.strip()]
@@ -302,7 +302,7 @@ def _import(link: DaemonLink, token: str, text: str, again: bool, review: str = 
 def _show(document: dict[str, Any]) -> None:
     """Print `document`: its title, where it came from, its summary, files and connections."""
     _print(f"{document['id']} [{document.get('kind', '')}] {document.get('title', '')}")
-    for key in ("authors", "year", "journal", "url", "source", "folder"):
+    for key in ("authors", "year", "date", "journal", "url", "source", "folder"):
         value = document.get(key)
         if value:
             _print(f"{key + ':':<9}{', '.join(value) if isinstance(value, list) else value}")

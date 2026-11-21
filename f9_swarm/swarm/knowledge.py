@@ -8,6 +8,7 @@ knows how they connect: what cites what, what a summary names, what is close in 
 """
 
 import base64
+import datetime as dt
 import gzip
 import hashlib
 import html
@@ -96,13 +97,15 @@ TOPIC_CHARS = 64  # of a topic, cut after a whole word
 WALL_CHARS = 3000  # of text, at most, of a page that checks whether a person asks: a document's page has more
 EMPTY_CHARS = 100  # of text, at least, of a page of a document: one with less is filled by JavaScript, or empty
 TITLE_HEADINGS = 3  # of the first headings of a text, of which the first that is a title names an untitled document
-EDITABLE = ("title", "authors", "year")  # of a document, what an edit sets: such as a title its source gave wrong
+EDITABLE = ("title", "authors", "year", "date")  # what an edit sets: such as a title its source gave wrong
+# A document's date, when it came out or took place: a day such as a meeting's 2026-11-19, a month, or a year.
+DATE = re.compile(r"(1\d{3}|20\d\d)(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?")
 # How the list of documents sorts, by each column: the newest first, then titles, kinds and users A to Z.
 SORTS = {
-    "year": ("year = '', year {}, added DESC", "desc"),
+    "date": ("year = '', year {0}, date {0}, added DESC", "desc"),  # in a year, its days before the year alone
     "added": ("added {}", "desc"),
     "title": ("title COLLATE NOCASE {}, added DESC", "asc"),
-    "kind": ("kind {}, year DESC, added DESC", "asc"),
+    "kind": ("kind {}, year DESC, date DESC, added DESC", "asc"),
     "user": ("user = '', user COLLATE NOCASE {}, added DESC", "asc"),
 }
 MAIN_CHARS = 500  # of text in a page's <main>, from which that alone is its text, without the menus around it
@@ -187,7 +190,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, authors TEXT NOT NULL DEFAULT '',
-    year TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+    year TEXT NOT NULL DEFAULT '', date TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
     doi TEXT NOT NULL DEFAULT '', added REAL NOT NULL, added_by TEXT NOT NULL DEFAULT '',
     line TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]',
     head INTEGER, stamp TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT ''
@@ -204,6 +208,21 @@ CREATE TABLE IF NOT EXISTS places (doc TEXT PRIMARY KEY, x REAL NOT NULL, y REAL
 
 class KnowledgeError(ValueError):
     """What the knowledge base cannot do, said for the agent or the person who asked."""
+
+
+def check_date(text: str) -> str:
+    """Return `text`, the date of a document, checked: a day such as 2026-11-19, a month such as 2026-11 or a year
+    such as 2026, or "" for none.
+    """
+    text = text.strip()
+    if text and not DATE.fullmatch(text):
+        raise KnowledgeError(f"A date is a day, a month or a year, such as 2026-11-19, 2026-11 or 2026: not {text}.")
+    if len(text) == 10:
+        try:
+            dt.date.fromisoformat(text)
+        except ValueError:
+            raise KnowledgeError(f"{text} is no day of the calendar.") from None
+    return text
 
 
 @dataclass
@@ -893,6 +912,8 @@ class Knowledge:
             columns = {row[1] for row in self._db.execute("PRAGMA table_info(documents)")}
             if "user" not in columns:  # an index from before the users were kept: fill_users names them
                 self._db.execute("ALTER TABLE documents ADD COLUMN user TEXT NOT NULL DEFAULT ''")
+            if "date" not in columns:  # an index from before the dates, when no document had one
+                self._db.execute("ALTER TABLE documents ADD COLUMN date TEXT NOT NULL DEFAULT ''")
             if self._db.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is None:  # a new base: of the rule of now
                 self._db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('head_rule', ?)", (EMBED_RULE,))
         self.vectors = self._load_vectors()
@@ -1016,12 +1037,12 @@ class Knowledge:
     def _add_talks(
         self, event: str, items: list[dict[str, Any]], user: str, who: str, forum: str, topics: list[str]
     ) -> None:
-        """Add `items`, the talks of event `event`, one after the other, each with its title, speakers and year."""
+        """Add `items`, the talks of event `event`, one after the other, each with its title, speakers and day."""
         added, failed = 0, []
         for item in items:
             try:
                 meta, files = self._url(item["url"], user)
-                meta.update({key: item[key] for key in ("title", "authors", "year") if item[key]})
+                meta.update({key: item[key] for key in ("title", "authors", "year", "date") if item[key]})
                 self._store(meta, files, who, forum, topics)
                 added += 1
             except (KnowledgeError, OSError, sqlite3.Error) as e:
@@ -1688,9 +1709,10 @@ class Knowledge:
             return merged
 
     def edit(self, doc: str, changes: dict[str, Any], reason: str, who: str, forum: str = "") -> dict[str, Any]:
-        """Set the title, the authors or the year of document `doc` to those of `changes`, for `reason`, such as a
-        title its source gave wrong, and return it. They stay when it is fetched again; the head of its text says them
-        too, and it is indexed anew, as its passages are embedded with its title. The log keeps what they were.
+        """Set the title, the authors, the year or the date of document `doc` to those of `changes`, for `reason`,
+        such as a title its source gave wrong, and return it. A date sets its year too, and a year of another date
+        drops that date. They stay when it is fetched again; the head of its text says them too, and it is indexed
+        anew, as its passages are embedded with its title. The log keeps what they were.
         """
         if not reason.strip():
             raise KnowledgeError("Say why, such as where the right title comes from.")
@@ -1711,16 +1733,21 @@ class Knowledge:
             new["year"] = str(changes["year"] or "").strip()
             if new["year"] and not re.fullmatch(r"1\d{3}|20\d\d", new["year"]):
                 raise KnowledgeError(f"A year is four digits, such as 2012: not {new['year']}.")
+        if "date" in changes:
+            new["date"] = check_date(str(changes["date"] or ""))
+            new["year"] = new["date"][:4]  # its year follows its date: none without one
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
+            if "year" in new and "date" not in new and str(meta.get("date") or "")[:4] != new["year"]:
+                new["date"] = ""  # a day of another year, or of none, is no longer its day
             done = {key: [meta.get(key) or None, value or None] for key, value in new.items()}
             done = {key: values for key, values in done.items() if values[0] != values[1]}
             if not done:
                 return self.get(doc)
             edited = {**meta, **{key: value for key, value in new.items() if value}}
             for key in (key for key, value in new.items() if not value):
-                edited.pop(key, None)  # no authors, or no year, said
+                edited.pop(key, None)  # no authors, or no date, said
             edited["edited"] = sorted({*(meta.get("edited") or []), *done})
             if "title" in done:
                 edited.pop("untitled", None)
@@ -1886,7 +1913,7 @@ class Knowledge:
             page = min(max(1, page), pages)
             limit, offset = (per, (page - 1) * per) if per > 0 else (-1, 0)
             rows = self._db.execute(
-                "SELECT id, kind, title, authors, year, url, doi, added, added_by, user, line, summarized, topics"  # noqa: S608  fixed texts
+                "SELECT id, kind, title, authors, year, date, url, doi, added, added_by, user, line, summarized, topics"  # noqa: S608  fixed texts
                 f" FROM documents {where} ORDER BY {SORTS[sort][0].format(order.upper())} LIMIT ? OFFSET ?",
                 [*args, limit, offset],
             ).fetchall()
@@ -1993,10 +2020,12 @@ class Knowledge:
                 for ref in named - {f"doc:{doc}"}:
                     db.execute("INSERT OR IGNORE INTO refs (doc, ref, kind) VALUES (?, ?, 'links')", (doc, ref))
                 db.execute(
-                    "INSERT OR REPLACE INTO documents (id, kind, title, authors, year, source, url, doi, added, added_by,"
-                    " line, summarized, topics, head, stamp, user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT OR REPLACE INTO documents (id, kind, title, authors, year, date, source, url, doi, added,"
+                    " added_by, line, summarized, topics, head, stamp, user)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         doc, str(meta.get("kind") or ""), title, authors, str(meta.get("year") or ""),
+                        str(meta.get("date") or ""),
                         str(meta.get("source") or ""), str(meta.get("url") or ""), str(meta.get("doi") or "").lower(),
                         float(meta.get("added_at") or time.time()), str(meta.get("added_by") or ""), line,
                         int(bool(summary)), json.dumps(topics), head_id, _stamp(folder), user,
@@ -2103,12 +2132,12 @@ class Knowledge:
         lines = [
             "# The knowledge base of the F9 Swarm",
             "",
-            "One line per document, the latest added first: its folder, year, kind, title and first line. The daemon",
+            "One line per document, the latest added first: its folder, date, kind, title and first line. The daemon",
             "writes this file; `f9-swarm knowledge search` and the website's Knowledge base find by meaning too.",
             "",
         ]
         for row in self.documents()["documents"]:
-            year = f" {row['year']}" if row["year"] else ""
+            year = f" {row['date'] or row['year']}" if row["date"] or row["year"] else ""
             line = f" — {row['line']}" if row["line"] else ""
             lines.append(f"- [{row['id']}](documents/{row['id']}/){year} ({row['kind']}) {row['title']}{line}")
         _write(self.folder / "INDEX.md", "\n".join(lines) + "\n")
@@ -2335,7 +2364,7 @@ class Knowledge:
             part = chunks[chunk]["part"]
             results.append(
                 {
-                    "id": doc, "kind": row["kind"], "title": row["title"], "year": row["year"],
+                    "id": doc, "kind": row["kind"], "title": row["title"], "year": row["year"], "date": row["date"],
                     "authors": row["authors"], "url": row["url"], "line": row["line"],
                     "topics": json.loads(row["topics"]), "score": round(scores[doc], 4),
                     "section": chunks[chunk]["section"] if part == "text" else part, "passage": passage,
@@ -2457,7 +2486,7 @@ class Knowledge:
         most = max(1, min(int(most), 100))
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, kind, title, year, doi, url, source, summarized, topics FROM documents"
+                "SELECT id, kind, title, year, date, doi, url, source, summarized, topics FROM documents"
             ).fetchall()
             keys = self._keys(rows)
             mine = {row["id"] for row in rows if not topic or topic in json.loads(row["topics"])}
@@ -2494,6 +2523,7 @@ class Knowledge:
                     "id": row["id"],
                     "title": row["title"],
                     "year": row["year"],
+                    "date": row["date"],
                     "cited_by": len(citing.get(row["id"], ())),
                 }
                 for row in rows
@@ -2650,6 +2680,7 @@ class Knowledge:
                         "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"],
                         "line": row["line"], "topics": tags, "user": row["user"], "cited": cited.get(row["id"], 0),
                         "summarized": bool(row["summarized"]),
+                        **({"date": row["date"]} if row["date"] else {}),  # a meeting's day: few have one
                         **({"place": places[row["id"]]} if row["id"] in places else {}),
                     }
                 )  # fmt: skip

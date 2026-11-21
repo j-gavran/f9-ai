@@ -187,7 +187,7 @@ def test_the_list_comes_in_pages_and_the_documents_get_topics_through_the_daemon
         {"topic": "charm-tagging", "documents": 1}, {"topic": "lhc", "documents": 1},
     ]  # fmt: skip
     status, error = call(url, token, "GET", "/api/knowledge/documents", sort="authors")
-    assert status == 400 and error["error"].startswith("Sort by year")
+    assert status == 400 and error["error"].startswith("Sort by date")
     # A long answer goes compressed to a client that takes gzip, and as it is to one that does not.
     monkeypatch.setattr(daemon_module, "GZIP_BYTES", 100)
     packed = httpx.get(f"{url}/api/knowledge/graph", params={"token": token}, headers={"Accept-Encoding": "gzip"})
@@ -294,7 +294,7 @@ def test_the_knowledge_commands_search_show_add_and_remove(base, capsys, monkeyp
     capsys.readouterr()
     assert cli.main(["knowledge", "list", *options]) == 0
     listed = capsys.readouterr().out.splitlines()
-    assert listed[1].startswith(f"arxiv-2401.00001  2024  arxiv  {ME:<8} Charm at the LHC")
+    assert listed[1].startswith(f"arxiv-2401.00001  2024        arxiv  {ME:<8} Charm at the LHC")
     assert cli.main(["knowledge", "search", "charm coupling", *options]) == 0
     assert "arxiv-2401.00001 2024 [arxiv] Charm at the LHC" in capsys.readouterr().out
     assert cli.main(["knowledge", "search", "charm coupling", "--topic", "nowhere", *options]) == 0
@@ -341,7 +341,7 @@ def test_the_import_adds_the_papers_of_a_bibtex_file_and_skips_those_there(base,
     assert cli.main(["knowledge", "import", str(bib), "--topics", str(review), *options]) == 1
     assert "Filed" not in capsys.readouterr().out  # filed already
     assert cli.main(["knowledge", "list", "--topic", "jet-images", *options]) == 0
-    assert capsys.readouterr().out.startswith(f"arxiv-2401.00001  2024  arxiv  {ME:<8} Charm at the LHC")
+    assert capsys.readouterr().out.startswith(f"arxiv-2401.00001  2024        arxiv  {ME:<8} Charm at the LHC")
     assert knowledge_cli.sources_of("@article{a, eprint = {2401.00001}}\n@article{e, eprint={2401.00001}}\n") == {
         "2401.00001": ["a", "e"],
     }
@@ -390,7 +390,7 @@ def test_an_agent_reads_the_topics_of_a_document():
 
 def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
     asked = []
-    hits = [{"id": "arxiv-1", "year": "2024", "kind": "arxiv", "title": "Jets", "section": "Results",
+    hits = [{"id": "arxiv-1", "year": "2024", "date": "2024-03", "kind": "arxiv", "title": "Jets", "section": "Results",
              "topics": ["graphs", "jet-images", "gnn", "more"], "passage": "«jets» are tagged"}]  # fmt: skip
     passages = [
         {"section": "Results", "snippet": "x", "text": "The jets are tagged.", "offset": 120, "score": 0.03},
@@ -403,7 +403,7 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
 
     tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {"kind": "work"})
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
-        "arxiv-1 2024 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
+        "arxiv-1 2024-03 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
     )
     assert asked[-1] == ("/api/knowledge/search", {"q": "jets", "k": 8, "topic": "graphs"})
     assert tools.call("knowledge_read", '{"document": "arxiv-1", "find": "tagging"}') == (
@@ -622,16 +622,18 @@ def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(b
     status, error = call(url, token, "POST", path, {"journal": "Phys. Rev. D", "reason": "r"})  # a user's too
     assert status == 400 and "no journal" in error["error"]
     posted = []
-    answer = {"id": doc, "title": "Why", "authors": ["A", "B", "C", "D"], "year": "2024"}
+    answer = {"id": doc, "title": "Why", "authors": ["A", "B", "C", "D"], "year": "2024", "date": "2024-03-05"}
     keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or answer)
     tools = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_edit"]})
     assert "knowledge_edit" in board_tools("work", [], ["knowledge_edit"]) and "knowledge_edit" in SKILL_SPECS
     assert tools.call("knowledge_edit", f'{{"document": "{doc}", "reason": "r"}}') == (
-        "Error: Give the title, the authors or the year that you correct."
+        "Error: Give the title, the authors or the date that you correct."
     )
-    said = tools.call("knowledge_edit", f'{{"document": "{doc}", "year": 2024, "reason": "Its page."}}')
-    assert said == f"{doc} is now: Why, by A, B, C et al., 2024."
-    assert posted == [(path, {"year": "2024", "reason": "Its page."})]
+    said = tools.call("knowledge_edit", f'{{"document": "{doc}", "date": "2024-03-05", "reason": "Its page."}}')
+    assert said == f"{doc} is now: Why, by A, B, C et al., 2024-03-05."
+    assert posted == [(path, {"date": "2024-03-05", "reason": "Its page."})]
+    tools.call("knowledge_edit", f'{{"document": "{doc}", "date": 2024, "reason": "Its page."}}')  # a year alone
+    assert posted[-1] == (path, {"date": "2024", "reason": "Its page."})
 
 
 def test_a_file_of_cds_comes_through_the_tunnel_to_cern_of_a_runner_of_a_cern_pledge(base, monkeypatch):

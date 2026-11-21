@@ -411,7 +411,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Search the swarm's knowledge base, by meaning and by words: the external sources that the agents of every "
         "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
         "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
-        "each document's id, year, kind, title, topics and the passage that matches best. When you need what a paper, "
+        "each document's id, date, kind, title, topics and the passage that matches best. When you need what a paper, "
         "a manual or another outside source says, search it before you look elsewhere, and read a document with "
         "knowledge_read.",
         {
@@ -496,7 +496,7 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "Add a source to the knowledge base, which every agent and user reads: an arXiv paper by its id or link, "
         "which comes with its TeX source; a DOI; a record of INSPIRE or CDS by its link, which brings its paper; or "
         "the address of a web page, such as a forum thread or a manual, or of a PDF; or the address of an event of "
-        "Indico, which adds every talk of it in the background, with its title, speakers and year. The base keeps "
+        "Indico, which adds every talk of it in the background, with its title, speakers and day. The base keeps "
         "external "
         "sources only: what you learned goes on the board, in your posts and your report. A source that is there "
         "already is fetched again. A site that answers with a bot check is refused: add the paper another way. The "
@@ -544,14 +544,19 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["document", "topics"],
     ),
     "knowledge_edit": (
-        "Correct the title, the authors or the year of a document of the knowledge base, with the reason: where the "
+        "Correct the title, the authors or the date of a document of the knowledge base, with the reason: where the "
         "right ones come from, such as its first page. For what its source gave wrong, such as a file's name for a "
-        "title, or a site's name around it. Give only what you change; it stays when the document is fetched again.",
+        "title, or a site's name around it, or what it lacks, such as the day a meeting's slides were shown. Give "
+        "only what you change; it stays when the document is fetched again.",
         {
             "document": {"type": "string", "description": "The document's id"},
             "title": {"type": "string", "description": "Its title, as the document itself gives it"},
             "authors": {"type": "array", "items": {"type": "string"}, "description": "Its authors, each First Last"},
-            "year": {"type": "string", "description": "The year it came out, such as 2012"},
+            "date": {
+                "type": "string",
+                "description": "When it came out or took place: a day such as 2026-11-19, a month such as 2026-11, "
+                "or a year such as 2012; its year follows",
+            },
             "reason": {"type": "string", "description": "Where the right ones come from"},
         },
         ["document", "reason"],
@@ -565,7 +570,7 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_list": (
         f"List the documents of the knowledge base, of one topic if given, the latest added first, {LIST_PER} to a "
-        "page: each one's id, year, kind, title, topics, and the first line of its summary, or that it has none. Go "
+        "page: each one's id, date, kind, title, topics, and the first line of its summary, or that it has none. Go "
         "through a topic with it.",
         {
             "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
@@ -973,7 +978,8 @@ class SourceTools(CodeTools):
             raise ToolError("Give words to look for, or a question.")
         lines = []
         for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
-            year = f" {found['year']}" if found.get("year") else ""
+            when = found.get("date") or found.get("year")
+            year = f" {when}" if when else ""
             tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
             where = f" ({found['section']})" if found.get("section") else ""
             lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{tags}{where}: {found['passage']}")
@@ -995,7 +1001,7 @@ class SourceTools(CodeTools):
             return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
         found = self.client.get(f"/api/knowledge/documents/{document}")
         lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
-        for key in ("authors", "year", "journal", "url", "source", "topics"):
+        for key in ("authors", "year", "date", "journal", "url", "source", "topics"):
             value = found.get(key)
             if value:
                 lines.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
@@ -1178,16 +1184,17 @@ class SwarmTools(SourceTools, Tools):
         reason: str,
         title: str | None = None,
         authors: list[str] | None = None,
-        year: str | int | None = None,
+        date: str | int | None = None,
     ) -> str:
-        given = {"title": title, "authors": authors, "year": None if year is None else str(year)}
+        given = {"title": title, "authors": authors, "date": None if date is None else str(date)}
         data = {key: value for key, value in given.items() if value is not None}
         if not data:
-            raise ToolError("Give the title, the authors or the year that you correct.")
+            raise ToolError("Give the title, the authors or the date that you correct.")
         found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
         names = list(found.get("authors") or [])
         by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
-        return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + found['year'] if found.get('year') else ''}."
+        when = found.get("date") or found.get("year")
+        return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
 
     def _knowledge_topics(self, match: str = "") -> str:
         found = self.client.get("/api/knowledge/topics")
@@ -1206,7 +1213,7 @@ class SwarmTools(SourceTools, Tools):
         of = f" of topic {topic}" if topic else ""
         lines = [f"Page {found['page']} of {found['pages']}, of {found['total']} documents{of}:"]
         for entry in found["documents"]:
-            year = f"{entry['year']}, " if entry["year"] else ""
+            year = f"{entry.get('date') or entry['year']}, " if entry.get("date") or entry["year"] else ""
             topics = f" [{', '.join(entry['topics'])}]" if entry["topics"] else ""
             summary = entry["line"] if entry["summarized"] else "no summary yet"
             lines.append(f"  {entry['id']} ({year}{entry['kind']}) {entry['title']}{topics}: {summary}")
@@ -1221,7 +1228,7 @@ class SwarmTools(SourceTools, Tools):
             lines.append(f"  {entry['ref'].replace('arxiv:', 'arXiv:')} (cited by {entry['cited_by']}){title}")
         lines.append(f"Documents{of} without a summary, the most cited first:")
         for entry in found["unsummarized"]:
-            year = f"{entry['year']}, " if entry["year"] else ""
+            year = f"{entry.get('date') or entry['year']}, " if entry.get("date") or entry["year"] else ""
             lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}) {entry['title']}")
         return "\n".join(lines)
 

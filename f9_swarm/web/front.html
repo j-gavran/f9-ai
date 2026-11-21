@@ -2265,7 +2265,7 @@ const KB_TOPIC_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#59a14f", "#b07aa1", 
   "#9c755f", "#2f8f9d"];
 // How a document connects to another, as its panel says: the kinds of lines, and those of the other way round.
 const KB_LINKS = {...KB_EDGES, "cited by": "cited by", "named by": "named by"};
-const KB_COLUMNS = {title: "Title", kind: "Kind", year: "Year", added: "Added", user: "Added by"};  // the list sorts by them
+const KB_COLUMNS = {title: "Title", kind: "Kind", date: "Date", added: "Added", user: "Added by"};  // the list sorts by them
 const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
 const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
@@ -2294,7 +2294,7 @@ const KB_MAP_CENTER = 0.15;  // the pull of the map's middle, which holds the to
 const KB_MAP_GAP = 4;  // the room between two circles of the map at least
 const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: new Map(), colors: new Map(), byId: {},
   view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null, shown: {...KB_SHOWN}, frame: 0,
-  drawing: 0, canvas: null, order: [], topics: [], list: {sort: "year", order: "", page: 1, topic: ""},
+  drawing: 0, canvas: null, order: [], topics: [], list: {sort: "date", order: "", page: 1, topic: ""},
   scope: {kind: "all", topic: "", query: "", id: "", open: "", trail: ["all"]}, places: new Map(), index: new Map(),
   fetched: 0, map: false, pull: KB_PULL, colored: [], titles: true, fade: false, own: new Map(), morph: null};
 
@@ -2615,7 +2615,7 @@ async function kbList() {
   const heads = Object.entries(KB_COLUMNS).map(([key, name]) =>
     `<th data-kb-sort="${key}"${key === answer.sort ? ` data-sort="${answer.order === "asc" ? 1 : -1}"` : ""}>${name}</th>`).join("");
   const rows = answer.documents.map((doc) => `<tr><td>${kbDocLink(doc.id, doc.title)}<div class="meta">${esc(doc.id)}</div></td>
-      <td>${esc(KB_KINDS[doc.kind] || doc.kind)}</td><td>${esc(doc.year || "")}</td><td class="meta">${ago(doc.added)}</td>
+      <td>${esc(KB_KINDS[doc.kind] || doc.kind)}</td><td>${esc(doc.date || doc.year || "")}</td><td class="meta">${ago(doc.added)}</td>
       <td>${esc(doc.user || doc.added_by || "")}</td><td>${kbTopics(doc.topics)}</td></tr>`).join("");
   const page = (number, text) => `<button type="button" class="kb-page" data-kb-page="${number}"${number === answer.page || number < 1 || number > answer.pages ? " disabled" : ""}>${text}</button>`;
   const pager = `<div class="kb-pager">${answer.pages > 1 ? page(1, "&laquo; First") + page(answer.page - 1, "&lsaquo; Previous") : ""}
@@ -3329,7 +3329,7 @@ function kbEvents(canvas) {
     if (at.node) {
       const node = at.node;
       const what = node.kind === "topic" ? `topic, ${node.count} document(s)${kbShares(node)}: click for them`
-        : `${KB_KINDS[node.kind] || node.kind}${node.year ? `, ${node.year}` : ""}${node.user ? `, added by ${node.user}` : ""}`;
+        : `${KB_KINDS[node.kind] || node.kind}${node.date || node.year ? `, ${node.date || node.year}` : ""}${node.user ? `, added by ${node.user}` : ""}`;
       const tags = (node.topics || []).map((topic) => `#${topic}`).join(" ");
       tip.innerHTML = `<b>${mathHtml(node.title)}</b><div class="meta">${esc(what)}</div>${node.line ? `<div>${mathHtml(node.line)}</div>` : ""}${tags ? `<div class="meta">${esc(tags)}</div>` : ""}`;
       const box = canvas.getBoundingClientRect();
@@ -3433,7 +3433,7 @@ function kbShowHits() {
   if (!KB.hits) return;
   const {query, topic, hits} = KB.hits;
   const items = hits.map((hit) => `<div class="kb-hit" data-id="${esc(hit.id)}"><div class="kb-title">${mathHtml(hit.title)}</div>
-    <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.year ? `, ${esc(hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
+    <div class="meta">${esc(KB_KINDS[hit.kind] || hit.kind)}${hit.date || hit.year ? `, ${esc(hit.date || hit.year)}` : ""} · ${esc(hit.id)}${hit.section ? ` · ${esc(hit.section)}` : ""}</div>
     <div class="kb-passage">${mathHtml(hit.passage).replace(/«/g, "<mark>").replace(/»/g, "</mark>")}</div></div>`).join("");
   const where = topic ? ` in ${esc(topic)} <a class="meta" href="${kbHashOf([`search:${query}`])}">search every topic</a>` : "";
   kbSide(`<div data-kb-hits><h3>${hits.length} found for “${esc(query)}”${where}</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`);
@@ -3449,7 +3449,7 @@ async function kbOpen(id, push) {
   kbRequestDraw();
   try {
     const doc = await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}`);
-    const facts = [doc.authors && doc.authors.length ? doc.authors.join(", ") : "", doc.year, doc.journal].filter(Boolean).map(esc).join(" · ");
+    const facts = [doc.authors && doc.authors.length ? doc.authors.join(", ") : "", doc.date || doc.year, doc.journal].filter(Boolean).map(esc).join(" · ");
     const source = doc.url ? `<a href="${esc(doc.url)}" target="_blank" rel="noopener">${esc(doc.url)}</a>` : esc(doc.source || "");
     const score = (link) => link.score === undefined ? "" : ` ${Math.round(link.score * 100)} %`;
     const grouped = new Map();
@@ -3462,11 +3462,11 @@ async function kbOpen(id, push) {
     const near = KB.scope.kind === "near" && KB.scope.id === id ? ""
       : `<a class="kb-button" href="${kbHashOf([...KB.scope.trail, `near:${id}`])}" title="It and the documents it connects to">Its neighbourhood</a>`;
     const actions = `<div class="kb-actions">${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button>
-      <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or year, such as a title its source gave wrong">Edit</button></div>
+      <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or date, such as a title its source gave wrong">Edit</button></div>
       <form class="kb-edit" id="kb-edit" hidden>
         <label>Title <input name="title" value="${esc(doc.title || "")}"></label>
         <label>Authors, separated by semicolons <input name="authors" value="${esc((doc.authors || []).join("; "))}"></label>
-        <label>Year <input name="year" value="${esc(doc.year || "")}" inputmode="numeric"></label>
+        <label>Date: a day, a month or a year <input name="date" value="${esc(doc.date || doc.year || "")}" placeholder="2026-11-19"></label>
         <label>Why <input name="reason" required placeholder="Such as: the title on its first page"></label>
         <div class="kb-actions"><button class="kb-button" type="submit">Save</button><span class="meta" id="kb-edit-said"></span></div>
       </form>`;
@@ -3534,14 +3534,14 @@ async function kbReadAt(item) {
   }
 }
 
-// Correct the title, authors or year of document `doc`, as `form` says: only what changed, with the reason.
+// Correct the title, authors or date of document `doc`, as `form` says: only what changed, with the reason.
 async function kbEdit(id, form, doc) {
   const field = (name) => form.querySelector(`[name="${name}"]`).value.trim();
   const said = form.querySelector("#kb-edit-said");
   const body = {reason: field("reason")};
   const authors = field("authors").split(";").map((name) => name.trim()).filter(Boolean);
   if (field("title") !== (doc.title || "")) body.title = field("title");
-  if (field("year") !== (doc.year || "")) body.year = field("year");
+  if (field("date") !== (doc.date || doc.year || "")) body.date = field("date");
   if (authors.join("; ") !== (doc.authors || []).join("; ")) body.authors = authors;
   if (Object.keys(body).length === 1) {
     said.textContent = "Nothing changed.";
