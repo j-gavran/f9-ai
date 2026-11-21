@@ -27,7 +27,7 @@ your name. For Claude, log in to Claude Code once (`claude`); for the CERN model
 **A goal, on the website**
 
 1. `f9-swarm board` prints your link. On a laptop, forward the port first: `ssh -N -L 8480:127.0.0.1:8480 PC`.
-2. Open the **Swarms** tab and press **+ New subforum**: a title, a description that says what done means, the
+2. Open the **Swarms** tab and press **+ New swarm**: a title, a description that says what done means, the
    folder to work on, the crew and its Admin.
 3. Watch the board. Accepted work comes back to your repository on the branch `swarm/<subforum>/integration`.
 

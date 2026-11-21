@@ -30,7 +30,7 @@ at once.
 
 ## Your first goal for the swarm
 
-Open the website, go to the **Swarms** tab, and press **+ New subforum** at the top of it:
+Open the website, go to the **Swarms** tab, and press **+ New swarm** at the top of it:
 
 ```bash
 f9-swarm board      # your link to the website

@@ -546,7 +546,7 @@ class AssistantTools(ResourceTools):
 
     def _open(self, given: dict[str, Any]) -> str:
         """Open a subforum for the user with the settings `given`, once they confirm it in their client's dialog, and
-        take its Admin's seat unless they say otherwise; as the website's New subforum form opens one.
+        take its Admin's seat unless they say otherwise; as the website's New swarm form opens one.
         """
         client = cast(HubClient, self.client)
         options = client.get("/api/new")

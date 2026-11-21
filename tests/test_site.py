@@ -1474,6 +1474,10 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     assert 'id="new"' not in header and "New subforum" not in header  # no button in the top bar
     front = FRONT.read_text()
     view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
-    assert '<a class="button" href="#/new">+ New subforum</a>' in view  # at the top of the Swarms tab
-    assert 'parts[0] === "new" ? "forums"' in front  # the form of a new one is under Swarms
+    assert '<a class="button" href="#/new">+ New swarm</a>' in view  # at the top of the Swarms tab
+    assert '<a href="#/topics">All topics</a>' in view and '<a href="#/library">List all roles and skills</a>' in view
+    assert '["new", "topics", "topic", "library"].includes(parts[0]) ? "forums"' in front  # all under Swarms
+    side = front[front.index("function renderSide(") : front.index("async function route(")]
+    assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
+    assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
     assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()
