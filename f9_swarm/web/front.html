@@ -403,7 +403,7 @@ function homeNow(now, hosts) {
   const idleNote = crew.length ? `${crew.length - working} idle` : "no crew";
   return `<div class="card home"><div class="label">Now</div><h2 class="home-title">What the swarm is doing</h2>
     <div class="tiles">
-      ${tile("Open subforums", compact(forums.length))}
+      ${tile("Running swarms", compact(forums.length))}
       ${tile("Agents at work", crew.length ? `${working} of ${crew.length}` : "0", idleNote)}
       ${tile("GPU slots in use", slots ? `${inUse} of ${slots}` : "none up", waiting ? `${waiting} waiting for a model` : "no one waits")}
       ${tile("Outside the boards", compact(outside), `${plural(now.sessions.length, "MCP session")} open`)}
