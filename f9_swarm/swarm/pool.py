@@ -50,7 +50,8 @@ TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tu
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
 FILE_BYTES = MAX_BYTES  # of such a file, at most: the knowledge base's
 UNLIMITED = 1_000_000
-BUDGET = "budget"  # the setting of the whole board that holds the masters' budget: agents at once by model
+BUDGET = "budget"  # the setting of the whole board that holds the masters' budget: agents at once by model; of a local
+# model, at most that many, as many as its servers' slots when it is left out
 MAX_BUDGET = 100  # agents at once of one model the masters' budget gives at most
 NO_EXTRA = "the swarm pays nothing beyond a subscription"  # why a spent login takes no agent
 NO_BUDGET = "the masters' budget gives it no agent"  # why no runner takes one on a Claude or CERN model, until they do
@@ -107,18 +108,18 @@ def pledge_text(pledge: dict[str, Any]) -> str:
 
 
 def check_budget(models: dict[str, Any], budget: Any) -> dict[str, int]:
-    """Return the masters' `budget`, agents at once by model for the whole swarm, checked: Claude and CERN models of
-    the swarm, 0 to MAX_BUDGET agents each; a model it leaves out runs no agent.
+    """Return the masters' `budget`, agents at once by model for the whole swarm, checked: models agents run on, 0 to
+    MAX_BUDGET agents each. A Claude or CERN model it leaves out runs no agent; a local model it leaves out runs as many
+    as its servers' slots, and one at 0 none.
     """
     if not isinstance(budget, dict):
-        raise ValueError("A budget maps each Claude and CERN model to the agents the swarm runs of it at once.")
+        raise ValueError("A budget maps each model agents run on to the agents the swarm runs of it at once.")
     found = {}
     for name, count in budget.items():
         model = models.get(name)
-        if model is None or isinstance(model, LocalModel):
-            raise ValueError(
-                f"{name or 'No model'} is no Claude or CERN model of the swarm: the GPU pcs need no budget."
-            )
+        local = isinstance(model, LocalModel)
+        if model is None or (local and model.kind != "chat"):
+            raise ValueError(f"{name or 'No model'} is no model of the swarm that agents run on.")
         if isinstance(count, bool) or not isinstance(count, int | str):
             raise ValueError(f"The budget of {name} is a number of agents, not {count!r}.")
         try:
@@ -127,7 +128,7 @@ def check_budget(models: dict[str, Any], budget: Any) -> dict[str, int]:
             raise ValueError(f"The budget of {name} is a number of agents, not {count!r}.") from None
         if not 0 <= agents <= MAX_BUDGET:
             raise ValueError(f"The budget of {name} is 0 to {MAX_BUDGET} agents at once, not {agents}.")
-        if agents:
+        if agents or local:  # a local model at 0 runs none, unlike one left out
             found[str(name)] = agents
     return found
 
@@ -426,10 +427,14 @@ class Pool:
                     if model.kind == "chat":
                         reached = any(not runner.ready.get(LOCAL) for runner in runners)
                         hosts = [pc for pc in model.hosts if not taken_out(out, pc, name)]  # by masters, or reserved
-                        agents = slots(model.args) * len(hosts)
+                        cap = self.budget.get(name)  # the masters' cap, None for none
+                        agents = (
+                            slots(model.args) * len(hosts) if cap is None else min(cap, slots(model.args) * len(hosts))
+                        )
                         found[name] = {
                             "backend": model.backend, "agents": agents, "hosts": hosts, "users": [GPU_OWNER],
                             "online": reached, "running": running, "free": max(0, agents - running) if reached else 0,
+                            "budget": cap, "why": NO_BUDGET if cap == 0 else None,
                         }  # fmt: skip
                     continue
                 claude = self._claude(name)
@@ -716,14 +721,18 @@ class Pool:
 
     def _takes(self, runner: Runner, model: str) -> int:
         """Return how many more processes on `model` `runner` takes now, under the lock: for a local model any, while
-        it reaches the GPU pcs, since their servers' slots limit it; else, while its user pledges what the model runs
+        it reaches the GPU pcs, since their servers' slots limit it, up to what is left of the masters' cap of the model
+        when they gave one; else, while its user pledges what the model runs
         on, the model is ready there and, of a Claude model, its login may take one, what is left of the masters'
         budget for the model, for the whole swarm.
         """
         if runner.draining or runner.restart or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
-            return 0 if runner.ready.get(LOCAL) else UNLIMITED
+            cap = self.budget.get(model)  # the masters' cap of its agents, if any: else its servers' slots bound them
+            if runner.ready.get(LOCAL):
+                return 0
+            return UNLIMITED if cap is None else max(0, cap - self._paid(model))
         if not self._gives(runner, model) or runner.ready.get(model) is not None:
             return 0
         if self._barred(runner, model) is not None:
@@ -744,9 +753,15 @@ class Pool:
 
     def _paid(self, model: str) -> int:
         """Return how many processes on `model` the masters' budget counts, under the lock: those that run but on an
-        owner's own account, such as the Admin's wake.
+        owner's own account, such as the Admin's wake; of a local model, the slots users lease for their own sessions
+        neither, which its servers' slots alone bound.
         """
-        return sum(1 for p in self.processes.values() if p.model == model and p.code is None and not p.own)
+        local = isinstance(self.models.get(model), LocalModel)
+        count = 0
+        for process in self.processes.values():
+            if process.model == model and process.code is None and not process.own and not (local and process.lease):
+                count += 1
+        return count
 
     def _left(self, runner: Runner) -> float:
         """Return what is left of the share of the week of the Claude login of `runner` that its user pledges, in

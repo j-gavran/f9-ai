@@ -110,6 +110,8 @@ class Subagents:
         if found is None:
             return "no agent runs on it"
         if "hosts" in found:
+            if found.get("why"):
+                return str(found["why"])  # the masters' budget gives it no agent
             if not found.get("agents"):
                 return NO_PC
             return None if found.get("online") else "no runner reaches the GPU pcs now"

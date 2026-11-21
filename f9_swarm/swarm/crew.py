@@ -757,6 +757,9 @@ class Crew:
                 why = self.unusable(model)
                 where = "CERN AI Gateway, free" + (f", unusable now: {why}" if why else "")
                 efforts = ", ".join(model.efforts)
+            elif self.unusable(model) is not None:
+                where = f"local, unusable now: {self.unusable(model)}"
+                efforts = ""
             else:
                 gpus = sorted(self.free_gpus([model]))
                 up, sharers = self.slots_up(model), self.executor.sharers(model.name)
@@ -770,6 +773,12 @@ class Crew:
                     f"; it may start on the free GPU of {', '.join(gpus)}, with {each} slot(s) each, which another "
                     f"model may take first: up to {mine + each * len(gpus)} of its agents work at once"
                     if gpus else "")  # fmt: skip
+                supply = self.executor.supply() or {}
+                cap = (supply.get(model.name) or {}).get("budget")
+                if cap is not None:
+                    where += (
+                        f"; the masters' budget lets at most {cap} of its agents work at once, in all the subforums"
+                    )
                 efforts = "low, medium or high"
             if offer.effort:
                 effort = f"effort {offer.effort}"
@@ -947,16 +956,19 @@ class Crew:
                 count += 1
         return count
 
-    def unusable(self, model: ClaudeModel | CernModel) -> str | None:
-        """Return why agents on Claude or CERN model `model` cannot work now, None when they can. On the swarm of every
-        user, its runners give the model, on their users' pledges, logins, keys and tunnels, so the pool says: not
-        this machine, the daemon's, which reaches CERN on no one's tunnel. On a swarm of your own, your accounts give
-        it: a Claude model always, a CERN one while this machine has your key and reaches the gateway.
+    def unusable(self, model: ClaudeModel | CernModel | LocalModel) -> str | None:
+        """Return why agents on `model` cannot work now, None when they can. On the swarm of every user, its runners give
+        a Claude or CERN model, on their users' pledges, logins, keys and tunnels, so the pool says: not this machine,
+        the daemon's, which reaches CERN on no one's tunnel; and the masters' budget may give a model, a local one too,
+        no agent. On a swarm of your own, your accounts give it: a Claude model always, a CERN one while this machine
+        has your key and reaches the gateway, and a local one while a pc serves it.
         """
         supply = self.executor.supply()
         if supply is None:
             return ready(self.config.cern, model) if isinstance(model, CernModel) else None
         found = supply.get(model.name) or {}
+        if isinstance(model, LocalModel):
+            return found.get("why")  # the masters' budget gives it none; the pcs and their slots, the rest says
         if found.get("online"):
             return None
         if not found.get("users"):
@@ -1988,10 +2000,10 @@ class Crew:
         A local model's free slots are those of its running servers that no agent fills, and of the free GPUs only
         it could start. The agents its running servers cannot hold take the free GPUs that can start it first.
         """
-        local: dict[str, LocalModel] = {}  # by name, in the order of the offers
+        local: dict[str, LocalModel] = {}  # by name, in the order of the offers, but those the masters' budget stops
         for offer in self.offers():
             model = self.config.models[offer.model]
-            if isinstance(model, LocalModel):
+            if isinstance(model, LocalModel) and self.unusable(model) is None:
                 local[model.name] = model
         gpus = self.free_gpus(list(local.values()))
         spare: dict[str, int] = {}
@@ -2011,7 +2023,7 @@ class Crew:
         found = []
         for offer in self.offers():
             model = self.config.models[offer.model]
-            if isinstance(model, ClaudeModel | CernModel) and self.unusable(model) is not None:
+            if self.unusable(model) is not None:
                 continue
             if isinstance(model, ClaudeModel | CernModel):
                 if offer.agents is None:

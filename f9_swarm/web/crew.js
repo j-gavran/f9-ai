@@ -27,6 +27,7 @@ const CrewEditor = (() => {
     if (!found) return "";
     const free = found.free === undefined ? "" : `, ${found.free} free`;  // of every subforum's agents on it
     if (found.backend === "local") {
+      if (found.why) return `${found.why}: agents on it wait for one`;  // the masters' budget, at 0
       const where = `${found.agents} at once on ${found.hosts.length} pc${found.hosts.length === 1 ? "" : "s"}, pledged by ${found.users.join(", ")}`;
       return found.online ? `${where}; ${found.running ?? 0} running now${free}` : `${where}; no runner reaches them now`;
     }

@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_crew import ROLES, FakeProcess
+from test_crew import ROLES, FakeProcess, make_swarm
 
 from f9_swarm.atlas.search import AtlasConfig
 from f9_swarm.cern.gateway import CernModel, GatewayError
@@ -820,14 +820,15 @@ def test_a_pledge_is_a_share_of_a_claude_week_and_the_cern_models_and_the_budget
     assert pledge_text({"quota_pct": 0.0, "cern": False}) == "nothing but the GPU pcs"
     models = load_config(config_file()).models
     assert check_budget(models, {"claude": "5"}) == {"claude": 5} and check_budget(models, {"claude": 0}) == {}
+    assert check_budget(models, {"m": "1", "small": 0}) == {"m": 1, "small": 0}  # a local model at 0 runs none
     for budget, why in (
-        ({"m": 1}, "the GPU pcs need no budget"), ({"nope": 1}, "no Claude or CERN model"),
+        ({"nope": 1}, "no model of the swarm that agents run on"),
         ({"claude": MAX_BUDGET + 1}, "0 to 100 agents"), ({"claude": -1}, "0 to 100"), ({"claude": True}, "number of"),
-        ({"claude": "lots"}, "number of agents"), ([], "maps each Claude and CERN model"),
+        ({"claude": "lots"}, "number of agents"), ([], "maps each model agents run on"),
     ):  # fmt: skip
         with pytest.raises(ValueError, match=why):
             check_budget(models, budget)
-    assert load_budget(models, '{"claude": 3, "gone": 2, "m": 1}') == {"claude": 3}  # what no longer holds goes
+    assert load_budget(models, '{"claude": 3, "gone": 2, "m": 1}') == {"claude": 3, "m": 1}  # a model gone goes
     assert load_budget(models, "not json") == {} == load_budget(models, "")
 
 
@@ -1358,6 +1359,42 @@ def test_the_front_page_shows_each_user_of_mcp_of_the_last_day_once(swarm):
     ]
 
 
+def test_the_masters_budget_caps_the_agents_of_a_local_model_and_at_0_its_agents_wait(tmp_path, config_file):
+    pool = Pool(load_config(config_file()).models, Board_(tmp_path))
+    runner = pool.hello(ME, "pc", {}, None)  # it reaches the GPU pcs
+    assert pool.supply()["m"]["agents"] == 2 and pool.supply()["m"]["budget"] is None  # a slot on each of its pcs
+    pool.set_budget({"m": 1, "small": 0})
+    found = pool.supply()
+    assert (found["m"]["agents"], found["m"]["budget"], found["m"]["why"]) == (1, 1, None)  # at most one
+    assert (found["small"]["agents"], found["small"]["why"]) == (0, "the masters' budget gives it no agent")
+    assert pool.admits("a", ME, "m", 2) and not pool.admits("a", ME, "small", 1)
+    pool.start("a", ME, "t1", "m", [], {}, tmp_path / "log", "m", False)
+    assert not pool.admits("b", "bob", "m", 2)  # its one agent runs: the slot left waits
+    pool.start("a", ME, "wake", "m", [], {}, tmp_path / "log", "m", True, own=True)  # its owner's own: no budget's
+    with pytest.raises(RuntimeError, match="No runner can take a process on small"):
+        pool.start("a", ME, "t2", "m", [], {}, tmp_path / "log", "small", False)
+    pool.lease(runner.token, "m", 4)  # a slot for its user's own session, such as their chat: the cap counts agents
+    assert pool._paid("m") == 1 and runner.token in pool.runners
+    pool.set_budget({})  # no cap: their slots again
+    assert pool.admits("b", "bob", "m", 4) and pool.supply()["small"]["why"] is None
+
+
+def test_the_admin_hires_on_no_local_model_the_masters_budget_gives_no_agent(config_file, tmp_path, monkeypatch):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, crew={"models": ["local"]})
+    crew = hub.crew
+    supply = {
+        "m": {"backend": "local", "agents": 1, "hosts": ["a", "b"], "online": True, "budget": 1, "why": None},
+        "small": {"backend": "local", "agents": 0, "hosts": ["b"], "online": True, "budget": 0,
+                  "why": "the masters' budget gives it no agent"},
+    }  # fmt: skip
+    monkeypatch.setattr(crew.executor, "supply", lambda: supply)  # as the daemon's pool says it
+    described = crew.describe()
+    assert "- small (local, unusable now: the masters' budget gives it no agent; family g)" in described
+    assert "the masters' budget lets at most 1 of its agents work at once, in all the subforums" in described
+    assert not any("small" in found for found in crew.room())
+    hub.board.close()
+
+
 def test_the_pool_says_why_the_runners_of_a_pledged_model_do_not_give_it(tmp_path):
     board = Board_(tmp_path)
     glm = CernModel(name="glm", family="glm", id="glm-x", context=32768)
@@ -1438,4 +1475,5 @@ def test_the_pledges_page_shows_until_when_each_users_cern_pledge_lasts(swarm):
     )  # the swarm pays nothing beyond a subscription
     assert 'name="quota" type="number" min="0" max="100"' in page  # your pledge's share of the week, 0 for none
     assert "percent of the week of your Claude subscription, 0 for none" in page
+    assert "The share counts what the swarm itself used" not in page and "; the swarm used ${Math.round(" in page
     assert 'name="cern" type="checkbox"' in page and "cern: given ? given.checked" in page  # your CERN models or not

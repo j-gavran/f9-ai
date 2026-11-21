@@ -15,7 +15,7 @@ from f9_swarm.log import logger
 from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations, span_of
 from f9_swarm.swarm.board import BoardError, task_ref
 from f9_swarm.swarm.hub import NotFound
-from f9_swarm.swarm.pool import MAX_BUDGET
+from f9_swarm.swarm.pool import GPU_OWNER, MAX_BUDGET
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import desk_text
 
@@ -46,13 +46,15 @@ def _number(value: Any, name: str) -> float:
 
 
 def budget_models(swarm: "Swarm") -> list[dict[str, Any]]:
-    """Return the models the masters' budget gives agents of, for their page: of Claude and of CERN, each with its
-    price, and the users who pledge what it runs on.
+    """Return the models the masters' budget gives agents of, for their page: of the GPU pcs, which F9 pledges, of
+    Claude and of CERN, each with its price, and the users who pledge what it runs on.
     """
     pledges = swarm.board.pledges()
-    found = []
+    found: list[dict[str, Any]] = []
     for model in swarm.config.models.values():
         if isinstance(model, LocalModel):
+            if model.kind == "chat":
+                found.append({"name": model.name, "backend": model.backend, "price": None, "users": [GPU_OWNER]})
             continue
         claude = isinstance(model, ClaudeModel)
         users = sorted(user for user, given in pledges.items() if (given["quota_pct"] if claude else given["cern"]))

@@ -125,6 +125,7 @@ let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
 let mounts = [];  // what a view sets up once its page shows, such as a form's handlers
 let drawn = "";  // the view last drawn
+let logOpen = false;  // the masters' log on the Master page opened: it stays open as the page redraws
 
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const BACKENDS = {local: "GPU pcs", claude: "Claude", cern: "CERN AI Gateway"};
@@ -1109,7 +1110,7 @@ function viewPledges() {
   const supply = front.supply || {};
   const models = Object.entries(supply).map(([name, found]) => found.backend === "local"
     ? `<tr><td>${esc(name)}</td><td>GPU pcs: ${found.hosts.map(esc).join(", ")}</td><td>${found.agents}</td>
-       <td>${found.users.map(esc).join(", ")}</td><td>${found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
+       <td>${found.users.map(esc).join(", ")}</td><td>${found.why ? `<span class="meta">${esc(found.why)}</span>` : found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
     : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || '<span class="meta">none</span>'}</td>
        <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td>
        <td>${found.online ? `${found.running} running` : `<span class="meta">${esc(found.why || "no runner gives it now")}</span>`}</td></tr>`).join("");
@@ -1192,11 +1193,10 @@ async function viewPledge() {
   const windows = reading ? reading.windows || {} : {};
   const used = [["five_hour", "the 5 hours"], ["seven_day", "the week"]].filter(([key]) => windows[key]).map(([key, label]) =>
     `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
-  const swarm = mine.runner && mine.runner.swarm_use && mine.runner.swarm_use.seven_day !== undefined ? ` The swarm used ${Math.round(mine.runner.swarm_use.seven_day)}% of this week.` : "";
+  const swarm = mine.runner && mine.runner.swarm_use && mine.runner.swarm_use.seven_day !== undefined ? `; the swarm used ${Math.round(mine.runner.swarm_use.seven_day)}% of this week` : "";
   const claude = has("claude") ? `<div class="section"><h3>Claude</h3><div class="hint">On your Claude account: Claude Code, signed in on the machine of your runner.</div>
       <label class="inline">At most <input name="quota" type="number" min="0" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription, 0 for none
-        <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
-      <div class="hint">The share counts what the swarm itself used of your week, whatever you use yourself; of each 5 hours, the swarm may use all. It stops sooner once a limit of your subscription is met, until it resets: the swarm never pays for extra usage. Agents that run when it stops finish.${swarm}</div></div>` : "";
+        <span class="hint">${used ? `used now: ${used}${swarm}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label></div>` : "";
   // Your eduVPN session to CERN, as your runner last saw it: the CERN models of your pledge last as long.
   const ends = mine.runner ? mine.runner.cern_ends : undefined;
   const renew = '<span class="mono">f9-swarm cern vpn login</span>';
@@ -1689,7 +1689,12 @@ async function viewMaster() {
     return `<tr><td>${esc(user.name)}</td><td>${ago(user.created)}</td><td>${user.subforums}</td><td>${pledgeText(user.pledge) || '<span class="meta">none</span>'}</td>
       <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${user.blocked ? `blocked by ${esc(user.blocked)}` : ""}</td><td class="acts">${acts}</td></tr>`;
   }).join("");
-  const log = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`).join("");
+  const events = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`);
+  const log = events.length ? `<details id="masters-log"${logOpen ? " open" : ""}><summary>${plural(events.length, "action")}, the latest ${ago(data.log[0].created)}: ${esc(data.log[0].reason)}</summary>${events.join("")}</details>` : "";
+  mounts.push(() => {
+    const details = document.getElementById("masters-log");
+    if (details) details.addEventListener("toggle", () => { logOpen = details.open; });
+  });
   const rules = data.allocations;
   const lines = allocationLines(rules);
   // Each allocation undone by a button, which takes the reason of the form below.
@@ -1807,9 +1812,13 @@ async function viewBudget() {
   const row = (model) => {
     const found = supply[model.name] || {};
     const price = model.price ? `$${model.price[0]} in, $${model.price[1]} out, per million tokens` : "free";
-    const now = found.online ? `${found.running || 0} running` : `<span class="meta">${esc(found.why || "no runner gives it now")}</span>`;
+    // A local model left out runs as many agents as its servers' slots: its field is empty, and 0 runs none.
+    const local = model.backend === "local";
+    const off = local ? Boolean(found.why) : !found.online;  // a local model off only when the budget stops it
+    const now = off ? `<span class="meta">${esc(found.why || "no runner gives it now")}</span>` : `${found.running || 0} running`;
+    const value = local ? (model.name in data.budget ? data.budget[model.name] : "") : data.budget[model.name] || 0;
     return `<tr><td><b>${esc(model.name)}</b></td><td>${esc(BACKENDS[model.backend] || model.backend)}</td>
-      <td><input type="number" min="0" max="${data.max_budget}" step="1" value="${data.budget[model.name] || 0}" data-model="${esc(model.name)}" aria-label="Agents at once of ${esc(model.name)}" style="width:80px"></td>
+      <td><input type="number" min="0" max="${data.max_budget}" step="1" value="${value}" data-model="${esc(model.name)}"${local ? ' data-local placeholder="all slots"' : ""} aria-label="Agents at once of ${esc(model.name)}" style="width:80px"></td>
       <td>${esc(price)}</td><td>${model.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${now}</td></tr>`;
   };
   mounts.push(() => {
@@ -1826,7 +1835,8 @@ async function viewBudget() {
       }
       const budget = {};
       for (const input of form.querySelectorAll("input[data-model]")) {
-        if (Number(input.value) > 0) budget[input.dataset.model] = Number(input.value);
+        const local = input.dataset.local !== undefined;  // empty: all its slots; 0: none
+        if (local ? input.value !== "" : Number(input.value) > 0) budget[input.dataset.model] = Number(input.value);
       }
       try {
         await api("/api/master/budget", {budget, reason});
@@ -1838,13 +1848,14 @@ async function viewBudget() {
     });
   });
   return `<div class="card goal"><div class="label">Swarm master</div><h2>The swarm's budget</h2>
-      <div class="meta">How many agents of each Claude and CERN model the swarm runs at once, on all pledges together, for everyone: each user pledges only a share of the week of their Claude subscription, and their CERN models or not.
-        A Claude agent goes to the pledge with the most of its share of the week left, a CERN agent to a pledge whose way to CERN answers. The GPU pcs need no budget: their servers' slots limit them.</div></div>
+      <div class="meta">How many agents of each model the swarm runs at once, on all pledges together, for everyone: each user pledges only a share of the week of their Claude subscription, and their CERN models or not.
+        A Claude agent goes to the pledge with the most of its share of the week left, a CERN agent to a pledge whose way to CERN answers.
+        A model of the GPU pcs runs as many agents as its servers' slots unless you give it fewer: at 0 the Admins hire none on it.</div></div>
     <form class="card form" id="budget-form">
       ${data.models.length ? `<table><tr><th>Model</th><th>On</th><th>Agents at once</th><th>Price</th><th>Pledged by</th><th>Now</th></tr>${data.models.map(row).join("")}</table>` : '<div class="meta">The swarm has no Claude or CERN model.</div>'}
       <label>Why <input name="reason" placeholder="The masters' log keeps it" style="width:min(520px, 100%)"></label>
       <div><button type="submit" class="primary">Save the budget</button> <span class="hint note"></span></div>
-      <div class="hint">0 runs no agent of a model. Agents beyond a smaller budget finish their tasks. The masters' allocations still weigh and cap who gets the agents: <a href="#/master">Swarm master</a>.</div>
+      <div class="hint">0 runs no agent of a model; an empty field of a model of the GPU pcs, all its slots. Agents beyond a smaller budget finish their tasks. The masters' allocations still weigh and cap who gets the agents: <a href="#/master">Swarm master</a>.</div>
     </form>`;
 }
 

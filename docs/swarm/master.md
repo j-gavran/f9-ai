@@ -20,7 +20,7 @@ alone. Its page shows, and refreshes as they change:
 | Runners | every runner, its user, machine and pledge, what it runs, whether it is drained or restarts, and whether it is of a version that restarts itself | drain one, give it work again, restart it, disconnect it |
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
 | Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, the pcs taken out of models, and the hours a pc takes agents | add one, remove one |
-| What the masters did | the latest actions of the masters, with their reasons | |
+| What the masters did | the latest actions of the masters, with their reasons: folded to the latest one, the rest a click away | |
 
 ## What each action does
 
@@ -60,10 +60,10 @@ steers a subforum with the actions above, on the Swarm master page or with `f9-s
 ## The swarm's budget
 
 A user pledges only a share of the week of their Claude subscription and their CERN models, or not. How many agents
-of each Claude and CERN model the swarm runs at once, on all the pledges together and for everyone, the masters say
-in its budget: **Swarm budget**, in the menu under your name. Its page has a row for each Claude and CERN model, with
-its agents at once, its price, the users who pledge what it runs on and how many of its agents run now; a master
-changes the numbers and saves them with a reason. Or with `f9-swarm master budget`, such as
+of each model the swarm runs at once, on all the pledges together and for everyone, the masters say in its budget:
+**Swarm budget**, in the menu under your name. Its page has a row for each model agents run on, of the GPU pcs, of
+Claude and of CERN, with its agents at once, its price, who pledges what it runs on and how many of its agents run
+now; a master changes the numbers and saves them with a reason. Or with `f9-swarm master budget`, such as
 `f9-swarm master budget claude-sonnet-5.5=4 cern-glm-5.3-flash=2 --reason R`, which changes the models it names and
 keeps the others.
 
@@ -71,7 +71,9 @@ keeps the others.
 - **A smaller budget** starts no more agents; those that run finish their tasks.
 - **Where an agent runs:** a Claude agent goes to the pledge with the most of its share of the week left, and a CERN
   agent to a pledge whose way to CERN answers, the owner's own first.
-- **The GPU pcs need no budget:** their servers' slots limit them.
+- **A model of the GPU pcs** runs as many agents as its servers' slots while its field is empty, or with
+  `MODEL=slots`. A number caps it, and 0 leaves it out: the Admins hire no agent on it and read it as unusable now,
+  such as to keep every crew on one local model. Your own chat, VS Code and runs use its slots as before.
 - **The allocations hold within it:** a weight or a cap shares out the agents the budget gives.
 
 The budget is kept on the board, across restarts of the daemon. It started from what the users had pledged of each
@@ -130,4 +132,4 @@ Every user reads the allocations on the Pledges page.
 | `f9-swarm master alloc pc PC MODEL out --reason R` | takes a pc out of a model, or `*` for every one; `in` puts it back |
 | `f9-swarm master alloc hours PC 23:00-07:00 --reason R` | lets a pc take agents only those hours of the day; `any` lets it take them at any hour again |
 | `f9-swarm master reset-costs --reason R` | resets every cost of the swarm to zero |
-| `f9-swarm master budget MODEL=N... --reason R` | sets the agents at once of each Claude or CERN model it names, 0 for none, for the whole swarm; the others keep theirs |
+| `f9-swarm master budget MODEL=N... --reason R` | sets the agents at once of each model it names, 0 for none, for the whole swarm, and with `MODEL=slots` lifts a local model's cap; the others keep theirs |
