@@ -388,21 +388,25 @@ def test_the_list_comes_a_page_at_a_time_sorted_and_of_one_topic(kb, web):
         return [row["id"] for row in kb.documents(**how)["documents"]]
 
     assert ids() == [plan, old, other, paper]  # the latest added first
-    assert ids(sort="year") == [other, paper, old, plan]  # the newest first, those without a year last
-    assert ids(sort="year", order="asc") == [old, other, paper, plan]
+    assert ids(sort="date") == [other, paper, old, plan]  # the newest first, those without a year last
+    assert ids(sort="date", order="asc") == [old, other, paper, plan]
     assert ids(sort="title") == [other, paper, old, plan]  # A to Z, whatever the case: Bottom, Charm, old, Plan
     assert ids(sort="kind") == [other, paper, old, plan]  # arxiv, then file
     assert ids(sort="kind", order="desc")[0] == plan
-    page = kb.documents(sort="year", page=2, per=3)
+    page = kb.documents(sort="date", page=2, per=3)
     assert [row["id"] for row in page["documents"]] == [plan] and (page["total"], page["page"], page["pages"]) == (
         4,
         2,
         2,
     )
-    assert kb.documents(sort="year", page=9, per=3)["page"] == 2  # past the last page: the last
+    assert kb.documents(sort="date", page=9, per=3)["page"] == 2  # past the last page: the last
     assert ids(topic="charm-tagging") == [other, paper] and kb.documents(topic="charm-tagging")["total"] == 2
     assert kb.topics() == [{"topic": "charm-tagging", "documents": 2}, {"topic": "b-physics", "documents": 1}]
-    with pytest.raises(KnowledgeError, match="Sort by year, added, title, kind"):
+    kb.edit(paper, {"date": "2024-03-05"}, "Its abstract page.", "jang")  # a day of 2024
+    assert ids(sort="date") == [paper, other, old, plan]  # in a year, its days before the year alone
+    assert ids(sort="date", order="asc") == [old, other, paper, plan]
+    assert ids(sort="kind") == [paper, other, old, plan]
+    with pytest.raises(KnowledgeError, match="Sort by date, added, title, kind"):
         kb.documents(sort="authors")
     with pytest.raises(KnowledgeError, match="asc or desc"):
         kb.documents(order="up")
@@ -1369,6 +1373,46 @@ def test_an_edit_corrects_a_title_authors_and_year_that_stay_when_fetched_again(
     gone = kb.edit(doc, {"authors": [], "year": ""}, "The thread names none.", "jang")
     assert "authors" not in gone and "year" not in gone
     assert "authors" not in kb.add(url, "worker-3")  # none, for good
+
+
+def test_a_date_is_a_day_a_month_or_a_year_and_its_year_follows_it(kb, web, tmp_path):
+    url = "https://root-forum.cern.ch/t/slow-draw/123"
+    doc = kb.add(url, "worker-2", "hunt")["id"]
+    for date, said in (
+        ("2026-13", "A date is a day, a month or a year"), ("26-11-19", "not 26-11-19"), ("2026/11/19", "such as"),
+        ("2026-1-9", "such as"), ("Nov 2026", "such as"), ("2026-02-30", "2026-02-30 is no day of the calendar"),
+    ):  # fmt: skip
+        with pytest.raises(KnowledgeError, match=said):
+            kb.edit(doc, {"date": date}, "Its meeting.", "jang")
+    dated = kb.edit(doc, {"date": " 2026-11-19 "}, "The meeting of its slides.", "librarian-1", "tidy")
+    assert (dated["date"], dated["year"], dated["edited"]) == ("2026-11-19", "2026", ["date", "year"])
+    line = json.loads((kb.folder / "log.jsonl").read_text().splitlines()[-1])
+    assert line["changes"] == {"date": [None, "2026-11-19"], "year": [None, "2026"]}
+    [row] = kb.documents()["documents"]
+    assert (row["date"], row["year"]) == ("2026-11-19", "2026")
+    assert f"[{doc}](documents/{doc}/) 2026-11-19 (web) TTree::Draw is slow" in (kb.folder / "INDEX.md").read_text()
+    assert [hit["date"] for hit in kb.search("branch")] == ["2026-11-19"]
+    assert [node.get("date") for node in kb.graph()["nodes"] if node["id"] == doc] == ["2026-11-19"]
+    again = kb.add(url, "worker-3")  # fetched again: its date stays
+    assert (again["date"], again["year"]) == ("2026-11-19", "2026")
+    assert kb.edit(doc, {"year": "2026"}, "Its year.", "jang")["date"] == "2026-11-19"  # nothing changed
+    moved = kb.edit(doc, {"year": "2025"}, "The thread is of 2025.", "jang")
+    assert (moved["year"], "date" in moved) == ("2025", False)  # a day of another year goes
+    month = kb.edit(doc, {"date": "2024-03"}, "Its month.", "jang")
+    assert (month["date"], month["year"]) == ("2024-03", "2024")
+    # An index from before the dates: the column comes, and the date with it.
+    kb.close()
+    old = tmp_path / "old.db"
+    assert " date TEXT NOT NULL DEFAULT ''," in knowledge_module.SCHEMA
+    db = sqlite3.connect(old)
+    db.executescript(knowledge_module.SCHEMA.replace(" date TEXT NOT NULL DEFAULT '',", ""))
+    db.close()
+    base = Knowledge(kb.folder, old, web)
+    assert base.sync() == 1 and [row["date"] for row in base.documents()["documents"]] == ["2024-03"]
+    gone = base.edit(doc, {"date": ""}, "It has none.", "jang")
+    assert "date" not in gone and "year" not in gone  # no date, not even a year
+    assert "year" not in base.add(url, "worker-3")  # none, for good
+    base.close()
 
 
 def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_rest(kb, web, monkeypatch):

@@ -5,7 +5,7 @@ Each user who adds Indico at `f9-swarm login` keeps a personal token of theirs i
 at every redirect, and it serves their work alone: their own sessions, and the agents of their subforums and their
 subagents, wherever these run, whose calls go through the daemon to that user's runner, which makes them with the
 token. So the knowledge base takes a protected page through the runner of whom it is added for. The address of an
-event adds every talk of it, each with its title, speakers and year.
+event adds every talk of it, each with its title, speakers and day.
 """
 
 import re
@@ -86,11 +86,11 @@ def name_of(person: dict[str, Any]) -> str:
 def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
     """Return what the knowledge base adds of `event`, as Indico's export gives it with its contributions: of each
     talk its PDFs, else its other files, else its page when it has an abstract, each with the talk's title, its
-    speakers and its year; and the talks it leaves out, each with why.
+    speakers, its day and its year; and the talks it leaves out, each with why.
     """
     items: list[dict[str, Any]] = []
     left: list[str] = []
-    year = str((event.get("startDate") or {}).get("date") or "")[:4]
+    day = str((event.get("startDate") or {}).get("date") or "")[:10]
     for talk in event.get("contributions") or []:
         if not isinstance(talk, dict):
             continue
@@ -102,7 +102,8 @@ def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
             person for person in talk.get("speakers") or talk.get("primaryauthors") or [] if isinstance(person, dict)
         ]
         authors = [name for name in (name_of(person) for person in people) if name]
-        when = str((talk.get("startDate") or {}).get("date") or "")[:4] or year
+        on = str((talk.get("startDate") or {}).get("date") or "")[:10] or day  # the talk's day, else its event's
+        when = {"date": on, "year": on[:4]}
         attached = [
             found
             for folder in talk.get("folders") or [] if isinstance(folder, dict)
@@ -116,10 +117,10 @@ def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         chosen = pdfs or attached
         for found in chosen:
             name = title if len(chosen) == 1 else f"{title} ({found.get('filename')})"
-            items.append({"url": str(found["download_url"]), "title": name, "authors": authors, "year": when})
+            items.append({"url": str(found["download_url"]), "title": name, "authors": authors, **when})
         if not chosen:
             if str(talk.get("description") or "").strip() and talk.get("url"):
-                items.append({"url": str(talk["url"]), "title": title, "authors": authors, "year": when})
+                items.append({"url": str(talk["url"]), "title": title, "authors": authors, **when})
             else:
                 left.append(f"{title}: no file and no abstract")
     unique = {item["url"]: item for item in reversed(items)}  # a file of two talks, once: the first's

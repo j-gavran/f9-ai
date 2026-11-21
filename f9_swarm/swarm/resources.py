@@ -48,7 +48,7 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_search": (
         "Search the F9 knowledge base, by meaning and by words: the external sources that the group keeps, such as "
         "arXiv papers with their TeX and summaries, PDFs, web pages and forum threads. Returns each document's id, "
-        "year, kind, title, topics and the passage that matches best. When you need what a paper, a manual or another "
+        "date, kind, title, topics and the passage that matches best. When you need what a paper, a manual or another "
         "outside source says, search it before you look elsewhere, and read a document with knowledge_read.",
         SPECS["knowledge_search"][1],
         SPECS["knowledge_search"][2],

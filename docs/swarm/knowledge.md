@@ -19,10 +19,10 @@ not shown, and goes to the trash when the daemon starts, with a line in `log.jso
 
 ```
 knowledge_base/
-  INDEX.md                  one line per document: its folder, year, kind, title and first line
+  INDEX.md                  one line per document: its folder, date, kind, title and first line
   log.jsonl                 who added, summarized or removed what, when, from which subforum, and why
   documents/<id>/
-    meta.json               title, authors, abstract, year, source, address, the user who added it, its topics
+    meta.json               title, authors, abstract, year, date, source, address, the user who added it, its topics
     source/                 an arXiv paper's TeX: .tex, .bib, .bbl, .sty and .cls, and its figures
     paper.pdf | page.html   a PDF, or a web page, as fetched
     document.<suffix>       or another file Docling reads, such as document.docx or document.png
@@ -65,7 +65,7 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
   the posts of a Discourse thread. Adding it again fetches it again, for a thread that grew.
 - **An event of Indico**, by its address: every talk of it, in the background, each with its title, speakers and
-  year, its slides as PDFs; see [Indico](indico.md#a-whole-event).
+  day, its slides as PDFs; see [Indico](indico.md#a-whole-event).
 - **A page or a file of Indico that Indico protects**, such as the slides of a protected meeting: fetched by the
   runner of the user who adds it, with their [Indico API token](indico.md), as the daemon reads nobody's token; for
   an agent, the runner of its subforum's owner. Without a token, it stays out, with why: the base never keeps CERN's
@@ -107,8 +107,12 @@ summary, topics and corrections.
   *draft*. Else it takes the first heading of its text that may be a title, once Docling reads it. Until then it is
   named by its address.
 - **Corrections:** `knowledge_edit`, `f9-swarm knowledge edit` or the website's **Edit** sets a document's title,
-  authors or year, with the reason. The change stays when the document is fetched again, its text's head says it
+  authors or date, with the reason. The change stays when the document is fetched again, its text's head says it
   too, and the log keeps what they were.
+- **Dates:** a document may have a date: a day, such as 2026-11-19 for the slides of a meeting, a month, such as
+  2026-11, or a year alone. It is optional. The talks of an Indico event come with their day. Other documents have
+  the year their source gives until someone sets their date. A date sets the document's year too. The list on the
+  website shows the date, or the year when there is no date, and sorts by it.
 
 Only public addresses are fetched: never the daemon's own machine or the pcs of the group.
 
@@ -205,7 +209,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 |---|---|
 | Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
-| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or year that its source gave wrong), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-swarm knowledge` and the website's **Knowledge base** page |
 
@@ -303,7 +307,7 @@ In a graph of documents:
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
   connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, **Edit**
-  to correct its title, authors or year, and
+  to correct its title, authors or date, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.
@@ -322,12 +326,12 @@ again the other way.
 | Command | What it does |
 |---|---|
 | `f9-swarm knowledge search QUERY [-k N] [--topic T]` | the documents that match, by words and meaning, each with its best passage; of one topic alone |
-| `f9-swarm knowledge list [--sort year\|added\|title\|kind\|user] [--topic T]` | every document, with the user who added it, the latest added first, or as sorted; of one topic alone |
+| `f9-swarm knowledge list [--sort date\|added\|title\|kind\|user] [--topic T]` | every document, with the user who added it, the latest added first, or as sorted; of one topic alone |
 | `f9-swarm knowledge show ID [--file F] [--offset N]` | a document: its summary, files and connections; or one file, page by page |
 | `f9-swarm knowledge add SOURCE [--topics "a, b"]` | adds an arXiv paper, a DOI, a web page or a PDF by its address, filed under topics if given |
 | `f9-swarm knowledge add --file F [--title T]` | adds a file of yours |
 | `f9-swarm knowledge add DOI --file F` | gives a DOI's document its paper, from a PDF you have, such as when its site keeps the base out |
-| `f9-swarm knowledge edit ID [--title T] [--authors "A; B"] [--year Y] --reason R` | corrects a document's title, authors or year: `--authors ''` or `--year ''` for none |
+| `f9-swarm knowledge edit ID [--title T] [--authors "A; B"] [--date D] --reason R` | corrects a document's title, authors or date, a day such as 2026-11-19, a month or a year: `--authors ''` or `--date ''` for none |
 | `f9-swarm knowledge remove ID --reason R` | moves a document to the trash |
 | `f9-swarm knowledge import FILE [--again] [--topics REVIEW.tex [--replace-topics]]` | adds every paper of a BibTeX file or a list of sources; `--again` fetches those there already again; `--topics` files each under the sections of a review that cite it, `--replace-topics` under those alone |
 | `f9-swarm knowledge arxiv QUERY [--max N]` | searches arXiv, such as `abs:"charm Yukawa" AND cat:hep-ex` |

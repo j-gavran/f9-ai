@@ -55,6 +55,6 @@ document: without a token, the address is refused with why.
 Add the address of an event, its page or its timetable, such as `https://indico.cern.ch/event/1691500/`, and the
 knowledge base adds every talk of it, in the background: of each talk its PDFs, else its other files, such as a
 PowerPoint, else its page when it has an abstract. Each document has the talk's title, its speakers as authors, and
-the year it was given. A cancelled talk, as its title says, stays out, and so does one with no file and no abstract,
+the day it was given. A cancelled talk, as its title says, stays out, and so does one with no file and no abstract,
 or a file that is there already. The answer says how many files come, and the documents arrive one by one. Of a
 protected event, the list and the files come through the runner of the user they are added for, with their token.

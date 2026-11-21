@@ -672,7 +672,28 @@ def test_the_knowledge_graph_shows_sources_and_the_list_says_who_added_each(tmp_
     found = run_front(tmp_path, code)
     assert found["kinds"] == ["arxiv", "web", "pdf", "doi", "file", "topic"]  # sources: no notes, no reports
     assert found["pulls"] == ["similar", "links"]  # what is close in meaning, and what a summary names
-    assert found["columns"] == ["title", "kind", "year", "added", "user"]  # the list says who added each
+    assert found["columns"] == ["title", "kind", "date", "added", "user"]  # the list says who added each
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_edit_of_a_document_sends_its_date_when_it_changed(tmp_path):
+    page = FRONT.read_text()
+    edit = page[page.index("async function kbEdit(") : page.index("// Copy the id of a document")]
+    code = """(() => {
+      const sent = [];
+      kbApi = (path, params, body) => { sent.push(body); return new Promise(() => {}); };  // saved: never answers
+      const form = (values) => ({querySelector: (selector) => selector === "#kb-edit-said" ? {} : {value: values[selector.slice(7, -2)]}});
+      const doc = {title: "Slides", authors: [], year: "2026"};
+      const shown = {title: "Slides", authors: "", date: "2026", reason: "Its meeting."};  // its year, without a date
+      kbEdit("pdf-1", form(shown), doc);  // nothing changed
+      kbEdit("pdf-1", form({...shown, date: "2026-11-19"}), doc);
+      kbEdit("pdf-1", form({...shown, date: ""}), {...doc, date: "2026-11-19"});
+      return sent;
+    })()"""
+    assert run_front(tmp_path, code, prelude=edit) == [
+        {"reason": "Its meeting.", "date": "2026-11-19"},
+        {"reason": "Its meeting.", "date": ""},
+    ]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
