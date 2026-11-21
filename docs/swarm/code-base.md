@@ -30,7 +30,7 @@ which every user and every agent reads.
   fetches it and checks the branch out as it is on the remote. Whatever was changed in the folder is dropped, so a
   repository of the code base is always a branch of its remote. Everyone sees the new code at once, and its index
   follows.
-- **Updated by itself.** Every `swarm.code_update_minutes`, 30 by default, the daemon brings each repository to its
+- **Updated by itself.** Every `swarm.code_update_minutes`, 480 by default (8 hours), the daemon brings each repository to its
   branch's latest commit: by the runner of who added it or updated it last, whose ssh key reaches its remote, or of
   anyone for a remote over https. A repository whose commit moved is indexed again; one that did not move costs a
   fetch alone. The board's log says each move. Its branch is the one selected for it, main unless its users chose

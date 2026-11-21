@@ -34,9 +34,7 @@ class SwarmConfig:
     skip_hosts: list[str] = field(default_factory=list)  # hosts a swarm leaves alone
     knowledge_dir: str = ""  # the knowledge base, which every user reads and the daemon writes; empty: none
     code_dir: str = ""  # the code base: the repositories the users add, which their runners clone; empty: none
-    code_update_minutes: float = (
-        30.0  # each repository to its branch's latest commit, indexed again if changed; 0: never
-    )
+    code_update_minutes: float = 480.0  # each repository to its branch's latest commit, indexed if changed; 0: never
     cbm: str = ""  # codebase-memory-mcp, which indexes the code base's repositories on the daemon's pc; empty: none
     cbm_port: int = 9749  # its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
