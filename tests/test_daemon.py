@@ -311,7 +311,9 @@ def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     assert httpx.get(f"{url}/api/activity", params={"token": "nope"}).status_code == 403
     page = httpx.get(f"{url}/").text
     assert "async function viewHome()" in page and "return viewHome();" in page  # the home page of the website
-    assert '<a href="#/" data-view="">Home</a><a href="#/forums"' in page and "#/posts" not in page  # no posts of all
+    assert (
+        '<a href="#/" data-view="">Home</a><a href="#/knowledge"' in page and "#/posts" not in page
+    )  # no posts of all
 
 
 def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):

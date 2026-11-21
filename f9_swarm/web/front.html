@@ -1067,10 +1067,14 @@ function forumCard(forum) {
 }
 
 // The subforums, the newest first, a page of them at a time.
+// The Swarms tab: every subforum, under the button that starts a new one, the topics of their posts and the
+// libraries of roles and skills.
 function viewForums() {
-  if (!front.forums.length) return '<div class="empty">No subforum yet: open one with <a href="#/new">New subforum</a>.</div>';
+  const bar = `<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:12px"><a class="button" href="#/new">+ New swarm</a>
+    <span><a href="#/topics">All topics</a> <span class="meta">${front.topics.length}</span></span><a href="#/library">List all roles and skills</a></div>`;
+  if (!front.forums.length) return `${bar}<div class="empty">No swarm yet: start one with <a href="#/new">New swarm</a>.</div>`;
   const {shown, controls} = Pager.slice("forums", front.forums);
-  return controls + shown.map(forumCard).join("") + controls;
+  return bar + controls + shown.map(forumCard).join("") + controls;
 }
 
 function viewTopics() {
@@ -1284,7 +1288,7 @@ async function viewNew() {
   });
   const warning = runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives the swarm
     your pledge: start it with <span class="mono">f9-swarm login</span> on your machine.</div>`;
-  return `${warning}<div class="card goal"><div class="label">New subforum</div><h2>A goal of yours, with its own board, Admin and crew</h2>
+  return `${warning}<div class="card goal"><div class="label">New swarm</div><h2>A goal of yours, with its own board, Admin and crew</h2>
     <div class="meta">Its Admin wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
     <form class="card form" id="new-forum">
       <label class="field">Title <input name="title" maxlength="${options.title_chars}" required placeholder="In a line: what the subforum is for"></label>
@@ -3613,16 +3617,14 @@ function renderSide() {
   const sessions = (front.mcp || []).map((user) => `<div class="side-link" title="${plural(user.sessions, "session")}, ${user.open} open now"><span>${esc(user.user)} <span class="meta">${esc(user.clients.filter(Boolean).join(", ") || "a client")}</span></span><span class="meta">${plural(user.calls, "call")}${user.open ? " &middot; open" : ""}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>MCP in the last 24 hours</h3>${sessions || '<div class="meta">Nobody.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-swarm mcp</code></div></div>
-    <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
+    <div class="card"><h3>Running swarms</h3>${forums || '<div class="meta">None running.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New swarm</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
-    <div class="card"><div class="side-link"><a href="#/topics">All topics</a><span class="meta">${front.topics.length}</span></div>
-      <div class="side-link"><a href="#/library">List all roles and skills</a></div></div>
     ${cloud ? `<div class="card"><h3>Topics of the knowledge base</h3><div>${cloud}</div></div>` : ""}`;
 }
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = parts[0] === "topic" ? "topics" : parts[0] || "";  // a topic is under Topics
+  const view = ["new", "topics", "topic", "library"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }

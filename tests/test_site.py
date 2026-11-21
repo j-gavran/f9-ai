@@ -186,7 +186,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert '<a href="#/pledge" role="menuitem">Your pledge</a>' in menu  # under your name, for everyone
     assert '<a href="#/master" role="menuitem" id="master-link" hidden>Swarm master</a>' in menu  # for the masters
     assert 'document.getElementById("master-link").hidden = !answer.master;' in SITE.read_text()  # a subforum's too
-    assert 'document.querySelectorAll("#nav a, #user-menu a, #new, #brand")' in SITE.read_text()  # to the front page
+    assert 'document.querySelectorAll("#nav a, #user-menu a, #brand")' in SITE.read_text()  # to the front page
     assert 'document.getElementById("master-link").hidden = !front.master;' in front
     assert "if (!front.master) return" in front
     assert (
@@ -1467,3 +1467,21 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     assert 'const wide = location.hash.startsWith("#/knowledge");  // its graph wide' in page
     header = FRONT.with_name("header.html").read_text()
     assert '<a href="#/code" data-view="code">Code base</a>' in header
+
+
+def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subforum():
+    header = FRONT.with_name("header.html").read_text()
+    nav = header[header.index('<nav id="nav">') : header.index("</nav>")]
+    tabs = [part.rsplit(">", 1)[1] for part in nav.split("</a>")[:-1]]
+    assert tabs == ["Home", "Knowledge base", "Code base", "Swarms", "Compute", "Costs", "Pledges"]
+    assert '<a href="#/forums" data-view="forums">Swarms</a>' in nav  # the subforums, at their old address
+    assert 'id="new"' not in header and "New subforum" not in header  # no button in the top bar
+    front = FRONT.read_text()
+    view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
+    assert '<a class="button" href="#/new">+ New swarm</a>' in view  # at the top of the Swarms tab
+    assert '<a href="#/topics">All topics</a>' in view and '<a href="#/library">List all roles and skills</a>' in view
+    assert '["new", "topics", "topic", "library"].includes(parts[0]) ? "forums"' in front  # all under Swarms
+    side = front[front.index("function renderSide(") : front.index("async function route(")]
+    assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
+    assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
+    assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()
