@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import time
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -64,6 +64,7 @@ ADDED = (
     ("pledges", "quota_pct", "REAL NOT NULL DEFAULT 50"),
     ("pledges", "extra_usd", "REAL NOT NULL DEFAULT 0"),
     ("usage", "extra_usd", "REAL NOT NULL DEFAULT 0"),
+    ("pledges", "cern", "INTEGER NOT NULL DEFAULT 0"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column. What its owner
 # said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too.
@@ -72,7 +73,10 @@ DROPPED = (("tasks", "merge"), ("pledges", "daily_usd"))
 # re-checks of accepted results by a master's agents; the board's own checks, reviews and decisions are the truth.
 DROPPED_TABLES = ("audits",)
 DROPPED_SETTINGS = ("audits", "audit_run")
-SHARE = 50.0  # the share of its Claude quota a pledge gives the swarm unless its user says, in percent: the schema's
+# The setting of the whole board that says its pledges are of a share of a Claude week and of the CERN models, no more of
+# agents by model, which the masters' budget gives now: set on a board made new, and once `migrate_pledges` turned those
+# of a board made before; once set, it turns none.
+PLEDGES_TURNED = "pledges_turned"
 PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
 # The stakes of an item that wakes the Admin at once: a blocker for it, a challenged conclusion, the report, a message
 # from outside the website; and agents with nothing to do, or tasks that no agent takes, which waste the crew's time.
@@ -158,7 +162,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS pledges (
     name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL, quota_pct REAL NOT NULL DEFAULT 50,
-    extra_usd REAL NOT NULL DEFAULT 0
+    extra_usd REAL NOT NULL DEFAULT 0, cern INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
@@ -398,10 +402,7 @@ def mentioned(text: str) -> set[str]:
 
 def _pledge(row: dict[str, Any]) -> dict[str, Any]:
     """Return a pledge as its row of the board has it."""
-    return {
-        "models": json.loads(row["models"]), "extra_usd": float(row["extra_usd"]), "quota_pct": float(row["quota_pct"]),
-        "updated": row["updated"],
-    }  # fmt: skip
+    return {"quota_pct": float(row["quota_pct"]), "cern": bool(row["cern"]), "updated": row["updated"]}
 
 
 def _rows(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
@@ -438,7 +439,12 @@ class Board:
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._set_aside()
+            found = self._db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pledges'").fetchone()
             self._db.executescript(SCHEMA)
+            if found is None:  # a board made new: its pledges are of shares from the start, with nothing to turn
+                self._db.execute(
+                    "INSERT OR IGNORE INTO meta (forum, key, value) VALUES (?, ?, '1')", (EVERYWHERE, PLEDGES_TURNED)
+                )
             for table, column, kind in ADDED:  # to a board made before them
                 if column not in {row[1] for row in self._db.execute(f"PRAGMA table_info({table})")}:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
@@ -2053,13 +2059,6 @@ class Board:
         found["all_tools"] = self._all("SELECT tool, via, SUM(calls) AS n FROM tools GROUP BY tool, via")
         return found
 
-    def extra_by(self, runner: str, since: float) -> float:
-        """Return the dollars that the Claude login of user `runner` paid on top of its subscription since `since`, on
-        the work of every subforum and every session without a board that their runner ran.
-        """
-        row = self._one("SELECT SUM(extra_usd) AS usd FROM usage WHERE runner = ? AND time >= ?", runner, since)
-        return float((row or {}).get("usd") or 0.0)
-
     # The corpus that the prompt optimization learns from.
 
     EXPORTED = ("actors", "posts", "tasks", "votes", "events", "checks")
@@ -2171,31 +2170,57 @@ class Board:
         return self._all("SELECT name, created, blocked FROM users ORDER BY created")
 
     def pledge_of(self, user: str) -> dict[str, Any]:
-        """Return what `user` gives the swarm: agents at once by model; the dollars a day of extra usage their Claude
-        login may spend once its subscription is spent, 0 for none; and the share of the week of that subscription the
-        swarm may use, in percent.
+        """Return what `user` gives the swarm: the share of the week of their Claude subscription it may use, in
+        percent, 0 for none; and whether it may use their CERN models, on their key and tunnel.
         """
-        row = self._one("SELECT models, extra_usd, quota_pct, updated FROM pledges WHERE name = ?", user)
+        row = self._one("SELECT quota_pct, cern, updated FROM pledges WHERE name = ?", user)
         if row is None:
-            return {"models": {}, "extra_usd": 0.0, "quota_pct": SHARE, "updated": None}
+            return {"quota_pct": 0.0, "cern": False, "updated": None}
         return _pledge(row)
 
-    def set_pledge(self, user: str, models: dict[str, int], extra_usd: float, quota_pct: float = SHARE) -> None:
-        """Keep what `user` gives the swarm: agents at once by model, the dollars a day of extra usage, and the share
-        of the week of their Claude subscription.
+    def set_pledge(self, user: str, quota_pct: float, cern: bool) -> None:
+        """Keep what `user` gives the swarm: the share of the week of their Claude subscription, and their CERN models
+        or not.
         """
         with self._write() as db:
             db.execute(
-                "INSERT INTO pledges (name, models, extra_usd, quota_pct, updated) VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT(name) DO UPDATE SET models = excluded.models, extra_usd = excluded.extra_usd,"
-                " quota_pct = excluded.quota_pct, updated = excluded.updated",
-                (user, json.dumps(models), extra_usd, quota_pct, time.time()),
+                "INSERT INTO pledges (name, quota_pct, cern, updated) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(name) DO UPDATE SET quota_pct = excluded.quota_pct, cern = excluded.cern,"
+                " updated = excluded.updated",
+                (user, quota_pct, int(cern), time.time()),
             )
 
     def pledges(self) -> dict[str, dict[str, Any]]:
         """Return what each user gives the swarm, by user."""
-        rows = self._all("SELECT name, models, extra_usd, quota_pct, updated FROM pledges ORDER BY name")
+        rows = self._all("SELECT name, quota_pct, cern, updated FROM pledges ORDER BY name")
         return {str(row["name"]): _pledge(row) for row in rows}
+
+    def migrate_pledges(self, claude: Collection[str], cern: Collection[str]) -> dict[str, int]:
+        """Turn the pledges as they were, of agents at once by model, into a share of the week of a Claude subscription,
+        kept for a user who pledged a model of `claude` and 0 for another, and the CERN models for one who pledged any
+        of `cern`; their dollars of extra usage go. Return the agents at once pledged of each model in all, from which
+        the masters' budget starts; once turned, nothing.
+        """
+        totals: dict[str, int] = {}
+        with self._write() as db:
+            if db.execute("SELECT 1 FROM meta WHERE forum = ? AND key = ?", (EVERYWHERE, PLEDGES_TURNED)).fetchone():
+                return totals
+            for row in db.execute("SELECT name, models, quota_pct FROM pledges").fetchall():
+                counts = {str(name): int(count) for name, count in json.loads(row["models"] or "{}").items()}
+                for name, count in counts.items():
+                    totals[name] = totals.get(name, 0) + max(count, 0)
+                share = float(row["quota_pct"]) if any(counts.get(name, 0) > 0 for name in claude) else 0.0
+                given = any(counts.get(name, 0) > 0 for name in cern)
+                db.execute(
+                    "UPDATE pledges SET models = '{}', extra_usd = 0, quota_pct = ?, cern = ? WHERE name = ?",
+                    (share, int(given), row["name"]),
+                )
+            db.execute("INSERT INTO meta (forum, key, value) VALUES (?, ?, '1')", (EVERYWHERE, PLEDGES_TURNED))
+        return {name: count for name, count in totals.items() if count > 0}
+
+    def sessions_since(self, since: float) -> list[dict[str, Any]]:
+        """Return the MCP sessions seen since `since`, open or ended, by user."""
+        return self._all("SELECT user, client, calls, seen, ended FROM sessions WHERE seen >= ? ORDER BY user", since)
 
     def user_of(self, token: str) -> str | None:
         """Return the user whose token is `token`, or None."""

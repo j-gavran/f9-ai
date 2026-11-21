@@ -659,8 +659,7 @@ def test_a_file_of_cds_comes_through_the_tunnel_to_cern_of_a_runner_of_a_cern_pl
         assert registered.ready == {"cern-tunnel": None}
         with pytest.raises(knowledge_module.KnowledgeError, match="No runner of a pledge of CERN models"):
             daemon.through_cern(pdf)  # its user pledges no CERN model: their tunnel is theirs
-        daemon.pool.models["glm"] = daemon_module.CernModel(name="glm", family="glm", id="glm-x", context=32768)
-        registered.pledge = {"glm": 1}  # it pledges a CERN model now
+        registered.cern = True  # it pledges its CERN models now
         found = daemon.through_cern(pdf)
         assert (found.url, found.type, found.body) == (
             pdf.replace("http:", "https:"),

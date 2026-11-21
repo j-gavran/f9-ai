@@ -200,7 +200,7 @@ def test_a_reservation_stops_the_servers_of_its_pc_as_it_begins_and_any_the_prob
     monkeypatch.setattr(pool_module, "KEEP_OFF_SECONDS", 0.0)
     assert pool.keep_off(hosts) == [("b", "m"), ("b", "small")]  # still up, or loading, there; a's is to come
     assert runner.jobs == [{"kind": "stop_server", "host": "b", "model": name, "why": why} for name in ("m", "small")]
-    away = Runner("carol", "laptop", {}, 0.0, {pool_module.LOCAL: "no Kerberos ticket"}, None)
+    away = Runner("carol", "laptop", {pool_module.LOCAL: "no Kerberos ticket"}, None)
     pool.runners[away.token] = away
     assert pool.keep_off(hosts) and away.jobs == []  # only a runner that reaches the pcs has a server to stop there
     assert pool.unreserve(made.id) and pool.keep_off(hosts) == []
@@ -213,7 +213,7 @@ def test_a_reservation_stops_the_servers_of_its_pc_as_it_begins_and_any_the_prob
 
 def test_a_user_reserves_a_pc_on_the_website_from_now_or_later_and_a_master_releases_any(master, capsys, monkeypatch):  # noqa: F811
     daemon = master.daemon
-    reaching = Runner("bob", "pc9", {}, 0.0, {}, None)
+    reaching = Runner("bob", "pc9", {}, None)
     daemon.pool.runners[reaching.token] = reaching
     made = call(master, master.bob, "/api/reservations", {"pc": "b", "minutes": 30}).json()
     held = made["reservation"]

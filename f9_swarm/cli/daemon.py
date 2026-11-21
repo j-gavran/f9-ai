@@ -16,10 +16,12 @@ from typing import Any
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.atlas.search import AtlasTools, McpError
 from f9_swarm.cern import vpn
+from f9_swarm.cern.gateway import CernModel
 from f9_swarm.config import Config
 from f9_swarm.swarm.client import HubError
 from f9_swarm.swarm.indico import IndicoError, whoami
 from f9_swarm.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
+from f9_swarm.swarm.pool import pledge_text
 from f9_swarm.swarm.runner import readiness, state_file
 
 SCREEN = "f9-swarm"  # the screen session of the daemon on its machine
@@ -93,7 +95,7 @@ def login(
             _print("")
             _print(f"Nothing pledged now. To pledge later: {WEBSITE}.")
             return 1
-        _print(f"You pledge {pledge_text(pledge, config)}. To change it: {WEBSITE}.")
+        _print(f"You pledge {pledge_text(pledge)}. To change it: {WEBSITE}.")
         try:
             _print(ask_atlas(config, ask, secret))
         except (EOFError, KeyboardInterrupt):
@@ -110,47 +112,28 @@ def login(
 
 
 def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[str, Any]:
-    """Ask what you pledge the swarm: agents at once on each model of your Claude account and of your CERN models;
-    the share of the week of your Claude subscription they may use, and the dollars a day of extra usage they may
-    spend once it is spent; send it to the daemon, and return your pledge. Nothing is pledged unless you say so: each
-    answer is no, and each count 0, until you pledged it before.
+    """Ask what you pledge the swarm: a share of the week of your Claude subscription, 0 for none, and your CERN AI
+    Gateway models or not; send it to the daemon, and return your pledge. Each answer is what you pledged before, none
+    at first; the swarm's masters say how many agents of each model run, and the swarm pays nothing beyond your
+    subscription.
     """
     link = DaemonLink.of(config)
-    found = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)
-    old = found["pledge"]
+    old = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)["pledge"]
     why = readiness(config)
-    models: dict[str, int] = {}
-    for backend, account in (("claude", "your Claude account"), ("cern", "your CERN AI Gateway models")):
-        offered = [model for model in found["models"] if model["backend"] == backend]
-        if not offered:
-            continue
-        reasons = sorted({str(why[model["name"]]) for model in offered if why.get(model["name"])})
-        for reason in reasons:
-            _print(f"Not usable from here yet: {reason}. A pledge of it waits for that.")
-        had = any(old["models"].get(model["name"]) for model in offered)
-        question = f"Pledge {account} to the swarm? Its agents then work on every user's subforums."
-        if not yes(ask, question, had):
-            continue
-        least = int(found["min_claude"]) if backend == "claude" else 0
-        while True:
-            for model in offered:
-                default = int(old["models"].get(model["name"], 0))
-                models[model["name"]] = number(
-                    ask, f"  {model['name']}, agents at once", default, int(found["max_agents"])
-                )
-            given = sum(models[model["name"]] for model in offered)
-            if not 0 < given < least:
-                break
-            _print(
-                f"A pledge of your Claude account is at least {least} agents at once in all, not {given}: give more."
-            )
-    share, extra = float(old["quota_pct"]), float(old["extra_usd"])  # none at first: Anthropic bills it by the token
-    if any(models.get(model["name"]) for model in found["models"] if model["backend"] == "claude"):
-        question = "At most what percent of the week of your Claude subscription may it use?"
+    claude = [model.name for model in config.models.values() if isinstance(model, ClaudeModel)]
+    cern = [model.name for model in config.models.values() if isinstance(model, CernModel)]
+    for reason in sorted({str(why[name]) for name in claude + cern if why.get(name)}):
+        _print(f"Not usable from here yet: {reason.rstrip('.')}. A pledge of it waits for that.")
+    share, given = float(old["quota_pct"]), bool(old["cern"])
+    if claude:
+        question = (
+            "How much of the week of your Claude subscription do you pledge to the swarm, in percent? Its agents then "
+            "work on every user's subforums. 0 for none"
+        )
         share = percent(ask, question, share)
-        question = "Once your subscription is spent, at most how many dollars a day of extra usage? 0 for none"
-        extra = dollars(ask, question, extra)
-    answer = link.call("POST", "/api/pledge", token, {"models": models, "extra_usd": extra, "quota_pct": share})
+    if cern:
+        given = yes(ask, "Pledge your CERN AI Gateway models to the swarm, on your key and tunnel?", given)
+    answer = link.call("POST", "/api/pledge", token, {"quota_pct": share, "cern": given})
     return dict(answer["pledge"])
 
 
@@ -240,34 +223,8 @@ def yes(ask: Callable[[str], str], question: str, default: bool) -> bool:
         _print("Answer y or n.")
 
 
-def number(ask: Callable[[str], str], question: str, default: int, most: int) -> int:
-    """Return the answer to `question`, a number from 0 to `most`, `default` without one."""
-    while True:
-        answer = ask(f"{question} [{default}]: ").strip()
-        if not answer:
-            return default
-        if answer.isdigit() and int(answer) <= most:
-            return int(answer)
-        _print(f"Give a number from 0 to {most}.")
-
-
-def dollars(ask: Callable[[str], str], question: str, default: float) -> float:
-    """Return the answer to `question`, dollars of 0 or more, `default` without one."""
-    while True:
-        answer = ask(f"{question} [{default:g}]: ").strip().lstrip("$")
-        if not answer:
-            return default
-        try:
-            value = float(answer)
-        except ValueError:
-            value = -1.0
-        if 0 <= value < float("inf"):
-            return value
-        _print("Give 0, for none, or more dollars.")
-
-
 def percent(ask: Callable[[str], str], question: str, default: float) -> float:
-    """Return the answer to `question`, a percent from 1 to 100, `default` without one."""
+    """Return the answer to `question`, a percent from 0 to 100, `default` without one."""
     while True:
         answer = ask(f"{question} [{default:g}]: ").strip().rstrip("%")
         if not answer:
@@ -275,25 +232,10 @@ def percent(ask: Callable[[str], str], question: str, default: float) -> float:
         try:
             value = float(answer)
         except ValueError:
-            value = 0.0
-        if 1 <= value <= 100:
+            value = -1.0  # no number: asked again
+        if 0 <= value <= 100:
             return value
-        _print("Give a percent from 1 to 100.")
-
-
-def pledge_text(pledge: dict[str, Any], config: Config) -> str:
-    """Return what `pledge` gives the swarm, in a line: of a Claude model, the share of the week of the subscription
-    and the extra usage too.
-    """
-    given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items())
-    if not given:
-        return "nothing but the GPU pcs, which are everyone's"
-    if not any(isinstance(config.models.get(name), ClaudeModel) for name in pledge["models"]):
-        return given
-    extra = (
-        f"${pledge['extra_usd']:g} a day of extra usage once it is spent" if pledge["extra_usd"] else "no extra usage"
-    )
-    return f"{given}, up to {pledge['quota_pct']:g}% of the week of your Claude subscription and {extra}"
+        _print("Give a percent from 0, for none, to 100.")
 
 
 def daemon_pid(settings: DaemonConfig) -> int | None:
@@ -422,11 +364,9 @@ def runner(action: str, config: Config, config_file: Path) -> int:
     with contextlib.suppress(HubError):
         link, token = DaemonLink.of(config), user_token(config, sign=False)
         _print(
-            f"Your pledge: {pledge_text(link.call('GET', '/api/pledge', token)['pledge'], config)}. To change it: "
-            f"{WEBSITE}."
+            f"Your pledge: {pledge_text(link.call('GET', '/api/pledge', token)['pledge'])}. To change it: {WEBSITE}."
         )
         front = link.call("GET", "/api/front", token)
         for found in front["runners"]:
-            pledged = ", ".join(f"{name} x{count}" for name, count in found["pledge"].items()) or "the GPU pcs alone"
-            _print(f"- {found['user']} on {found['host']}: {pledged}; {found['running']} process(es) run")
+            _print(f"- {found['user']} on {found['host']}: {pledge_text(found)}; {found['running']} process(es) run")
     return 0

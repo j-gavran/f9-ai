@@ -24,7 +24,7 @@ Two kinds of growth cause the trouble:
 
 The plan removes both.
 
-The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew its owner picked, and by the pledges. The first estimate, before any measurement:
+The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew its owner picked, and by the masters' budget for the whole swarm, on the pledges. The first estimate, before any measurement:
 
 | Item | Estimate |
 |---|---|
@@ -76,7 +76,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 **Budgets and stopping criteria.**
 
 - Every session gets caps on API spend and GPU-hours.
-- At 80% of a cap, the Admin is notified. At 100%, the subforum pauses. The caps are per subforum, whoever's pledge paid; and a pledge of a Claude account gives a share of the week of its subscription and the dollars a day of extra usage it may pay once the subscription is spent.
+- At 80% of a cap, the Admin is notified. At 100%, the subforum pauses. The caps are per subforum, whoever's pledge paid; and a pledge of a Claude account gives a share of the week of its subscription, and nothing beyond it.
 - The Admin sets stopping criteria when the session starts. A goal met, or progress per cost falling for a sustained period, triggers a stop-or-continue decision.
 
 **Task budgets.** Every task has a token and time budget. When the budget runs out, the agent stops and posts its partial result plus a blocker, instead of spinning.

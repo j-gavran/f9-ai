@@ -118,7 +118,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new", "knowledge", "optimize", "library"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge", "optimize", "library", "budget"];  // views with a form, which the page redraws only when asked
 const LIVE = ["", "compute", "costs", "master", "code"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
@@ -1089,65 +1089,69 @@ function untilText(when) {
   return `${day}${time.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}, in ${span}`;
 }
 
-// What the swarm runs on: the GPU pcs, which F9 pledges, and what each user pledges of their Claude account and
-// CERN models, which their runner gives while it runs.
+// What a pledge gives the swarm, in a few words: a share of the week of a Claude subscription, and the CERN models;
+// "" for nothing but the GPU pcs, which need no pledge.
+function pledgeText(pledge) {
+  const parts = [];
+  if (pledge && pledge.quota_pct) parts.push(`${pledge.quota_pct}% of a Claude week`);
+  if (pledge && pledge.cern) parts.push("the CERN models");
+  return parts.join(" and ");
+}
+
+// What the swarm runs on: the GPU pcs, which F9 pledges, and what each user pledges, a share of the week of their
+// Claude subscription and their CERN models, which their runner gives while it runs. The masters' budget says how
+// many agents of each Claude and CERN model run at once, for the whole swarm.
 function viewPledges() {
-  const models = Object.entries(front.supply || {}).map(([name, found]) => found.backend === "local"
+  const supply = front.supply || {};
+  const models = Object.entries(supply).map(([name, found]) => found.backend === "local"
     ? `<tr><td>${esc(name)}</td><td>GPU pcs: ${found.hosts.map(esc).join(", ")}</td><td>${found.agents}</td>
        <td>${found.users.map(esc).join(", ")}</td><td>${found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
-    : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || "-"}</td>
-       <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${found.online} online</td></tr>`).join("");
+    : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || '<span class="meta">none</span>'}</td>
+       <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td>
+       <td>${found.online ? `${found.running} running` : `<span class="meta">${esc(found.why || "no runner gives it now")}</span>`}</td></tr>`).join("");
   // Until when the CERN models of a user's pledge last: the eduVPN session of their last sign-in, 12 hours.
   const cern = (pledge, runner) => {
-    const models = Object.keys(pledge.models).filter((model) => ((front.supply || {})[model] || {}).backend === "cern");
-    if (!runner || !models.length) return '<span class="meta">-</span>';
+    if (!pledge.cern) return '<span class="meta">-</span>';
+    if (!runner) return "pledged";
     if (runner.cern_ends === null) return '<span class="error">not signed in</span>';
     const left = runner.cern_ends - Date.now() / 1000;
     const time = new Date(runner.cern_ends * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
     if (left <= 0) return `<span class="error">ended at ${time}</span>`;
-    const why = models.map((model) => runner.ready[model]).find(Boolean);  // its runner's check of the way to CERN
+    // Its runner's check of the way to CERN, of any CERN model.
+    const why = Object.entries(runner.ready || {}).filter(([model]) => (supply[model] || {}).backend === "cern").map(([, found]) => found).find(Boolean);
     if (why) return `<span class="error" title="${esc(why)}">no answer from CERN, until ${time}</span>`;
     return `<span class="${left < 3600 ? "soon" : ""}">until ${time}, in ${Math.floor(left / 3600)} h ${Math.floor((left % 3600) / 60)} min</span>`;
   };
-  const claudeOf = (pledge) => Object.keys(pledge.models).some((model) => ((front.supply || {})[model] || {}).backend === "claude");
-  // What each user's Claude login has left of its subscription, as their runner last read it, and the share of the
-  // week the swarm may use: all of each 5 hours.
+  // The share of the week of each user's Claude subscription the swarm may use, what it used of it, and what their
+  // login has left of its subscription, as their runner last read it: of the 5 hours, the swarm may use all.
   const quota = (pledge, runner) => {
-    if (!claudeOf(pledge)) return '<span class="meta">-</span>';
-    const used = runner && runner.swarm_use && runner.swarm_use.seven_day !== undefined ? `the swarm used ${Math.round(runner.swarm_use.seven_day)}% of the week, and ` : "the swarm ";
-    const share = `${used}stops at ${pledge.quota_pct}% of the week`;
-    if (!runner || !runner.quota) return `<span class="meta">${share}; not read yet</span>`;
+    if (!pledge.quota_pct) return '<span class="meta">-</span>';
+    const use = runner && runner.swarm_use && runner.swarm_use.seven_day !== undefined ? runner.swarm_use.seven_day : null;
+    const share = `<b>${pledge.quota_pct}%</b> of the week${use === null ? "" : `: the swarm used ${Math.round(use)}%, ${Math.max(0, Math.round(pledge.quota_pct - use))}% left`}`;
+    if (!runner || !runner.quota) return `<div>${share}</div><div class="meta">${runner ? "not read yet" : "its runner does not run"}</div>`;
     const windows = runner.quota.windows || {};
-    const left = runner.quota.key ? "<div>on a key of Anthropic's API: every token is paid</div>"
+    const account = runner.quota.key ? "<div class=\"meta\">on a key of Anthropic's API: every token is paid, so it takes no agent</div>"
       : [["five_hour", "5 hours"], ["seven_day", "week"]].filter(([key]) => windows[key]).map(([key, label]) =>
-        `<div>${label}: <b>${Math.max(0, Math.round(100 - windows[key].pct))}% left</b>${windows[key].resets ? `, resets ${untilText(windows[key].resets)}` : ""}</div>`).join("");
+        `<div class="meta">the account's ${label}: ${Math.max(0, Math.round(100 - windows[key].pct))}% left${windows[key].resets ? `, resets ${untilText(windows[key].resets)}` : ""}</div>`).join("");
     const why = runner.quota_why ? `<div class="error">No agent on it now: ${esc(runner.quota_why)}</div>` : "";
     const error = runner.quota.error ? `<div class="meta">Read ${runner.quota.read ? ago(runner.quota.read) : "never"}: ${esc(runner.quota.error)}</div>` : "";
-    return `${left || '<span class="meta">no window read</span>'}<div class="meta">${share}</div>${why}${error}`;
-  };
-  // What each user's Claude login may pay of extra usage once its subscription is spent, and what it paid today.
-  const extra = (pledge, runner) => {
-    if (!claudeOf(pledge)) return '<span class="meta">-</span>';
-    if (!pledge.extra_usd) return "none";
-    const today = runner ? `<div class="meta">$${Number(runner.extra_today || 0).toFixed(2)} spent today</div>` : "";
-    const account = extraText(runner && runner.quota);
-    return `up to $${pledge.extra_usd} a day${today}${account ? `<div class="meta">${esc(account)}</div>` : ""}`;
+    return `<div>${share}</div>${account || '<div class="meta">no window read</div>'}${why}${error}`;
   };
   const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
   const rows = [...users].sort().map((user) => {
-    const pledge = (front.pledges || {})[user] || {models: {}, extra_usd: 0, quota_pct: 50};
+    const pledge = (front.pledges || {})[user] || {quota_pct: 0, cern: false};
     const runner = front.runners.find((found) => found.user === user);
-    const given = Object.entries(pledge.models).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ") || "the GPU pcs alone";
     const where = runner ? `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}` : '<span class="meta">not running</span>';
-    return `<tr><td>${esc(user)}</td><td>${given}</td><td>${quota(pledge, runner)}</td><td>${extra(pledge, runner)}</td><td>${where}</td><td>${cern(pledge, runner)}</td></tr>`;
+    return `<tr><td>${esc(user)}</td><td>${quota(pledge, runner)}</td><td>${cern(pledge, runner)}</td><td>${where}</td></tr>`;
   }).join("");
   return `<div class="card"><h3>What the swarm runs on</h3>
-    <table><tr><th>Model</th><th>Where</th><th>Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table></div>
+    <table><tr><th>Model</th><th>Where</th><th title="Of a Claude or CERN model, the masters' budget">Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table>
+    <div class="meta" style="margin-top:6px">The masters' budget says how many agents of each Claude and CERN model the swarm runs at once, on all pledges together${front.master ? ': <a href="#/budget">Swarm budget</a>' : ""}.
+      A Claude agent goes to the pledge with the most of its share of the week left; a CERN agent to a pledge whose way to CERN answers.</div></div>
     <div class="card"><h3>Pledges and runners</h3>
-    <table><tr><th>User</th><th>Pledge</th><th>Claude subscription</th><th>Extra usage</th><th>Runner</th><th>CERN VPN</th></tr>${rows || '<tr><td colspan="6" class="meta">Nobody pledges yet.</td></tr>'}</table>
+    <table><tr><th>User</th><th>Claude subscription</th><th>CERN models</th><th>Runner</th></tr>${rows || '<tr><td colspan="4" class="meta">Nobody pledges yet.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-swarm login</span> starts yours. <a href="#/pledge">Your pledge</a>.
-      Of a Claude subscription, the swarm uses all of each 5 hours and a share of the week: it starts no agent on it once it used that much of the week itself, whatever its user used, or once the week is all used; those that run finish.
-      Once the subscription is spent, until it resets, it goes on on extra usage, which Anthropic bills by the token, up to the dollars a day its user pledges: none unless they say.
+      Of a Claude subscription, the swarm uses all of each 5 hours and the share of the week its user pledges: it starts no agent on it once it used that much of the week itself, whatever its user used, or once a limit of the subscription is met; those that run finish. It never pays for extra usage.
       The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-swarm cern vpn login</span> renews.</div></div>
     <div class="card"><h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations).map((line) => `<div class="side-link"><span>${line}</span></div>`).join("")
       || '<div class="meta">Nothing: the users share each model equally, and then the subforums of each user.</div>'}</div>`;
@@ -1172,33 +1176,11 @@ function allocationLines(rules) {
   ];
 }
 
-// What a Claude account's extra usage is, as its user's runner last read it: on or off, and what it spent of its
-// month; "" when not read.
-function extraText(reading) {
-  const extra = reading && reading.extra;
-  if (!extra) return "";
-  if (!extra.enabled) return "extra usage is off for the account";
-  const month = extra.used === null ? "" : `: $${extra.used.toFixed(2)}${extra.limit === null ? "" : ` of $${extra.limit}`} this month`;
-  return `extra usage is on for the account${month}`;
-}
-
-// Your pledge: agents at once on each model of your Claude account and of your CERN models; of Claude, the share of
-// the week of its subscription and the extra usage of a day.
+// Your pledge: a share of the week of your Claude subscription, and your CERN models or not. How many agents of each
+// model run at once, the masters' budget says, for all pledges together.
 async function viewPledge() {
   const mine = await api("/api/pledge");
-  const ready = mine.runner ? mine.runner.ready || {} : {};
-  const row = (model) => {
-    const why = ready[model.name];
-    const price = model.price ? `$${model.price[0]} in, $${model.price[1]} out, per million tokens` : model.backend === "cern" ? "free" : "";
-    return `<div class="pledge-row"><b>${esc(model.name)}</b>
-      <input type="number" min="0" max="${mine.max_agents}" value="${mine.pledge.models[model.name] || 0}" data-model="${esc(model.name)}" aria-label="Agents at once on ${esc(model.name)}">
-      <span class="hint">${esc(price)}${why ? ` &middot; <span class="error">not usable now: ${esc(why)}</span>` : ""}</span></div>`;
-  };
-  const group = (backend, title, account) => {
-    const models = mine.models.filter((model) => model.backend === backend);
-    return models.length ? `<div class="section"><h3>${title}</h3><div class="hint">${account}</div>
-      <div class="rows"><div class="pledge-row crew-head"><span>Model</span><span>Agents at once</span><span></span></div>${models.map(row).join("")}</div></div>` : "";
-  };
+  const has = (backend) => Object.values(front.supply || {}).some((found) => found.backend === backend);
   const runner = mine.runner ? `Your runner runs on ${esc(mine.runner.host)}, since ${ago(mine.runner.since)}, with ${mine.runner.running} process(es): it gives your pledge.`
     : 'Your runner does not run: it gives your pledge while it runs. Start it with <span class="mono">f9-swarm login</span> on your machine.';
   // What your Claude login used of its quota, as your runner last read it: it reads it while you pledge Claude.
@@ -1206,26 +1188,29 @@ async function viewPledge() {
   const windows = reading ? reading.windows || {} : {};
   const used = [["five_hour", "the 5 hours"], ["seven_day", "the week"]].filter(([key]) => windows[key]).map(([key, label]) =>
     `${windows[key].pct}% of ${label}${windows[key].resets ? ` (resets ${untilText(windows[key].resets)})` : ""}`).join(", ");
-  const share = mine.models.some((model) => model.backend === "claude") ? `<label class="inline">At most <input name="quota" type="number" min="1" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription
+  const swarm = mine.runner && mine.runner.swarm_use && mine.runner.swarm_use.seven_day !== undefined ? ` The swarm used ${Math.round(mine.runner.swarm_use.seven_day)}% of this week.` : "";
+  const claude = has("claude") ? `<div class="section"><h3>Claude</h3><div class="hint">On your Claude account: Claude Code, signed in on the machine of your runner.</div>
+      <label class="inline">At most <input name="quota" type="number" min="0" max="100" step="1" value="${mine.pledge.quota_pct}" style="width:70px"> percent of the week of your Claude subscription, 0 for none
         <span class="hint">${used ? `used now: ${used}` : "your runner reads what you used while you pledge Claude"}${reading && reading.error ? ` &middot; ${esc(reading.error)}` : ""}</span></label>
-      <div class="hint">The share counts what the swarm itself used of your week, whatever you use yourself: it stops sooner only when your week is all used. Agents that run when it is reached finish.${mine.runner && mine.runner.swarm_use && mine.runner.swarm_use.seven_day !== undefined ? ` The swarm used ${Math.round(mine.runner.swarm_use.seven_day)}% of this week.` : ""}</div>
-      <label class="inline">Once your subscription is spent, at most <input name="extra" type="number" min="0" step="0.5" value="${mine.pledge.extra_usd}" style="width:90px"> dollars a day of extra usage, 0 for none
-        <span class="hint">spent today: $${Number(mine.extra_today || 0).toFixed(2)}</span></label>
-      <div class="hint">Extra usage goes on after a limit of your subscription is met, until it resets, when it is on for your account: Anthropic bills it by the token. Each agent may spend a quarter of the day's dollars at most, and stops itself there.${extraText(reading) ? ` Now: ${esc(extraText(reading))}.` : ""}</div>` : "";
+      <div class="hint">The share counts what the swarm itself used of your week, whatever you use yourself; of each 5 hours, the swarm may use all. It stops sooner once a limit of your subscription is met, until it resets: the swarm never pays for extra usage. Agents that run when it stops finish.${swarm}</div></div>` : "";
+  // Your eduVPN session to CERN, as your runner last saw it: the CERN models of your pledge last as long.
+  const ends = mine.runner ? mine.runner.cern_ends : undefined;
+  const renew = '<span class="mono">f9-swarm cern vpn login</span>';
+  const vpn = ends === undefined ? "" : ends === null ? `<span class="error">your runner is not signed in to CERN: ${renew}</span>`
+    : ends * 1000 < Date.now() ? `<span class="error">your eduVPN session ended: ${renew} renews it</span>`
+    : `your eduVPN session lasts until ${new Date(ends * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`;
+  const cern = has("cern") ? `<div class="section"><h3>CERN AI Gateway</h3><div class="hint">On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.</div>
+      <label class="inline"><input name="cern" type="checkbox"${mine.pledge.cern ? " checked" : ""}> Pledge my CERN models to the swarm <span class="hint">${vpn}</span></label></div>` : "";
+  const budget = Object.entries(mine.budget || {}).map(([model, count]) => `${esc(model)} &times;${count}`).join(", ");
   mounts.push(() => {
     const form = document.getElementById("pledge");
     form.addEventListener("input", () => { editing = true; });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const models = {};
-      for (const input of form.querySelectorAll("input[data-model]")) {
-        if (Number(input.value) > 0) models[input.dataset.model] = Number(input.value);
-      }
       const note = form.querySelector(".note");
-      const share = form.elements.namedItem("quota");
+      const share = form.elements.namedItem("quota"), given = form.elements.namedItem("cern");
       try {
-        const extra = form.elements.namedItem("extra");
-        await api("/api/pledge", {models, extra_usd: extra ? Number(extra.value) || 0 : mine.pledge.extra_usd, quota_pct: share ? Number(share.value) : mine.pledge.quota_pct});
+        await api("/api/pledge", {quota_pct: share ? Number(share.value) : mine.pledge.quota_pct, cern: given ? given.checked : mine.pledge.cern});
         editing = false;
         note.textContent = "Saved: it counts at once.";
       } catch (error) {
@@ -1234,12 +1219,11 @@ async function viewPledge() {
     });
   });
   return `<div class="card goal"><div class="label">Your pledge, ${esc(mine.user)}</div><h2>What your accounts give the swarm</h2>
-    <div class="meta">Agents on these models work on every user's subforums, as many at once as you say: of your Claude subscription, the share of the week you give, and once it is spent, the extra usage you allow.
-      F9 pledges the GPU pcs: they need no pledge of yours.</div></div>
+    <div class="meta">Agents on your accounts work on every user's subforums: of your Claude subscription, the share of the week you give, and your CERN models if you give them.
+      How many agents of each model run at once, the swarm's masters say, for all pledges together${budget ? `: now ${budget}` : ": none yet"}. F9 pledges the GPU pcs: they need no pledge of yours.</div></div>
     <form class="card form" id="pledge">
-      ${group("claude", "Claude", `On your Claude account: Claude Code, signed in on the machine of your runner. At least ${mine.min_claude} agents at once in all, or none.`)}
-      ${group("cern", "CERN AI Gateway", 'On your CERN key and eduVPN tunnel, which <span class="mono">f9-swarm cern</span> sets up.')}
-      ${share}
+      ${claude}
+      ${cern}
       <div><button type="submit" class="primary">Save the pledge</button> <span class="hint note"></span></div>
       <div class="hint">${runner}</div>
     </form>`;
@@ -1621,7 +1605,7 @@ document.addEventListener("click", async (event) => {
 });
 
 // The masters' reset of the books: every cost of the swarm to zero, once "reset" is typed, and a reason given.
-const RESET_ASK = "Type reset to clear every cost of the swarm to zero: this tab, each subforum's costs and what its caps count, and each pledge's spend today. It cannot be undone; the board's backups keep the old.";
+const RESET_ASK = "Type reset to clear every cost of the swarm to zero: this tab, and each subforum's costs and what its caps count. It cannot be undone; the board's backups keep the old.";
 function resetCostsLink() {
   return `<a href="#" class="danger" data-master="costs/reset" data-extra="${esc(JSON.stringify({confirm: "reset", ask: RESET_ASK}))}">Reset every cost to zero</a>`;
 }
@@ -1690,17 +1674,15 @@ async function viewMaster() {
   }
   const runners = data.runners.map((runner) => {
     const user = encodeURIComponent(runner.user);
-    const pledge = Object.entries(runner.pledge || {}).map(([model, count]) => `${esc(model)} x${count}`).join(", ") || "the GPU pcs";
-    return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledge}</td><td>${runner.running}</td><td>${ago(runner.since)}</td>
+    return `<tr><td>${esc(runner.user)}</td><td>${esc(runner.host)}</td><td>${pledgeText(runner) || "the GPU pcs"}</td><td>${runner.running}</td><td>${ago(runner.since)}</td>
       <td>${runner.restarting ? "restarts once it runs nothing" : runner.draining ? "draining" : "takes work"}${runner.restarts ? "" : '<div class="meta">of a version its user restarts</div>'}</td>
       <td class="acts">${act(runner.draining ? "Take work again" : "Drain", `runners/${user}/${runner.draining ? "undrain" : "drain"}`)}${runner.restarts && !runner.restarting ? act("Restart", `runners/${user}/restart`) : ""}${act("Disconnect", `runners/${user}/disconnect`, {}, true)}</td></tr>`;
   }).join("");
   const users = data.users.map((user) => {
     const name = encodeURIComponent(user.name);
-    const pledge = Object.entries(user.pledge || {}).map(([model, count]) => `${esc(model)} x${count}`).join(", ");
     const acts = user.master ? '<span class="meta">a master</span>' : act("Sign out", `users/${name}/signout`)
       + (user.blocked ? act("Unblock", `users/${name}/unblock`) : act("Block", `users/${name}/block`, {}, true));
-    return `<tr><td>${esc(user.name)}</td><td>${ago(user.created)}</td><td>${user.subforums}</td><td>${pledge || '<span class="meta">none</span>'}</td>
+    return `<tr><td>${esc(user.name)}</td><td>${ago(user.created)}</td><td>${user.subforums}</td><td>${pledgeText(user.pledge) || '<span class="meta">none</span>'}</td>
       <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${user.blocked ? `blocked by ${esc(user.blocked)}` : ""}</td><td class="acts">${acts}</td></tr>`;
   }).join("");
   const log = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`).join("");
@@ -1751,7 +1733,7 @@ async function viewMaster() {
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and that alone: it still reports its GPU use, the agents on it finish their tasks, and its server stops once idle. A pc that takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock, is out of every model the rest of the day.</div></div>
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
-      <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, each subforum's costs and what its caps count, and each pledge's spend today, from zero again. The names of deleted subforums stay taken.</div></div>
+      <div class="meta" style="margin-top:6px">Clears the books of the whole swarm: the Costs tab, and each subforum's costs and what its caps count, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
 }
 
@@ -1810,6 +1792,56 @@ function mountAllocations(data) {
     });
   }
   fields();
+}
+
+// The Swarm budget page, for the swarm's masters: how many agents of each Claude and CERN model the swarm runs at
+// once, on all pledges together. A pledge gives only a share of the week of a Claude subscription and the CERN models.
+async function viewBudget() {
+  if (!front.master) return '<div class="card error">The Swarm budget page is for the swarm\'s masters.</div>';
+  const data = await api("/api/master");
+  const supply = front.supply || {};
+  const row = (model) => {
+    const found = supply[model.name] || {};
+    const price = model.price ? `$${model.price[0]} in, $${model.price[1]} out, per million tokens` : "free";
+    const now = found.online ? `${found.running || 0} running` : `<span class="meta">${esc(found.why || "no runner gives it now")}</span>`;
+    return `<tr><td><b>${esc(model.name)}</b></td><td>${esc(BACKENDS[model.backend] || model.backend)}</td>
+      <td><input type="number" min="0" max="${data.max_budget}" step="1" value="${data.budget[model.name] || 0}" data-model="${esc(model.name)}" aria-label="Agents at once of ${esc(model.name)}" style="width:80px"></td>
+      <td>${esc(price)}</td><td>${model.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${now}</td></tr>`;
+  };
+  mounts.push(() => {
+    const form = document.getElementById("budget-form");
+    form.addEventListener("input", () => { editing = true; });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const note = form.querySelector(".note");
+      const reason = form.elements.namedItem("reason").value.trim();
+      if (!reason) {
+        note.textContent = "Say why first: the masters' log keeps it.";
+        form.elements.namedItem("reason").focus();
+        return;
+      }
+      const budget = {};
+      for (const input of form.querySelectorAll("input[data-model]")) {
+        if (Number(input.value) > 0) budget[input.dataset.model] = Number(input.value);
+      }
+      try {
+        await api("/api/master/budget", {budget, reason});
+        editing = false;
+        note.textContent = "Saved: it counts at once.";
+      } catch (error) {
+        note.textContent = error.message;
+      }
+    });
+  });
+  return `<div class="card goal"><div class="label">Swarm master</div><h2>The swarm's budget</h2>
+      <div class="meta">How many agents of each Claude and CERN model the swarm runs at once, on all pledges together, for everyone: each user pledges only a share of the week of their Claude subscription, and their CERN models or not.
+        A Claude agent goes to the pledge with the most of its share of the week left, a CERN agent to a pledge whose way to CERN answers. The GPU pcs need no budget: their servers' slots limit them.</div></div>
+    <form class="card form" id="budget-form">
+      ${data.models.length ? `<table><tr><th>Model</th><th>On</th><th>Agents at once</th><th>Price</th><th>Pledged by</th><th>Now</th></tr>${data.models.map(row).join("")}</table>` : '<div class="meta">The swarm has no Claude or CERN model.</div>'}
+      <label>Why <input name="reason" placeholder="The masters' log keeps it" style="width:min(520px, 100%)"></label>
+      <div><button type="submit" class="primary">Save the budget</button> <span class="hint note"></span></div>
+      <div class="hint">0 runs no agent of a model. Agents beyond a smaller budget finish their tasks. The masters' allocations still weigh and cap who gets the agents: <a href="#/master">Swarm master</a>.</div>
+    </form>`;
 }
 
 // The crew of a subforum, for a master: the editor its owner has, which a master saves as its owner would, with a
@@ -3565,10 +3597,11 @@ function renderSide() {
   const cloud = knowledge
     ? KB.topics.slice(0, 40).map((item) => `<a class="topic" href="#/knowledge/topic:${encodeURIComponent(item.topic)}" title="${item.documents} document(s)">${esc(item.topic)}</a>`).join(" ")
     : "";
-  // The users' own clients of f9-swarm mcp open now, such as Claude Code or VS Code, with the tools they called.
-  const sessions = (front.sessions || []).map((session) => `<div class="side-link"><span>${esc(session.user)} <span class="meta">${esc(session.client || "a client")}</span></span><span class="meta">${plural(session.calls, "call")}</span></div>`).join("");
+  // The users whose own clients of f9-swarm mcp, such as Claude Code or VS Code, the swarm heard of in the last 24
+  // hours, one line each: their clients, and the tools they called in all their sessions; open now, if one is.
+  const sessions = (front.mcp || []).map((user) => `<div class="side-link" title="${plural(user.sessions, "session")}, ${user.open} open now"><span>${esc(user.user)} <span class="meta">${esc(user.clients.filter(Boolean).join(", ") || "a client")}</span></span><span class="meta">${plural(user.calls, "call")}${user.open ? " &middot; open" : ""}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>Active MCP sessions</h3>${sessions || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-swarm mcp</code></div></div>
+    <div class="card"><h3>MCP in the last 24 hours</h3>${sessions || '<div class="meta">Nobody.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-swarm mcp</code></div></div>
     <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
     <div class="card"><div class="side-link"><a href="#/topics">All topics</a><span class="meta">${front.topics.length}</span></div>
@@ -3594,6 +3627,7 @@ async function route() {
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
   if (parts[0] === "optimize") return parts[1] === "distill" ? viewDistillation(Number(parts[2])) : viewOptimize();
+  if (parts[0] === "budget") return viewBudget();
   if (parts[0] === "topic") return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   return viewHome();
 }
@@ -3606,6 +3640,7 @@ async function refresh(force) {
     document.getElementById("who").textContent = front.user;
     document.getElementById("master-link").hidden = !front.master;
     document.getElementById("optimize-link").hidden = !front.master;
+    document.getElementById("budget-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
     // Redrawn only when asked: a view with a form.

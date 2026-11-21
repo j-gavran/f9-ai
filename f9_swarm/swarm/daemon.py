@@ -72,7 +72,7 @@ from f9_swarm.swarm.lifecycle import check_time, files_of, time_left
 from f9_swarm.swarm.link import FORUM_HEADER, prepare_shared
 from f9_swarm.swarm.master import Master
 from f9_swarm.swarm.optimize import Optimizer
-from f9_swarm.swarm.pool import MAX_PLEDGE, MIN_CLAUDE, SERVICES, YOURS, Pool, PoolExecutor
+from f9_swarm.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_swarm.swarm.powers import Actor, Forbidden
 from f9_swarm.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_swarm.swarm.roles import NAME, RESERVED, Skill
@@ -91,6 +91,7 @@ HISTORY_KEPT = 24  # ranges of history kept made, those asked for last
 SAMPLE_SECONDS = 60.0  # how busy the pcs and the models are is sampled this often, for its history
 PROBE_FRESH = 300.0  # a probe of the pcs by the runners is sampled while at most this old
 SESSION_SECONDS = 300.0  # an MCP session that told nothing for this long is over
+MCP_DAY = 86400.0  # the front page shows the users whose MCP clients the swarm heard of in this long
 SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
@@ -1010,6 +1011,23 @@ class Swarm:
         """
         return {**self.front_data(), "user": user, "master": self.is_master(user)}
 
+    def mcp_users(self) -> list[dict[str, Any]]:
+        """Return the users whose MCP clients the swarm heard of in the last MCP_DAY, one each: their clients, how many
+        sessions and tool calls of them, and how many of those sessions are open now.
+        """
+        now = time.time()
+        found: dict[str, dict[str, Any]] = {}
+        for session in self.board.sessions_since(now - MCP_DAY):
+            user = str(session["user"])
+            entry = found.setdefault(user, {"user": user, "clients": [], "sessions": 0, "calls": 0, "open": 0})
+            entry["sessions"] += 1
+            entry["calls"] += int(session["calls"])
+            if session["client"] not in entry["clients"]:
+                entry["clients"].append(session["client"])
+            if session["ended"] is None and session["seen"] >= now - SESSION_SECONDS:
+                entry["open"] += 1
+        return [{**entry, "clients": sorted(entry["clients"])} for entry in found.values()]
+
     def front_data(self) -> dict[str, Any]:
         """Return what `front` shows every user: made again at most every FRONT_SECONDS, or when the board changed."""
         version = self.board.everywhere_version
@@ -1018,7 +1036,7 @@ class Swarm:
             front = {
                 "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
-                "sessions": self.board.open_sessions(time.time() - SESSION_SECONDS),  # the MCP clients open now
+                "mcp": self.mcp_users(), "budget": self.pool.budget,
                 "allocations": self.pool.allocations.as_dict(),
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
@@ -1129,31 +1147,21 @@ class Swarm:
     # The pledges.
 
     def pledge(self, user: str) -> dict[str, Any]:
-        """Return the pledge of `user`, for the website and `f9-swarm login`: what they give the swarm, the models
-        they may pledge, their runner, and what their Claude login paid of extra usage today.
+        """Return the pledge of `user`, for the website and `f9-swarm login`: what they give the swarm, a share of the
+        week of their Claude subscription and their CERN models or not; their runner; and the masters' budget, which
+        says how many agents of each Claude and CERN model the swarm runs.
         """
-        models = []
-        for model in self.config.models.values():
-            if not isinstance(model, LocalModel):
-                price = [model.input_usd, model.output_usd] if isinstance(model, ClaudeModel) else None
-                models.append({"name": model.name, "backend": model.backend, "family": model.family, "price": price})
         runner = next((found for found in self.pool.listing() if found["user"] == user), None)
-        return {
-            "user": user, "pledge": self.board.pledge_of(user), "models": models, "runner": runner,
-            "extra_today": self.pool.extra_today(user), "max_agents": MAX_PLEDGE, "min_claude": MIN_CLAUDE,
-        }  # fmt: skip
+        return {"user": user, "pledge": self.board.pledge_of(user), "runner": runner, "budget": self.pool.budget}
 
     def set_pledge(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Keep what `user` pledges the swarm, and return their pledge as `pledge` does: the share of the week of their
-        Claude subscription and the dollars a day of extra usage they had, unless they give others.
+        Claude subscription and their CERN models or not, each as they had it unless they give another.
         """
         old = self.board.pledge_of(user)
-        share, extra = data.get("quota_pct", old["quota_pct"]), data.get("extra_usd", old["extra_usd"])
-        pledge = self.pool.set_pledge(user, data.get("models") or {}, extra, share)
+        pledge = self.pool.set_pledge(user, data.get("quota_pct", old["quota_pct"]), data.get("cern", old["cern"]))
         self._front = None  # the front page shows every pledge
-        given = ", ".join(f"{name} x{count}" for name, count in pledge["models"].items()) or "nothing but the GPU pcs"
-        paid = f"up to ${pledge['extra_usd']:g} a day of extra usage" if pledge["extra_usd"] else "no extra usage"
-        logger.info(f"{user} pledges {given}, up to {pledge['quota_pct']:g}% of their Claude week and {paid}")
+        logger.info(f"{user} pledges {pledge_text(pledge)}")
         return self.pledge(user)
 
     # The rounds.
@@ -1991,11 +1999,11 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 user, str(data.get("host", "")), dict(data.get("ready") or {}), data["cern_ends"],
                 restarts=bool(data.get("restarts")),
             )  # fmt: skip
-            given = ", ".join(f"{name} x{count}" for name, count in runner.pledge.items()) or "nothing but the GPU pcs"
-            logger.info(f"The runner of {user} on {runner.host} gives {given}")
+            pledge = {"quota_pct": runner.quota_pct, "cern": runner.cern}
+            logger.info(f"The runner of {user} on {runner.host} gives {pledge_text(pledge)}")
             return {
                 "runner": runner.token, "poll": swarm.settings.poll_seconds, "forums": str(swarm.forums),
-                "pledge": runner.pledge, "extra_usd": runner.extra_usd,
+                "pledge": pledge,
             }  # fmt: skip
         if parts == ["poll"]:
             wait = min(float(data.get("wait") or 0), swarm.settings.poll_seconds)

@@ -53,9 +53,11 @@ them going:
   of their last sign-in, and that they ended once they have.
 - **One click.** When your browser is still signed in at CERN, the sign-in only asks you to approve eduVPN.
 
-To give the swarm a model of the gateway, pledge it: `f9-swarm login` asks, and the website changes it, under
-your name, see [your pledge](../start/install.md#4-your-pledge). Your runner gives it only while your
-key and your tunnel are ready.
+To give the swarm the models of the gateway, pledge them: `f9-swarm login` asks whether you do, yes or no, and
+the website changes it, under your name, see [your pledge](../start/install.md#4-your-pledge). A pledge gives every
+CERN model of the swarm; how many agents of each run at once, the swarm's masters say in
+[its budget](../swarm/master.md#the-swarms-budget). Your runner gives them only while your key and your tunnel are
+ready.
 
 ### 3. Check
 
@@ -78,7 +80,8 @@ f9-swarm run --model cern-glm-5.3-flash -C ~/proj "Explain what fit.py does"
 
 In a swarm, pick them for a subforum's [crew](../start/config.md#the-crew) on its website, with a cap on the
 agents of each, as the gateway's capacity is shared: such as four agents on `cern-glm-5.3-flash` beside the local
-models. Their agents run on what the users pledge of them. The Admin reads them as *CERN AI Gateway, free*, with
+models. Their agents run on the pledges of the users, as many at once as the masters' budget gives each. The Admin
+reads them as *CERN AI Gateway, free*, with
 the efforts each takes. Without a key or a tunnel, a runner does not give them, and their agents wait until one
 does: while no runner gives one, the Admin reads it as *unusable now*, with the runners' reason, such as a tunnel
 that does not run, and hires no agent on it. That is the runners' tunnels and keys, never the daemon's machine.

@@ -41,7 +41,7 @@ f9-swarm run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"   #
 
 ## The swarm's tools in this session
 
-`f9-swarm mcp` gives a Claude Code session the swarm's tools: the group's knowledge base and arXiv, ATLAS Search when
+`f9-swarm mcp` gives a Claude Code session the swarm's tools: the group's knowledge base, ATLAS Search when
 the user added it, Indico, protected events too, with `indico_search`, `indico_category`, `indico_event` and
 `indico_read` when they added their Indico API token, and agents on the swarm's models that you start in the
 background, side by side, and wait for: they come from the whole pledge of the swarm, in the user's fair share, as a

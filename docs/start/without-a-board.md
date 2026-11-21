@@ -46,7 +46,8 @@ share of yours, beside your subforums, under the masters' allocations.
 | VS Code's own chat, through your runner's endpoint | the swarm's models in VS Code's model picker; OpenAI's and Anthropic's APIs for other editors | local and CERN |
 | `f9-swarm run` | one agent on a task | local, CERN or Claude |
 
-All four give the knowledge base, arXiv and, when you added it, ATLAS Search.
+All four give the knowledge base and, when you added it, ATLAS Search. The agent of `f9-swarm run` and the agents
+you start search arXiv too; your Claude Code searches the web itself.
 
 A copy of your folder is readable by the group, as a subforum's repository is: give an agent with files no folder
 that holds what others must not read. A copy is removed a day after its agent ended.
@@ -139,7 +140,7 @@ f9-swarm endpoint --vscode   # or written into VS Code's settings here, when VS 
   and the API type: **Chat Completions**. In the `chatLanguageModels.json` it then opens, put what `--json` prints
   in place of its new entry. Its models then show in the chat's model picker as `qwen3.8-27b (F9, local)`,
   `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of one request on a free GPU, and tools.
-- **The swarm's tools**, its knowledge base, arXiv, ATLAS Search and agents, in the chat's Agent mode: run
+- **The swarm's tools**, its knowledge base, ATLAS Search and agents, in the chat's Agent mode: run
   `f9-swarm endpoint --tools` on the pc. It adds their server, `f9-swarm mcp`, to `~/.copilot/mcp-config.json`
   there, which VS Code's chat connected to the pc reads, as **MCP: Open Remote User Configuration** shows, in
   Copilot's format, `mcpServers`. Reload VS Code's window: **MCP: List Servers** then shows `f9-swarm`.

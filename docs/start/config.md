@@ -400,8 +400,8 @@ is one of two kinds:
 
 Both name the Admin's models, cheapest first, whose last takes the high-stakes wakes, a challenged conclusion
 and the final report; and their effort, or each model's own. They are any models agents run on: of Claude, of CERN
-or local. A crew picked on the website always has them. A Claude or CERN model runs on what the users pledge, and its agents
-wait while nobody pledges it.
+or local. A crew picked on the website always has them. A Claude or CERN model runs on what the users pledge, as many
+agents at once as the masters' budget gives it, and its agents wait while nobody pledges it or the budget gives it none.
 
 A hub without the daemon, as the tests run one, may take its crew from a crew file that the config names with
 `crew:`:

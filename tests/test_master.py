@@ -5,7 +5,6 @@ reason that their log keeps and the subforum concerned hears.
 import argparse
 import json
 import threading
-import time
 from types import SimpleNamespace
 
 import httpx
@@ -17,7 +16,7 @@ from f9_swarm.compute import hosts
 from f9_swarm.swarm import runner as runner_module
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.link import FORUM_HEADER, DaemonConfig, DaemonLink
-from f9_swarm.swarm.pool import LOCAL, Process, Runner
+from f9_swarm.swarm.pool import LOCAL, MAX_BUDGET, Process, Runner
 from f9_swarm.swarm.powers import Forbidden
 
 
@@ -120,7 +119,7 @@ def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks
     pool, board = daemon.pool, daemon.board.scope(forum)
     task = board.add_task("admin", "Fix the loss")
     other = board.add_task("admin", "Check the scheduler")
-    runner = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)
+    runner = Runner("bob", "pc9", {"claude": None}, None, quota_pct=50.0)
     pool.runners[runner.token] = runner
     for number in (task, other):
         pool.processes[f"{forum}/t{number}"] = Process(forum, f"t{number}", "claude", runner.token, "bob", owner="bob")
@@ -150,8 +149,8 @@ def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks
 
 def test_a_master_stops_a_server_through_the_runner_whose_user_started_it(master, monkeypatch):
     daemon = master.daemon
-    reaching = Runner("bob", "pc9", {}, 0.0, {}, None)
-    away = Runner("carol", "laptop", {}, 0.0, {LOCAL: "no Kerberos ticket"}, None)
+    reaching = Runner("bob", "pc9", {}, None)
+    away = Runner("carol", "laptop", {LOCAL: "no Kerberos ticket"}, None)
     for runner in (reaching, away):
         daemon.pool.runners[runner.token] = runner
     path = "/api/master/servers/stop"
@@ -171,8 +170,9 @@ def test_a_master_stops_a_server_through_the_runner_whose_user_started_it(master
 def test_a_master_drains_and_disconnects_a_runner(master):
     daemon = master.daemon
     pool = daemon.pool
-    runner = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)
+    runner = Runner("bob", "pc9", {"claude": None}, None, quota_pct=50.0)
     pool.runners[runner.token] = runner
+    pool.set_budget({"claude": 2})
     path = "/api/master/runners/bob"
     assert call(master, master.mine, f"{path}/drain", {"reason": "pc9 reboots"}).json()["action"] == "drain"
     with pytest.raises(RuntimeError, match="No runner can take"):
@@ -198,7 +198,7 @@ def test_a_master_signs_a_user_out_and_blocks_them_but_no_master(master):
     assert call(master, master.bob, "/api/user").status_code == 403  # the old token works no more
     renewed = daemon.board.user_token("bob")
     assert renewed != master.bob and call(master, renewed, "/api/user").json()["user"] == "bob"
-    runner = Runner("bob", "pc9", {}, 0.0, {}, None)
+    runner = Runner("bob", "pc9", {}, None)
     daemon.pool.runners[runner.token] = runner
     blocked = call(master, master.mine, f"{path}/block", {"reason": "runs jobs on pc04 outside the swarm"}).json()
     assert blocked == {"user": "bob", "blocked": f"{ME}: runs jobs on pc04 outside the swarm"}
@@ -290,6 +290,35 @@ def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     assert refused.status_code == 400 and "give its seat back first" in refused.json()["error"]  # Claude Code plays it
 
 
+def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(master, capsys):
+    daemon = master.daemon
+    overview = call(master, master.mine, "/api/master").json()
+    assert overview["budget"] == {} and overview["max_budget"] == MAX_BUDGET  # none at first: no pledge made one
+    assert [(model["name"], model["backend"], model["users"]) for model in overview["models"]] == [
+        ("claude", "claude", [])
+    ]  # the GPU pcs need no budget
+    path = "/api/master/budget"
+    assert call(master, master.bob, path, {"reason": "mine", "budget": {"claude": 9}}).status_code == 403
+    refused = call(master, master.mine, path, {"reason": "more", "budget": {"m": 2}})
+    assert refused.status_code == 400 and "the GPU pcs need no budget" in refused.json()["error"]
+    assert call(master, master.mine, path, {"budget": {"claude": 4}}).status_code == 400  # without a reason
+    done = call(master, master.mine, path, {"reason": "a busy week", "budget": {"claude": 4}}).json()
+    assert done == {"budget": {"claude": 4}} and daemon.pool.budget == {"claude": 4}
+    assert json.loads(daemon.board.swarm_setting("budget")) == {"claude": 4}  # kept for the daemon's next start
+    assert logged(daemon.board)[0] == f"The swarm's master {ME} set the swarm's budget to claude x4: a busy week"
+    daemon.board.set_pledge("bob", 30.0, False)
+    assert call(master, master.mine, "/api/master").json()["models"][0]["users"] == ["bob"]
+    link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
+    more = argparse.Namespace(master_command="budget", agents=["claude=6"], reason="more")  # the command line
+    assert master_commands._act(more, link, master.mine) == 0 and daemon.pool.budget == {"claude": 6}
+    assert capsys.readouterr().out == "The swarm's budget now: claude x6.\n"
+    wrong = argparse.Namespace(master_command="budget", agents=["claude"], reason="more")
+    assert master_commands._act(wrong, link, master.mine) == 2 and daemon.pool.budget == {"claude": 6}
+    assert "Give each model as MODEL=N, such as claude-opus=4, not claude." in capsys.readouterr().err
+    assert master_commands._act(argparse.Namespace(master_command="status"), link, master.mine) == 0
+    assert "\nBudget: claude x6\n" in capsys.readouterr().out
+
+
 def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(master, capsys):
     daemon, forum = master.daemon, master.forum
     board = daemon.board.scope(forum)
@@ -301,7 +330,6 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     daemon.board.scope(gone).record_usage("w2", "claude", "claude", output_tokens=10, usd=0.25, runner="bob")
     call(master, master.mine, f"/api/master/forums/{gone}/delete", {"reason": "over", "confirm": gone})
     assert daemon.costs()["total"]["usd"] == 1.75 and gone in daemon.board.forum_names()  # its name kept by its books
-    daemon.pool._spent["bob"] = (time.time(), 0.5)  # bob's extra usage of today, as the pool reuses it
     path = "/api/master/costs/reset"
     assert call(master, master.bob, path, {"reason": "mine", "confirm": "reset"}).status_code == 403
     unsure = call(master, master.mine, path, {"reason": "a new month"})
@@ -313,7 +341,6 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
     assert costs["total"] == {"usd": 0, "gpu_hours": 0, "kwh": 0, "tokens": 0}  # the Costs tab, all zero
     assert costs["by_forum"] == costs["by_model"] == costs["by_user"] == []
     assert board.spend()["usd"] == 0 and board.spend()["gpu_hours"] == 0  # the subforum's own costs, and its caps
-    assert daemon.pool.extra_today("bob") == 0.0 == daemon.board.extra_by("bob", 0)  # each login's extra usage today
     assert gone in daemon.board.forum_names()  # a deleted subforum's name stays taken
     heard = f"The swarm's master {ME} reset every cost of the swarm to zero (2 calls and 1 records of GPU time cleared)"
     assert logged(daemon.board)[0].startswith(heard) and logged(daemon.board)[0].endswith(": a new month")
@@ -331,8 +358,9 @@ def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(mas
 def test_a_master_restarts_a_runner_once_it_runs_nothing(master):
     daemon = master.daemon
     pool = daemon.pool
-    old = Runner("bob", "pc9", {"claude": 2}, 0.0, {"claude": None}, None)  # of a version from before restarts
+    old = Runner("bob", "pc9", {"claude": None}, None, quota_pct=50.0)  # of a version from before restarts
     pool.runners[old.token] = old
+    pool.set_budget({"claude": 2})
     path = "/api/master/runners/bob/restart"
     refused = call(master, master.mine, path, {"reason": "the new code"})
     assert refused.status_code == 400 and "bob restarts it once, with `f9-swarm runner stop`" in refused.json()["error"]

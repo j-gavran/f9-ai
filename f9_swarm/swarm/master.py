@@ -9,11 +9,13 @@ hears of it on its own log.
 import json
 from typing import TYPE_CHECKING, Any
 
+from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.log import logger
 from f9_swarm.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations, span_of
 from f9_swarm.swarm.board import BoardError, task_ref
 from f9_swarm.swarm.hub import NotFound
+from f9_swarm.swarm.pool import MAX_BUDGET
 from f9_swarm.swarm.powers import Actor
 from f9_swarm.swarm.roles import desk_text
 
@@ -41,6 +43,22 @@ def _number(value: Any, name: str) -> float:
         return float(value)
     except (TypeError, ValueError):
         raise BoardError(f"{name} must be a number, not {value!r}.") from None
+
+
+def budget_models(swarm: "Swarm") -> list[dict[str, Any]]:
+    """Return the models the masters' budget gives agents of, for their page: of Claude and of CERN, each with its
+    price, and the users who pledge what it runs on.
+    """
+    pledges = swarm.board.pledges()
+    found = []
+    for model in swarm.config.models.values():
+        if isinstance(model, LocalModel):
+            continue
+        claude = isinstance(model, ClaudeModel)
+        users = sorted(user for user, given in pledges.items() if (given["quota_pct"] if claude else given["cern"]))
+        price = [model.input_usd, model.output_usd] if isinstance(model, ClaudeModel) else None
+        found.append({"name": model.name, "backend": model.backend, "price": price, "users": users})
+    return found
 
 
 def process_name(process: str) -> str:
@@ -85,14 +103,15 @@ class Master:
         pledges = swarm.board.pledges()
         users = [
             {**user, "master": swarm.is_master(user["name"]), "subforums": owned.get(user["name"], 0),
-             "pledge": pledges.get(user["name"], {}).get("models", {}), "runner": runners.get(user["name"], {}).get("host"),
+             "pledge": pledges.get(user["name"]), "runner": runners.get(user["name"], {}).get("host"),
              "usd": spent.get(user["name"], 0.0)}
             for user in swarm.board.users()
         ]  # fmt: skip
         log = [event for event in swarm.board.events(limit=LOG * 3) if event["kind"] == KIND][:LOG]
         return {
             "forums": forums, "jobs": jobs, "hosts": swarm.compute(), "runners": list(runners.values()),
-            "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(),
+            "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(), "budget": swarm.pool.budget,
+            "models": budget_models(swarm), "max_budget": MAX_BUDGET,
         }  # fmt: skip
 
     def record(self, master: str, did: str, reason: str, forum: str = "") -> None:
@@ -122,7 +141,22 @@ class Master:
             return self.allocate(master, parts[1], reason, data)
         if parts == ["costs", "reset"]:
             return self.reset_costs(master, reason, data)
+        if parts == ["budget"]:
+            return self.set_budget(master, reason, data)
         raise NotFound(f"No action of the masters {'/'.join(parts)}.")
+
+    def set_budget(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Set the swarm's budget for everyone, agents at once of each Claude and CERN model, as master `master` gives
+        it in `data`, and return it: the pledges give a share of a Claude week and the CERN models, and this the rest.
+        """
+        try:
+            budget = self.swarm.pool.set_budget(data.get("budget"))
+        except ValueError as e:
+            raise BoardError(str(e)) from None
+        given = ", ".join(f"{name} x{count}" for name, count in budget.items()) or "no Claude or CERN agent"
+        self.record(master, f"set the swarm's budget to {given}", reason)
+        self.swarm._front = None  # the front page shows it
+        return {"budget": budget}
 
     def reset_costs(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Clear the books of the whole swarm to zero, once the master typed RESET: the Costs tab, each subforum's
@@ -131,11 +165,10 @@ class Master:
         if str(data.get("confirm") or "").strip() != RESET:
             raise BoardError(
                 f"Type {RESET} to clear every cost of the swarm to zero: the Costs tab, each subforum's costs and what "
-                "its caps count, and each pledge's spend today. It cannot be undone; the board's backups keep the old."
+                "its caps count. It cannot be undone; the board's backups keep the old."
             )
         swarm = self.swarm
         cleared = swarm.board.clear_costs()
-        swarm.pool.forget_spend()
         did = (
             f"reset every cost of the swarm to zero ({cleared['calls']} calls and {cleared['gpu']} records of GPU time "
             "cleared): each subforum's costs and what its caps count start again from zero"

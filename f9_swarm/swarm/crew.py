@@ -959,9 +959,9 @@ class Crew:
         found = supply.get(model.name) or {}
         if found.get("online"):
             return None
-        if not found.get("agents"):
+        if not found.get("users"):
             return "nobody pledges it"
-        return str(found.get("why") or "no runner of those who pledge it runs now")
+        return str(found.get("why") or "no runner of those who pledge it runs now")  # such as no budget for it
 
     def free(self, model: str, kind: str) -> bool:
         """Return whether a task of `kind` may start on `model` now: a Claude model, a CERN one with its key and the

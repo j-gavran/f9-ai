@@ -358,8 +358,10 @@ const options = {models: [{name: "qwen", backend: "local"}, {name: "haiku", back
     haiku: {backend: "claude", agents: 10, users: ["jang"], online: 10, running: 10, free: 0},
     glm: {backend: "cern", agents: 5, users: ["jang"], online: 5, running: 2, free: 3},
     nobody: {backend: "claude", agents: 0, users: [], online: 0, running: 0, free: 0}}};
+const spare = {...options.supply, opus: {backend: "claude", agents: 0, users: ["jang"], online: 0, running: 0, free: 0}};
 process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: CrewEditor.freeLine(options),
   qwen: CrewEditor.supply(options, "qwen"), glm: CrewEditor.supply(options, "glm"),
+  nobody: CrewEditor.supply(options, "nobody"), opus: CrewEditor.supply({...options, supply: spare}, "opus"),
   own: CrewEditor.maxQuota({models: options.models, supply: null}), none: CrewEditor.freeLine({supply: null})}));
 """
     )
@@ -372,7 +374,9 @@ process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: Cr
     ]
     assert found["line"] == '<div class="hint">Free now: qwen 5 of 12 &middot; glm 3 of 5.</div>'
     assert found["qwen"] == "12 at once on 2 pcs, pledged by F9; 7 running now, 5 free"
-    assert found["glm"] == "5 at once pledged by jang; 5 online now, 3 free"
+    assert found["glm"] == "5 at once in the masters' budget, pledged by jang; 2 running now, 3 free"
+    assert found["nobody"] == "nobody pledges it yet: agents on it wait for a pledge"
+    assert found["opus"] == "the masters' budget gives it no agent yet: agents on it wait for one; pledged by jang"
     assert found["own"] == [{"model": "all"}] and found["none"] == ""  # a swarm of your own: every model
     editor = (SITE.parent / "crew.js").read_text()
     assert "${h(item.name)}${h(freeOf(options, item.name))}</option>" in editor  # in every list of models
@@ -1272,7 +1276,7 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
     assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked
     front = FRONT.read_text()
-    assert "viewOptimize();" in front and '"optimize", "library"];  // views with a form' in front
+    assert "viewOptimize();" in front and '"optimize", "library", "budget"];  // views with a form' in front
     optimize = front[
         front.index("async function viewOptimize(") : front.index("// The distillations of the board into prompts")
     ]
@@ -1282,6 +1286,12 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
     assert 'getElementById("optimize-link").hidden = !front.master' in front
     assert 'getElementById("optimize-link").hidden = !answer.master' in page
+    assert 'href="#/budget" role="menuitem" id="budget-link" hidden>Swarm budget</a>' in header  # and the budget
+    assert 'getElementById("budget-link").hidden = !front.master' in front
+    assert 'getElementById("budget-link").hidden = !answer.master' in page
+    budget = front[front.index("async function viewBudget(") : front.index("// The crew of a subforum, for a master")]
+    assert 'api("/api/master/budget", {budget, reason})' in budget and 'max="${data.max_budget}"' in budget
+    assert 'if (parts[0] === "budget") return viewBudget();' in front
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

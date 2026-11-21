@@ -459,7 +459,6 @@ def test_a_wake_pays_extra_usage_up_to_what_its_pool_gave_and_its_owners_login_c
     rows = hub.board._all("SELECT runner, extra_usd FROM usage WHERE actor = 'admin' ORDER BY id")
     assert [row["runner"] for row in rows] == ["ann", "ann"]  # its own wakes, on its owner's accounts
     assert rows[0]["extra_usd"] == 0 and rows[1]["extra_usd"] == pytest.approx((110 * 1.0 + 20 * 5.0) / 1e6)
-    assert hub.board.extra_by("ann", 0) == pytest.approx(rows[1]["extra_usd"])  # what counts in their day
 
 
 def test_a_wake_that_met_the_usage_limit_ends_so_for_its_runner(tmp_path, monkeypatch):

@@ -116,10 +116,18 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     reset = actions.add_parser(
         "reset-costs",
         parents=[common],
-        help="clear every cost of the swarm to zero: the Costs tab, each subforum's costs and what its caps count, "
-        "and each pledge's spend today",
+        help="clear every cost of the swarm to zero: the Costs tab, and each subforum's costs and what its caps count",
     )
     reset.add_argument("--reason", required=True, help=REASON)
+    budget = actions.add_parser(
+        "budget",
+        parents=[common],
+        help="set the swarm's budget: how many agents of each Claude and CERN model run at once, on all pledges",
+    )
+    budget.add_argument(
+        "agents", nargs="+", metavar="MODEL=N", help="a Claude or CERN model and its agents at once, 0 for none"
+    )
+    budget.add_argument("--reason", required=True, help=REASON)
     corpus = actions.add_parser(
         "corpus", parents=[common], help="export the board as the corpus that the prompt optimization learns from"
     )
@@ -215,6 +223,17 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     elif action == "runner":
         link.call("POST", f"/api/master/runners/{quote(args.user)}/{args.action}", token, data)
         _print(f"The runner of {args.user}: {args.action}.")
+    elif action == "budget":
+        budget = dict(link.call("GET", "/api/master", token)["budget"])  # the models not given keep theirs
+        for pair in args.agents:
+            name, _, count = pair.partition("=")
+            if not count.strip().isdigit():
+                sys.stderr.write(f"Give each model as MODEL=N, such as claude-opus=4, not {pair}.\n")
+                return 2
+            budget[name.strip()] = int(count)
+        data["budget"] = {name: count for name, count in budget.items() if count}
+        answer = link.call("POST", "/api/master/budget", token, data)
+        _print(f"The swarm's budget now: {budget_text(answer['budget'])}.")
     elif action == "reset-costs":
         data["confirm"] = "reset"  # the command is the word
         answer = link.call("POST", "/api/master/costs/reset", token, data)
@@ -225,6 +244,11 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
             f"{args.name}: {args.action}" + (f", blocked by {answer['blocked']}" if answer.get("blocked") else "") + "."
         )
     return 0
+
+
+def budget_text(budget: dict[str, int]) -> str:
+    """Return the masters' `budget`, agents at once by Claude and CERN model, in a line."""
+    return ", ".join(f"{name} x{count}" for name, count in budget.items()) or "no Claude or CERN agent"
 
 
 def allocation_lines(rules: dict[str, Any]) -> list[str]:
@@ -283,6 +307,7 @@ def status(found: dict[str, Any]) -> None:
             if mark
         ]
         _print(f"  {user['name']:<12} {user['subforums']} subforum(s)  ${user['usd']:.2f} paid  {'; '.join(marks)}")
+    _print(f"Budget: {budget_text(found['budget'])}")
     _print("Allocations")
     for line in allocation_lines(found["allocations"]):
         _print(f"  {line}")

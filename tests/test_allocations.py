@@ -37,12 +37,13 @@ from f9_swarm.swarm.powers import Actor
 @pytest.fixture
 def pool(config_file, tmp_path):
     """Return a pool of the test models, with a runner of the user running the tests that reaches the GPU pcs and
-    pledges four agents on Claude.
+    pledges half the week of their Claude subscription; the masters' budget gives Claude four agents at once.
     """
     config = load_config(config_file())
     board = Board(tmp_path / "board.db", 100, 1500)
-    board.set_pledge(ME, {"claude": 4}, 0.0)
+    board.set_pledge(ME, 50.0, False)
     found = Pool(config.models, board)
+    found.set_budget({"claude": 4})
     found.hello(ME, "pc", {}, None)
     yield found
     board.close()
@@ -269,9 +270,9 @@ def test_the_pool_counts_the_subforums_that_share_a_model(pool):
 
 
 def test_the_agents_of_an_owner_who_added_atlas_search_run_where_there_is_room_and_read_it_on_her_runner(pool):
-    pool.board.set_pledge("bob", {"claude": 8}, 0.0)
-    pool.board.set_pledge("dave", {"claude": 1}, 0.0)
-    pool.hello("bob", "pc2", {}, None)  # the most room, and no token
+    pool.board.set_pledge("bob", 80.0, False)
+    pool.board.set_pledge("dave", 30.0, False)
+    pool.hello("bob", "pc2", {}, None)  # the most of his week left, and no token
     pool.hello("dave", "pc3", {ATLAS: None}, None)
     pool.hello("carol", "pc4", {ATLAS: None}, None)  # she pledges nothing: her agents run elsewhere
     assert pool.atlas_user("carol") and pool.atlas_user("dave") and not pool.atlas_user("bob")

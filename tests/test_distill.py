@@ -152,10 +152,14 @@ def test_three_passes_and_a_fourth_propose_prompts_that_a_master_reviews_and_ado
     distillations = daemon.optimizer.distillations
     with pytest.raises(BoardError, match="one pass, or three"):
         distillations.start(ME, {"passes": 2, "model": "claude"})
-    daemon.board.set_pledge(ME, {}, 0.0)  # nobody pledges Claude: its passes would wait for good
+    daemon.pool.set_pledge(ME, 0.0, False)  # nobody pledges Claude: its passes would wait for good
     with pytest.raises(BoardError, match="No pass can run on claude: nobody pledges it"):
         distillations.start(ME, {"passes": 3, "model": "claude"})
-    daemon.board.set_pledge(ME, {"claude": 2}, 0.0)
+    daemon.pool.set_pledge(ME, 50.0, False)
+    daemon.pool.set_budget({})  # and none while the masters' budget gives it no agent
+    with pytest.raises(BoardError, match="No pass can run on claude: the masters' budget gives it no agent"):
+        distillations.start(ME, {"passes": 3, "model": "claude"})
+    daemon.pool.set_budget({"claude": 2})
     found = distillations.start(ME, {"passes": 3, "model": "claude", "pass_usd": 5, "role_words": 60})
     number = found["id"]
     wait_for(lambda: daemon.library.distillation(number)["status"] == "distilling")
