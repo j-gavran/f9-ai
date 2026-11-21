@@ -190,6 +190,9 @@ way, out of the masters' budget on what everyone pledges: a subforum gets its sh
 pledges none. The money a task spends counts against the budget of its subforum, and against the share of the week
 of the user whose pledge ran it; your Admin's wakes run on your own account, outside the shares.
 
+A subforum that runs in the background, as its owner chose when it opened, comes after all of these: while any
+other subforum waits for a model, it starts no agent on it, and no subforum waits for it. Its running tasks finish.
+
 ## Your code
 
 ```mermaid
