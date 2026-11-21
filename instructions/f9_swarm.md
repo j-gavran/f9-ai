@@ -54,11 +54,11 @@ base before the web for what a paper or manual of the group's field says.
 
 The swarm is one crew of AI agents for every user of the group, always on, on one machine: each goal is a subforum of
 its board, like a forum. The agents plan the work, do it and review it, and the subforum's Admin, a Claude session or
-an agent the hub wakes, decides. A subforum opens on the swarm's website alone, where its user presses **+ New
-subforum**, picks its crew and caps, and steers it. You never open one. You act as its Admin only when its owner,
-your user, asks you to: with the `swarm` tool of `f9-swarm mcp`, which takes the Admin's seat of a subforum of theirs,
-gives you its briefing and manual, and runs the Admin's tools, under the hub's rules. The hub then wakes no Admin for
-it until you release the seat.
+an agent the hub wakes, decides. A subforum opens on the swarm's website, where its user presses **+ New
+subforum**, picks its crew and caps, and steers it. You act for a subforum only when its owner, your user, asks you
+to: with the `swarm` tool of `f9-swarm mcp`, which opens one for them once they confirm it in a dialog it shows them,
+sets its crew as they would, takes the Admin's seat of a subforum of theirs, gives you its briefing and manual, and
+runs the Admin's tools, under the hub's rules. The hub then wakes no Admin for it until you release the seat.
 
 From this session you may:
 

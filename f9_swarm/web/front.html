@@ -3565,11 +3565,10 @@ function renderSide() {
   const cloud = knowledge
     ? KB.topics.slice(0, 40).map((item) => `<a class="topic" href="#/knowledge/topic:${encodeURIComponent(item.topic)}" title="${item.documents} document(s)">${esc(item.topic)}</a>`).join(" ")
     : "";
-  const spend = front.spend || {};
+  // The users' own clients of f9-swarm mcp open now, such as Claude Code or VS Code, with the tools they called.
+  const sessions = (front.sessions || []).map((session) => `<div class="side-link"><span>${esc(session.user)} <span class="meta">${esc(session.client || "a client")}</span></span><span class="meta">${plural(session.calls, "call")}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>Spend of the swarm</h3><div class="side-link"><span title="CERN's models are free">Claude</span><b>$${Number(spend.usd || 0).toFixed(2)}</b></div>
-      <div class="side-link"><span>GPU-hours</span><b>${Number(spend.gpu_hours || 0).toFixed(2)}</b></div>
-      <div class="meta" style="margin-top:6px"><a href="#/costs">By subforum, model and pledge</a></div></div>
+    <div class="card"><h3>Active MCP sessions</h3>${sessions || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-swarm mcp</code></div></div>
     <div class="card"><h3>Open subforums</h3>${forums || '<div class="meta">None open.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New subforum</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
     <div class="card"><div class="side-link"><a href="#/topics">All topics</a><span class="meta">${front.topics.length}</span></div>

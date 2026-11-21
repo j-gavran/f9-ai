@@ -498,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         tools.indico = indico_tools(config.indico, config.cern.private())  # your own Indico API token
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
+        tools.ask = server.ask  # the user confirms in their client's dialog, such as a subforum the swarm tool opens
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page
         server.session = Session(client)  # the daemon hears of it, for the front page
         server.serve(sys.stdin, sys.stdout)

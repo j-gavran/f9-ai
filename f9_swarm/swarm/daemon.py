@@ -1018,7 +1018,8 @@ class Swarm:
             front = {
                 "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
-                "spend": self.board.costs()["total"], "allocations": self.pool.allocations.as_dict(),
+                "sessions": self.board.open_sessions(time.time() - SESSION_SECONDS),  # the MCP clients open now
+                "allocations": self.pool.allocations.as_dict(),
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)

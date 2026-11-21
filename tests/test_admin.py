@@ -708,7 +708,8 @@ def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_act_as_o
 ):
     monkeypatch.setattr(forums, "current", lambda config: None)  # the swarm's manual, not that of your last subforum
     guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_swarm.md").read_text()
-    assert "You act as its Admin only when its owner,\nyour user, asks you to: with the `swarm` tool" in guide
+    assert "You act for a subforum only when its owner, your user, asks you\nto: with the `swarm` tool" in guide
+    assert "which opens one for them once they confirm it in a dialog it shows them" in guide
     assert "f9-swarm talk NAME" in guide and "f9-swarm hire" not in guide
     assert cli.main(["manual"]) == 0  # the manual every Admin follows, with its skills: no commands of an Admin
     out = capsys.readouterr().out

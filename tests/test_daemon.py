@@ -1216,8 +1216,12 @@ def test_the_front_page_has_the_costs_of_every_subforum_and_outside_the_boards(s
     assert costs["by_forum"][1]["gpu_hours"] == 2.5 and costs["by_forum"][0]["status"] == "running"
     assert [(row["model"], row["usd"]) for row in costs["by_model"]] == [("claude", 2.0), ("m", 0.0)]
     assert [(row["user"], row["usd"]) for row in costs["by_user"]] == [(ME, 1.5), ("bob", 0.5)]
+    session = {"session": "0123456789abcdef", "event": "open", "client": "Claude Code"}
+    HubClient(0, token, base=url).post("/api/mcp", session)  # an MCP client of yours, open now
     daemon._front = None
-    assert httpx.get(f"{url}/api/front", params={"token": token}).json()["spend"] == costs["total"]
+    front = httpx.get(f"{url}/api/front", params={"token": token}).json()
+    assert "spend" not in front  # on the Costs page, not on the side of every page
+    assert [(found["user"], found["client"], found["calls"]) for found in front["sessions"]] == [(ME, "Claude Code", 0)]
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
 
 
