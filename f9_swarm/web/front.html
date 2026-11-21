@@ -123,7 +123,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new", "knowledge", "optimize", "library", "budget"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge", "optimize", "library", "budget", "recurring"];  // views with a form, which the page redraws only when asked
 const LIVE = ["", "compute", "costs", "master", "code"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
@@ -1117,7 +1117,7 @@ function recurringCard() {
       : `<input type="email" placeholder="your email address" autocomplete="email"> ${button(item, "subscribe", "Subscribe")}`;
     const owned = (mine ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ` : "")
       + (mine || front.master ? button(item, "delete", "Delete") : "");
-    return `<div class="recurring"><div><b>${esc(item.name)}</b>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""} ${esc(item.title)}</div>
+    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${mine ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
       <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last} &middot; ${plural(item.subscribers, "subscriber")}</div>
       ${item.error ? `<div class="meta error">${esc(item.error)}</div>` : ""}
       <div class="inline">${subscription} ${owned} <span class="hint said"></span></div></div>`;
@@ -1128,9 +1128,9 @@ function recurringCard() {
 // A time of a recurring swarm in the form for a new swarm: every day or a weekday, at an hour.
 const REPEAT_DAYS = [["day", "Every day"], ["monday", "Every Monday"], ["tuesday", "Every Tuesday"], ["wednesday", "Every Wednesday"],
   ["thursday", "Every Thursday"], ["friday", "Every Friday"], ["saturday", "Every Saturday"], ["sunday", "Every Sunday"]];
-function repeatRow() {
-  const days = REPEAT_DAYS.map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-  return `<div class="inline repeat-row"><select>${days}</select> at <input type="time" value="06:00"> <button type="button" class="repeat-remove">Remove</button></div>`;
+function repeatRow(time = {day: "day", at: "06:00"}) {
+  const days = REPEAT_DAYS.map(([value, label]) => `<option value="${value}"${value === time.day ? " selected" : ""}>${label}</option>`).join("");
+  return `<div class="inline repeat-row"><select>${days}</select> at <input type="time" value="${esc(time.at)}"> <button type="button" class="repeat-remove">Remove</button></div>`;
 }
 
 // The times of the rows of `form`, as the daemon takes them.
@@ -1311,91 +1311,134 @@ function suggestName(title) {
   return name && !/^[a-z]/.test(name) ? `goal-${name}` : name;
 }
 
+// The form of a swarm: a new one; or, given `values`, the recurring swarm they are of, which its owner edits, its name
+// and its Repeat kept.
+function swarmForm(options, values) {
+  const existing = Boolean(values);
+  const given = values || {};
+  const pick = (key) => (key in given ? given[key] : options[key]);  // its own, else the default of a new swarm
+  const on = (yes) => (yes ? " checked" : "");
+  const runner = options.runner;
+  const hours = pick("time_limit_minutes") ? pick("time_limit_minutes") / 60 : "";
+  return `<form class="card form" id="new-forum">
+      <label class="field">Title <input name="title" maxlength="${options.title_chars}" required value="${esc(given.title || "")}" placeholder="In a line: what the subforum is for"></label>
+      <label class="field">Name <input name="name" maxlength="64" required pattern="[a-z][a-z0-9\\-]{1,62}[a-z0-9]" value="${esc(given.name || "")}"${existing ? " readonly" : ""} placeholder="such as loss-nan-hunt: from the title, or your own" autocomplete="off">
+        <span class="hint">${existing ? "Its runs go by it, with their day and hour." : "Unique: lower case letters, digits and -. Its address, its folder and its branches go by it."}</span></label>
+      <label class="field">Description <textarea name="description" rows="6" maxlength="${options.goal_chars}" required
+        placeholder="What it should achieve, and what done means: how to check it.">${esc(given.description || "")}</textarea></label>
+      <label class="field">Folder to work on <input name="workdir" value="${esc(given.workdir || "")}" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
+        <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
+      <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
+      <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${pick("budget_usd") || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
+        <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${pick("budget_gpu_hours") || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
+        <span class="meta">empty for no cap</span></div>
+      <div class="inline">Time limit <label class="inline"><input name="time_hours" type="number" min="0" step="0.25" value="${hours}" placeholder="none" style="width:80px"> hours from its start</label>
+        <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${pick("wrap_up_percent") || 80}" style="width:64px">% of it</label>
+        <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
+      <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox"${on(given.background)} name="background"> Run in the background</label>
+      ${options.mail && !existing ? `<label class="field">Email its final report to <input name="email" type="email" autocomplete="email" placeholder="your address: empty for none">
+        <span class="hint">When it ends. Of a recurring swarm, this address subscribes you to the report of every run; anyone subscribes on the Swarms tab.</span></label>` : ""}
+      <div class="section"><h3>Repeat</h3>
+        <label class="choice"><input type="checkbox" name="repeat"${existing ? " checked disabled" : ""}> Open it again at these times, each run a swarm of its own</label>
+        <div id="repeat-times"${existing ? "" : " hidden"}><div id="repeat-rows">${(given.times || []).map(repeatRow).join("")}</div><button type="button" id="repeat-add">+ Add a time</button>
+          <span class="hint">By the clock of the swarm's machine. Each run's goal tells what the last run did, and one runs at a time: a time whose last run still runs is skipped.</span></div></div>
+      <label class="choice"><input type="checkbox"${on(given.run_on === "owner")} name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
+      <label class="choice" title="Anyone in the swarm, or their Claude Code, can message its Admin with f9-swarm talk NAME"><input type="checkbox"${on(given.external)} name="external"> Allow external communication</label>
+      ${existing ? "" : `<label class="choice" title="The hub wakes no Admin for it: your Claude Code plays the Admin with the swarm tool of f9-swarm mcp, until you give the seat back on its page"><input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>`}
+      <label class="choice" title="${options.prompts === "config" ? "None yet: the swarm's masters adopt them on its Prompt optimization page"
+        : `Version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}"><input type="checkbox"${on(given.prompts)} name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts</label>
+      <div><button type="submit" class="primary">${existing ? "Save the changes" : "Open the subforum"}</button> <span class="hint note"></span></div>
+    </form>`;
+}
+
+// Set up the form of `swarmForm` as the page shows it: its crew editor, its times, and a new swarm's name from its
+// title. On submit, `save` takes what the form says and whether it repeats, and returns where to go then.
+function mountSwarmForm(options, values, save) {
+  const form = document.getElementById("new-forum");
+  const editor = CrewEditor.mount(document.getElementById("new-crew"), options.crew, {settings: values ? values.crew : null, editable: true, onChange: () => { editing = true; }});
+  form.addEventListener("input", (event) => {
+    editing = true;
+    const name = form.elements.namedItem("name");
+    if (values) return;  // a recurring swarm keeps its name
+    if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
+    else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
+  });
+  const rows = document.getElementById("repeat-rows");
+  form.elements.namedItem("repeat").addEventListener("change", (event) => {
+    const on = event.target.checked;
+    document.getElementById("repeat-times").hidden = !on;
+    if (on && !rows.children.length) rows.insertAdjacentHTML("beforeend", repeatRow());
+    form.elements.namedItem("seat").disabled = on;  // nobody plays the Admin of its runs
+    form.querySelector("button[type=submit]").textContent = on ? "Save the recurring swarm" : "Open the subforum";
+  });
+  document.getElementById("repeat-add").addEventListener("click", () => rows.insertAdjacentHTML("beforeend", repeatRow()));
+  rows.addEventListener("click", (event) => {
+    if (event.target.classList.contains("repeat-remove")) event.target.closest(".repeat-row").remove();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const field = (name) => form.elements.namedItem(name);
+    const button = form.querySelector("button[type=submit]");
+    const note = form.querySelector(".note");
+    button.disabled = true;
+    const repeating = field("repeat").checked;
+    note.textContent = repeating ? "Saving..." : "Your runner makes the folder of the subforum...";
+    try {
+      const body = {
+        title: field("title").value, name: field("name").value.trim(), description: field("description").value,
+        workdir: field("workdir").value.trim(), crew: editor.value(),
+        budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
+        time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
+        run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
+        external: field("external").checked, seat: !repeating && field("seat").checked,
+        background: field("background").checked, email: field("email") ? field("email").value.trim() : "",
+      };
+      if (repeating) body.times = repeatTimes(form);
+      const target = await save(body, repeating);
+      editing = false;
+      if (location.hash === target) refresh(true);
+      else location.href = target;
+    } catch (error) {
+      note.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+}
+
 async function viewNew() {
   const options = await api("/api/new");
-  const runner = options.runner;
-  mounts.push(() => {
-    const form = document.getElementById("new-forum");
-    const editor = CrewEditor.mount(document.getElementById("new-crew"), options.crew, {settings: null, editable: true, onChange: () => { editing = true; }});
-    form.addEventListener("input", (event) => {
-      editing = true;
-      const name = form.elements.namedItem("name");
-      if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
-      else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
-    });
-    const rows = document.getElementById("repeat-rows");
-    form.elements.namedItem("repeat").addEventListener("change", (event) => {
-      const on = event.target.checked;
-      document.getElementById("repeat-times").hidden = !on;
-      if (on && !rows.children.length) rows.insertAdjacentHTML("beforeend", repeatRow());
-      form.elements.namedItem("seat").disabled = on;  // nobody plays the Admin of its runs
-      form.querySelector("button[type=submit]").textContent = on ? "Save the recurring swarm" : "Open the subforum";
-    });
-    document.getElementById("repeat-add").addEventListener("click", () => rows.insertAdjacentHTML("beforeend", repeatRow()));
-    rows.addEventListener("click", (event) => {
-      if (event.target.classList.contains("repeat-remove")) event.target.closest(".repeat-row").remove();
-    });
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const field = (name) => form.elements.namedItem(name);
-      const button = form.querySelector("button[type=submit]");
-      const note = form.querySelector(".note");
-      button.disabled = true;
-      const repeating = field("repeat").checked;
-      note.textContent = repeating ? "Saving..." : "Your runner makes the folder of the subforum...";
-      try {
-        const body = {
-          title: field("title").value, name: field("name").value.trim(), description: field("description").value,
-          workdir: field("workdir").value.trim(), crew: editor.value(),
-          budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
-          time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
-          run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
-          external: field("external").checked, seat: !repeating && field("seat").checked,
-          background: field("background").checked, email: field("email") ? field("email").value.trim() : "",
-        };
-        if (repeating) body.times = repeatTimes(form);
-        const answer = await api(repeating ? "/api/recurring" : "/api/forums", body);
-        editing = false;
-        location.href = repeating ? "#/forums" : forumLink(answer.forum);
-      } catch (error) {
-        note.textContent = error.message;
-        button.disabled = false;
-      }
-    });
-  });
-  const warning = runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives the swarm
+  mounts.push(() => mountSwarmForm(options, null, async (body, repeating) => {
+    const answer = await api(repeating ? "/api/recurring" : "/api/forums", body);
+    return repeating ? "#/forums" : forumLink(answer.forum);
+  }));
+  const warning = options.runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives the swarm
     your pledge: start it with <span class="mono">f9-swarm login</span> on your machine.</div>`;
   return `${warning}<div class="card goal"><div class="label">New swarm</div><h2>A goal of yours, with its own board, Admin and crew</h2>
     <div class="meta">Its Admin wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
-    <form class="card form" id="new-forum">
-      <label class="field">Title <input name="title" maxlength="${options.title_chars}" required placeholder="In a line: what the subforum is for"></label>
-      <label class="field">Name <input name="name" maxlength="64" required pattern="[a-z][a-z0-9\\-]{1,62}[a-z0-9]" placeholder="such as loss-nan-hunt: from the title, or your own" autocomplete="off">
-        <span class="hint">Unique: lower case letters, digits and -. Its address, its folder and its branches go by it.</span></label>
-      <label class="field">Description <textarea name="description" rows="6" maxlength="${options.goal_chars}" required
-        placeholder="What it should achieve, and what done means: how to check it."></textarea></label>
-      <label class="field">Folder to work on <input name="workdir" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
-        <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
-      <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
-      <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${options.budget_usd || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
-        <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${options.budget_gpu_hours || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
-        <span class="meta">empty for no cap</span></div>
-      <div class="inline">Time limit <label class="inline"><input name="time_hours" type="number" min="0" step="0.25" value="${options.time_limit_minutes ? options.time_limit_minutes / 60 : ""}" placeholder="none" style="width:80px"> hours from its start</label>
-        <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${options.wrap_up_percent || 80}" style="width:64px">% of it</label>
-        <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
-      <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox" name="background"> Run in the background</label>
-      ${options.mail ? `<label class="field">Email its final report to <input name="email" type="email" autocomplete="email" placeholder="your address: empty for none">
-        <span class="hint">When it ends. Of a recurring swarm, this address subscribes you to the report of every run; anyone subscribes on the Swarms tab.</span></label>` : ""}
-      <div class="section"><h3>Repeat</h3>
-        <label class="choice"><input type="checkbox" name="repeat"> Open it again at these times, each run a swarm of its own</label>
-        <div id="repeat-times" hidden><div id="repeat-rows"></div><button type="button" id="repeat-add">+ Add a time</button>
-          <span class="hint">By the clock of the swarm's machine. Each run's goal tells what the last run did, and one runs at a time: a time whose last run still runs is skipped.</span></div></div>
-      <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
-      <label class="choice" title="Anyone in the swarm, or their Claude Code, can message its Admin with f9-swarm talk NAME"><input type="checkbox" name="external"> Allow external communication</label>
-      <label class="choice" title="The hub wakes no Admin for it: your Claude Code plays the Admin with the swarm tool of f9-swarm mcp, until you give the seat back on its page"><input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>
-      <label class="choice" title="${options.prompts === "config" ? "None yet: the swarm's masters adopt them on its Prompt optimization page"
-        : `Version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}"><input type="checkbox" name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts</label>
-      <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
-    </form>`;
+    ${swarmForm(options, null)}`;
+}
+
+// A recurring swarm: its times, its next run, its runs and its goal. Its owner edits it in the form of a new swarm,
+// from its next run on.
+async function viewRecurring(name) {
+  const [found, options] = await Promise.all([api(`/api/recurring/${encodeURIComponent(name)}`), api("/api/new")]);
+  const runs = front.forums.filter((forum) => forum.recurring === name).map((forum) =>
+    `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a><span>${statusPill(forum.status)} <span class="meta">${ago(forum.created)}</span></span></div>`).join("");
+  const next = found.paused ? "paused" : found.opening ? "a run opens now" : found.next ? `next ${untilText(found.next)}` : "no time ahead";
+  const head = `<div class="card goal"><div class="label"><a href="#/forums">Swarms</a> &rsaquo; Recurring swarm</div><h2>${esc(found.title)}</h2>
+    <div class="meta">${esc(found.name)} &middot; ${esc(found.owner)}'s &middot; ${esc(found.when)} &middot; ${next} &middot; ${plural(found.runs, "run")} &middot; ${plural(found.subscribers, "subscriber")}${found.background ? " &middot; in the background" : ""}</div>
+    ${found.error ? `<div class="meta error">${esc(found.error)}</div>` : ""}</div>
+    <div class="card"><h3>Its runs</h3>${runs || '<div class="meta">None yet.</div>'}</div>`;
+  if (found.owner !== front.user) {
+    return `${head}<div class="card"><h3>Its goal</h3><div class="body report-text">${esc(found.form.description || "")}</div></div>`;
+  }
+  const values = {...found.form, name: found.name, times: found.times};
+  mounts.push(() => mountSwarmForm(options, values, async (body) => {
+    await api(`/api/recurring/${encodeURIComponent(name)}/edit`, body);
+    return `#/recurring/${encodeURIComponent(name)}`;
+  }));
+  return `${head}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.</div></div>
+    ${swarmForm(options, values)}`;
 }
 
 // The GPU pcs, as the runners' last probe saw them: F9 pledges their models. A pc opens, on a click, into its
@@ -3708,7 +3751,7 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = ["new", "topics", "topic", "library"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
+  const view = ["new", "topics", "topic", "library", "recurring"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }
@@ -3722,6 +3765,7 @@ async function route() {
   if (parts[0] === "code") return viewCode(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
+  if (parts[0] === "recurring") return viewRecurring(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
   if (parts[0] === "optimize") return parts[1] === "distill" ? viewDistillation(Number(parts[2])) : viewOptimize();
   if (parts[0] === "budget") return viewBudget();

@@ -638,26 +638,36 @@ class Swarm:
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
 
-    def add_recurring(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Keep a recurring swarm of `user` from the website's form for a new swarm, with the times it runs at: each
-        opens a run of it as the form would, whose goal tells what the last run did. Return it as the website lists it.
+    def check_recurring(self, data: dict[str, Any]) -> None:
+        """Check `data`, the website's form of a recurring swarm, as each of its runs is checked when it opens, and
+        its goal for the room a run needs to tell what the last run did.
         """
-        _, goal, _, _ = self.check_form(data)  # what each run is checked for as it opens, now as well
+        _, goal, _, _ = self.check_form(data)
         room = self.config.swarm.admin_body_chars - ROOM_CHARS
         if len(goal) > room:
             raise BoardError(
                 f"The goal of a recurring swarm is at most {room} characters: each run adds what the last did."
             )
+
+    def add_recurring(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Keep a recurring swarm of `user` from the website's form for a new swarm, with the times it runs at: each
+        opens a run of it as the form would, whose goal tells what the last run did. Return it as the website lists it.
+        """
+        self.check_recurring(data)
         found = self.schedules.add(user, data, self.taken_names())
         self._front = None  # the website lists it at once
         return found
 
     def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume or delete it, which its owner
-        does, or a master deletes; or subscribe them, any user, with the address `data` gives, or unsubscribe them.
+        """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume, edit with the form `data` or
+        delete it, which its owner does, or a master deletes; or subscribe them, any user, with the address `data`
+        gives, or unsubscribe them.
         """
         found: dict[str, Any]
-        if action == "run":
+        if action == "edit":
+            self.check_recurring(data)
+            found = self.schedules.edit(name, user, data)
+        elif action == "run":
             found = {"run": self.schedules.run_now(name, user)}
         elif action in ("pause", "resume"):
             self.schedules.pause(name, user, action == "pause")
@@ -669,7 +679,9 @@ class Swarm:
             self.schedules.subscribe(name, user, str(data.get("email") or "") if action == "subscribe" else None)
             found = {"recurring": name, "subscribed": action == "subscribe"}
         else:
-            raise NotFound(f"A recurring swarm runs now, pauses, resumes, is deleted or subscribed to: not {action}.")
+            raise NotFound(
+                f"A recurring swarm runs now, pauses, resumes, is edited, deleted or subscribed to: not {action}."
+            )
         self._front = None
         return found
 
@@ -2074,6 +2086,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "recurring"]:
                 user = swarm.user(token)
                 self._json(200, swarm.add_recurring(user, data) if method == "POST" else swarm.schedules.listing())
+                return
+            if parts[:2] == ["api", "recurring"] and len(parts) == 3 and method == "GET":
+                swarm.user(token)
+                self._json(200, swarm.schedules.details(parts[2]))
                 return
             if parts[:2] == ["api", "recurring"] and len(parts) == 4 and method == "POST":
                 self._json(200, swarm.recurring_action(swarm.user(token), parts[2], parts[3], data))

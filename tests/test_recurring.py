@@ -161,6 +161,7 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
     entry = schedules.entries["hep-ml-papers"]
     entry.created = at(2026, 11, 21, 12)
     schedules.step(at(2026, 11, 22, 5, 59))  # its first time after it was made is still to come
+    settle(schedules)
     assert opener.calls == 0
     schedules.step(at(2026, 11, 22, 6, 1))
     settle(schedules)
@@ -175,11 +176,13 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
     assert "This is its first run." in data["description"] and "by email" in data["description"]
     assert (entry.last, entry.runs, entry.slot) == ("hep-ml-papers-20261122-0600", 1, at(2026, 11, 22, 6))
     schedules.step(at(2026, 11, 22, 6, 2))
+    settle(schedules)
     assert opener.calls == 1  # once a time
     again = Schedules(board, opener, last.get, lambda: set(running), 10000)
     assert again.entries["hep-ml-papers"].last == "hep-ml-papers-20261122-0600"  # the board keeps it
     running.add("hep-ml-papers-20261122-0600")
     schedules.step(at(2026, 11, 23, 6, 1))  # its last run still runs: this time is skipped
+    settle(schedules)
     assert opener.calls == 1 and entry.slot == at(2026, 11, 23, 6)
     assert (
         entry.error == "The run of 2026-11-23 06:00 was skipped: the last run, hep-ml-papers-20261122-0600, still ran."
@@ -195,28 +198,31 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
     assert opener.opened[-1][1]["description"].endswith("Its final report:\n\nTwo new papers.")
 
 
-def test_a_run_that_does_not_open_is_tried_again_until_it_does(local, board):
+def test_a_run_that_does_not_open_is_tried_again_until_it_does(board):
     opener = Opener()
     schedules = Schedules(board, opener, lambda forum: None, set, 10000)
-    schedules.add(ME, FORM, set())
+    hour = (time.localtime().tm_hour - 6) % 24  # its time six hours ago: no other comes within the test
+    schedules.add(ME, {**FORM, "times": [{"day": "day", "at": f"{hour:02d}:00"}]}, set())
     entry = schedules.entries["hep-ml-papers"]
-    entry.created = at(2026, 11, 21, 12)
+    entry.created = time.time() - 3 * 86400
+    run = run_name("hep-ml-papers", latest(entry.times, time.time()))
     opener.failure = BoardError("Your runner does not run: start it with `f9-swarm login` on your machine.")
-    moment = at(2026, 11, 22, 6, 1)
-    schedules.step(moment)
+    schedules.step()
     settle(schedules)
-    assert entry.error.startswith("The run of hep-ml-papers-20261122-0600 did not open: Your runner does not run")
+    assert entry.error.startswith(f"The run of {run} did not open: Your runner does not run")
     assert (opener.calls, entry.slot, entry.runs) == (1, 0.0, 0)
-    schedules.step(moment + 60)
-    assert opener.calls == 1  # not before RETRY_SECONDS
+    schedules.step(time.time() + 60)
+    settle(schedules)
+    assert opener.calls == 1  # not again before RETRY_SECONDS, counted from the failure
     opener.failure = None
-    schedules.step(moment + RETRY_SECONDS + 1)
+    schedules.step(time.time() + RETRY_SECONDS + 1)
     settle(schedules)
-    assert opener.opened[-1][1]["name"] == "hep-ml-papers-20261122-0600" and (entry.runs, entry.error) == (1, "")
-    board.scope("hep-ml-papers-20261123-0600").set("owner", ME)  # a run that opened before the board kept so
-    schedules.step(at(2026, 11, 23, 6, 1))
+    assert opener.opened[-1][1]["name"] == run and (opener.calls, entry.runs, entry.error) == (2, 1, "")
+    following = upcoming(entry.times, time.time())
+    board.scope(run_name("hep-ml-papers", following)).set("owner", ME)  # a run that opened before the board kept so
+    schedules.step(following + 60)
     settle(schedules)
-    assert opener.calls == 3 - 1 and (entry.last, entry.runs) == ("hep-ml-papers-20261123-0600", 2)
+    assert opener.calls == 2 and (entry.last, entry.runs) == (run_name("hep-ml-papers", following), 2)
 
 
 def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
@@ -236,9 +242,11 @@ def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
     running.clear()
     schedules.pause("hep-ml-papers", ME, True)
     schedules.step(time.time() + 2 * 86400)
+    settle(schedules)
     assert opener.calls == 1 and schedules.listing()[0]["paused"] and schedules.listing()[0]["next"] is None
     schedules.pause("hep-ml-papers", ME, False)
     schedules.step(time.time() + 60)  # the times it missed while paused do not run
+    settle(schedules)
     assert opener.calls == 1 and schedules.listing()[0]["next"] is not None
     with pytest.raises(Forbidden):
         schedules.pause("hep-ml-papers", "bob", True)
@@ -246,6 +254,33 @@ def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
         schedules.remove("hep-ml-papers", "bob")
     schedules.remove("hep-ml-papers", "bob", master=True)
     assert schedules.entries == {} and load(board.swarm_setting("recurring")) == []
+
+
+def test_its_owner_edits_it_from_its_next_run_on(local, board):
+    opener = Opener()
+    schedules = Schedules(board, opener, lambda forum: None, set, 10000)
+    schedules.add(ME, FORM, set())
+    entry = schedules.entries["hep-ml-papers"]
+    entry.created = at(2026, 11, 1, 12)  # long before the times it gets
+    changed = {
+        **FORM, "title": "HEP ML papers", "description": "Add every new HEP ML paper.", "email": "x@example.org",
+        "times": [{"day": "monday", "at": "05:00"}],
+    }  # fmt: skip
+    with pytest.raises(Forbidden):
+        schedules.edit("hep-ml-papers", "bob", changed)
+    with pytest.raises(BoardError, match="Give the times"):
+        schedules.edit("hep-ml-papers", ME, {**changed, "times": []})
+    listed = schedules.edit("hep-ml-papers", ME, changed)
+    assert (listed["when"], listed["title"]) == ("every Monday at 05:00", "HEP ML papers")
+    assert entry.form["description"] == "Add every new HEP ML paper." and "email" not in entry.form
+    assert schedules.subscribed(ME) == {"hep-ml-papers": "me@example.org"}  # its subscribers stay
+    schedules.step(time.time() + 60)  # a Monday 05:00 the change put in the past does not run
+    settle(schedules)
+    assert opener.calls == 0
+    details = schedules.details("hep-ml-papers")
+    assert details["form"]["title"] == "HEP ML papers" and "@" not in json.dumps(details)
+    with pytest.raises(NotFound):
+        schedules.details("nothing")
 
 
 def test_any_user_subscribes_with_their_address_and_sees_only_their_own(board):
@@ -365,6 +400,34 @@ def test_the_swarms_tab_shows_each_user_their_own_subscription_and_its_owner_the
     assert "every day at 06:00 &middot; next at 99 &middot; 1 run, the last" in found["ana"]
     assert '<span class="pill">background</span>' in found["ana"] and "2 subscribers" in found["ana"]
     assert 'data-action="subscribe"' in found["other"] and "dan@example.org" not in found["other"]  # of another one
+    assert 'href="#/recurring/hep-ml-papers"' in found["ana"]  # its page: its runs and goal, its owner's edit
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(tmp_path):
+    page = FRONT.read_text()
+    form = page[page.index("// The form of a swarm:") : page.index("// Set up the form of `swarmForm`")]
+    times = page[page.index("// A time of a recurring swarm") : page.index("// The times of the rows")]
+    code = """(() => {
+      const options = {title_chars: 300, goal_chars: 10000, budget_usd: 0, budget_gpu_hours: 0, time_limit_minutes: 0,
+        wrap_up_percent: 80, mail: true, prompts: "config", runner: {host: "pc18"}};
+      const values = {name: "hep-ml-papers", title: "New HEP ML papers", description: "Add <every> paper.", background: true,
+        budget_usd: 2, time_limit_minutes: 120, times: [{day: "monday", at: "05:00"}, {day: "friday", at: "05:30"}]};
+      return {edit: swarmForm(options, values), fresh: swarmForm(options, null)};
+    })()"""
+    found = run_front(tmp_path, code, prelude=form + times)
+    edit, fresh = found["edit"], found["fresh"]
+    assert 'value="hep-ml-papers" readonly' in edit and 'value="New HEP ML papers"' in edit
+    assert "Add &lt;every&gt; paper.</textarea>" in edit and '<input type="checkbox" checked name="background">' in edit
+    assert 'name="budget_usd" type="number" min="0" step="1" value="2"' in edit
+    assert 'name="time_hours" type="number" min="0" step="0.25" value="2"' in edit
+    assert '<option value="monday" selected>Every Monday</option>' in edit and 'value="05:30"' in edit
+    assert 'name="repeat" checked disabled' in edit and "Save the changes" in edit
+    assert 'name="seat"' not in edit and 'name="email"' not in edit  # nobody plays its Admin; subscribers get mail
+    assert (
+        'name="seat"' in fresh and 'name="email"' in fresh and "Open the subforum" in fresh and "readonly" not in fresh
+    )
+    assert '<div id="repeat-times" hidden>' in fresh
 
 
 def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_reports(swarm, runner, monkeypatch):  # noqa: F811
@@ -427,3 +490,11 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
     daemon.hubs["once"].stop()
     wait_for(lambda: len(sent) == 1, 30)
     assert sent[0][0] == "me@example.org" and "subscriber" not in sent[0][2]
+    details = httpx.get(f"{url}/api/recurring/hep-ml-papers", params={"token": bob}).json()  # its page
+    assert details["form"]["title"] == "New HEP ML papers" and "me@example.org" not in json.dumps(details)
+    edit = {**data, "title": "HEP ML papers", "times": [{"day": "monday", "at": "05:00"}]}
+    address = f"{url}/api/recurring/hep-ml-papers/edit"
+    assert httpx.post(address, params={"token": bob}, json=edit).status_code == 403
+    assert httpx.post(address, params={"token": token}, json={**edit, "times": []}).status_code == 400
+    edited = httpx.post(address, params={"token": token}, json=edit, timeout=60)
+    assert edited.status_code == 200 and edited.json()["when"] == "every Monday at 05:00"

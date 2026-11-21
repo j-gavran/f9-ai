@@ -50,6 +50,10 @@ Any user subscribes with their email address, and gets the final report of every
 the form subscribes you. Each user sees their own address alone. Its owner runs it now, pauses or resumes it, and
 deletes it, as a master may too; its runs stay on the board.
 
+A click on its name opens its page: its runs, newest first, and its goal. There its owner edits it, in the form of a
+new swarm filled in: its goal, crew, caps, times or anything else but its name. The change holds from its next run
+on: a run that runs keeps its goal, and a time the change puts in the past does not run.
+
 For a daily digest, for example: the goal "Find the new machine learning papers of arXiv's hep-ex and hep-ph of the
 last day, add those for the group to the knowledge base, each with a summary, and list them in the final report",
 every day at 06:00, run in the background, with your address.

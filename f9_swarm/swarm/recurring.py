@@ -234,6 +234,27 @@ class Schedules:
         logger.info(f"{owner} made the recurring swarm {name}, which runs {times_text(times)}")
         return self.listed(entry, time.time())
 
+    def edit(self, name: str, user: str, form: dict[str, Any]) -> dict[str, Any]:
+        """Change what opens each run of recurring swarm `name` of `user`, and its times, to those of `form`, from its
+        next run on: a time the change puts in the past does not run. Return it as the website lists it.
+        """
+        times = check_times(form.get("times"))
+        with self._lock:
+            entry = self._entry(name, user)
+            entry.form = {key: form[key] for key in FORM_KEYS if key in form}
+            entry.times = times
+            entry.slot = max(entry.slot, time.time())
+            self._save()
+            return self.listed(entry, time.time())
+
+    def details(self, name: str) -> dict[str, Any]:
+        """Return recurring swarm `name` for its page: as the website lists it, with what opens each run."""
+        with self._lock:
+            entry = self.entries.get(name)
+            if entry is None:
+                raise NotFound(f"No recurring swarm {name}.")
+            return {**self.listed(entry, time.time()), "form": dict(entry.form)}
+
     def remove(self, name: str, user: str, master: bool = False) -> None:
         """Remove recurring swarm `name` of `user`, or of anyone for a `master`: no run opens any more; its runs stay."""
         with self._lock:

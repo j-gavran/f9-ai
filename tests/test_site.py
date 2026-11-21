@@ -1297,7 +1297,9 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
     assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked
     front = FRONT.read_text()
-    assert "viewOptimize();" in front and '"optimize", "library", "budget"];  // views with a form' in front
+    assert (
+        "viewOptimize();" in front and '"optimize", "library", "budget", "recurring"];  // views with a form' in front
+    )
     optimize = front[
         front.index("async function viewOptimize(") : front.index("// The distillations of the board into prompts")
     ]
@@ -1501,7 +1503,9 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
     assert '<a class="button" href="#/new">+ New swarm</a>' in view  # at the top of the Swarms tab
     assert '<a href="#/topics">All topics</a>' in view and '<a href="#/library">List all roles and skills</a>' in view
-    assert '["new", "topics", "topic", "library"].includes(parts[0]) ? "forums"' in front  # all under Swarms
+    assert (
+        '["new", "topics", "topic", "library", "recurring"].includes(parts[0]) ? "forums"' in front
+    )  # all under Swarms
     side = front[front.index("function renderSide(") : front.index("async function route(")]
     assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
     assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
