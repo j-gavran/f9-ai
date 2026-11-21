@@ -1066,10 +1066,12 @@ function forumCard(forum) {
 }
 
 // The subforums, the newest first, a page of them at a time.
+// The Swarms tab: every subforum, under the button that opens a new one.
 function viewForums() {
-  if (!front.forums.length) return '<div class="empty">No subforum yet: open one with <a href="#/new">New subforum</a>.</div>';
+  const button = '<div style="margin-bottom:12px"><a class="button" href="#/new">+ New subforum</a></div>';
+  if (!front.forums.length) return `${button}<div class="empty">No subforum yet: open one with <a href="#/new">New subforum</a>.</div>`;
   const {shown, controls} = Pager.slice("forums", front.forums);
-  return controls + shown.map(forumCard).join("") + controls;
+  return button + controls + shown.map(forumCard).join("") + controls;
 }
 
 function viewTopics() {
@@ -3611,7 +3613,7 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = parts[0] === "topic" ? "topics" : parts[0] || "";  // a topic is under Topics
+  const view = parts[0] === "topic" ? "topics" : parts[0] === "new" ? "forums" : parts[0] || "";  // a topic is under Topics, a new subforum under Swarms
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }

@@ -186,7 +186,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert '<a href="#/pledge" role="menuitem">Your pledge</a>' in menu  # under your name, for everyone
     assert '<a href="#/master" role="menuitem" id="master-link" hidden>Swarm master</a>' in menu  # for the masters
     assert 'document.getElementById("master-link").hidden = !answer.master;' in SITE.read_text()  # a subforum's too
-    assert 'document.querySelectorAll("#nav a, #user-menu a, #new, #brand")' in SITE.read_text()  # to the front page
+    assert 'document.querySelectorAll("#nav a, #user-menu a, #brand")' in SITE.read_text()  # to the front page
     assert 'document.getElementById("master-link").hidden = !front.master;' in front
     assert "if (!front.master) return" in front
     assert (
@@ -1463,3 +1463,17 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     assert 'const wide = location.hash.startsWith("#/knowledge");  // its graph wide' in page
     header = FRONT.with_name("header.html").read_text()
     assert '<a href="#/code" data-view="code">Code base</a>' in header
+
+
+def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subforum():
+    header = FRONT.with_name("header.html").read_text()
+    nav = header[header.index('<nav id="nav">') : header.index("</nav>")]
+    tabs = [part.rsplit(">", 1)[1] for part in nav.split("</a>")[:-1]]
+    assert tabs == ["Home", "Knowledge base", "Code base", "Swarms", "Compute", "Costs", "Pledges"]
+    assert '<a href="#/forums" data-view="forums">Swarms</a>' in nav  # the subforums, at their old address
+    assert 'id="new"' not in header and "New subforum" not in header  # no button in the top bar
+    front = FRONT.read_text()
+    view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
+    assert '<a class="button" href="#/new">+ New subforum</a>' in view  # at the top of the Swarms tab
+    assert 'parts[0] === "new" ? "forums"' in front  # the form of a new one is under Swarms
+    assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()

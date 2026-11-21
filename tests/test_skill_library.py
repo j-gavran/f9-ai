@@ -243,7 +243,7 @@ def test_the_library_tab_shows_both_libraries_to_everyone_and_the_distillation_o
     header = (web / "header.html").read_text()
     nav = header[header.index('<nav id="nav">') : header.index("</nav>")]
     assert [part.split(">")[-1] for part in nav.split("</a>")[:-1]] == [
-        "Home", "Subforums", "Knowledge base", "Code base", "Compute", "Costs", "Pledges",
+        "Home", "Knowledge base", "Code base", "Swarms", "Compute", "Costs", "Pledges",
     ]  # fmt: skip  # no Library tab: the side of the front page lists the library
     side = page[page.index("function renderSide(") : page.index("async function route(")]
     assert '<a href="#/library">List all roles and skills</a>' in side and '<a href="#/topics">All topics</a>' in side
