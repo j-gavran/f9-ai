@@ -422,8 +422,9 @@ async function viewCrew() {
     <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td>
     ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
-  const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
-    : crew.admin_mode === "manual" ? "It was opened with a manual Admin, played from outside: the hub wakes none for it." : "It has no Admin to wake.";
+  const admin = crew.admin_mode === "manual" ? "Its owner's Claude Code plays its Admin, with the swarm tool of f9-swarm mcp: the hub wakes none for it until the seat is given back."
+    : crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
+    : "It has no Admin to wake.";
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
     <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
@@ -856,7 +857,13 @@ async function refresh(force) {
     const crewButton = document.getElementById("crew-button");
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
-    document.getElementById("wake-button").hidden = !owner;  // its owner wakes the Admin now
+    const wake = document.getElementById("wake-button");
+    wake.hidden = !owner;  // its owner wakes the Admin now, or gives back the seat their Claude Code holds
+    if (!wake.disabled) {
+      wake.textContent = state.seat ? "Give the Admin back" : "Wake the Admin now";
+      wake.title = state.seat ? "Your Claude Code plays the Admin, with the swarm tool of f9-swarm mcp: give the seat back to the hub's own Admin, which wakes again"
+        : "The Admin wakes at the next round, whatever waits for it";
+    }
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by the swarm's master ${state.paused_by}` : "";  // and why
     const unchecked = state.finding_checks === false ? "findings unchecked" : "";  // no agent checks a new finding
@@ -928,14 +935,15 @@ if (BASE) {
 }
 document.getElementById("wake-button").addEventListener("click", async (event) => {
   const button = event.target;
+  const giving = Boolean(state && state.seat);  // the seat of its owner's Claude Code goes back to the hub's Admin
   button.disabled = true;
   try {
-    await send("/api/wake", {});
-    button.textContent = "The Admin wakes now";
+    await (giving ? send("/api/admin/seat", {take: false}) : send("/api/wake", {}));
+    button.textContent = giving ? "The hub's Admin plays it again" : "The Admin wakes now";
   } catch (error) {
     alert(error.message);
   }
-  setTimeout(() => { button.disabled = false; button.textContent = "Wake the Admin now"; }, 5000);
+  setTimeout(() => { button.disabled = false; refresh(true); }, 5000);
 });
 document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();

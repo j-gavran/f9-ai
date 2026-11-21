@@ -542,6 +542,7 @@ class Swarm:
                 ("time_limit_minutes", str(minutes)),
                 ("wrap_up_percent", str(percent)),
                 ("external", "1" if data.get("external") else ""),  # anyone of the swarm may message its Admin
+                ("admin_mode", "manual" if data.get("seat") else ""),  # its owner's Claude Code plays the Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
             ):
@@ -665,7 +666,7 @@ class Swarm:
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
                 "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),
-                "time": time_left(board),
+                "time": time_left(board), "seat": board.get("admin_mode") == "manual",  # its owner's Claude Code plays it
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -1017,7 +1018,8 @@ class Swarm:
             front = {
                 "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
                 "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
-                "spend": self.board.costs()["total"], "allocations": self.pool.allocations.as_dict(),
+                "sessions": self.board.open_sessions(time.time() - SESSION_SECONDS),  # the MCP clients open now
+                "allocations": self.pool.allocations.as_dict(),
                 "version": version, "refresh": self.config.swarm.refresh,
             }  # fmt: skip
             self._front = cached = (time.time(), version, front)

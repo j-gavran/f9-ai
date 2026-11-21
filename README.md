@@ -77,7 +77,6 @@ remove one.
 | **Knowledge base** | |
 | `knowledge_search` | search the group's papers, PDFs, manuals, web pages and forum threads, by meaning and by words |
 | `knowledge_read` | read a document: its summary, a file of it, or the passages that answer a question |
-| `arxiv_search` | search arXiv itself |
 | **Code base** | |
 | `code_list_projects` | the repositories the users added, each with its branch and index |
 | `code_get_architecture` | a repository's overview |
@@ -92,6 +91,8 @@ remove one.
 | `code_compare_graphs` | compare a repository with a branch or a fork of it |
 | `code_index_status`, `code_check_index_coverage`, `code_get_graph_schema` | describe an index |
 | `code_manage_adr` | read a repository's decision record |
+| **Your subforums** | |
+| `swarm` | play the Admin of one of your subforums from here, in place of its headless Admin: take its seat, read its briefing, act with the Admin's tools, wait for what comes in, and give the seat back. [More](docs/swarm/running.md#play-its-admin-from-claude-code) |
 | **Agents and GPU pcs** | |
 | `models` | the models agents run on, the GPU pcs' first, which are free |
 | `start_agent` | start an agent on a task in the background; with files, it works on a copy and its changes come back as a patch |

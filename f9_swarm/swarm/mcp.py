@@ -32,9 +32,21 @@ from f9_swarm.swarm.services import relayed
 from f9_swarm.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
+# The revisions of MCP this server speaks, the latest last, which it answers a client that asks for a later one: in
+# 2026-07-28 a server no longer sends requests to its client, such as for its roots or to ask its user (elicitation).
+SPOKEN = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 ROOT_SCHEMES = ("file", "vscode-remote")  # the roots whose paths are folders of this machine
 BEAT_SECONDS = 60.0  # a user's session tells the daemon that it is open, with its tool calls since, this often
 CLOSE_SECONDS = 5.0  # the last word of a session that ends waits for the daemon at most this long
+
+
+def spoken(asked: Any) -> str:
+    """Return the revision of MCP to answer a client that asks for `asked`: it, if this server speaks it; the latest
+    it speaks for a later one, which the client then speaks too; PROTOCOL when it asks for none.
+    """
+    if not asked:
+        return PROTOCOL
+    return str(asked) if asked in SPOKEN else SPOKEN[-1]
 
 
 class ToolSet(Protocol):
@@ -148,8 +160,10 @@ class BoardServer:
     def __init__(self, tools: ToolSet) -> None:
         self.tools = tools
         self.client_roots = False  # whether the client has roots to give
+        self.client_asks = False  # whether the client asks its user what a server asks it to, by MCP's elicitation
         self._roots: list[Path] | None = None  # as the client last gave them
         self._asked = 0
+        self._call: Any = None  # the id of the tool call that runs, which the client may cancel
         self._stdin: TextIO | None = None
         self._stdout: TextIO | None = None
         self._pending: deque[str] = deque()  # what the client sent while a tool waited for its roots
@@ -186,6 +200,33 @@ class BoardServer:
             self._pending.append(line)  # answered after the tool's call
         return self._roots
 
+    def ask(self, message: str, schema: dict[str, Any]) -> dict[str, Any] | None:
+        """Ask the client's user `message`, with a form of `schema`, by MCP's elicitation, and return their answer:
+        its action, accept, decline or cancel, and the form's content. None when the client cannot ask, or the call
+        that asks is cancelled: the user said nothing.
+        """
+        if not self.client_asks or self._stdin is None or self._stdout is None:
+            return None
+        self._asked += 1
+        ident = f"f9-swarm-ask-{self._asked}"
+        self._send({"jsonrpc": "2.0", "id": ident, "method": "elicitation/create",
+                    "params": {"message": message, "requestedSchema": schema}})  # fmt: skip
+        while True:
+            line = self._stdin.readline()
+            if not line:
+                return None
+            try:
+                found = json.loads(line)
+            except json.JSONDecodeError:
+                found = None
+            if isinstance(found, dict) and found.get("id") == ident and "method" not in found:
+                answer = found.get("result")
+                return answer if isinstance(answer, dict) else None
+            if isinstance(found, dict) and found.get("method") == "notifications/cancelled":
+                if (found.get("params") or {}).get("requestId") == self._call:
+                    return None
+            self._pending.append(line)  # answered after the tool's call
+
     def _send(self, message: dict[str, Any]) -> None:
         assert self._stdout is not None  # noqa: S101  only while it serves
         self._stdout.write(json.dumps(message) + "\n")
@@ -216,11 +257,12 @@ class BoardServer:
         params = request.get("params") or {}
         if method == "initialize":
             self.client_roots = "roots" in (params.get("capabilities") or {})
+            self.client_asks = "elicitation" in (params.get("capabilities") or {})
             self.client_name = str((params.get("clientInfo") or {}).get("name") or "")
             if self.session is not None:
                 self.session.opened(self.client_name)
             result: dict[str, Any] = {
-                "protocolVersion": params.get("protocolVersion", PROTOCOL),
+                "protocolVersion": spoken(params.get("protocolVersion")),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "f9-swarm", "version": "0.1.0"},
                 "instructions": self.tools.instructions(),  # what Claude Code shows of the server at a session's start
@@ -229,7 +271,9 @@ class BoardServer:
             result = {"tools": self.tool_list()}
         elif method == "tools/call":
             name = str(params.get("name", ""))
+            self._call = request["id"]
             text = self.tools.call(name, json.dumps(params.get("arguments") or {}))
+            self._call = None
             result = {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}
             if self.session is not None:
                 self.session.called(name)

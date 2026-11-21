@@ -1,9 +1,10 @@
 """The swarm's resources without a board: its models, its knowledge base, arXiv and ATLAS Search, used the classical
 way, by one agent of `f9-swarm run`, by your own Claude Code through `f9-swarm mcp`, and by `f9-swarm chat`.
 
-Nothing here is a subforum: no Admin, no crew, no reviews. The tools read the shared sources as you, with the token
-of your login, and an agent you start here runs as `f9-swarm run` does, on a model of the GPU pcs, of the CERN AI
-Gateway or of Claude.
+Nothing here is a subforum: no Admin, no crew, no reviews; but with the swarm tool, your own Claude Code plays the
+Admin of a subforum of yours, in place of its headless Admin. The tools read the shared sources as you, with the
+token of your login, and an agent you start here runs as `f9-swarm run` does, on a model of the GPU pcs, of the CERN
+AI Gateway or of Claude.
 """
 
 import datetime as dt
@@ -13,7 +14,7 @@ import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from f9_swarm.agents.claude import ClaudeModel
 from f9_swarm.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig, truncate
@@ -22,10 +23,14 @@ from f9_swarm.cern.gateway import CernModel, ready
 from f9_swarm.compute.hosts import LocalModel
 from f9_swarm.config import Config
 from f9_swarm.log import logger
+from f9_swarm.swarm.admin import SPECS as ADMIN_SPECS
+from f9_swarm.swarm.admin import AdminTools, manual_of
+from f9_swarm.swarm.board import BoardError
 from f9_swarm.swarm.client import HubClient, HubError
 from f9_swarm.swarm.copies import CopyError, make_copy, patched_files, repo_root
+from f9_swarm.swarm.hub import check_crew, crew_text
 from f9_swarm.swarm.indico import GUIDE as INDICO_GUIDE
-from f9_swarm.swarm.link import DaemonLink, token_path
+from f9_swarm.swarm.link import FORUM_HEADER, DaemonLink, token_path
 from f9_swarm.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_swarm.swarm.services import Service
 from f9_swarm.swarm.tools import CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SKILL_SPECS, SPECS, SourceTools
@@ -57,6 +62,46 @@ AGENTS_GUIDE = (
     "agents and gives their reports, with the patch of what each changed; stop_agent stops one. reserve_pc and "
     "release_pc keep the swarm off a GPU pc while you use it yourself."
 )
+SWARM_GUIDE = (
+    "Your subforums: with swarm you stand in for the user watching a subforum of theirs. Open one, which they confirm "
+    "in a dialog first; pick its crew and change it as the work needs; and play its Admin, in place of its headless "
+    "Admin, which the hub then wakes no more: read its manual and its briefing, act with the Admin's tools, wait for "
+    "what comes in, and release the seat when you are done."
+)
+PLAYING = (
+    "No scribe sums up a briefing for you, as you keep your own context. Where the Admin's manual (action manual) says "
+    "a wake, read what came in with briefing; between them, wait. Act with the Admin's tools (action tools lists them). "
+    "The seat stays yours until you release it, also when this session ends: until then the subforum waits for you."
+)
+SEATED = (
+    "You play the Admin of subforum {forum} from here, in place of its headless Admin, which the hub wakes no more."
+)
+SWARM_ACTIONS = ("subforums", "open", "take", "briefing", "wait", "pick_crew", "release", "manual", "tools")
+SWARM_OUTPUT_CHARS = 90_000  # of an answer of the swarm tool: the manual and a briefing are never cut, as a wake's
+# What the user confirms, in their client's dialog, before the swarm tool opens a subforum for them: the box ticked.
+CONFIRM = {
+    "type": "object",
+    "properties": {
+        "confirm": {
+            "type": "boolean",
+            "title": "Open it",
+            "description": "Open this subforum as above",
+            "default": False,
+        },
+    },
+    "required": ["confirm"],
+}
+GOAL_SHOWN = 1500  # characters of the goal that the confirmation shows
+OPEN_SECONDS = 660.0  # for the daemon to open a subforum: its user's runner copies its repository in 10 minutes
+SET_CREW = (
+    'Set it with arguments.crew: {"mode": "quota", "models": ["local", {"model": NAME, "agents": N}], "admin": '
+    '{"models": [NAME, ...], "effort": null}}, a quota the Admin hires within, of entries "local" (every local model), '
+    '"all", or a model with at most N agents; or {"mode": "explicit", "agents": [{"role": ROLE, "model": NAME, "count": '
+    'N, "effort": null}], "admin": {...}}, agents the hub hires one by one. The admin models are those of its own Admin, '
+    "which wakes once you give its seat back."
+)
+WAIT_MOST = 600.0  # seconds the swarm tool's wait waits at most
+WAIT_POLL = 5.0  # seconds between its looks at the Admin's inbox
 AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
 TASK_CHARS = 160  # of an agent's task in the list of agent_status
@@ -243,12 +288,121 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"}},
         ["pc"],
     ),
+    "swarm": (
+        "Stand in for the user watching a subforum of theirs on the F9 swarm: open it, pick and change its crew, and "
+        "play its Admin from here, in place of its headless Admin, which the hub then wakes no more: no wakes, and no "
+        "briefing summed up before each, as you keep your own context. Actions: subforums lists theirs; open opens a "
+        "new one, which the user confirms in a dialog first, with arguments title and goal (what it should achieve, "
+        "and what done means), and as the work needs name, workdir (the folder whose repository it works on, such as "
+        "the project's), crew (as pick_crew sets it, the models the work needs; else the swarm's suggested crew), "
+        "budget_usd, budget_gpu_hours, time_limit_hours, wrap_up_percent, my_runner_alone, external, "
+        "optimized_prompts, and seat (true by default: you play its Admin); take takes the Admin's seat of forum and "
+        "gives its briefing; briefing gives what a wake would read now, its inbox, news, crew, work and time left, "
+        f"and marks it read; wait waits up to arguments.seconds, at most {WAIT_MOST:.0f}, for anything new in the "
+        "Admin's inbox; pick_crew shows the crew and what it may be picked from, the models with their free agents "
+        "and prices, or with arguments.crew sets it, such as with more models when the work needs them; release "
+        "gives the seat back to the headless Admin; manual gives the Admin's manual, which you follow as it does; "
+        "tools lists the Admin's tools with their arguments. Any other action is one of those tools, such as hire, "
+        "add_task, plan, accept, reject, post, message or write_report, with its arguments. The hub keeps the same "
+        "rules for you as for the headless Admin. The seat stays yours until you release it, also when this session "
+        "ends.",
+        {
+            "action": {
+                "type": "string",
+                "description": f"{', '.join(SWARM_ACTIONS)}, or a tool of the Admin, as tools lists them",
+            },
+            "forum": {"type": "string", "description": "The subforum, by its name; for every action but subforums"},
+            "arguments": {
+                "type": "object",
+                "description": "The action's arguments: seconds for wait, a tool's own for a tool of the Admin",
+            },
+        },
+        ["action"],
+    ),
 }
+
+
+def admin_tools_text() -> str:
+    """Return the Admin's tools, each with what it does and its arguments as a JSON schema: those of the code base
+    are yours here already.
+    """
+    lines = []
+    for name, (description, properties, required) in ADMIN_SPECS.items():
+        if name in CODE_TOOLS:
+            continue
+        schema = json.dumps({"properties": properties, "required": required}, separators=(",", ":"))
+        lines.append(f"{name}: {description}\narguments: {schema}")
+    return "\n\n".join(lines)
+
+
+def open_text(data: dict[str, Any]) -> str:
+    """Return what the user confirms before the swarm tool opens a subforum for them: everything it opens it with."""
+    goal = data["description"]
+    if len(goal) > GOAL_SHOWN:
+        goal = f"{goal[:GOAL_SHOWN]}... ({len(goal) - GOAL_SHOWN} characters more)"
+    caps = []
+    if data["budget_usd"]:
+        caps.append(f"${data['budget_usd']:g} of Claude spend")
+    if data["budget_gpu_hours"]:
+        caps.append(f"{data['budget_gpu_hours']:g} GPU-hours")
+    minutes = data["time_limit_minutes"]
+    limit = f"{minutes / 60:g} hours, wrapped up from {data['wrap_up_percent']:g}% of them" if minutes else "none"
+    models = ", then ".join((data["crew"].get("admin") or {}).get("models") or [])
+    admin = "your Claude Code, from there: the swarm wakes none" if data["seat"] else f"the swarm's, on {models}"
+    return "\n".join([
+        "Your Claude Code asks to open a subforum of yours on the F9 swarm, with:",
+        f"Title: {data['title']}",
+        f"Name: {data['name'] or 'from the title'}",
+        f"Folder: {data['workdir'] or 'none: a new, empty repository'}",
+        f"Crew: {crew_text(data['crew'])}",
+        f"Admin: {admin}",
+        f"Caps: {', '.join(caps) or 'none'}. Time limit: {limit}.",
+        f"Goal: {goal}",
+        "Its agents run on the swarm's models; those on Claude spend from the pledges. Tick the box to open it.",
+    ])  # fmt: skip
+
+
+def crew_lines(found: dict[str, Any]) -> str:
+    """Return the crew of a subforum as its owner sees it, from its crew settings: its crew, its Admin's models and
+    its agents; and what it may be picked from: the models with the agents free now and their prices, the roles and
+    specialists, and the crew the swarm suggests.
+    """
+    settings, admin, suggested = found.get("settings"), found.get("admin"), found["suggested"]
+    lines = [f"Its crew: {crew_text(settings) if settings else 'none picked yet'}."]
+    if admin:
+        effort = f", at {admin['effort']} effort" if admin.get("effort") else ""
+        lines.append(f"Its Admin's models, for its wakes: {', then '.join(admin['models'])}{effort}.")
+    agents = []
+    for agent in found.get("agents") or []:
+        doing = f"task t{agent['task']}" if agent.get("task") else "idle"
+        agents.append(f"{agent['name']} ({agent['role']} on {agent['model']}, {doing})")
+    lines += [
+        f"Its agents now: {'; '.join(agents) or 'none'}.",
+        "",
+        "The models it may run on, and the agents free now:",
+    ]
+    supply = found.get("supply") or {}
+    for model in found["models"]:
+        have = supply.get(model["name"]) or {}
+        price = f"${model['price'][0]:g} and ${model['price'][1]:g} per million tokens in and out" if model.get(
+            "price"
+        ) else "free"  # fmt: skip
+        why = f" ({have['why']})" if have.get("why") else ""
+        efforts = f", efforts {', '.join(model['efforts'])}" if model.get("efforts") else ""
+        free = f"{have.get('free', 0)} free of {have.get('agents', 0)}{why}"
+        lines.append(f"- {model['name']} ({model['backend']}, {price}{efforts}): {free}")
+    lines.append(f"Roles: {', '.join(role['name'] for role in found['roles'])}.")
+    specialists = [f"{item['name']} (on {', '.join(item['models'])})" for item in found["specialists"]]
+    lines.append(f"Specialists: {', '.join(specialists) or 'none'}.")
+    admins = ", then ".join((suggested.get("admin") or {}).get("models") or [])
+    lines.append(f"The swarm suggests {crew_text(suggested)}, with its Admin on {admins or 'no model'}.")
+    return "\n".join([*lines, SET_CREW])
 
 
 class AssistantTools(ResourceTools):
     """The tools that `f9-swarm mcp` gives your own Claude Code: the shared sources, and agents of the swarm on its
-    models, which it starts, waits for and stops, as `f9-swarm run` runs one. They need no board.
+    models, which it starts, waits for and stops, as `f9-swarm run` runs one; and the swarm tool, with which it plays
+    the Admin of a subforum of yours.
     """
 
     upfront: tuple[str, ...] = (*ResourceTools.upfront, "start_agent")
@@ -271,10 +425,20 @@ class AssistantTools(ResourceTools):
         self.given = workdir  # the folder of `f9-swarm mcp -C`, such as the chat's
         self.roots: Callable[[], list[Path]] = list  # the client's workspace folders, as its server asks for them
         self.asker: Callable[[], str] = str  # the name of the client, such as VS Code, as its server heard it
+        self.seats: dict[str, AdminTools] = {}  # the subforums whose Admin you play from here, by name
+        self.read_until: dict[str, float] = {}  # when the briefing you read last of each was made
+        # Asks the client's user, by MCP's elicitation, as its server can: None when it cannot.
+        self.ask: Callable[[str, dict[str, Any]], dict[str, Any] | None] = lambda message, schema: None
 
     def instructions(self) -> str:
-        """Return what your Claude Code hears of these tools at the start of its session: the agents too."""
-        return f"{super().instructions()}\n\n{AGENTS_GUIDE}"
+        """Return what your Claude Code hears of these tools at the start of its session: the agents and your
+        subforums too.
+        """
+        return f"{super().instructions()}\n\n{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
+
+    def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
+        """Return the shared sources but arXiv's search, as your Claude Code searches the web itself."""
+        return {name: spec for name, spec in super().sources().items() if name != "arxiv_search"}
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-swarm mcp -C`, such
@@ -307,12 +471,147 @@ class AssistantTools(ResourceTools):
             return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
         if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
+        limit = SWARM_OUTPUT_CHARS if name == "swarm" else self.config.max_output_chars
         try:  # capped as the other tools are: Claude Code refuses a much longer answer
-            return truncate(str(getattr(self, f"_{name}")(**kwargs)), self.config.max_output_chars)
+            return truncate(str(getattr(self, f"_{name}")(**kwargs)), limit)
         except (ToolError, ValueError, OSError) as e:
             return f"Error: {e}"
         except TypeError as e:
             return f"Error: wrong arguments for {name}: {e}"
+
+    def _swarm(self, action: str, forum: str = "", arguments: dict[str, Any] | None = None) -> str:
+        """Run `action` of the swarm tool in subforum `forum`, with `arguments`."""
+        if self.client is None:
+            raise ToolError("Log in first, with f9-swarm login.")
+        given = arguments or {}
+        try:
+            if action == "subforums":
+                return self._subforums()
+            if action == "manual":
+                return f"You play the Admin of a subforum from here. {PLAYING}\n\n{manual_of(self.swarm)}"
+            if action == "tools":
+                return admin_tools_text()
+            if action == "open":
+                return self._open(given)
+            if action not in SWARM_ACTIONS and action not in ADMIN_SPECS:
+                raise ToolError(f"There is no action {action}: {', '.join(SWARM_ACTIONS)}, or a tool that tools lists.")
+            if not forum:
+                raise ToolError(f"Say the subforum of {action}: forum.")
+            if action == "take":
+                return self._take(forum)
+            if action == "pick_crew":
+                return self._pick_crew(forum, given.get("crew"))
+            seat = self.seats.get(forum)
+            if seat is None:
+                raise ToolError(f"You do not play the Admin of {forum} from here: take its seat first.")
+            if action == "briefing":
+                return self._briefing(forum, seat)
+            if action == "wait":
+                return self._wait(forum, seat, float(given.get("seconds") or WAIT_MOST))
+            if action == "release":
+                self._owner(forum).post("/api/admin/seat", {"take": False})
+                del self.seats[forum]
+                return f"You gave the Admin's seat of {forum} back: its headless Admin wakes again as its inbox needs."
+            return seat.call(action, json.dumps(given))
+        except HubError as e:
+            raise ToolError(str(e)) from None
+
+    def _owner(self, forum: str) -> HubClient:
+        """Return a client of the daemon as you, the owner, in subforum `forum`."""
+        client = cast(HubClient, self.client)
+        return HubClient(0, client.token, base=client.base, headers={**client.headers, FORUM_HEADER: forum})
+
+    def _subforums(self) -> str:
+        front = cast(HubClient, self.client).get("/api/front")
+        lines = []
+        for found in front["forums"]:
+            if found["owner"] != front["user"]:
+                continue
+            seat = "you play its Admin from here" if found["forum"] in self.seats else (
+                "its owner's Claude Code plays its Admin" if found.get("seat") else "its headless Admin plays it"
+            )  # fmt: skip
+            lines.append(f"{found['forum']} ({found['status']}, {seat}): {found['goal']}")
+        return "\n".join(lines) or "You have no subforum: open one on the swarm's website."
+
+    def _open(self, given: dict[str, Any]) -> str:
+        """Open a subforum for the user with the settings `given`, once they confirm it in their client's dialog, and
+        take its Admin's seat unless they say otherwise; as the website's New subforum form opens one.
+        """
+        client = cast(HubClient, self.client)
+        options = client.get("/api/new")
+        limit = given.get("time_limit_hours")
+        data: dict[str, Any] = {
+            "title": " ".join(str(given.get("title") or "").split()), "description": str(given.get("goal") or "").strip(),
+            "name": str(given.get("name") or ""), "workdir": str(given.get("workdir") or "").strip(),
+            "budget_usd": float(given.get("budget_usd", options["budget_usd"] or 0)),
+            "budget_gpu_hours": float(given.get("budget_gpu_hours", options["budget_gpu_hours"] or 0)),
+            "time_limit_minutes": round(60 * float(limit)) if limit is not None else options["time_limit_minutes"],
+            "wrap_up_percent": float(given.get("wrap_up_percent") or options["wrap_up_percent"]),
+            "run_on": "owner" if given.get("my_runner_alone") else "any",
+            "prompts": bool(given.get("optimized_prompts")), "external": bool(given.get("external")),
+            "seat": bool(given.get("seat", True)),
+        }  # fmt: skip
+        if not data["title"] or len(data["title"]) > options["title_chars"]:
+            raise ToolError(f"Give the subforum a title of at most {options['title_chars']} characters.")
+        if not data["description"]:
+            raise ToolError("Give the subforum its goal: what it should achieve, and what done means.")
+        if data["workdir"] and not data["workdir"].startswith(("/", "~")):
+            raise ToolError("Give workdir as a full path on the machine of your runner, such as ~/project.")
+        try:
+            data["crew"], _ = check_crew(given.get("crew") or options["crew"]["suggested"], self.swarm)
+        except BoardError as e:
+            raise ToolError(f"{e} {SET_CREW}") from None
+        if options.get("runner") is None:
+            raise ToolError(
+                "Your runner, which makes the subforum's folder, does not run: start it with f9-swarm login."
+            )
+        answer = self.ask(open_text(data), CONFIRM)
+        if answer is None:
+            raise ToolError(
+                "Your client cannot ask you to confirm, by MCP's elicitation, so the swarm tool opens no subforum: open "
+                "it on the swarm's website."
+            )
+        if answer.get("action") != "accept" or (answer.get("content") or {}).get("confirm") is not True:
+            return "The user did not confirm: no subforum was opened."
+        forum = str(client.post("/api/forums", data, timeout=OPEN_SECONDS)["forum"])
+        opened = f"Opened subforum {forum}, at /f/{forum}/ on the swarm's website."
+        return f"{opened}\n\n{self._take(forum)}" if data["seat"] else opened
+
+    def _pick_crew(self, forum: str, crew: Any) -> str:
+        """Return the crew of `forum` and what it may be picked from; or, given `crew`, set it, as its owner does."""
+        owner = self._owner(forum)
+        if crew is None:
+            return crew_lines(owner.get("/api/crew/settings"))
+        if not isinstance(crew, dict):
+            raise ToolError(f"crew must be an object. {SET_CREW}")
+        found = owner.post("/api/crew/settings", crew)
+        return f"The crew of {forum} is set: the hub hires and retires to match.\n\n{crew_lines(found)}"
+
+    def _take(self, forum: str) -> str:
+        found = self._owner(forum).post("/api/admin/seat", {"take": True})
+        seat = AdminTools(HubClient(0, str(found["token"]), base=cast(HubClient, self.client).base))
+        self.seats[forum] = seat
+        return f"{SEATED.format(forum=forum)} {PLAYING}\n\n{self._briefing(forum, seat)}"
+
+    def _briefing(self, forum: str, seat: AdminTools) -> str:
+        found = seat.client.get("/api/admin")
+        self.read_until[forum] = float(seat.client.post("/api/admin/read", {"until": found["as_of"]})["read_until"])
+        return str(found["briefing"])
+
+    def _wait(self, forum: str, seat: AdminTools, seconds: float) -> str:
+        if not 0 < seconds <= WAIT_MOST:
+            raise ToolError(f"Wait more than 0 and at most {WAIT_MOST:.0f} seconds, not {seconds:g}.")
+        since = self.read_until.get(forum, 0.0)
+        deadline = time.monotonic() + seconds
+        while True:
+            new = [item for item in seat.client.get("/api/inbox", tier="admin") if item["created"] > since]
+            if new or time.monotonic() >= deadline:
+                break
+            time.sleep(max(0.0, min(WAIT_POLL, deadline - time.monotonic())))
+        if not new:
+            return f"Nothing new for the Admin of {forum} in {seconds:.0f} s: its crew works on. Wait again."
+        lines = [f"[{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}" for item in new]
+        return f"New for the Admin of {forum}:\n" + "\n".join(lines) + "\nRead the briefing for all of it."
 
     def _models(self) -> str:
         return models_text(self.swarm)

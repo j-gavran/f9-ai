@@ -94,7 +94,6 @@ Your Claude Code then has the tools of server `f9-swarm`:
 | Tool | What it does |
 |---|---|
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
-| `arxiv_search` | arXiv, in its query language; plain words find the papers that have them all |
 | `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../swarm/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../swarm/atlas.md) |
 | `models` | the swarm's models: where each runs, and what it costs |
@@ -103,6 +102,7 @@ Your Claude Code then has the tools of server `f9-swarm`:
 | `stop_agent` | stops one |
 | `reserve_pc` | keeps the swarm off the GPU of a pc you need: from now for 30 minutes, as `f9-swarm complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
 | `release_pc` | gives a pc you reserved back to the swarm before then, or cancels your next reservation of it |
+| `swarm` | plays the Admin of one of your subforums from your Claude Code, in place of its headless Admin, which the hub then wakes no more; see [Play its Admin from Claude Code](../swarm/running.md#play-its-admin-from-claude-code) |
 
 An agent of `start_agent` runs as `f9-swarm run` does, on the runner the pool picked; its transcript stays there.
 
