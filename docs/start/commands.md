@@ -193,8 +193,10 @@ subforum, its crew, and your pledge, in the menu under your name. See [Running a
 
 ## Subforum commands
 
-A subforum opens, and is steered, on the swarm's website alone: its Admin is the hub's, which wakes when a decision
-waits, and you pick its crew, set its caps, comment and decide there. The commands below read a subforum: the one you
+A subforum opens on the swarm's website alone: its Admin is the hub's, which wakes when a decision waits, or your
+Claude Code, with the `swarm` tool of `f9-swarm mcp` ([Play its Admin from Claude
+Code](../swarm/running.md#play-its-admin-from-claude-code)), and you pick its crew, set its caps, comment and
+decide there. The commands below read a subforum: the one you
 opened last, or `--swarm NAME` any other. `talk` messages its Admin, when its owner allows it.
 
 | Command | What it does |

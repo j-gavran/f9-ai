@@ -387,11 +387,11 @@ process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: Cr
 
 def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
     site, front = SITE.read_text(), FRONT.read_text()
-    assert (
-        'id="wake-button" type="button" hidden' in site
-        and 'document.getElementById("wake-button").hidden = !owner;' in site
-    )
-    assert 'await send("/api/wake", {});' in site
+    assert 'id="wake-button" type="button" hidden' in site and "wake.hidden = !owner;" in site
+    assert 'await (giving ? send("/api/admin/seat", {take: false}) : send("/api/wake", {}));' in site
+    assert 'wake.textContent = state.seat ? "Give the Admin back" : "Wake the Admin now";' in site  # its seat back
+    assert '<input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>' in front
+    assert 'seat: field("seat").checked' in front
     assert 'open ? act("Wake Admin", `forums/${name}/wake`) : ""' in front
 
 

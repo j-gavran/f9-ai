@@ -637,8 +637,8 @@ def test_its_owner_or_a_master_wakes_the_admin_now_whatever_waits_but_not_past_i
     with pytest.raises(BoardError, match="cap of dollars"):
         hub.desk.ask_wake("jang")
     hub.board.set("budget_usd", "0")
-    hub.board.set("admin_mode", "manual")
-    with pytest.raises(BoardError, match="no Admin of its own"):
+    hub.board.set("admin_mode", "manual")  # its owner's Claude Code plays the Admin, which no wake needs
+    with pytest.raises(BoardError, match="give its seat back first"):
         hub.desk.ask_wake("jang")
 
 
@@ -703,10 +703,13 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
 
 
-def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_never_act_as_one(capsys, monkeypatch):
+def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_act_as_one_for_its_owner_alone(
+    capsys, monkeypatch
+):
     monkeypatch.setattr(forums, "current", lambda config: None)  # the swarm's manual, not that of your last subforum
     guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_swarm.md").read_text()
-    assert "you never act as its Admin" in guide and "f9-swarm talk NAME" in guide and "f9-swarm hire" not in guide
+    assert "You act as its Admin only when its owner,\nyour user, asks you to: with the `swarm` tool" in guide
+    assert "f9-swarm talk NAME" in guide and "f9-swarm hire" not in guide
     assert cli.main(["manual"]) == 0  # the manual every Admin follows, with its skills: no commands of an Admin
     out = capsys.readouterr().out
     assert out.startswith(admin_module.MANUAL) and "At the terminal" not in out

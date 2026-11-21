@@ -287,7 +287,7 @@ def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     assert master_commands._act(args, link, master.mine) == 0 and board.get("wake_asked") == ME
     board.set("admin_mode", "manual")
     refused = call(master, master.mine, f"/api/master/forums/{forum}/wake", {"reason": "again"})
-    assert refused.status_code == 400 and "no Admin of its own" in refused.json()["error"]
+    assert refused.status_code == 400 and "give its seat back first" in refused.json()["error"]  # Claude Code plays it
 
 
 def test_a_master_resets_every_cost_of_the_swarm_to_zero_once_reset_is_typed(master, capsys):

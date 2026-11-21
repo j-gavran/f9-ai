@@ -1288,7 +1288,7 @@ async function viewNew() {
           budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
           time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
           run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
-          external: field("external").checked,
+          external: field("external").checked, seat: field("seat").checked,
         });
         editing = false;
         location.href = forumLink(answer.forum);
@@ -1319,6 +1319,7 @@ async function viewNew() {
         <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice"><input type="checkbox" name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice" title="Anyone in the swarm, or their Claude Code, can message its Admin with f9-swarm talk NAME"><input type="checkbox" name="external"> Allow external communication</label>
+      <label class="choice" title="The hub wakes no Admin for it: your Claude Code plays the Admin with the swarm tool of f9-swarm mcp, until you give the seat back on its page"><input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>
       <label class="choice" title="${options.prompts === "config" ? "None yet: the swarm's masters adopt them on its Prompt optimization page"
         : `Version ${esc(options.prompts)}, which the swarm learned from its board: the subforum keeps it while it runs`}"><input type="checkbox" name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts</label>
       <div><button type="submit" class="primary">Open the subforum</button> <span class="hint note"></span></div>
