@@ -1,6 +1,6 @@
 # f9-ai
 
-F9 AI is the F9 group's gateway to AI. It runs locally served LLMs as tool-using agents, gives the group's
+F9 AI runs locally served LLMs as tool-using agents, gives the group's
 models, knowledge base and code base to everyone's own tools, and runs swarms of agents that work toward one goal
 under a Claude Admin: the design of a swarm is in `docs/swarm/design.md`, the cost plan in
 `docs/swarm/cost-plan.md`. `f9-ai` picks a GPU pc for a model from `config.yaml`, starts its server there on
@@ -105,7 +105,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 - Every setting lives in `config.yaml` (the crew's models, specialists and skills in their own files), as a dataclass next to the code that uses it (`ServerConfig`,
   `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
   are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
-  mention in the README. CLI flags are parsed in `cli.py` and override the `agent` section.
+  row in `docs/start/config.md`. CLI flags are parsed in `cli.py` and override the `agent` section.
 - The pages of the website are self-contained, with no external scripts, fonts or styles. The daemon binds
   to 127.0.0.1 and checks the token on every request, because transcripts contain users' code.
 - `remote.py` runs on the GPU pcs with their system `python3`: standard library only, no imports from

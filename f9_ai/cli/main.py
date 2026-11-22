@@ -85,8 +85,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("-q", "--quiet", action="store_true", help="print only warnings and errors to stderr")
     parser = argparse.ArgumentParser(
         prog="f9-ai",
-        description="F9 AI, the F9 group's gateway to AI: agents on the models of the F9 GPU pcs, Claude and the CERN "
-        "AI Gateway, the group's sources, and swarms of agents for a goal.",
+        description="F9 AI: agents on the models of the F9 GPU pcs, Claude and the CERN AI Gateway, the group's "
+        "sources, and swarms of agents for a goal.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

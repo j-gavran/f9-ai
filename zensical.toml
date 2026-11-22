@@ -2,7 +2,7 @@
 
 site_name = "F9 AI Documentation"
 site_dir = "public"
-site_description = "Documentation for F9 AI, the F9 group's gateway to AI"
+site_description = "Documentation for F9 AI: models, sources and agents in your own Claude Code"
 
 repo_url = "https://gitlab.cern.ch/ijs-f9-ljubljana/f9-ai"
 

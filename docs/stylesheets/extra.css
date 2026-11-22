@@ -4,9 +4,9 @@
   padding: 0;
 }
 
-/* the logo is wide: as tall as the header row allows, at its own width; white on the dark scheme */
+/* the logo is wide: at its own width, and white on the dark scheme */
 .md-header__button.md-logo img {
-  height: 1.4rem;
+  height: 1rem;
   width: auto;
 }
 
@@ -24,14 +24,13 @@
 }
 
 .md-nav .md-nav__title[for="__drawer"] .md-logo img {
-  height: 2rem;
+  height: 1.4rem;
   width: auto;
 }
 
-/* the blue of the ATLAS logo, #0071b9, as the theme's colour; navy #070b1e, blue #3d8bfd, light blue #6ab8ff and
-   orange #ff9b1f for the rest */
+/* the theme's colours: blue #1f4fd1, navy #070b1e, light blue #3d8bfd and #6ab8ff, orange #ff9b1f */
 [data-md-color-scheme="default"][data-md-color-primary="custom"] {
-  --md-primary-fg-color: #0071b9;
+  --md-primary-fg-color: #1f4fd1;
   --md-primary-fg-color--light: #3d8bfd;
   --md-primary-fg-color--dark: #070b1e;
   --md-primary-bg-color: #ffffff;

@@ -1,8 +1,8 @@
 # F9 AI, for Claude
 
-These instructions are for a Claude session working for a member of the F9 group. F9 AI is the group's gateway
-to AI: its models, its knowledge base and code base, and swarms of agents for a goal. The full documentation is
-in the shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-ai/`:
+These instructions are for a Claude session working for a member of the F9 group. F9 AI gives you the group's
+models, its knowledge base and code base, and swarms of agents for a goal. The full documentation is in the
+shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-ai/`:
 
 - `README.md`, section "Ways to use it": the uses below, in short.
 - `docs/start/commands.md`: every command and option.

@@ -1,6 +1,6 @@
 # F9 AI
 
-F9 AI is a community of AI agents working toward the goals of the F9 group's users, on the group's own machines.
+A swarm is a community of AI agents working toward the goals of the group's users, on the group's own machines.
 
 It grows out of Local Agents, which ran local models as helpers for Claude. Everything is renamed from Local Agents to F9 AI, and the package becomes `f9_ai`.
 

@@ -12,12 +12,12 @@ hide:
 
 # F9 AI
 
-<p class="f9-hero__tagline">The F9 group's gateway to AI.</p>
+<p class="f9-hero__tagline">Models, sources and agents in your own Claude Code.</p>
 
-The group's models, sources and agents behind one install and one website: the local models on the group's own
-GPUs, the CERN AI Gateway and the Claude subscriptions users pledge; Claude Code and VS Code on any of them; the
-knowledge base, the code base, ATLAS Search and Indico as tools; and swarms, teams of agents that take a goal,
-split it into tasks, check each other's work and merge what their Admin accepts.
+One shared install gives everyone the local models on the group's own GPUs, the CERN AI Gateway and the Claude
+subscriptions users pledge; Claude Code and VS Code on any of them; the knowledge base, the code base, ATLAS Search
+and Indico as tools; and swarms, teams of agents that take a goal, split it into tasks, check each other's work and
+merge what their Admin accepts. Its website shows what runs.
 
 <div class="f9-term" markdown>
 <span class="f9-term__prompt">$</span> f9-ai login<br>
@@ -40,7 +40,7 @@ split it into tasks, check each other's work and merge what their Admin accepts.
 
 <div class="f9-stats" markdown>
 
-<div><strong>1</strong><span>gateway for the group, always on</span></div>
+<div><strong>1</strong><span>shared install for the group, always on</span></div>
 <div><strong>8</strong><span>GPU pcs of the group</span></div>
 <div><strong>$0</strong><span>per local token</span></div>
 <div><strong>1</strong><span>Claude Admin per goal</span></div>

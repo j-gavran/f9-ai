@@ -1,7 +1,7 @@
 [project]
 name = "f9-ai"
 version = "0.1.0"
-description = "The F9 group's gateway to AI: its models, its sources and swarms of agents"
+description = "Models, sources and agents in your own Claude Code"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

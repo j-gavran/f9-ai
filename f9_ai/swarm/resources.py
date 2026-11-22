@@ -157,7 +157,7 @@ class ResourceTools(SourceTools, Tools):
 
     # Loaded when a Claude session starts; the others when it searches for them.
     upfront: tuple[str, ...] = ("knowledge_search", "code_list_projects", "code_search_graph")
-    intro = "F9 AI's shared sources: the F9 group's knowledge base and its code base."
+    intro = "F9 AI's shared sources: its knowledge base and its code base."
 
     def __init__(
         self,
@@ -421,7 +421,7 @@ class AssistantTools(ResourceTools):
 
     upfront: tuple[str, ...] = (*ResourceTools.upfront, "start_agent")
     intro = (
-        "F9 AI: the F9 group's gateway to AI. Search these tools when a task needs the group's papers and "
+        "F9 AI: shared models, sources and agents. Search these tools when a task needs the group's papers and "
         "documents, its code, ATLAS's internal knowledge, or agents on the group's GPU models."
     )
 
