@@ -1,6 +1,6 @@
 [project]
 
-site_name = "F9 AI Documentation"
+site_name = "F9 AI"
 site_dir = "public"
 site_description = "Documentation for F9 AI: models, sources and agents in your own Claude Code"
 
@@ -119,8 +119,7 @@ nav = [
 
 variant = "modern"
 
-logo = "images/f9ai.svg"
-favicon = "images/f9ai-emblem.svg"
+favicon = "images/favicon.svg"
 
 features = [
   "navigation.sections",

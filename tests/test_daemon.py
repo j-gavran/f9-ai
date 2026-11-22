@@ -945,7 +945,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     del asked[-2:]
     assert daemon.board.pledge_of(ME) == {**daemon.board.pledge_of(ME), "quota_pct": 0.0, "cern": False} and started
     out = capsys.readouterr().out
-    assert out.startswith(cli_daemon.BANNER.lstrip("\n")) and "\nSigned in to F9 AI as " in out  # the banner first
+    assert out.startswith("F9 AI\nSigned in to F9 AI as ")  # its name first, plain when not to a terminal
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     assert "ATLAS Search is not added; `f9-ai login` asks again." in out
     assert "Indico is not added; `f9-ai login` asks again." in out

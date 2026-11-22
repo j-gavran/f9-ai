@@ -27,14 +27,6 @@ from f9_ai.swarm.runner import readiness, state_file
 SCREEN = "f9-ai"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
 WEBSITE = "click your name at the top of the website (`f9-ai board` prints your link)"
-BANNER = """
-            ______________    ______________          ______________    __
-_________ /   ___________/  /   ________   /        /   ________   /  /  /
- _______ /  /________      /  /________/  /        /  /________/  /  /  /
-  _____ /   ________/     /___________   /        /   ________   /  /  /
-   ___ /  /               ___________/  /        /  /        /  /  /  /
-      /__/              /______________/        /__/        /__/  /__/
-"""  # what `login` prints first
 
 
 def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
@@ -87,7 +79,7 @@ def login(
     read ATLAS Search, when a person answers `ask`, the terminal's by default, with `secret` for a token; and start
     your runner, which gives F9 AI your pledge and runs its work.
     """
-    sys.stdout.write(BANNER.lstrip("\n"))
+    _print("\033[1mF9 AI\033[0m" if sys.stdout.isatty() else "F9 AI")  # its name first, in bold
     user, token = sign_in(config)
     _print(f"Signed in to F9 AI as {user}; your token is in {token_path(config)}, yours alone.")
     if ask is None and sys.stdin.isatty():

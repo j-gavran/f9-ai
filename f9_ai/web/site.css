@@ -13,12 +13,6 @@
     --bg: #070b1e; --card: #0f1630; --line: #222c4d; --text: #e6ebff; --muted: #8f9bc2; --faint: #151d3b;
     --accent: #6ab8ff; --accent-soft: #15254d; --orange: #ff9b1f; --ok: #45c08a; --bad: #ff6b7a; --warn: #f0b44c;
 }
-/* The logo is black, and white on the dark theme. */
-:root { --logo: #000000; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --logo: #ffffff; }
-}
-:root[data-theme="dark"] { --logo: #ffffff; }
 .theme { border: 1px solid var(--line); background: var(--faint); color: var(--muted); border-radius: 999px; width: 30px; height: 30px;
   cursor: pointer; font-size: 15px; line-height: 1; padding: 0; }
 .theme:hover { color: var(--accent); border-color: var(--accent); }
@@ -28,8 +22,8 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); }
 .bar { max-width: 1180px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.brand { display: flex; align-items: center; }
-.brand .logo { display: block; height: 22px; width: auto; fill: var(--logo); }
+.brand { color: var(--text); font-size: 18px; font-weight: 800; white-space: nowrap; }
+.brand:hover { text-decoration: none; }
 nav { display: flex; gap: 4px; flex-wrap: wrap; }
 nav a { padding: 5px 9px; border-radius: 999px; color: var(--muted); font-weight: 600; }
 nav a.on, nav a:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
