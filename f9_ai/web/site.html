@@ -845,10 +845,26 @@ async function route() {
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
-async function refresh(force) {
+// One refresh at a time, so a slow daemon gets no pile of requests from a page. One asked for meanwhile, as a click
+// asks, runs as soon as the one under way ends, which then draws nothing: its view is old.
+let refreshing = null;
+let queued = null;
+
+function refresh(force) {
+  if (!refreshing) {
+    refreshing = redraw(force).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  if (!force) return refreshing;  // the page's tick: the refresh under way serves for it
+  queued = queued || refreshing.then(() => { queued = null; return refresh(true); });
+  return queued;
+}
+
+async function redraw(force) {
   try {
     if (me === null) me = await api("/api/me");
     state = await api("/api/state");
+    if (queued) return;
     const status = document.getElementById("status");
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
@@ -872,10 +888,13 @@ async function refresh(force) {
     status.title = paused;
     document.title = `${state.swarm} · F9 AI`;
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
+    const crew = await api("/api/agents");
+    if (queued) return;
     agents = {};
-    for (const agent of await api("/api/agents")) agents[agent.name] = agent;
+    for (const agent of crew) agents[agent.name] = agent;
     mounts = [];
     const html = await route();
+    if (queued) return;
     const same = location.hash === shownRoute;
     shownVersion = state.version;
     shownRoute = location.hash;
@@ -907,6 +926,7 @@ async function refresh(force) {
     const highlighted = document.querySelector(".reply.hl, .card.goal .post");
     if (force && highlighted && location.hash.startsWith("#/p/")) highlighted.scrollIntoView({block: "center"});
   } catch (error) {
+    if (queued) return;
     document.getElementById("view").innerHTML = `<div class="card error">${esc(error.message)}</div>`;
   }
 }

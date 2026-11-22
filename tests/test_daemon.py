@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -91,6 +92,9 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     monkeypatch.setattr(daemon_module, "prepare_shared", lambda: None)
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    # What the website shows every user is made anew at each request, as a test reads it right after a change.
+    monkeypatch.setattr(daemon_module, "FRONT_SECONDS", 0.0)
+    monkeypatch.setattr(daemon_module, "COSTS_SECONDS", 0.0)
     login = tmp_path / "claude-login"  # a Claude login for the runners' readiness, never the real one
     login.mkdir()
     (login / ".credentials.json").write_text("{}")
@@ -1367,11 +1371,75 @@ def test_the_front_page_has_the_costs_of_every_subforum_and_outside_the_boards(s
     assert [(row["user"], row["usd"]) for row in costs["by_user"]] == [(ME, 1.5), ("bob", 0.5)]
     session = {"session": "0123456789abcdef", "event": "open", "client": "Claude Code"}
     HubClient(0, token, base=url).post("/api/mcp", session)  # an MCP client of yours, open now
-    daemon._front = None
+    daemon.show_now()
     front = httpx.get(f"{url}/api/front", params={"token": token}).json()
     assert "spend" not in front  # on the Costs page, not on the side of every page
     assert front["mcp"] == [{"user": ME, "clients": ["Claude Code"], "sessions": 1, "calls": 0, "open": 1}]
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
+
+
+def counted(cached) -> list[int]:
+    """Return the list that grows by one each time `cached` makes its value."""
+    made: list[int] = []
+    make = cached.make
+
+    def counting() -> Any:
+        made.append(1)
+        return make()
+
+    cached.make = counting
+    return made
+
+
+def test_what_every_user_sees_is_made_once_for_many_requests_at_once_and_anew_after_a_change(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    join(daemon, config, token, repository(tmp_path / "proj"))
+    for cached in (daemon._front, daemon._forums, daemon._activity, daemon._costs):
+        cached.seconds = 60.0  # as on F9 AI, where the fixture's are made anew at each request
+    fronts, lists = counted(daemon._front), counted(daemon._forums)
+    daemon.show_now()
+    paths = ["/api/front", "/api/activity", "/api/forums", "/api/costs"] * 6
+    with ThreadPoolExecutor(len(paths)) as pool:
+        answers = list(pool.map(lambda path: httpx.get(f"{url}{path}", params={"token": token}, timeout=30), paths))
+    assert {answer.status_code for answer in answers} == {200}
+    assert (len(fronts), len(lists)) == (1, 1)  # the front page, the now and the costs all list the subforums
+    daemon.board.set_pledge(ME, 30.0, False)  # behind the website's back: shown once made anew
+    assert httpx.get(f"{url}/api/front", params={"token": token}).json()["pledges"] == {}
+    httpx.post(f"{url}/api/pledge", params={"token": token}, json={"quota_pct": 40})  # on the website: shown at once
+    assert httpx.get(f"{url}/api/front", params={"token": token}).json()["pledges"][ME]["quota_pct"] == 40.0
+    assert len(fronts) == 2
+
+
+def test_a_runners_poll_names_the_copies_of_its_users_subforums_without_listing_every_subforum(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    proj = repository(tmp_path / "proj")
+    forum = join(daemon, config, token, proj)
+    join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "theirs"))
+    lists = counted(daemon._forums)
+    hello = httpx.post(f"{url}/runner/hello", params={"token": token}, json={"host": "pc1", "cern_ends": None})
+    answer = httpx.post(f"{url}/runner/poll", params={"token": hello.json()["runner"]}, json={"wait": 0}).json()
+    assert answer["sources"] == [{"forum": forum, "source": str(proj), "repo": str(daemon.forums / forum / "repo")}]
+    assert answer["finished"] == [] and lists == []  # bob's is not its user's; and no list of every subforum
+
+
+def test_a_range_of_history_asked_for_by_many_at_once_is_made_once(swarm, monkeypatch):
+    daemon, _, _ = swarm
+    made = []
+    history = daemon._history
+
+    def slow(*args: Any) -> dict[str, Any]:
+        made.append(args)
+        time.sleep(0.3)
+        return history(*args)
+
+    monkeypatch.setattr(daemon, "_history", slow)
+    end = time.time() // 3600 * 3600
+    with ThreadPoolExecutor(6) as pool:
+        found = list(pool.map(lambda _: daemon.history(end - 86400, end, 3600), range(6)))
+    assert len(made) == 1 and all(each is found[0] for each in found)
+    assert daemon.history(end - 86400, end, 3600) is found[0] and len(made) == 1  # and kept for HISTORY_SECONDS
 
 
 def test_a_repository_without_a_commit_is_copied_with_a_first_one_to_branch_from(config_file, tmp_path):
