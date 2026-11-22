@@ -244,12 +244,11 @@ def test_the_owner_changes_the_goal_which_the_admin_reads_at_its_next_wake(runni
     assert hub.board.get("goal") == f"Find the NaN, then the inf\n\n{text}"  # the briefing's and the digests'
     items = [item for item in admin.get("/api/inbox", tier="admin") if item["kind"] == "goal"]
     assert [(item["stakes"], item["post"]) for item in items] == [(2, goal)]  # at its next wake, not at once
-    long = "x" * (hub.board.admin_body_chars + 1)  # an owner's goal is as long as the New subforum form takes
-    for data, message in [({"text": " "}, "Describe the goal"), ({"text": long}, "the limit is")]:
-        with pytest.raises(HubError, match=message):
-            user.post("/api/goal", data)
+    with pytest.raises(HubError, match="Describe the goal"):
+        user.post("/api/goal", {"text": " "})
     assert int(hub.board.get("goal_post")) == goal
-    assert user.post("/api/goal", {"text": long[1:]})["id"]  # longer than a post of theirs may be
+    long = "x" * (hub.board.admin_body_chars * 3)  # a goal has no limit, unlike a post of theirs or the Admin's
+    assert user.post("/api/goal", {"text": long})["id"] and hub.board.get("goal") == long
     page = httpx.get(f"{admin.base}/", params={"token": (directory / "user.token").read_text()}, timeout=5).text
     assert 'id="edit-goal"' in page and "function editGoal" in page
 

@@ -118,7 +118,7 @@ def test_the_times_of_a_recurring_swarm_are_weekdays_or_every_day_at_an_hour(loc
 def test_a_run_is_named_by_its_time_and_its_goal_tells_what_the_last_run_did(local):
     entry = Recurring("hep-ml-papers", ME, [{"day": "day", "at": "06:00"}], {"description": "Add the papers."}, 0.0)
     assert run_name("hep-ml-papers", at(2026, 11, 23, 6)) == "hep-ml-papers-20261123-0600"
-    first = run_goal(entry, None, 10000)
+    first = run_goal(entry, None)
     assert first.startswith(
         "Add the papers.\n\nThis is a run of the recurring swarm hep-ml-papers, which runs every day at 06:00"
     )
@@ -128,17 +128,18 @@ def test_a_run_is_named_by_its_time_and_its_goal_tells_what_the_last_run_did(loc
         "forum": "hep-ml-papers-20261122-0600", "started": at(2026, 11, 22, 6), "closed": at(2026, 11, 22, 7, 30),
         "report": "Four papers: A, B, C and D.",
     }  # fmt: skip
-    goal = run_goal(entry, last, 10000)
+    goal = run_goal(entry, last)
     assert "The last run, hep-ml-papers-20261122-0600, ran from 2026-11-22 06:00 to 2026-11-22 07:30." in goal
     assert goal.endswith("Its final report:\n\nFour papers: A, B, C and D.") and "by email" in goal
-    cut = run_goal(entry, {**last, "report": "x" * 9000}, 2000)
-    assert len(cut) <= 2000 and cut.endswith("x ...")  # what fits of it
-    assert run_goal(entry, {**last, "report": "y" * 9000}, 10000).count("y") < 4000  # at most REPORT_CHARS
-    assert "It left no final report." in run_goal(entry, {**last, "report": ""}, 10000)
+    cut = run_goal(entry, {**last, "report": "y" * 9000})
+    assert cut.endswith("y ...") and cut.count("y") < 4000  # at most REPORT_CHARS of it
+    assert "It left no final report." in run_goal(entry, {**last, "report": ""})
+    entry.form["description"] = "Add the papers. " * 2000  # a goal has no limit: the whole of it, however long
+    assert run_goal(entry, last).startswith(entry.form["description"].strip() + "\n\nThis is a run")
 
 
 def test_a_recurring_swarm_has_a_name_of_its_own_and_its_times(board):
-    schedules = Schedules(board, Opener(), lambda forum: None, set, 10000)
+    schedules = Schedules(board, Opener(), lambda forum: None, set)
     for wrong, said in (
         ({"name": "Hep"}, "3 to 50"), ({"name": "x" * 51}, "3 to 50"), ({"times": []}, "Give the times"),
         ({"email": "me"}, "An email address"), ({"name": "taken-name"}, "called taken-name already"),
@@ -155,7 +156,7 @@ def test_a_recurring_swarm_has_a_name_of_its_own_and_its_times(board):
 
 def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local, board):
     opener, running, last = Opener(), set(), {}
-    schedules = Schedules(board, opener, last.get, lambda: set(running), 10000)
+    schedules = Schedules(board, opener, last.get, lambda: set(running))
     listed = schedules.add(ME, FORM, set())
     assert listed["when"] == "every day at 06:00" and listed["subscribers"] == 1 and listed["background"]
     entry = schedules.entries["hep-ml-papers"]
@@ -178,7 +179,7 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
     schedules.step(at(2026, 11, 22, 6, 2))
     settle(schedules)
     assert opener.calls == 1  # once a time
-    again = Schedules(board, opener, last.get, lambda: set(running), 10000)
+    again = Schedules(board, opener, last.get, lambda: set(running))
     assert again.entries["hep-ml-papers"].last == "hep-ml-papers-20261122-0600"  # the board keeps it
     running.add("hep-ml-papers-20261122-0600")
     schedules.step(at(2026, 11, 23, 6, 1))  # its last run still runs: this time is skipped
@@ -200,7 +201,7 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
 
 def test_a_run_that_does_not_open_is_tried_again_until_it_does(board):
     opener = Opener()
-    schedules = Schedules(board, opener, lambda forum: None, set, 10000)
+    schedules = Schedules(board, opener, lambda forum: None, set)
     hour = (time.localtime().tm_hour - 6) % 24  # its time six hours ago: no other comes within the test
     schedules.add(ME, {**FORM, "times": [{"day": "day", "at": f"{hour:02d}:00"}]}, set())
     entry = schedules.entries["hep-ml-papers"]
@@ -227,7 +228,7 @@ def test_a_run_that_does_not_open_is_tried_again_until_it_does(board):
 
 def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
     opener, running = Opener(), set()
-    schedules = Schedules(board, opener, lambda forum: None, lambda: set(running), 10000)
+    schedules = Schedules(board, opener, lambda forum: None, lambda: set(running))
     schedules.add(ME, FORM, set())
     with pytest.raises(Forbidden):
         schedules.run_now("hep-ml-papers", "bob")
@@ -258,7 +259,7 @@ def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
 
 def test_its_owner_edits_it_from_its_next_run_on(local, board):
     opener = Opener()
-    schedules = Schedules(board, opener, lambda forum: None, set, 10000)
+    schedules = Schedules(board, opener, lambda forum: None, set)
     schedules.add(ME, FORM, set())
     entry = schedules.entries["hep-ml-papers"]
     entry.created = at(2026, 11, 1, 12)  # long before the times it gets
@@ -284,7 +285,7 @@ def test_its_owner_edits_it_from_its_next_run_on(local, board):
 
 
 def test_any_user_subscribes_with_their_address_and_sees_only_their_own(board):
-    schedules = Schedules(board, Opener(), lambda forum: None, set, 10000)
+    schedules = Schedules(board, Opener(), lambda forum: None, set)
     schedules.add(ME, FORM, set())  # the address of the form subscribes its owner
     schedules.subscribe("hep-ml-papers", "bob", " bob@example.org ")
     schedules.subscribe("hep-ml-papers", "ana", "me@example.org")  # an address twice: one mail
@@ -409,7 +410,7 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     form = page[page.index("// The form of a swarm:") : page.index("// Set up the form of `swarmForm`")]
     times = page[page.index("// A time of a recurring swarm") : page.index("// The times of the rows")]
     code = """(() => {
-      const options = {title_chars: 300, goal_chars: 10000, budget_usd: 0, budget_gpu_hours: 0, time_limit_minutes: 0,
+      const options = {title_chars: 300, budget_usd: 0, budget_gpu_hours: 0, time_limit_minutes: 0,
         wrap_up_percent: 80, mail: true, prompts: "config", runner: {host: "pc18"}};
       const values = {name: "hep-ml-papers", title: "New HEP ML papers", description: "Add <every> paper.", background: true,
         budget_usd: 2, time_limit_minutes: 120, times: [{day: "monday", at: "05:00"}, {day: "friday", at: "05:30"}]};
@@ -436,7 +437,9 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
     monkeypatch.setattr(daemon_module, "send", lambda settings, to, subject, text: sent.append((to, subject, text)))
     monkeypatch.setattr(hub_module, "WAKE_TIMEOUT", 1.0)  # a closing run waits that long for its Admin's wake
     token, bob = runner.token, daemon.board.user_token("bob")
-    data = {**FORM, "times": [{"day": "thursday", "at": "12:00"}, {"day": "monday", "at": "13:00"}]}
+    times = [{"day": "thursday", "at": "12:00"}, {"day": "monday", "at": "13:00"}]
+    long = f"{FORM['description']} {'Check each paper twice. ' * 900}".strip()  # a goal has no limit
+    data = {**FORM, "description": long, "times": times}
     made = httpx.post(f"{url}/api/recurring", params={"token": token}, json=data, timeout=60)
     assert made.status_code == 200, made.text
     assert made.json()["when"] == "every Thursday at 12:00 and every Monday at 13:00"
@@ -455,8 +458,7 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
             httpx.post(f"{url}/api/recurring/hep-ml-papers/{action}", params={"token": bob}, json={}).status_code
             == status
         )
-    for wrong, why in (({"name": "Hep"}, "3 to 50"), ({"description": "x" * 9000}, "at most 4500 characters"),
-                       ({"name": "papers-2", "email": "me"}, "An email address")):  # fmt: skip
+    for wrong, why in (({"name": "Hep"}, "3 to 50"), ({"name": "papers-2", "email": "me"}, "An email address")):
         refused = httpx.post(f"{url}/api/recurring", params={"token": token}, json={**data, **wrong}, timeout=60)
         assert refused.status_code == 400 and why in refused.json()["error"]
     opened = httpx.post(f"{url}/api/recurring/hep-ml-papers/run", params={"token": token}, json={}, timeout=60)
@@ -465,6 +467,7 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
     board = daemon.board.scope(run)
     goal = board.get_post(int(board.get("goal_post")))
     assert goal["title"] == "New HEP ML papers" and "This is a run of the recurring swarm hep-ml-papers" in goal["body"]
+    assert goal["body"].startswith(long) and len(long) > 20000  # the whole description, past every post's limit
     assert "This is its first run." in goal["body"] and board.get("recurring") == "hep-ml-papers"
     assert board.get("background") == "1" and board.get("email") == ""  # the subscribers get its report
     wait_for(lambda: run in daemon.pool.background)

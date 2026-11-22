@@ -527,7 +527,7 @@ swarm:
   wrap_up_percent: 80        # the share of its time limit from which the Admin of a subforum wraps up at the latest
   title_chars: 300           # posts are short: a title
   body_chars: 10000          # and a body, citing other posts rather than repeating them; a thread's summary too
-  admin_body_chars: 10000    # the Admin's posts may be longer: its goal, guidance, decisions and notes
+  admin_body_chars: 10000    # the Admin's posts may be longer: its guidance, decisions and notes; a goal has no limit
   refresh: 3                 # seconds between the hub's rounds, and between updates of the website
   meter_every: 60            # seconds between the hub's probes of the hosts, for the GPU meter
   stall_minutes: 20          # a task without a sign of life for this long has failed
