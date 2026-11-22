@@ -115,6 +115,7 @@ class DaemonLink:
         self._base = base or (f"http://127.0.0.1:{settings.port}" if settings.here() else None)
         self._lock = threading.Lock()
         self._client = httpx.Client(timeout=settings.timeout)
+        self._cancelled = threading.Event()
 
     @classmethod
     def of(cls, config: "Config") -> "DaemonLink":
@@ -177,13 +178,13 @@ class DaemonLink:
                 httpx.WriteError,
                 RuntimeError,
             ) as e:
-                if time.monotonic() > deadline:
+                if self._cancelled.is_set() or time.monotonic() > deadline:
                     raise HubError(
                         f"The F9 AI daemon on {self.settings.host} does not answer ({e}): its owner starts it with "
                         "`f9-ai daemon start`."
                     ) from e
                 again = True
-                time.sleep(RETRY_WAIT)
+                self._cancelled.wait(RETRY_WAIT)
             except httpx.TimeoutException as e:  # it may have done it: not asked again
                 waited = timeout or self.settings.timeout
                 raise HubError(f"The F9 AI daemon gave no answer to {path} within {waited:g} s.") from e
@@ -208,6 +209,10 @@ class DaemonLink:
         """
         headers = {FORUM_HEADER: forum} if forum else {}
         return HubClient(0, token, base=self.base(), headers=headers)
+
+    def cancel(self) -> None:
+        """Wait no more for a daemon that does not answer: each request tries once from now, as when its process stops."""
+        self._cancelled.set()
 
     def close(self) -> None:
         """Close the connections; the tunnel stays, for later commands."""

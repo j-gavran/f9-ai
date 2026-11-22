@@ -318,6 +318,15 @@ def runner_pid(config: Config) -> int | None:
     return pid
 
 
+def alive(pid: int) -> bool:
+    """Return whether process `pid` runs."""
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 def start_runner(config: Config, config_file: Path) -> bool:
     """Start your runner in the background unless it runs, and return whether it was started now."""
     if runner_pid(config) is not None:
@@ -363,8 +372,15 @@ def runner(action: str, config: Config, config_file: Path) -> int:
             return 0
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + START_SECONDS
-        while runner_pid(config) is not None and time.monotonic() < deadline:
+        while alive(pid) and time.monotonic() < deadline:  # the process itself: its state file goes before it ends
             time.sleep(0.5)
+        state_file(config).unlink(missing_ok=True)
+        if alive(pid):
+            os.kill(pid, signal.SIGKILL)
+            _print(
+                f"Your runner did not stop within {START_SECONDS:g} s, so it was killed: processes it ran may go on."
+            )
+            return 0
         _print("Your runner stopped: the processes it ran are over, and their tasks go on elsewhere.")
         return 0
     _print(f"Your runner here: {'pid ' + str(pid) if pid else 'not running'}.")

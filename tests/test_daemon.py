@@ -4,10 +4,12 @@ import datetime as dt
 import getpass
 import json
 import shutil
+import signal
 import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -969,6 +971,58 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert asked[-3] == cern.replace("[y/N]", "[Y/n]")
     assert (daemon.board.pledge_of(ME)["quota_pct"], daemon.board.pledge_of(ME)["cern"]) == (0.0, False)
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
+
+
+def test_a_runner_stops_at_once_when_its_daemon_is_gone(swarm, tmp_path, monkeypatch):
+    daemon, config, url = swarm
+    state = tmp_path / "runner.json"
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), sign_in(daemon), state)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    wait_for(state.exists)  # signed in, and polling
+    gone = f"http://127.0.0.1:{free_port()}"  # nothing answers there, as when the daemon's machine is down
+    tries = []
+
+    def base(again: bool = False) -> str:
+        tries.append(again)
+        return gone
+
+    monkeypatch.setattr(running.link, "base", base)
+    wait_for(lambda: True in tries)  # it polls in vain, and would wait two minutes for the daemon to come back
+    asked = time.monotonic()
+    running.stop()
+    thread.join(timeout=30)
+    assert not thread.is_alive() and time.monotonic() - asked < 10  # neither its poll nor its bye waits on
+    assert not state.exists()  # so `f9-ai runner stop` sees it gone
+
+
+def test_runner_stop_kills_a_runner_that_does_not_stop_in_time(config_file, capsys, monkeypatch, tmp_path):
+    daemon = {"host": "f9pc12.ijs.si", "dir": str(tmp_path / "daemon"), "forums": str(tmp_path / "forums")}
+    config = load_config(config_file(daemon=daemon))
+    state = runner_module.state_file(config)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cli_daemon, "START_SECONDS", 1.0)
+
+    def runner(ignores_sigterm: bool) -> subprocess.Popen:
+        """Start a stand-in of a runner, reaped as it ends, as init reaps a runner whose command ended."""
+        code = "import signal, time\n"
+        if ignores_sigterm:
+            code += "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        code += "print('up', flush=True)\ntime.sleep(60)\n"
+        process = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        assert process.stdout is not None and process.stdout.readline() == "up\n"
+        threading.Thread(target=process.wait, daemon=True).start()
+        state.write_text(json.dumps({"pid": process.pid}))
+        return process
+
+    willing = runner(ignores_sigterm=False)
+    assert cli_daemon.runner("stop", config, Path("config.yaml")) == 0
+    assert "Your runner stopped" in capsys.readouterr().out and willing.wait(5) == -signal.SIGTERM
+    stuck = runner(ignores_sigterm=True)
+    assert cli_daemon.runner("stop", config, Path("config.yaml")) == 0
+    out = capsys.readouterr().out
+    assert "did not stop within 1 s, so it was killed" in out and "Your runner stopped" not in out
+    assert stuck.wait(5) == -signal.SIGKILL and not state.exists()
 
 
 def Board_(tmp_path):
