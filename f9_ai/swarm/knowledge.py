@@ -26,6 +26,7 @@ import tarfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,6 +93,9 @@ HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole o
 # What the index embeds, which the base indexes anew by when it changes: see head_of, without_names and embedded_text.
 EMBED_RULE = f"head: title, abstract, summary, {HEAD_CHARS}; names by words alone"
 RECORDS = 100  # arXiv records asked for at once, ahead of a list of papers
+RECORDS_KEPT = 5000  # arXiv records kept from searches and prefetches for the adds that follow, the newest
+SEARCH_SECONDS = 3600.0  # an arXiv search asked again within this takes its last answer
+SEARCHES_KEPT = 500  # arXiv searches kept for that, the newest
 TOPICS = 10  # of a document, at most, and as few as fit it, none at the least
 TOPIC_CHARS = 64  # of a topic, cut after a whole word
 WALL_CHARS = 3000  # of text, at most, of a page that checks whether a person asks: a document's page has more
@@ -900,7 +904,9 @@ class Knowledge:
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._parts: dict[tuple[str, tuple[str, ...]], dict[str, list[float]]] = {}  # by map and documents
         self._parts_lock = threading.Lock()  # one part drawn at a time
-        self._records: dict[str, dict[str, Any]] = {}  # arXiv records asked for ahead, by id
+        # arXiv records a search or a prefetch brought, by id: an add of one of them asks arXiv for its files alone.
+        self._records: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._searches: OrderedDict[tuple[str, int], tuple[float, list[dict[str, Any]]]] = OrderedDict()  # by query
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
         self.uses_docling = uses_docling  # whether Docling writes the text of the documents without a TeX source
         self.version = 0
@@ -1089,10 +1095,18 @@ class Knowledge:
         for start in range(0, len(wanted), RECORDS):
             batch = wanted[start : start + RECORDS]
             url = f"{ARXIV_API}?id_list={quote(','.join(batch))}&max_results={len(batch)}"
-            for entry in arxiv_entries(self._arxiv_get(url).body):
-                self._records[entry["id"]] = entry
-                came += 1
+            found = arxiv_entries(self._arxiv_get(url).body)
+            self._keep_records(found)
+            came += len(found)
         return came
+
+    def _keep_records(self, entries: list[dict[str, Any]]) -> None:
+        """Keep the arXiv records of `entries` for the adds that follow, the newest RECORDS_KEPT of them."""
+        for entry in entries:
+            self._records[entry["id"]] = dict(entry)
+            self._records.move_to_end(entry["id"])
+        while len(self._records) > RECORDS_KEPT:
+            self._records.popitem(last=False)
 
     def _arxiv_get(self, url: str) -> Page:
         """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask."""
@@ -2540,13 +2554,24 @@ class Knowledge:
         if not query.strip():
             raise KnowledgeError("Say what to search for, such as ti:charm AND cat:hep-ex.")
         most = max(1, min(int(most), 50))
-        url = f"{ARXIV_API}?search_query={quote(query)}&start=0&max_results={most}&sortBy=relevance"
-        entries = arxiv_entries(self._arxiv_get(url).body)
+        key = (query, most)
+        asked = self._searches.get(key)
+        if asked is not None and time.monotonic() - asked[0] < SEARCH_SECONDS:
+            found = asked[1]  # arXiv's answer of the last hour: each search waits its turn of arXiv's 3 seconds
+        else:
+            url = f"{ARXIV_API}?search_query={quote(query)}&start=0&max_results={most}&sortBy=relevance"
+            found = arxiv_entries(self._arxiv_get(url).body)
+            self._searches[key] = (time.monotonic(), found)
+            self._searches.move_to_end(key)
+            while len(self._searches) > SEARCHES_KEPT:
+                self._searches.popitem(last=False)
+        self._keep_records(found)  # an add of one of them, as usually follows, needs no record of arXiv
         with self._lock:
             have = {row[0] for row in self._db.execute("SELECT id FROM documents WHERE kind = 'arxiv'")}
-        for entry in entries:
-            entry["in_base"] = f"arxiv-{entry['id'].replace('/', '_')}" in have
-            entry["abstract"] = entry["abstract"][:600]
+        entries = []
+        for entry in found:
+            in_base = f"arxiv-{entry['id'].replace('/', '_')}" in have
+            entries.append({**entry, "in_base": in_base, "abstract": entry["abstract"][:600]})
         return entries
 
     def _keys(self, rows: list[sqlite3.Row]) -> dict[str, str]:
