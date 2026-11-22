@@ -91,10 +91,11 @@ context too full, as Anthropic's API says it.
 ## `f9-ai mcp`: your own Claude Code
 
 ```bash
-claude mcp add f9-ai -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-ai mcp
+claude mcp add --scope user f9-ai -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-ai mcp
 ```
 
-Your Claude Code then has the tools of server `f9-ai`:
+`--scope user` adds it for every folder you start Claude Code in, not only this one. Your Claude Code then
+has the tools of server `f9-ai`:
 
 | Tool | What it does |
 |---|---|

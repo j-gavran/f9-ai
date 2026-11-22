@@ -27,15 +27,13 @@ from f9_ai.swarm.runner import readiness, state_file
 SCREEN = "f9-ai"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
 WEBSITE = "click your name at the top of the website (`f9-ai board` prints your link)"
-BANNER = r"""
- /$$$$$$$$ /$$$$$$         /$$$$$$  /$$$$$$
-| $$_____//$$__  $$       /$$__  $$|_  $$_/
-| $$     | $$  \ $$      | $$  \ $$  | $$
-| $$$$$  |  $$$$$$$      | $$$$$$$$  | $$
-| $$__/   \____  $$      | $$__  $$  | $$
-| $$      /$$  \ $$      | $$  | $$  | $$
-| $$     |  $$$$$$/      | $$  | $$ /$$$$$$
-|__/      \______/       |__/  |__/|______/
+BANNER = """
+            ______________    ______________          ______________    __
+_________ /   ___________/  /   ________   /        /   ________   /  /  /
+ _______ /  /________      /  /________/  /        /  /________/  /  /  /
+  _____ /   ________/     /___________   /        /   ________   /  /  /
+   ___ /  /               ___________/  /        /  /        /  /  /  /
+      /__/              /______________/        /__/        /__/  /__/
 """  # what `login` prints first
 
 

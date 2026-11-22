@@ -48,8 +48,8 @@ the user added it, Indico, protected events too, with `indico_search`, `indico_c
 background, side by side, and wait for: they come from everything pledged to F9 AI, in the user's fair share, as a
 board's agents do. An agent with files works on its own copy of the folder; once it is done, what it changed goes
 into the folder, unless it no longer applies, such as to lines you changed since: then agent_status gives its patch. If you have no `mcp__f9-ai__` tools, ask the user to
-add them with `claude mcp add f9-ai -- f9-ai mcp`; meanwhile use `f9-ai run` as above. Search the knowledge
-base before the web for what a paper or manual of the group's field says.
+add them with `claude mcp add --scope user f9-ai -- f9-ai mcp`; meanwhile use `f9-ai run` as above. Search the
+knowledge base before the web for what a paper or manual of the group's field says.
 
 ## Swarms
 

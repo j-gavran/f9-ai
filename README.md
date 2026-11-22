@@ -2,8 +2,6 @@
   <img src="docs/images/f9ai.svg" alt="F9 AI" width="300">
 </p>
 
-# F9 AI
-
 Models, sources and agents for everyone in F9, in your own Claude Code.
 
 ## What we have
@@ -31,7 +29,7 @@ Models, sources and agents for everyone in F9, in your own Claude Code.
 4. Install [Claude Code](https://claude.com/claude-code) and log in once with `claude`. Then give it F9 AI's tools:
 
    ```bash
-   claude mcp add f9-ai -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-ai mcp
+   claude mcp add --scope user f9-ai -- /ceph/grid/home/atlas/jang/local_llm/bin/f9-ai mcp
    ```
 
 ## Ways to use it
@@ -40,7 +38,6 @@ Models, sources and agents for everyone in F9, in your own Claude Code.
 |---|---|
 | **Your Claude Code**, with `f9-ai mcp` | searches the knowledge base, the code base, ATLAS Search and Indico; starts agents on F9 AI's models; keeps F9 AI off a GPU pc you need; opens a swarm and plays its Admin |
 | `f9-ai chat` | Claude Code's chat on any model of F9 AI: a local one, a CERN one or Claude |
-| `f9-ai run -C ~/proj "Fix the failing test"` | one agent on one task, which prints its report; add `-m full` to let it edit and run commands |
 | `f9-ai endpoint` | F9 AI's models in VS Code's chat |
 | `f9-ai board` | the website, for watching: what runs, the GPU pcs, costs, pledges and the swarms. You can open a swarm there too |
 
