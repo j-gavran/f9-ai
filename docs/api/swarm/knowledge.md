@@ -1,5 +1,5 @@
 # Knowledge
 
-::: f9_swarm.swarm.knowledge
+::: f9_ai.swarm.knowledge
     options:
         show_root_heading: true

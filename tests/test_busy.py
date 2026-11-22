@@ -5,11 +5,11 @@ import pytest
 from test_crew import ROLES, STAFF, add_task, finish, make_swarm
 from test_teamwork import Direct
 
-from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm import hub as hub_module
-from f9_swarm.swarm.admin import AdminTools, briefing
-from f9_swarm.swarm.board import URGENT, BoardError
-from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_ai.swarm import crew as crew_module
+from f9_ai.swarm import hub as hub_module
+from f9_ai.swarm.admin import AdminTools, briefing
+from f9_ai.swarm.board import URGENT, BoardError
+from f9_ai.swarm.powers import Actor, Forbidden
 
 ADMIN = Actor("admin", "admin")
 

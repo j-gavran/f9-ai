@@ -7,14 +7,14 @@ from test_crew import ROLES, STAFF, add_task, finish, make_swarm
 from test_embeddings import meaning
 from test_teamwork import ADMIN, Direct, beat
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.board_graph.planning import PLAN_NODES, plan_nodes
-from f9_swarm.swarm import hub as hub_module
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.board_graph.planning import PLAN_NODES, plan_nodes
+from f9_ai.swarm import hub as hub_module
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import AdminTools
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.tools import SwarmTools
 
 PLANNER = Actor("dispatcher-1", "staff")
 

@@ -7,13 +7,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import load_config
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.hub import Hub
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.config import load_config
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.hub import Hub
 
 
 def member(hub: Hub, admin: HubClient, name: str = "worker-1", rank: str = "member") -> HubClient:
@@ -146,7 +146,7 @@ def test_the_website_needs_a_token(running):
     assert page.status_code == 200
     assert "{{" not in page.text
     assert httpx.get(f"{admin.base}/", timeout=5).status_code == 403
-    assert httpx.get(f"{admin.base}/logo.png", params={"token": viewer}, timeout=5).content[:4] == b"\x89PNG"
+    assert '<svg class="logo"' in page.text and 'rel="icon" href="data:image/svg+xml,' in page.text  # no request
     assert httpx.get(f"{admin.base}/elsewhere", params={"token": viewer}, timeout=5).status_code == 404
 
 

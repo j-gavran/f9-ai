@@ -21,9 +21,9 @@ import yaml
 from test_daemon import ME, wait_for
 from test_master import call, master, swarm  # noqa: F401  the fixtures
 
-from f9_swarm.cli import code as code_commands
-from f9_swarm.swarm import codebase
-from f9_swarm.swarm.codebase import (
+from f9_ai.cli import code as code_commands
+from f9_ai.swarm import codebase
+from f9_ai.swarm.codebase import (
     CODE,
     NO_PUSH,
     PROJECT,
@@ -41,14 +41,14 @@ from f9_swarm.swarm.codebase import (
     run_job,
     tool_specs,
 )
-from f9_swarm.swarm.daemon import Swarm
-from f9_swarm.swarm.lens import Lens
-from f9_swarm.swarm.link import DaemonLink
-from f9_swarm.swarm.member import preamble
-from f9_swarm.swarm.pool import Runner
-from f9_swarm.swarm.resources import SOURCE_SPECS, ResourceTools
-from f9_swarm.swarm.roles import CrewAgent
-from f9_swarm.swarm.tools import CODE_TOOLS, SPECS, SourceTools, repo_line
+from f9_ai.swarm.daemon import Swarm
+from f9_ai.swarm.lens import Lens
+from f9_ai.swarm.link import DaemonLink
+from f9_ai.swarm.member import preamble
+from f9_ai.swarm.pool import Runner
+from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
+from f9_ai.swarm.roles import CrewAgent
+from f9_ai.swarm.tools import CODE_TOOLS, SPECS, SourceTools, repo_line
 
 GITLAB = "ssh://git@gitlab.cern.ch:7999/ijs-f9-ljubljana/{}.git"
 FAKE_CBM = """#!{python}
@@ -148,7 +148,7 @@ def test_a_repository_comes_from_an_https_or_ssh_url_a_gitlab_one_over_ssh_and_n
         and remote_of("https://gitlab.cern.ch/atlas/athena")[1] == "atlas/athena"
     )
     assert remote_of("https://gitlab.cern.ch/a/b/deep") == ("ssh://git@gitlab.cern.ch:7999/a/b/deep.git", "a/b/deep")
-    assert remote_of(GITLAB.format("f9-swarm")) == (GITLAB.format("f9-swarm"), "ijs-f9-ljubljana/f9-swarm")
+    assert remote_of(GITLAB.format("f9-ai")) == (GITLAB.format("f9-ai"), "ijs-f9-ljubljana/f9-ai")
     assert remote_of("https://github.com/Graphify-Labs/graphify") == (
         "https://github.com/Graphify-Labs/graphify", "Graphify-Labs/graphify"
     )  # fmt: skip
@@ -483,7 +483,7 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     wait_for(lambda: repo_of(master, master.bob, FULL)["graph"].get("state") == "ready")
     again_indexed = [arguments["name"] for name, arguments in asked(cache)[before:] if name == "index_repository"]
     assert again_indexed == [PROJECT]  # it alone: the fork has its index yet, the others no clone
-    # The terminal's `f9-swarm code`, through the daemon.
+    # The terminal's `f9-ai code`, through the daemon.
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     assert code_commands._act(SimpleNamespace(code_command="list"), link, master.bob) == 0
     printed = capsys.readouterr().out
@@ -638,8 +638,8 @@ def test_a_code_base_without_codebase_memory_mcp_says_so_and_one_that_does_not_r
     bare = CodeBase(tmp_path, board, None)  # the board alone
     bare.repos["a/b"] = Repo("a/b", "u", "r", "main", "bob", 1.0, state="ready", project="a-b")
     bare._index("a/b")
-    assert bare.repos["a/b"].graph["error"] == "The swarm has no codebase-memory-mcp: set swarm.cbm in its config."
-    with pytest.raises(CodeError, match="a/b has no index yet: The swarm has no codebase-memory-mcp"):
+    assert bare.repos["a/b"].graph["error"] == "F9 AI has no codebase-memory-mcp: set swarm.cbm in its config."
+    with pytest.raises(CodeError, match="a/b has no index yet: F9 AI has no codebase-memory-mcp"):
         bare.tool("search_graph", {"project": "a/b"})
     broken = CodeBase(tmp_path, board, None, Memory(str(tmp_path / "none"), tmp_path / "cbm", tmp_path, 1))
     broken.repos["a/b"] = Repo("a/b", "u", "r", "main", "bob", 1.0, state="ready", project="a-b")
@@ -779,7 +779,7 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
     for name, tool in TOOLS.items():  # as codebase-memory-mcp describes them, of a repository of the code base
         description, properties, required = specs[name]
         assert description.endswith(
-            f"codebase-memory-mcp's {tool}, on a repository of the swarm's code base: of the index of its selected "
+            f"codebase-memory-mcp's {tool}, on a repository of F9 AI's code base: of the index of its selected "
             "branch, main unless its users chose another, at the commit its answer names."
         )
         assert required == SCHEMAS[tool]["inputSchema"].get("required", [])
@@ -817,12 +817,12 @@ def test_the_tools_schemas_are_those_of_the_codebase_memory_mcp_of_the_config(tm
     answers = [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
     listed = next(found["result"]["tools"] for found in answers if found.get("id") == 2)
     ours = {tool["name"]: tool for tool in listed if tool["name"] in TOOLS.values()}
-    assert ours == SCHEMAS, "f9_swarm/swarm/cbm_tools.json is not of this version: write its tools/list there"
+    assert ours == SCHEMAS, "f9_ai/swarm/cbm_tools.json is not of this version: write its tools/list there"
 
 
 def test_the_runner_says_whether_it_clones_and_does_the_code_bases_jobs(tmp_path, config_file):
-    from f9_swarm.config import load_config
-    from f9_swarm.swarm import runner as runner_module
+    from f9_ai.config import load_config
+    from f9_ai.swarm import runner as runner_module
 
     config = load_config(config_file(swarm={"code_dir": str(tmp_path / "code")}))
     assert runner_module.readiness(config)[CODE] is None
@@ -841,9 +841,9 @@ def test_the_runner_says_whether_it_clones_and_does_the_code_bases_jobs(tmp_path
 
 
 def test_the_admin_reads_the_code_base_too_and_its_manual_says_so_when_the_swarm_has_one(config_file, tmp_path):
-    from f9_swarm.config import load_config
-    from f9_swarm.swarm import wake
-    from f9_swarm.swarm.admin import CODE_BASE, SPECS, AdminTools, manual_of
+    from f9_ai.config import load_config
+    from f9_ai.swarm import wake
+    from f9_ai.swarm.admin import CODE_BASE, SPECS, AdminTools, manual_of
 
     asked_of = []
 

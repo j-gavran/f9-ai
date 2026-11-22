@@ -8,15 +8,15 @@ from test_admin import CREW, MODELS, ROLES
 from test_daemon import ME, join, repository, runner, swarm  # noqa: F401  the fixtures
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.agents.runs import Run
-from f9_swarm.config import load_config
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.admin import AdminTools, origin_of
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, route
-from f9_swarm.swarm.library import Library
-from f9_swarm.swarm.member import Changes
-from f9_swarm.swarm.powers import Actor
+from f9_ai.agents.runs import Run
+from f9_ai.config import load_config
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.admin import AdminTools, origin_of
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.hub import Hub, route
+from f9_ai.swarm.library import Library
+from f9_ai.swarm.member import Changes
+from f9_ai.swarm.powers import Actor
 
 
 def vec(*values):

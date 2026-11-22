@@ -1,0 +1,111 @@
+"""The sandbox of a task from another user's subforum, which runs as the user whose runner took it.
+
+Its commands see the system, its work and its scratch, but none of what is that user's own: their home, AFS,
+where the private folder with the CERN key is, their Claude login wherever Claude Code keeps it
+($CLAUDE_CONFIG_DIR), and their folders on local disk, such as /data0/USER. The runner sets $F9_AI_SANDBOX to
+the folders the task may write in besides its working directory and scratch, such as its subforum's folder with
+the repository, and $F9_AI_HIDE to more folders it must not see; without $F9_AI_SANDBOX, a task runs as its
+owner's, unconfined.
+"""
+
+import getpass
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+SANDBOX_VARIABLE = "F9_AI_SANDBOX"  # the folders a sandboxed task may write in, separated by colons
+HIDE_VARIABLE = "F9_AI_HIDE"  # more folders a sandboxed task must not see, separated by colons
+# For the MCP server of a Claude session in read or write mode: the session's working directory, where its run starts.
+RUN_VARIABLE = "F9_AI_RUN_DIR"
+HIDDEN = ("/afs",)  # besides the home: where the users' private folders are
+DATA_ROOTS = ("/data0",)  # the local disks of the pcs, with a folder per user
+
+
+def sandbox_dirs() -> list[str] | None:
+    """Return the folders the task may write in besides its own, or None when it runs unconfined."""
+    value = os.environ.get(SANDBOX_VARIABLE)
+    if value is None:
+        return None
+    return [path for path in value.split(":") if path]
+
+
+def hidden() -> list[str]:
+    """Return what a sandboxed command does not see: AFS, the home, the Claude login, the user's folders on local
+    disk, and the folders of $F9_AI_HIDE, each one that exists and is not inside another already.
+    """
+    found = list(HIDDEN)
+    candidates = [str(Path.home()), os.environ.get("CLAUDE_CONFIG_DIR", "")]
+    candidates += [f"{root}/{getpass.getuser()}" for root in DATA_ROOTS]
+    candidates += os.environ.get(HIDE_VARIABLE, "").split(":")
+    for path in candidates:
+        path = path.rstrip("/")
+        if not path or not Path(path).exists():
+            continue
+        if not any(path == shown or path.startswith(f"{shown}/") for shown in found):
+            found.append(path)
+    return found
+
+
+def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None = None) -> list[str]:
+    """Return `argv` run in bubblewrap: the system read-only, the home and AFS empty, `writable` as they are, and
+    `readable` seen read-only, even inside a folder that is hidden or writable, such as a working directory in the
+    home that a command only reads.
+
+    Start it in a session of its own, as the tools do, which cuts it off any terminal: the command stays in that
+    session's process group, so a timeout kills every process it started, as without the sandbox.
+    """
+    command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # noqa: S108  a /tmp of its own
+    for path in hidden():
+        command += ["--tmpfs", path]
+    for path in writable:
+        if Path(path).exists():
+            command += ["--bind", path, path]
+    for path in readable or []:
+        if Path(path).exists():
+            command += ["--ro-bind", path, path]
+    return [*command, "--die-with-parent", "--", *argv]
+
+
+def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:
+    """Return what the MCP server of a Claude session in read or write mode needs, in its environment, to give the
+    session run as a local agent has it: the session's working directory, its scratch, and the folders it must not
+    see; Claude Code gives a server little of its own environment.
+    """
+    env = {RUN_VARIABLE: str(workdir)}
+    if scratch:
+        env["TMPDIR"] = str(scratch)
+    for name in (HIDE_VARIABLE, "CLAUDE_CONFIG_DIR"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    return env
+
+
+def claude_settings(workdir: Path, writable: list[str]) -> dict[str, Any]:
+    """Return the settings that confine a Claude Code session the same way: its Bash in Claude Code's sandbox,
+    which refuses to start unconfined, and its file tools kept out of the home and AFS.
+    """
+    readable = [str(workdir), *writable]
+    secret = hidden()
+    return {
+        "sandbox": {
+            "enabled": True,
+            "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False,
+            "filesystem": {
+                "denyRead": ["~/", *(f"{path}/" for path in secret)],
+                "allowRead": readable,
+                "allowWrite": writable,
+            },
+        },
+        # Claude Code itself still reads its login: its tools do not.
+        "permissions": {"deny": ["Read(~/**)", *(f"Read(/{path}/**)" for path in secret)]},
+    }
+
+
+def write_settings(path: Path, workdir: Path, writable: list[str]) -> Path:
+    """Write the settings of `claude_settings` to `path`, for `--settings`, and return it."""
+    path.unlink(missing_ok=True)  # an earlier attempt's, of another runner's user
+    path.write_text(json.dumps(claude_settings(workdir, writable)))
+    path.chmod(0o600)
+    return path

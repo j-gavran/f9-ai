@@ -1,5 +1,5 @@
 # Roles
 
-::: f9_swarm.swarm.roles
+::: f9_ai.swarm.roles
     options:
         show_root_heading: true

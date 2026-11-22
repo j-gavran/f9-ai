@@ -9,10 +9,10 @@ import pytest
 from conftest import BASE
 from test_daemon import ME, wait_for
 
-from f9_swarm.atlas.search import AtlasConfig
-from f9_swarm.compute import docling as docling_module
-from f9_swarm.compute import hosts
-from f9_swarm.compute.docling import (
+from f9_ai.atlas.search import AtlasConfig
+from f9_ai.compute import docling as docling_module
+from f9_ai.compute import hosts
+from f9_ai.compute.docling import (
     DOCUMENTS,
     IMAGES,
     DoclingConfig,
@@ -24,13 +24,13 @@ from f9_swarm.compute.docling import (
     servers_of,
     suffix_of,
 )
-from f9_swarm.compute.hosts import HostUnavailable
-from f9_swarm.config import DEFAULT_PATH, load_config
-from f9_swarm.indico import IndicoConfig
-from f9_swarm.swarm import runner as runner_module
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.knowledge import MAIN_CHARS, _Reader
-from f9_swarm.swarm.pool import DOCLING, Pool
+from f9_ai.compute.hosts import HostUnavailable
+from f9_ai.config import DEFAULT_PATH, load_config
+from f9_ai.indico import IndicoConfig
+from f9_ai.swarm import runner as runner_module
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.knowledge import MAIN_CHARS, _Reader
+from f9_ai.swarm.pool import DOCLING, Pool
 
 # The model that reads the pages, of kind document, on host b.
 READER = {"kind": "document", "family": "granite", "file": "/reader.gguf", "port": 8088, "hosts": ["b"], "args": []}

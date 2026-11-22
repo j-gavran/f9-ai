@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-SITE = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "site.html"
+SITE = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "site.html"
 FRONT = SITE.with_name("front.html")
 SORTS = SITE.with_name("sorts.js")
 
@@ -184,7 +184,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     )
     assert "#/master" not in nav and '<button class="pill" id="who" type="button" aria-haspopup="menu"' in header
     assert '<a href="#/pledge" role="menuitem">Your pledge</a>' in menu  # under your name, for everyone
-    assert '<a href="#/master" role="menuitem" id="master-link" hidden>Swarm master</a>' in menu  # for the masters
+    assert '<a href="#/master" role="menuitem" id="master-link" hidden>Master</a>' in menu  # for the masters
     assert 'document.getElementById("master-link").hidden = !answer.master;' in SITE.read_text()  # a subforum's too
     assert 'document.querySelectorAll("#nav a, #user-menu a, #brand")' in SITE.read_text()  # to the front page
     assert 'document.getElementById("master-link").hidden = !front.master;' in front
@@ -196,7 +196,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "prompt(`${link.textContent}: why?" in front and "if (!reason || !reason.trim()) return;" in front
     assert "prompt(extra.ask || `Type ${extra.confirm} to delete" in front  # a delete asks for the subforum's name
     assert 'data-master="costs/reset"' in front and '{confirm: "reset", ask: RESET_ASK}' in front  # a reset, "reset"
-    costs = front[front.index("async function viewCosts() {") : front.index("// The Master page, for the swarm's")]
+    costs = front[front.index("async function viewCosts() {") : front.index("// The Master page, for F9 AI's")]
     assert '${front.master ? `<div class="acts" style="margin-top:8px">${resetCostsLink()}' in costs  # masters'
     assert '<div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>' in front  # and the Master page
     assert 'open ? `<a href="#/master/crew/${name}">Crew</a>` : ""' in front  # the crew editor of the subforum
@@ -207,7 +207,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "api(`/api/master/forums/${encodeURIComponent(forum)}/crew`, {crew: settings, reason})" in crew
     assert 'location.hash.startsWith("#/master/crew/")' in front  # held still while the master edits it
     assert '"master", "code"];  // views of what changes' in front  # it follows the processes as they change
-    assert "const paused = state.paused_by ? `paused by the swarm's master" in SITE.read_text()  # its page says why
+    assert "const paused = state.paused_by ? `paused by F9 AI's master" in SITE.read_text()  # its page says why
 
 
 def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_without_one():
@@ -224,7 +224,7 @@ def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_with
 
 def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_reason():
     front = FRONT.read_text()
-    assert "<h3>What the swarm's masters allocate</h3>${allocationLines(front.allocations)" in front  # on Pledges
+    assert "<h3>What F9 AI's masters allocate</h3>${allocationLines(front.allocations)" in front  # on Pledges
     master = front[front.index("async function viewMaster()") : front.index("// A master's action on the Master page")]
     assert "allocationLines(rules)" in master and '<form class="form alloc-form" id="alloc-form">' in master
     assert 'undo("Remove", "cap", {who: key.split("|")[0], model: key.split("|")[1], agents: null})' in master
@@ -577,9 +577,7 @@ def test_the_form_of_a_new_subforum_asks_its_name_and_suggests_one_from_its_titl
 
 def test_a_quota_offers_every_model_of_the_swarm_at_the_top_of_its_models():
     editor = (SITE.parent / "crew.js").read_text()
-    assert (
-        '<option value="all"${selected === "all" ? " selected" : ""}>all: every model of the swarm</option>' in editor
-    )
+    assert '<option value="all"${selected === "all" ? " selected" : ""}>all: every model of F9 AI</option>' in editor
     assert "${all}${groups}</select>" in editor and 'const GROUPS = ["local", "all"];' in editor
 
 
@@ -1131,7 +1129,7 @@ for (let i = 0; i < 5; i++) press(1);
 look();  // past the last page: the last
 pick(25); look();  // 25 at once: the page that has the first one shown before
 press(-1); press(-1); press(-1); look();
-seen.push(Pager.slice("short", [1, 2, 3]).controls, draws, stored["f9-swarm-page-size"]);
+seen.push(Pager.slice("short", [1, 2, 3]).controls, draws, stored["f9-ai-page-size"]);
 process.stdout.write(JSON.stringify(seen));
 """
     script = tmp_path / "pages.js"
@@ -1270,7 +1268,7 @@ def test_how_full_each_model_was_draws_every_model_or_those_its_viewer_picks_to_
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to read the page's script")
 def test_the_scripts_of_every_page_are_javascript_that_parses(tmp_path):
-    from f9_swarm.web import page
+    from f9_ai.web import page
 
     for name in ("front.html", "site.html"):
         scripts = re.findall(r"<script(?: [^>]*)?>(.*?)</script>", page(name, refresh="5", base=""), re.S)
@@ -1309,7 +1307,7 @@ def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_opt
     assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
     assert 'getElementById("optimize-link").hidden = !front.master' in front
     assert 'getElementById("optimize-link").hidden = !answer.master' in page
-    assert 'href="#/budget" role="menuitem" id="budget-link" hidden>Swarm budget</a>' in header  # and the budget
+    assert 'href="#/budget" role="menuitem" id="budget-link" hidden>Agent budget</a>' in header  # and the budget
     assert 'getElementById("budget-link").hidden = !front.master' in front
     assert 'getElementById("budget-link").hidden = !answer.master' in page
     budget = front[front.index("async function viewBudget(") : front.index("// The crew of a subforum, for a master")]
@@ -1431,7 +1429,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
         front = {user: "dave", master: true};
         const master = await viewCode("");
         const missing = await viewCode("nope");
-        api = async () => { throw new Error("The swarm has no code base: set swarm.code_dir in its config."); };
+        api = async () => { throw new Error("F9 AI has no code base: set swarm.code_dir in its config."); };
         const none = await viewCode("");
         process.stdout.write(JSON.stringify({list, one, master, missing, none, mounts: mounts.length}));
       })();
@@ -1483,7 +1481,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     beside = 'if (action === "beside") await api("/api/code", {url: select.dataset.codeUrl, branch: select.value});'
     assert beside in page  # the branch chosen, as an entry of its own beside the repository
     assert "No repository nope in the code base" in found["missing"]
-    assert "The swarm has no code base" in found["none"] and found["mounts"] == 4
+    assert "F9 AI has no code base" in found["none"] and found["mounts"] == 4
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
     held = 'const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");'
     assert held in page[page.index("async function refresh(") :]  # a repository's page follows it live, as the list

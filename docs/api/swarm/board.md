@@ -1,5 +1,5 @@
 # Board
 
-::: f9_swarm.swarm.board
+::: f9_ai.swarm.board
     options:
         show_root_heading: true

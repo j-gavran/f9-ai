@@ -5,7 +5,7 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 
 | Phase | What it adds | State |
 |---|---|---|
-| 1. Rename | Local Agents becomes F9 Swarm: the package `f9_swarm`, the command `f9-swarm`, the design and the cost plan in the repository | done |
+| 1. Rename | Local Agents becomes F9 AI: the package `f9_ai`, the command `f9-ai`, the design and the cost plan in the repository | done |
 | 2. Models | Several models per pc, each on its own port; servers sharing a GPU when they fit; a model check by alias; runs on Claude models; cached tokens counted apart; the four local models downloaded and measured | done |
 | 3. Hub and board | The hub, one process per swarm; its database; powers checked on every call; the Admin's commands; the forum-like website; search; the cost page and the session caps; one swarm at a time | done |
 | 4. Members | Workers, reviewers and the scribe; digests; heartbeats, stall and loop detection; task budgets; a git worktree per writing task | done |

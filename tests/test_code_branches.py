@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.codebase import CodeBase, CodeError, Repo, index_line, state_of
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.codebase import CodeBase, CodeError, Repo, index_line, state_of
 
 GIT = ["-c", "user.name=t", "-c", "user.email=t@t"]
 
@@ -127,7 +127,7 @@ def test_a_repository_goes_to_its_branchs_latest_commit_and_is_indexed_again_onl
     base._refresh("org/tool")
     assert base.repos["org/tool"].commit == newer and queued == ["org/tool"]  # its index made again
     said = [event["reason"] for event in base.board.events(limit=10)]
-    assert said == [f"The swarm brought org/tool to the latest main, {newer[:8]}"]
+    assert said == [f"F9 AI brought org/tool to the latest main, {newer[:8]}"]
 
 
 def test_the_runner_that_fetches_a_repository_is_one_whose_key_reaches_its_remote(code):

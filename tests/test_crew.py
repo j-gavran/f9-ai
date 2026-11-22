@@ -7,17 +7,17 @@ from typing import ClassVar
 
 import pytest
 
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.compute import hosts
-from f9_swarm.compute.hosts import HostState
-from f9_swarm.config import load_config
-from f9_swarm.swarm import branches, lifecycle, member
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.hub import Hub, NotFound, crew_of, kept_crew, route
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.quota import LIMIT_EXIT
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.config import load_config
+from f9_ai.swarm import branches, lifecycle, member
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm.board import Board, BoardError
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.hub import Hub, NotFound, crew_of, kept_crew, route
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.quota import LIMIT_EXIT
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 30},
@@ -212,8 +212,8 @@ def test_tasks_go_to_idle_agents_by_priority_within_the_free_slots(swarm):
     assert (first["status"], first["assignee"], first["model"], first["attempts"]) == ("working", "worker-1", "m", 1)
     assert swarm.board.actor("worker-1")["task"] == high
     process = FakeProcess.started[0]
-    assert process.command[2:4] == ["f9_swarm.swarm.member", str(swarm.directory)]
-    assert process.env["F9_SWARM_TOKEN"] == swarm.board.token("worker-1")
+    assert process.command[2:4] == ["f9_ai.swarm.member", str(swarm.directory)]
+    assert process.env["F9_AI_TOKEN"] == swarm.board.token("worker-1")
     assert swarm.board.get_task(low)["status"] == "open"
     assert swarm.crew.schedule() == []  # no idle worker, no free slot
 
@@ -976,12 +976,12 @@ def test_agents_on_a_model_that_left_the_config_retire_once_their_task_is_over(c
     hub.tick()
     assert [agent["name"] for agent in hub.crew.agents()] == [first]  # its task is not cut short
     [item] = [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]
-    assert item["subject"].startswith(f"Retired {second} on m: the model left the swarm's config")
+    assert item["subject"].startswith(f"Retired {second} on m: the model left F9 AI's config")
     hub.board.set_task(first, None)
     hub.tick()
     assert hub.crew.agents() == []  # and the hub hires none again on it
     reasons = {event["subject"]: event["reason"] for event in hub.board.events() if event["kind"] == "retire"}
-    assert reasons == {name: "Its model, m, left the swarm's config." for name in (first, second)}
+    assert reasons == {name: "Its model, m, left F9 AI's config." for name in (first, second)}
     again = Hub(hub.config, hub.directory, hub.config_file)  # the hub starts again on its stored crew, which names m
     assert again.config.crew.admin.models == ["claude"] and again.config.crew.models == []
     again.board.close()
@@ -1012,7 +1012,7 @@ def test_a_quota_of_all_lets_the_admin_hire_on_every_model_of_the_swarm(config_f
     ]
     assert answer["settings"]["models"] == ["all"]
     [event] = [event for event in hub.board.events() if event["kind"] == "crew"]
-    assert event["reason"] == "The crew is set: a quota for the Admin to hire within: every model of the swarm."
+    assert event["reason"] == "The crew is set: a quota for the Admin to hire within: every model of F9 AI."
     hub.crew.hire("admin", "reviewer", "claude")  # a Claude model too
 
 

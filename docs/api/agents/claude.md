@@ -1,5 +1,5 @@
 # Claude
 
-::: f9_swarm.agents.claude
+::: f9_ai.agents.claude
     options:
         show_root_heading: true

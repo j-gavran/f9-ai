@@ -1,5 +1,5 @@
 # Corpus
 
-::: f9_swarm.swarm.corpus
+::: f9_ai.swarm.corpus
     options:
         show_root_heading: true

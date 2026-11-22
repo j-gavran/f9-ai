@@ -13,12 +13,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from f9_swarm.compute import docling as docling_module
-from f9_swarm.compute import embed as embed_module
-from f9_swarm.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
-from f9_swarm.config import load_config
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.pool import LOCAL, PROBE_SECONDS, Pool, state_to_json
+from f9_ai.compute import docling as docling_module
+from f9_ai.compute import embed as embed_module
+from f9_ai.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
+from f9_ai.config import load_config
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.pool import LOCAL, PROBE_SECONDS, Pool, state_to_json
 
 
 @pytest.fixture

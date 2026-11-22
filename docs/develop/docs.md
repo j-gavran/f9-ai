@@ -7,7 +7,7 @@ The API pages are generated from them by [mkdocstrings](https://mkdocstrings.git
 
 Pages are short, plain sentences for a first-time reader: what something does, why it is needed and how
 to use it. When the command line or the behaviour other assistants rely on changes, update
-`instructions/f9_swarm.md` too; the [For AI Assistants](../start/assistants.md) page includes it as it is.
+`instructions/f9_ai.md` too; the [For AI Assistants](../start/assistants.md) page includes it as it is.
 
 ## Zensical
 

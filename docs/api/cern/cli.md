@@ -1,5 +1,5 @@
 # CLI
 
-::: f9_swarm.cern.cli
+::: f9_ai.cern.cli
     options:
         show_root_heading: true

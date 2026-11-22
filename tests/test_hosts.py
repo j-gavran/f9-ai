@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.compute import hosts, remote
-from f9_swarm.compute.hosts import (
+from f9_ai.compute import hosts, remote
+from f9_ai.compute.hosts import (
     BUSY,
     IDLE,
     SHARED,
@@ -25,7 +25,7 @@ from f9_swarm.compute.hosts import (
     ServerState,
     SlotState,
 )
-from f9_swarm.config import load_config
+from f9_ai.config import load_config
 
 FAKE_SERVER = Path(__file__).with_name("fake_server.py")
 BINARY = "/ceph/llama.cpp/llama-server"

@@ -433,7 +433,7 @@ wheels = [
 ]
 
 [[package]]
-name = "f9-swarm"
+name = "f9-ai"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

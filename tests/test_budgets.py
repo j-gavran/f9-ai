@@ -9,14 +9,14 @@ from test_crew import ROLES, STAFF, add_task, end_processes, make_swarm
 from test_shared_work import work
 from test_teamwork import Direct
 
-from f9_swarm.agents.agent import WRAP_UP
-from f9_swarm.agents.claude import UsageLimit
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.swarm import member
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.member import run_cap
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.quota import LIMIT_EXIT, told
+from f9_ai.agents.agent import WRAP_UP
+from f9_ai.agents.claude import UsageLimit
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.swarm import member
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.member import run_cap
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.quota import LIMIT_EXIT, told
 
 ADMIN = Actor("admin", "admin")
 
@@ -100,7 +100,7 @@ def test_the_heartbeats_meter_the_requests_and_the_tool_calls_of_a_task(crew):
     crew.crew.heartbeat(agent, beat)
     crew.crew.heartbeat(agent, beat)  # the same again: nothing more
     tools = {"mcp__swarm__post": 1, "Read": 5, "Bash": 1, "mcp__atlas__aos_search": 1, "Mcp__atlas__aos_search": 2,
-             "mcp__f9-swarm__post": 2, "x": -3, "y": True}  # fmt: skip
+             "mcp__f9-ai__post": 2, "x": -3, "y": True}  # fmt: skip
     crew.crew.heartbeat(agent, {**beat, "prompt_tokens": 150, "turns": 3, "tools": tools})
     used = crew.board._all("SELECT input_tokens, output_tokens, requests FROM usage ORDER BY id")
     assert used == [

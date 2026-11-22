@@ -1,5 +1,5 @@
 # Mcp
 
-::: f9_swarm.swarm.mcp
+::: f9_ai.swarm.mcp
     options:
         show_root_heading: true

@@ -8,11 +8,11 @@ import pytest
 import yaml
 from test_daemon import ME, join, repository, runner, swarm  # noqa: F401  the fixtures
 
-from f9_swarm.config import load_config
-from f9_swarm.swarm.admin import MANUAL, manual_of
-from f9_swarm.swarm.board import Board
+from f9_ai.config import load_config
+from f9_ai.swarm.admin import MANUAL, manual_of
+from f9_ai.swarm.board import Board
 
-FRONT = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "front.html"
+FRONT = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "front.html"
 VERSION = {
     "roles/worker.md": "You fix one thing, and run its test before and after.\n",
     "admin.md": "You are the Admin, as the board taught.\n",

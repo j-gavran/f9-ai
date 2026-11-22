@@ -1,5 +1,5 @@
 # Gateway
 
-::: f9_swarm.cern.gateway
+::: f9_ai.cern.gateway
     options:
         show_root_heading: true

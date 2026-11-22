@@ -4,10 +4,10 @@ import pytest
 from test_crew import ROLES, STAFF, make_swarm
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import AdminTools
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.powers import Actor, Forbidden
 
 
 @pytest.fixture

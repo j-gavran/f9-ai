@@ -17,23 +17,23 @@ from test_knowledge import (  # noqa: F401  the fixtures
     web,
 )
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.cli import daemon as cli_daemon
-from f9_swarm.cli import main as cli
-from f9_swarm.cli import tool_list
-from f9_swarm.config import load_config
-from f9_swarm.indico import IndicoConfig, event_of, talks_of
-from f9_swarm.swarm import indico as indico_module
-from f9_swarm.swarm import knowledge as knowledge_module
-from f9_swarm.swarm import mcp as mcp_module
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.client import HubClient
-from f9_swarm.swarm.indico import GUIDE, IndicoError, IndicoTools, indico_tools, whoami
-from f9_swarm.swarm.knowledge import KnowledgeError, Page
-from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.pool import INDICO, Pool
-from f9_swarm.swarm.resources import ResourceTools
-from f9_swarm.swarm.tools import SwarmTools
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.cli import daemon as cli_daemon
+from f9_ai.cli import main as cli
+from f9_ai.cli import tool_list
+from f9_ai.config import load_config
+from f9_ai.indico import IndicoConfig, event_of, talks_of
+from f9_ai.swarm import indico as indico_module
+from f9_ai.swarm import knowledge as knowledge_module
+from f9_ai.swarm import mcp as mcp_module
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.indico import GUIDE, IndicoError, IndicoTools, indico_tools, whoami
+from f9_ai.swarm.knowledge import KnowledgeError, Page
+from f9_ai.swarm.mcp import BoardServer
+from f9_ai.swarm.pool import INDICO, Pool
+from f9_ai.swarm.resources import ResourceTools
+from f9_ai.swarm.tools import SwarmTools
 
 SETTINGS = IndicoConfig()
 TOKEN = "indp_not-a-real-token"  # noqa: S105  a stand-in
@@ -156,9 +156,7 @@ def test_login_asks_for_your_indico_api_token_and_keeps_it_yours_alone(config_fi
     (tmp_path / "private").mkdir()
     checked = []
     monkeypatch.setattr(cli_daemon, "whoami", lambda settings, token: checked.append(token) or "Ann Doe")
-    assert (
-        cli_daemon.ask_indico(config, lambda question: "", str) == "Indico is not added; `f9-swarm login` asks again."
-    )
+    assert cli_daemon.ask_indico(config, lambda question: "", str) == "Indico is not added; `f9-ai login` asks again."
     said = cli_daemon.ask_indico(config, lambda question: "y", lambda question: f" {TOKEN} ")
     out = capsys.readouterr().out
     path = tmp_path / "private" / "indico.token"
@@ -188,7 +186,7 @@ def test_indico_is_called_on_the_runner_of_the_user_whose_work_it_is_with_their_
     board = Board(tmp_path / "board.db")
     pool = Pool({}, board)
     ann = pool.hello("ann", "pc18", {INDICO: None}, None)
-    pool.hello("bob", "pc14", {INDICO: "no Indico API token: `f9-swarm login` adds it"}, None)
+    pool.hello("bob", "pc14", {INDICO: "no Indico API token: `f9-ai login` adds it"}, None)
     assert pool.serves("ann", "indico") and not pool.serves("bob", "indico") and not pool.serves("carol", "indico")
     pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "", True)
     assert ann.jobs[-1]["env"] == {}  # no token, nor a word of one, goes with a process
@@ -211,7 +209,7 @@ def test_indico_is_called_on_the_runner_of_the_user_whose_work_it_is_with_their_
     assert called == [("done", "Event 1752432: A protected meeting")]  # from ann's runner, with ann's token
     status, why, _ = pool.through_indico(SLIDES, "bob", 1.0)
     assert status == "fail" and why == (
-        f"Indico protects {SLIDES}, and bob has no runner with an Indico API token now: `f9-swarm login` adds one."
+        f"Indico protects {SLIDES}, and bob has no runner with an Indico API token now: `f9-ai login` adds one."
     )
     fetched: list[tuple[str, str, bytes]] = []
     asking = threading.Thread(target=lambda: fetched.append(pool.through_indico(SLIDES, "ann", 5.0)))
@@ -289,7 +287,7 @@ def test_a_claude_agent_gets_indicos_tools_from_its_boards_server_as_its_owner_s
 
 
 def test_a_runner_without_a_token_sends_nothing_to_indico(config_file, tmp_path, monkeypatch):
-    from f9_swarm.swarm import runner as runner_module
+    from f9_ai.swarm import runner as runner_module
 
     config = load_config(config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""}))
     (tmp_path / "private").mkdir()
@@ -302,7 +300,7 @@ def test_a_runner_without_a_token_sends_nothing_to_indico(config_file, tmp_path,
 
     monkeypatch.setattr(runner_module, "indico_get", never)
     running.indico_fetch({"id": "j1", "url": SLIDES})
-    why = f"{running.user} has no Indico API token here: `f9-swarm login` adds it."
+    why = f"{running.user} has no Indico API token here: `f9-ai login` adds it."
     assert sent == [("/runner/result", {"id": "j1", "result": ["fail", None, why]})]
 
 
@@ -452,7 +450,7 @@ def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file,
     served: list[tuple[set[str], str]] = []
 
     class Served(BoardServer):
-        def serve(self, reader: Any, writer: Any) -> None:  # what Claude Code lists of `f9-swarm mcp`
+        def serve(self, reader: Any, writer: Any) -> None:  # what Claude Code lists of `f9-ai mcp`
             served.append(({entry["name"] for entry in self.tool_list()}, self.tools.instructions()))
 
     monkeypatch.setattr(cli, "user_client", lambda config: HubClient(0, ""))  # logged in
@@ -467,7 +465,7 @@ def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file,
         assert cli.main([command, "--config", path]) == 0
         out = capsys.readouterr().out
         assert [line for line in out.splitlines() if "Indico" in line or "indico_" in line] == [
-            "  Indico's tools are not listed: you added no Indico API token at f9-swarm login."
+            "  Indico's tools are not listed: you added no Indico API token at f9-ai login."
         ]
     (tmp_path / "private" / "indico.token").write_text(TOKEN)  # login added yours
     assert cli.main(["mcp", "--config", path]) == 0
@@ -479,7 +477,7 @@ def test_claude_code_sees_indicos_tools_only_when_you_added_a_token(config_file,
         assert "Indico's tools are not listed" not in out
         for name in indico_module.SPECS:
             assert f"\n    {name} " in out, (command, name)
-    yours = out[out.index("\nf9-swarm mcp, server") : out.index("\nServer ", out.index("\nf9-swarm mcp, server"))]
+    yours = out[out.index("\nf9-ai mcp, server") : out.index("\nServer ", out.index("\nf9-ai mcp, server"))]
     assert all(f"\n    {name} " in yours for name in indico_module.SPECS) and GUIDE.split(":")[0] in yours
 
 

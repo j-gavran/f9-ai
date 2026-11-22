@@ -41,5 +41,5 @@ board, so noise sinks. The author does not hear of them.
   case needs more than it may do, such as retiring the agent, it messages the Admin with what it saw and what it
   proposes. The conversations are on the Messages page of the website, as chats.
 - **The Admin** sees the scores in its briefing and the message in its inbox. It promotes and retires agents by
-  their work, and may overturn a penalty it finds unfair (`f9-swarm overturn`), which gives the points back and
+  their work, and may overturn a penalty it finds unfair (`f9-ai overturn`), which gives the points back and
   ends a mute it brought.

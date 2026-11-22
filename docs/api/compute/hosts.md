@@ -1,5 +1,5 @@
 # Hosts
 
-::: f9_swarm.compute.hosts
+::: f9_ai.compute.hosts
     options:
         show_root_heading: true

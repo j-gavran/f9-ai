@@ -1,11 +1,11 @@
 import pytest
 
-from f9_swarm.config import load_config
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import lifecycle
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.hub import Hub, NotFound, route
-from f9_swarm.swarm.powers import Actor, Forbidden
+from f9_ai.config import load_config
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import lifecycle
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.hub import Hub, NotFound, route
+from f9_ai.swarm.powers import Actor, Forbidden
 
 ROLES = {
     "worker": {"mode": "read", "task_tokens": 1000, "task_minutes": 10},

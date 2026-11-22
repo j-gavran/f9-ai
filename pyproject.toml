@@ -1,7 +1,7 @@
 [project]
-name = "f9-swarm"
+name = "f9-ai"
 version = "0.1.0"
-description = "A swarm of locally served LLM agents working toward one goal, on the group's GPU pcs"
+description = "Models, sources and agents in your own Claude Code"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-f9-swarm = "f9_swarm.cli.main:main"
+f9-ai = "f9_ai.cli.main:main"
 
 [dependency-groups]
 dev = [
@@ -36,7 +36,7 @@ requires = ["uv_build>=0.12,<0.13"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-root = ""  # the package is f9_swarm/ at the root, with no src/
+module-root = ""  # the package is f9_ai/ at the root, with no src/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

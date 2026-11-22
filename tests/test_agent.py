@@ -6,8 +6,8 @@ import httpx2
 import openai
 import pytest
 
-from f9_swarm.agents import agent as agent_module
-from f9_swarm.agents.agent import (
+from f9_ai.agents import agent as agent_module
+from f9_ai.agents.agent import (
     ELIDED,
     FULL,
     NOTES,
@@ -26,10 +26,10 @@ from f9_swarm.agents.agent import (
     preview,
     system_prompt,
 )
-from f9_swarm.agents.model import Reply, ToolCall
-from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.agents.tools import Tools
-from f9_swarm.agents.transcript import run_events
+from f9_ai.agents.model import Reply, ToolCall
+from f9_ai.agents.runs import Run, RunStore
+from f9_ai.agents.tools import Tools
+from f9_ai.agents.transcript import run_events
 
 
 class FakeModel:

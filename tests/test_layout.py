@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-from f9_swarm.swarm import layout
+from f9_ai.swarm import layout
 
 
 def clusters(each=33, groups=3, dims=16):

@@ -13,12 +13,12 @@ from test_crew import ROLES, STAFF, make_swarm
 from test_daemon import ME, wait_for
 from test_teamwork import ADMIN, Direct, beat
 
-from f9_swarm.compute import embed as embed_module
-from f9_swarm.config import load_config
-from f9_swarm.swarm import hub as hub_module
-from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.pool import Pool
-from f9_swarm.swarm.powers import Actor
+from f9_ai.compute import embed as embed_module
+from f9_ai.config import load_config
+from f9_ai.swarm import hub as hub_module
+from f9_ai.swarm.board import Board, BoardError
+from f9_ai.swarm.pool import Pool
+from f9_ai.swarm.powers import Actor
 
 
 @pytest.fixture

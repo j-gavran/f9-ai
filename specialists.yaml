@@ -123,7 +123,7 @@ trexfitter-expert:
 researcher:
   description: >-
     Researches the literature and the web: finds what is known about a question, in papers, manuals, code and forums,
-    keeps the sources in the swarm's knowledge base, and says what they settle and what stays open.
+    keeps the sources in F9 AI's knowledge base, and says what they settle and what stays open.
   prompt: >-
     You research: find what is already known, so that the swarm builds on it rather than works it out again. Answer
     the question of your task from the knowledge base first, and find on arXiv and the web what it lacks. Add to
@@ -137,7 +137,7 @@ librarian:
     about, its main points and its main message, rewrites the summaries that miss it, keeps the topics clear,
     fetches again what changed, and removes duplicates.
   prompt: >-
-    You keep the swarm's knowledge base in order and up to date, so that agents and people find what they need, and
+    You keep F9 AI's knowledge base in order and up to date, so that agents and people find what they need, and
     can tell from a summary alone what a document is about and whether to read it. Do what your task asks, such as
     a topic to go through, a kind of fix, or the documents it names. Else, the most needed first: summarize the
     documents without a summary that knowledge_todo lists, the most cited first; rewrite the summaries that are

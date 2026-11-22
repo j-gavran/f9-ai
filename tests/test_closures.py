@@ -4,11 +4,11 @@ from test_integration import ADMIN, accept, make_team
 from test_shared_work import call, git, work
 from test_teamwork import Direct
 
-from f9_swarm.swarm.admin import briefing
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.checks import facts
-from f9_swarm.swarm.closures import labels_of, read_file
-from f9_swarm.swarm.powers import Actor
+from f9_ai.swarm.admin import briefing
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.checks import facts
+from f9_ai.swarm.closures import labels_of, read_file
+from f9_ai.swarm.powers import Actor
 
 COMMENTS = [
     {"label": "EB1:M1", "text": "x must be two"},
@@ -68,7 +68,7 @@ def test_accepted_work_closes_its_review_comments_in_a_table(team, monkeypatch):
         f"| EB1:M2 | Add z \\| and say why | in progress | tasks t{later} | - |",
         "| EB1:m3 | A typo | open | - | - |",
     ]
-    assert "Review comments: 1 of 3 closed, 1 in progress, 1 open: EB1:m3 (`f9-swarm closures`" in briefing(hub.crew)
+    assert "Review comments: 1 of 3 closed, 1 in progress, 1 open: EB1:m3 (`f9-ai closures`" in briefing(hub.crew)
     assert f"## The review comments\n\n{found['table']}" in hub.report()
     assert "closure table of the review comments" in hub.board.get_task(hub.crew.draft("report"))["detail"]
 

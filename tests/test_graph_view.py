@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from f9_swarm.web import page
+from f9_ai.web import page
 
-ROOT = Path(__file__).resolve().parents[1] / "f9_swarm"
+ROOT = Path(__file__).resolve().parents[1] / "f9_ai"
 GRAPH = ROOT / "board_graph" / "graph.js"
 SITE = ROOT / "web" / "site.html"
 NODE = pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

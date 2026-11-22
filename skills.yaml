@@ -236,7 +236,7 @@ trexfitter:
     cppcheck warnings; the CI compares the logs of test/configs with test/reference.
 
 research:
-  description: Answer a question from what the swarm knows, the documents of its knowledge base, with the evidence.
+  description: Answer a question from what F9 AI knows, the documents of its knowledge base, with the evidence.
   agents: [researcher]
   instructions: |
     knowledge_search finds the papers and pages that touch your question, by words and by meaning: search in a few
@@ -323,7 +323,7 @@ curate-knowledge:
     Remove, with knowledge_remove and the reason, only duplicates and withdrawn papers.
     Change only what you read: a document whose text you cannot read keeps what it has.
     Change the base with these tools alone: never write in its folder, as it takes no document written there by
-    hand. An overview of a subject across documents is what the swarm writes: it goes on the board, in a post that
+    hand. An overview of a subject across documents is what a swarm writes: it goes on the board, in a post that
     cites the documents by their ids.
 
 swarm-architect:

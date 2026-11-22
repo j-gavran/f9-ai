@@ -4,8 +4,8 @@ import time
 
 import pytest
 
-from f9_swarm.swarm.admin import WAKE
-from f9_swarm.swarm.executor import LocalExecutor, task_key, task_of_key
+from f9_ai.swarm.admin import WAKE
+from f9_ai.swarm.executor import LocalExecutor, task_key, task_of_key
 
 SLEEPER = "import sys, time\ntime.sleep(float(sys.argv[1]))\nsys.exit(int(sys.argv[2]))\n"
 

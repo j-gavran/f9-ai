@@ -1,10 +1,10 @@
 [project]
 
-site_name = "F9 Swarm Documentation"
+site_name = "F9 AI Documentation"
 site_dir = "public"
-site_description = "Documentation for F9 Swarm, an agentic swarm framework for high energy physics research"
+site_description = "Documentation for F9 AI: models, sources and agents in your own Claude Code"
 
-repo_url = "https://gitlab.cern.ch/ijs-f9-ljubljana/f9-swarm"
+repo_url = "https://gitlab.cern.ch/ijs-f9-ljubljana/f9-ai"
 
 extra_css = ["stylesheets/extra.css"]
 
@@ -18,21 +18,23 @@ nav = [
     { "Without a Board" = "start/without-a-board.md" },
     { "For AI Assistants" = "start/assistants.md" },
   ] },
-  { Swarm = [
-    { "How the Swarm Works" = "swarm/how-it-works.md" },
+  { Sources = [
+    { "The Knowledge Base" = "sources/knowledge.md" },
+    { "The Code Base" = "sources/code-base.md" },
+    { "ATLAS Search" = "sources/atlas.md" },
+    { Indico = "sources/indico.md" },
+  ] },
+  { Swarms = [
+    { "How a Swarm Works" = "swarm/how-it-works.md" },
     { "Running a Swarm" = "swarm/running.md" },
     { "Agents and Tasks" = "swarm/members.md" },
-    { "The Knowledge Base" = "swarm/knowledge.md" },
-    { "The Code Base" = "swarm/code-base.md" },
-    { "ATLAS Search" = "swarm/atlas.md" },
-    { Indico = "swarm/indico.md" },
-    { "The Swarm's Masters" = "swarm/master.md" },
     { "Prompt Optimization" = "swarm/optimize.md" },
     { Reputation = "swarm/reputation.md" },
     { Design = "swarm/design.md" },
     { "Cost Plan" = "swarm/cost-plan.md" },
     { Roadmap = "swarm/roadmap.md" },
   ] },
+  { Masters = "masters.md" },
   { Compute = [
     { "How It Works" = "compute/how-it-works.md" },
     { "Local Models" = "compute/models.md" },
@@ -117,8 +119,8 @@ nav = [
 
 variant = "modern"
 
-logo = "images/f9swarm_emblem.png"
-favicon = "images/f9swarm_favicon.png"
+logo = "images/f9ai.svg"
+favicon = "images/f9ai-emblem.svg"
 
 features = [
   "navigation.sections",

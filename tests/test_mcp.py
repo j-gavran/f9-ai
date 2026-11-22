@@ -5,12 +5,12 @@ import subprocess
 
 import pytest
 
-from f9_swarm.agents.sandbox import RUN_VARIABLE
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm import branches, mcp
-from f9_swarm.swarm.admin import SPECS, AdminTools
-from f9_swarm.swarm.mcp import BoardServer
-from f9_swarm.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
+from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm import branches, mcp
+from f9_ai.swarm.admin import SPECS, AdminTools
+from f9_ai.swarm.mcp import BoardServer
+from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
 
 
 class FakeHub:

@@ -14,16 +14,16 @@ import pytest
 from test_daemon import ME, runner, swarm, wait_for  # noqa: F401  the fixtures
 from test_site import FRONT, run_front
 
-from f9_swarm.config import load_config
-from f9_swarm.swarm import daemon as daemon_module
-from f9_swarm.swarm import hub as hub_module
-from f9_swarm.swarm import mail
-from f9_swarm.swarm.board import Board, BoardError
-from f9_swarm.swarm.hub import NotFound
-from f9_swarm.swarm.lifecycle import SwarmConfig
-from f9_swarm.swarm.pool import Pool
-from f9_swarm.swarm.powers import Forbidden
-from f9_swarm.swarm.recurring import (
+from f9_ai.config import load_config
+from f9_ai.swarm import daemon as daemon_module
+from f9_ai.swarm import hub as hub_module
+from f9_ai.swarm import mail
+from f9_ai.swarm.board import Board, BoardError
+from f9_ai.swarm.hub import NotFound
+from f9_ai.swarm.lifecycle import SwarmConfig
+from f9_ai.swarm.pool import Pool
+from f9_ai.swarm.powers import Forbidden
+from f9_ai.swarm.recurring import (
     RETRY_SECONDS,
     Recurring,
     Schedules,
@@ -47,7 +47,7 @@ FORM = {
 
 @pytest.fixture
 def local():
-    """Set the local clock to Ljubljana's, as on the swarm's machine, for the test."""
+    """Set the local clock to Ljubljana's, as on F9 AI's machine, for the test."""
     old = os.environ.get("TZ")
     os.environ["TZ"] = "Europe/Ljubljana"
     time.tzset()
@@ -206,7 +206,7 @@ def test_a_run_that_does_not_open_is_tried_again_until_it_does(board):
     entry = schedules.entries["hep-ml-papers"]
     entry.created = time.time() - 3 * 86400
     run = run_name("hep-ml-papers", latest(entry.times, time.time()))
-    opener.failure = BoardError("Your runner does not run: start it with `f9-swarm login` on your machine.")
+    opener.failure = BoardError("Your runner does not run: start it with `f9-ai login` on your machine.")
     schedules.step()
     settle(schedules)
     assert entry.error.startswith(f"The run of {run} did not open: Your runner does not run")
@@ -327,7 +327,7 @@ def test_a_final_report_goes_out_by_mail_with_its_title_and_what_it_cost(local, 
     forum.set("goal_post", str(forum.post("admin", "goal", "New HEP ML papers", "Add them.", whole=True)))
     forum.set("report_post", str(forum.post("admin", "report", "Final report", "Four papers.", whole=True)))
     subject, text = mail.report_mail(forum, "hep-ml-papers-20261123-0600", "hep-ml-papers")
-    assert subject == "F9 Swarm: New HEP ML papers (2026-11-23)"
+    assert subject == "F9 AI: New HEP ML papers (2026-11-23)"
     assert text.startswith(
         "New HEP ML papers\n\nSwarm hep-ml-papers-20261123-0600, from 2026-11-23 06:00 to 2026-11-23 07:30: $0.00 and "
         "0.00 GPU-hours.\n\nFour papers.\n"
@@ -347,7 +347,7 @@ def test_a_final_report_goes_out_by_mail_with_its_title_and_what_it_cost(local, 
     mail.send(SwarmConfig(), "me@example.org", subject, text)
     [message] = Server.sent
     assert (message["To"], message["Subject"], Server.reached) == ("me@example.org", subject, ("localhost", 25))
-    assert message["From"].startswith("F9 Swarm <f9-swarm@") and message.get_content() == text
+    assert message["From"].startswith("F9 AI <f9-ai@") and message.get_content() == text
 
 
 def test_a_background_swarm_takes_only_what_no_other_swarm_waits_for(config_file, tmp_path):
@@ -362,7 +362,7 @@ def test_a_background_swarm_takes_only_what_no_other_swarm_waits_for(config_file
     pool.demand[("hunt", "claude")] = (time.time(), "bob")  # another swarm waits for it
     assert not pool.admits("papers", ME, "claude", None)
     pool.demand.clear()
-    pool.start("hunt", "bob", "t1", "f9_swarm.swarm.member", [], {}, board.path, "claude", False)
+    pool.start("hunt", "bob", "t1", "f9_ai.swarm.member", [], {}, board.path, "claude", False)
     pool.demand[("papers", "claude")] = (time.time(), ME)  # it waits, holding less than bob: nobody waits for it
     assert pool.admits("hunt", "bob", "claude", None)
     pool.background = set()
@@ -475,7 +475,7 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
     daemon.hubs[run].stop()
     wait_for(lambda: len(sent) == 2, 30)
     assert sorted(to for to, _, _ in sent) == ["bob@example.org", "me@example.org"]  # one mail each
-    assert all(subject.startswith("F9 Swarm: New HEP ML papers (") for _, subject, _ in sent)
+    assert all(subject.startswith("F9 AI: New HEP ML papers (") for _, subject, _ in sent)
     assert "a subscriber of the recurring swarm hep-ml-papers" in sent[0][2]
     assert "The final report was mailed to 2 of 2 address(es)." in [
         event["reason"] for event in board.events_of(("mail",))

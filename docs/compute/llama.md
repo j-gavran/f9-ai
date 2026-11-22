@@ -6,7 +6,7 @@ ceph serves every pc, so it must run on all their CPUs and GPUs.
 ## Why a portable build
 
 The pcs differ, in their CPUs and their GPUs: some CPUs have AVX-512 and some only AVX2, and the GPUs are of more
-than one CUDA architecture. `f9-swarm check` lists the GPU of each pc of `hosts`, and on a pc
+than one CUDA architecture. `f9-ai check` lists the GPU of each pc of `hosts`, and on a pc
 `nvidia-smi --query-gpu=name,compute_cap --format=csv` gives its compute capability: 7.5 is the architecture
 `sm_75`, 8.9 is `sm_89`.
 
@@ -66,7 +66,7 @@ cp bin/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llama
 
 `server.binary` in `config.yaml` points there. A new llama.cpp can change how a chat template, or the tool calls
 in it, is read, so run a small task on every model before you rely on it, each on a pc of its own
-(`f9-swarm run --model NAME --host PC "..."`), and read the memory each takes in `f9-swarm check`. Check it on one pc
+(`f9-ai run --model NAME --host PC "..."`), and read the memory each takes in `f9-ai check`. Check it on one pc
 of each kind of CPU and GPU before you rely on it, by the pc's ssh name in `hosts`:
 
 ```bash
@@ -75,7 +75,7 @@ ssh PC /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server --li
 
 !!! warning "Servers keep the binary they started with"
     A running server keeps its binary loaded, so a new build reaches a pc only when its server next starts.
-    The swarm takes any process of the configured binary for one of its servers, so install a new build
+    F9 AI takes any process of the configured binary for one of its servers, so install a new build
     under the same path, or stop the running servers first.
 
 ## Upgrade

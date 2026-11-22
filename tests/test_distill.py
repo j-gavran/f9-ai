@@ -15,14 +15,14 @@ from test_integration import ADMIN
 from test_master import call, master  # noqa: F401  the fixture
 from test_shared_work import git
 
-from f9_swarm.swarm.admin import MANUAL
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.corpus import Scrubber
-from f9_swarm.swarm.distill import prompts_of
-from f9_swarm.swarm.library import Library
-from f9_swarm.swarm.subagents import Subagent
+from f9_ai.swarm.admin import MANUAL
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.corpus import Scrubber
+from f9_ai.swarm.distill import prompts_of
+from f9_ai.swarm.library import Library
+from f9_ai.swarm.subagents import Subagent
 
-FRONT = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "front.html"
+FRONT = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "front.html"
 
 
 def test_the_corpus_takes_the_secrets_out_of_every_text():
@@ -30,7 +30,7 @@ def test_the_corpus_takes_the_secrets_out_of_every_text():
     text = (
         "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz and glpat-abcdefghijklmnop1234 then password=hunter2hunter2 "
         "with Authorization: Bearer abcdefghijklmnopqrstuvwx, KRB5CCNAME=FILE:/tmp/krb5cc_1234 and /tmp/krb5cc_99, "
-        "F9_SWARM_TOKEN=abcdefgh12345678 and ?token=Board-token-of-a-user-1234 and\n"
+        "F9_AI_TOKEN=abcdefgh12345678 and ?token=Board-token-of-a-user-1234 and\n"
         "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
         "task_tokens: 150000, max_turns: 15"
     )

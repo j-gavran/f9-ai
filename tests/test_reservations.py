@@ -1,4 +1,4 @@
-"""The pcs the users reserve: from now or from a time to come, on the Compute page, with `f9-swarm complain`, or from
+"""The pcs the users reserve: from now or from a time to come, on the Compute page, with `f9-ai complain`, or from
 their own Claude Code; the swarm keeps off a pc while its reservation holds, stops its servers there, and its agents
 go on on other pcs.
 """
@@ -16,19 +16,19 @@ from test_allocations import pool  # noqa: F401  the fixture
 from test_daemon import ME, wait_for
 from test_master import call, master, swarm  # noqa: F401  the fixtures
 
-from f9_swarm.agents import model as model_module
-from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.cli import complain as complain_commands
-from f9_swarm.cli import main as cli
-from f9_swarm.compute.hosts import HostState, ServerState
-from f9_swarm.config import load_config
-from f9_swarm.swarm import member
-from f9_swarm.swarm import pool as pool_module
-from f9_swarm.swarm.allocations import Allocations, why_out
-from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.link import DaemonLink
-from f9_swarm.swarm.pool import Pool, PoolExecutor, Runner, state_to_json
-from f9_swarm.swarm.reservations import (
+from f9_ai.agents import model as model_module
+from f9_ai.agents.runs import Run, RunStore
+from f9_ai.cli import complain as complain_commands
+from f9_ai.cli import main as cli
+from f9_ai.compute.hosts import HostState, ServerState
+from f9_ai.config import load_config
+from f9_ai.swarm import member
+from f9_ai.swarm import pool as pool_module
+from f9_ai.swarm.allocations import Allocations, why_out
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.link import DaemonLink
+from f9_ai.swarm.pool import Pool, PoolExecutor, Runner, state_to_json
+from f9_ai.swarm.reservations import (
     AHEAD_DAYS,
     MOST_MINUTES,
     Reservation,
@@ -48,7 +48,7 @@ from f9_swarm.swarm.reservations import (
     times_of,
     when,
 )
-from f9_swarm.swarm.resources import AssistantTools
+from f9_ai.swarm.resources import AssistantTools
 
 PCS = {"pc02": "f9pc02.ijs.si", "pc12": "f9pc12.ijs.si"}
 HOUR = 3600.0
@@ -86,7 +86,7 @@ def test_a_reservation_names_a_pc_by_its_name_address_or_number_and_starts_withi
     assert [pc_of(PCS, text) for text in ("12", "pc12", "f9pc12", "f9pc12.ijs.si", " 12 ")] == ["pc12"] * 5
     assert pc_of(PCS, "2") == pc_of(PCS, "02") == "pc02"
     for text in ("7", "pc7", "", "twelve"):
-        with pytest.raises(ValueError, match="is not a GPU pc of the swarm: pc02, pc12"):
+        with pytest.raises(ValueError, match="is not a GPU pc of F9 AI: pc02, pc12"):
             pc_of(PCS, text)
     assert minutes_of(30) == minutes_of("30") == 30.0 and minutes_of(MOST_MINUTES) == MOST_MINUTES
     for value in (0, MOST_MINUTES + 1, "x", None, [30]):
@@ -129,7 +129,7 @@ def test_when_a_reservation_holds_reads_as_times_of_today_and_with_their_day_aft
         "reservation": {"id": "r1", "pc": "pc12", "user": "bob", "since": time.time() - 1, "until": until},
         "servers": ["m"], "asked": ["bob"],
     }  # fmt: skip
-    keeps = f"The swarm keeps off pc12 until {when(until)}: it starts nothing there."
+    keeps = f"F9 AI keeps off pc12 until {when(until)}: it starts nothing there."
     then = "Then it uses pc12 again only once its GPU is free."
     assert reserved_lines(found) == [keeps, "Its servers there stop now: m. Their agents go on on other pcs.", then]
     found["asked"] = []  # no runner reaches the pcs
@@ -146,7 +146,7 @@ def test_when_a_reservation_holds_reads_as_times_of_today_and_with_their_day_aft
         "until": noon + 29 * HOUR,
     }
     assert reserved_lines(found, noon) == [
-        "The swarm keeps off pc12 from Sat 14 Nov 09:00 until 17:00: it starts nothing there then, and its servers there "
+        "F9 AI keeps off pc12 from Sat 14 Nov 09:00 until 17:00: it starts nothing there then, and its servers there "
         "stop as it begins.",
         then,
     ]
@@ -238,7 +238,7 @@ def test_a_user_reserves_a_pc_on_the_website_from_now_or_later_and_a_master_rele
     out = call(master, master.bob, "/api/out").json()
     assert out["out"] == {"b": ["*"]} and out["reserved"] == {"b": {"user": "bob", "until": held["until"]}}
     wrong = call(master, master.bob, "/api/reservations", {"pc": "7", "minutes": 30})
-    assert wrong.status_code == 400 and wrong.json()["error"] == "7 is not a GPU pc of the swarm: a, b."
+    assert wrong.status_code == 400 and wrong.json()["error"] == "7 is not a GPU pc of F9 AI: a, b."
     long = call(master, master.bob, "/api/reservations", {"pc": "a", "minutes": MOST_MINUTES + 1})
     assert long.status_code == 400 and "1 minute to 7 days" in long.json()["error"]
     far = call(master, master.bob, "/api/reservations", {"pc": "a", "minutes": 60, "start": time.time() + 31 * 86400})
@@ -272,25 +272,25 @@ def test_a_user_reserves_a_pc_on_the_website_from_now_or_later_and_a_master_rele
     assert call(master, master.bob, "/api/reservations/stop", {"pc": "a"}).status_code == 404
     reasons = [event["reason"] for event in daemon.board.events(limit=20) if event["kind"] == "reservation"][::-1]
     assert reasons[:2] == [
-        f"{why}: the swarm keeps off it",
-        f"bob reserved a {span_text(Reservation(**coming))}: the swarm keeps off it",
+        f"{why}: F9 AI keeps off it",
+        f"bob reserved a {span_text(Reservation(**coming))}: F9 AI keeps off it",
     ]
-    assert f"bob reserved b {span_text(Reservation(**overnight))}: the swarm keeps off it" in reasons
+    assert f"bob reserved b {span_text(Reservation(**overnight))}: F9 AI keeps off it" in reasons
     assert f"bob released their reservation of b {span_text(Reservation(**overnight))}" in reasons
     assert reasons[-3:] == [
         f"bob released their reservation of a {span_text(Reservation(**coming))}",
         f"{ME} released bob's reservation of b until {when(held['until'])}",
         f"{ME} released their reservation of a until {when(mine['until'])}",
     ]
-    # `f9-swarm complain`: the same reservation, of 30 minutes from now.
+    # `f9-ai complain`: the same reservation, of 30 minutes from now.
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     assert complain_commands.complain("2", link, master.bob) == 1  # no pc 2
-    assert "2 is not a GPU pc of the swarm: a, b.\n" in capsys.readouterr().err  # the daemon's threads log there too
+    assert "2 is not a GPU pc of F9 AI: a, b.\n" in capsys.readouterr().err  # the daemon's threads log there too
     assert complain_commands.complain("a", link, master.bob) == 0
     [kept] = daemon.pool.reservations_now()
     assert (kept.pc, kept.user, round(kept.until - kept.since)) == ("a", "bob", 1800)
     assert capsys.readouterr().out == (
-        f"The swarm keeps off a until {when(kept.until)}: it starts nothing there.\n"
+        f"F9 AI keeps off a until {when(kept.until)}: it starts nothing there.\n"
         "Then it uses a again only once its GPU is free.\n"  # no server of the swarm seen there
         "The Compute page of the website reserves a pc for longer, or for later, and releases it early.\n"
     )
@@ -298,7 +298,7 @@ def test_a_user_reserves_a_pc_on_the_website_from_now_or_later_and_a_master_rele
 
 def test_complain_needs_your_login(config_file, capsys):
     assert cli.main(["complain", "--pc", "12", "--config", str(config_file())]) == 1
-    assert "You are not signed in to the swarm: run `f9-swarm login`." in capsys.readouterr().err
+    assert "You are not signed in to F9 AI: run `f9-ai login`." in capsys.readouterr().err
     with pytest.raises(SystemExit):
         cli.main(["complain", "--config", str(config_file())])  # which pc, it must say
     args = argparse.Namespace(pc="12")
@@ -317,20 +317,20 @@ def test_your_own_claude_code_reserves_a_pc_from_now_or_for_a_night_and_gives_it
         def post(self, path, data):
             posted.append((path, data))
             if data["pc"] == "7":
-                raise HubError("7 is not a GPU pc of the swarm: a, b.")
+                raise HubError("7 is not a GPU pc of F9 AI: a, b.")
             reservation = coming if data.get("start") or data["pc"] == "13" else held
             if path.endswith("/release"):
                 return {"released": "pc12", "reservation": reservation}
             return {"reservation": reservation, "servers": [] if data.get("start") else ["m"], "asked": [ME]}
 
     tools = AssistantTools(config, tmp_path / "config.yaml", None)
-    assert tools.call("reserve_pc", json.dumps({"pc": "12"})) == "Error: Log in first, with f9-swarm login."
+    assert tools.call("reserve_pc", json.dumps({"pc": "12"})) == "Error: Log in first, with f9-ai login."
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon())
     assert {"reserve_pc", "release_pc"} <= {schema["function"]["name"] for schema in tools.schemas()}
     said = tools.call("reserve_pc", json.dumps({"pc": "12"}))
     assert posted[-1] == ("/api/reservations", {"pc": "12", "minutes": 30, "start": None, "end": None})  # a complaint
     assert said == (
-        f"The swarm keeps off pc12 until {when(until)}: it starts nothing there. Its servers there stop now: m. Their "
+        f"F9 AI keeps off pc12 until {when(until)}: it starts nothing there. Its servers there stop now: m. Their "
         "agents go on on other pcs. Then it uses pc12 again only once its GPU is free. release_pc gives it back early, "
         "or cancels it."
     )
@@ -339,12 +339,12 @@ def test_your_own_claude_code_reserves_a_pc_from_now_or_for_a_night_and_gives_it
     asked = {"pc": "12", "start": night.strftime("%Y-%m-%d %H:%M"), "end": (night + dt.timedelta(hours=9)).isoformat()}
     said = tools.call("reserve_pc", json.dumps(asked))  # a night, by the local clock
     assert posted[-1][1] == {"pc": "12", "minutes": 30, "start": night.timestamp(), "end": night.timestamp() + 9 * HOUR}
-    assert said.startswith(f"The swarm keeps off pc12 {span_text(Reservation(**coming))}: it starts nothing there then")
+    assert said.startswith(f"F9 AI keeps off pc12 {span_text(Reservation(**coming))}: it starts nothing there then")
     wrong = tools.call("reserve_pc", json.dumps({"pc": "12", "start": "tonight"}))
     assert wrong == "Error: The start is a time as YYYY-MM-DD HH:MM, not 'tonight'."
-    assert tools.call("reserve_pc", json.dumps({"pc": "7"})) == "Error: 7 is not a GPU pc of the swarm: a, b."
+    assert tools.call("reserve_pc", json.dumps({"pc": "7"})) == "Error: 7 is not a GPU pc of F9 AI: a, b."
     said = tools.call("release_pc", json.dumps({"pc": "12"}))
-    assert said == "pc12 is the swarm's again: it uses it once its GPU is free."
+    assert said == "pc12 is F9 AI's again: it uses it once its GPU is free."
     assert posted[-1] == ("/api/reservations/release", {"pc": "12"})
     said = tools.call("release_pc", json.dumps({"pc": "13"}))  # none holds now: the next is cancelled
     assert said == f"Your reservation of pc12 {span_text(Reservation(**coming))} is cancelled."

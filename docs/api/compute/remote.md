@@ -1,5 +1,5 @@
 # Remote
 
-::: f9_swarm.compute.remote
+::: f9_ai.compute.remote
     options:
         show_root_heading: true

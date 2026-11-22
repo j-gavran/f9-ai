@@ -18,18 +18,18 @@ from test_master import call, master  # noqa: F401  the fixture
 from test_shared_work import Script
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.cli.swarm import subforum_config
-from f9_swarm.config import PromptsFile, load_config
-from f9_swarm.swarm import executor as executor_module
-from f9_swarm.swarm import lifecycle, member
-from f9_swarm.swarm.admin import AdminTools, manual_of
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.crew import TAKEN_SKILLS
-from f9_swarm.swarm.distill import cap_of
-from f9_swarm.swarm.hub import Hub, route
-from f9_swarm.swarm.library import Library
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.subagents import Subagent
+from f9_ai.cli.swarm import subforum_config
+from f9_ai.config import PromptsFile, load_config
+from f9_ai.swarm import executor as executor_module
+from f9_ai.swarm import lifecycle, member
+from f9_ai.swarm.admin import AdminTools, manual_of
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.crew import TAKEN_SKILLS
+from f9_ai.swarm.distill import cap_of
+from f9_ai.swarm.hub import Hub, route
+from f9_ai.swarm.library import Library
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.subagents import Subagent
 
 HISTOS = "Book every histogram with its systematic variations. Run the closure test before you report."
 
@@ -187,7 +187,7 @@ def test_a_version_of_the_prompts_stands_for_the_know_how_of_the_skills_it_has(c
     assert found.skills["pytest"].instructions == "Run pytest."  # what the version does not have stays
     assert "Design the crew from the areas of the goal." in manual_of(found)
     assert "Hire planners first." in manual_of(config)
-    # `f9-swarm manual` reads the Admin's manual of the subforum, with its version.
+    # `f9-ai manual` reads the Admin's manual of the subforum, with its version.
     assert "Design the crew from the areas of the goal." in manual_of(subforum_config(config, path, str(folder)))
     assert cap_of("skills/architect.md", {"role_words": 10, "admin_words": 20, "skill_words": 30}) == 30
 
@@ -230,7 +230,7 @@ def test_a_distillation_optimizes_the_skills_when_asked(board_with_work, monkeyp
 
 
 def test_the_library_tab_shows_both_libraries_to_everyone_and_the_distillation_offers_the_skills():
-    web = Path(__file__).resolve().parents[1] / "f9_swarm" / "web"
+    web = Path(__file__).resolve().parents[1] / "f9_ai" / "web"
     page = (web / "front.html").read_text()
     view = page[page.index("async function viewLibrary(") : page.index("// A user adds a role or a skill")]
     assert "${libraryRoles(data.roles)}" in view and "${librarySkills(data.skills)}" in view

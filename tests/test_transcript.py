@@ -1,5 +1,5 @@
-from f9_swarm.agents.runs import Run
-from f9_swarm.agents.transcript import RUN_ID, run_events
+from f9_ai.agents.runs import Run
+from f9_ai.agents.transcript import RUN_ID, run_events
 
 
 def test_a_transcript_is_a_timeline_of_turns_and_tool_outputs():

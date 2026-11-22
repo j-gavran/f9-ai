@@ -4,15 +4,15 @@ import time
 import pytest
 from test_crew import ROLES, STAFF, add_task, end_processes, finish, make_swarm
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import MANUAL, AdminTools
-from f9_swarm.swarm.board import BoardError
-from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.hub import NotFound, route
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.roles import spec_of
-from f9_swarm.swarm.tools import SwarmTools, render
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import MANUAL, AdminTools
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.hub import NotFound, route
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.roles import spec_of
+from f9_ai.swarm.tools import SwarmTools, render
 
 ADMIN = Actor("admin", "admin")
 

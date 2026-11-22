@@ -4,12 +4,14 @@
   padding: 0;
 }
 
-/* the emblem is 3:2, keep the header row at the theme height */
+/* the logo is wide: at its own width, and white on the dark scheme */
 .md-header__button.md-logo img {
-  height: 1.6rem;
-  aspect-ratio: 3 / 2;
-  border-radius: 0.2rem;
-  object-fit: cover;
+  height: 1rem;
+  width: auto;
+}
+
+[data-md-color-scheme="slate"] .md-logo img {
+  content: url("../images/f9ai-white.svg");
 }
 
 /* the theme puts the tab labels 0.8rem below the header row, bring them closer */
@@ -22,11 +24,11 @@
 }
 
 .md-nav .md-nav__title[for="__drawer"] .md-logo img {
-  height: 2.4rem;
+  height: 1.4rem;
   width: auto;
 }
 
-/* colours of the logo: navy #070b1e, blue #3d8bfd, light blue #6ab8ff, cyan #43e0ff, orange #ff9b1f */
+/* the theme's colours: blue #1f4fd1, navy #070b1e, light blue #3d8bfd and #6ab8ff, orange #ff9b1f */
 [data-md-color-scheme="default"][data-md-color-primary="custom"] {
   --md-primary-fg-color: #1f4fd1;
   --md-primary-fg-color--light: #3d8bfd;
@@ -43,7 +45,7 @@
   --md-accent-bg-color--light: #ffffffb3;
 }
 
-/* the dark scheme takes the navy of the logo as its background, and links in light blue */
+/* the dark scheme takes navy as its background, and links in light blue */
 [data-md-color-scheme="slate"][data-md-color-primary="custom"] {
   --md-primary-fg-color: #6ab8ff;
   --md-primary-fg-color--light: #9ccfff;
@@ -94,7 +96,7 @@
   letter-spacing: -0.01em;
 }
 
-/* the hero: a dark panel in both schemes, like the logo: a detector grid and the glow of a collision */
+/* the hero: a dark panel in both schemes, under the white logo: a detector grid and the glow of a collision */
 .md-typeset .f9-hero {
   --f9-navy: #070b1e;
   position: relative;
@@ -142,14 +144,6 @@
 
 .md-typeset .f9-hero h1 .headerlink {
   display: none;
-}
-
-/* "Swarm" in the blues of the logo */
-.f9-hero__swarm {
-  background: linear-gradient(90deg, #3d8bfd, #43e0ff);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
 }
 
 .md-typeset .f9-hero__tagline {
@@ -223,8 +217,6 @@
   width: 100%;
   max-width: 17rem;
   margin: 0 auto;
-  border-radius: 0.9rem;
-  box-shadow: 0 0 0 1px #6ab8ff33, 0 0.6rem 2.4rem #3d8bfd59;
 }
 
 /* the numbers: a strip under the hero */

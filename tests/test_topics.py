@@ -5,11 +5,11 @@ topics, and the staff of the subforums message each other.
 import pytest
 from test_subforums import make_forum
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm.board import Board, BoardError, topics_of
-from f9_swarm.swarm.client import HubClient, HubError
-from f9_swarm.swarm.powers import Actor, Forbidden
-from f9_swarm.swarm.tools import SwarmTools, render
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm.board import Board, BoardError, topics_of
+from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.powers import Actor, Forbidden
+from f9_ai.swarm.tools import SwarmTools, render
 
 
 @pytest.fixture

@@ -1,5 +1,5 @@
 # Reputation
 
-::: f9_swarm.swarm.reputation
+::: f9_ai.swarm.reputation
     options:
         show_root_heading: true

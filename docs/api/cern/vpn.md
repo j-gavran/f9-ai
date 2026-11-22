@@ -1,5 +1,5 @@
 # VPN
 
-::: f9_swarm.cern.vpn
+::: f9_ai.cern.vpn
     options:
         show_root_heading: true

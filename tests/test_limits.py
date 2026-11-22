@@ -10,12 +10,12 @@ import pytest
 from test_crew import ROLES, make_swarm
 from test_teamwork import ADMIN, Direct
 
-from f9_swarm.agents.tools import ToolsConfig
-from f9_swarm.swarm import admin as admin_module
-from f9_swarm.swarm import crew as crew_module
-from f9_swarm.swarm import member
-from f9_swarm.swarm.admin import AdminTools
-from f9_swarm.swarm.crew import (
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.swarm import admin as admin_module
+from f9_ai.swarm import crew as crew_module
+from f9_ai.swarm import member
+from f9_ai.swarm.admin import AdminTools
+from f9_ai.swarm.crew import (
     AREA_GOAL_CHARS,
     CHECKPOINT_CHARS,
     DIGEST_CHARS,
@@ -26,10 +26,10 @@ from f9_swarm.swarm.crew import (
     listed,
     related_section,
 )
-from f9_swarm.swarm.mcp import RUN_GUIDE, Checking
-from f9_swarm.swarm.powers import Actor
-from f9_swarm.swarm.resources import ResourceTools
-from f9_swarm.swarm.tools import SwarmTools, files_line
+from f9_ai.swarm.mcp import RUN_GUIDE, Checking
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.resources import ResourceTools
+from f9_ai.swarm.tools import SwarmTools, files_line
 
 CHANGES = "Changes: commit abc1234 on branch swarm/nan/t1-worker-1, so that a later task builds on them."
 WORKER = Actor("worker-1", "member")

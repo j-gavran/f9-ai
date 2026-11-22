@@ -1,4 +1,4 @@
-"""What the swarm's masters allocate: weights, caps and reserves of users and subforums on the models, subforums
+"""What F9 AI's masters allocate: weights, caps and reserves of users and subforums on the models, subforums
 kept off the GPU pcs, and pcs taken out of models; and how the pool, the hubs and the agents keep to them.
 """
 
@@ -12,11 +12,11 @@ import pytest
 from test_daemon import ME
 from test_master import call, logged, master, swarm  # noqa: F401  the fixtures
 
-from f9_swarm.agents.runs import Run, RunStore
-from f9_swarm.cli import master as master_commands
-from f9_swarm.config import load_config
-from f9_swarm.swarm import member
-from f9_swarm.swarm.allocations import (
+from f9_ai.agents.runs import Run, RunStore
+from f9_ai.cli import master as master_commands
+from f9_ai.config import load_config
+from f9_ai.swarm import member
+from f9_ai.swarm.allocations import (
     SETTING,
     Allocations,
     hosts_for,
@@ -26,12 +26,12 @@ from f9_swarm.swarm.allocations import (
     why_out,
     within,
 )
-from f9_swarm.swarm.board import Board
-from f9_swarm.swarm.client import HubError
-from f9_swarm.swarm.hub import route
-from f9_swarm.swarm.link import DaemonLink
-from f9_swarm.swarm.pool import ATLAS, Pool, PoolExecutor
-from f9_swarm.swarm.powers import Actor
+from f9_ai.swarm.board import Board
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.hub import route
+from f9_ai.swarm.link import DaemonLink
+from f9_ai.swarm.pool import ATLAS, Pool, PoolExecutor
+from f9_ai.swarm.powers import Actor
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def pool(config_file, tmp_path):
 
 def run(pool, forum, owner, key, model="m"):
     """Start process `key` of subforum `forum` of `owner` on `model`, as the crew does once the pool admits it."""
-    pool.start(forum, owner, key, "f9_swarm.swarm.member", [], {}, pool.board.path, model, False)
+    pool.start(forum, owner, key, "f9_ai.swarm.member", [], {}, pool.board.path, model, False)
 
 
 def test_the_allocations_load_tolerantly_and_say_what_holds_for_whom():
@@ -185,7 +185,7 @@ def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(mas
     )
     assert capped.json()["caps"] == {f"forum:{forum}|m": 1}
     assert logged(daemon.board.scope(forum)) == [
-        f"The swarm's master {ME} capped forum:{forum} at 1 agent(s) at once on m: x"
+        f"F9 AI's master {ME} capped forum:{forum} at 1 agent(s) at once on m: x"
     ]  # the subforum concerned hears of it
     call(
         master, master.mine, f"{path}/reserve", {"who": f"forum:{forum}", "model": "small", "agents": 2, "reason": "x"}
@@ -204,9 +204,9 @@ def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(mas
     assert call(master, master.bob, "/api/front").json()["allocations"] == rules  # every user reads them
     assert call(master, master.mine, "/api/master").json()["allocations"] == rules
     for wrong, why in (
-        (("weight", {"who": "user:carol", "weight": 2}), "Name a user of the swarm"),
+        (("weight", {"who": "user:carol", "weight": 2}), "Name a user of F9 AI"),
         (("weight", {"who": "user:bob", "weight": 0}), "more than 0"),
-        (("cap", {"who": "user:bob", "model": "nope", "agents": 1}), "nope is no model of the swarm"),
+        (("cap", {"who": "user:bob", "model": "nope", "agents": 1}), "nope is no model of F9 AI"),
         (("reserve", {"who": "user:bob", "model": "claude", "agents": 1}), "a model of the GPU pcs"),
         (("cap", {"who": "user:bob", "model": "m", "agents": 101}), "0 to 100 agents"),
         (("pc", {"pc": "a", "model": "small", "out": True}), "a serves no small"),
@@ -259,7 +259,7 @@ def test_the_pool_counts_the_subforums_that_share_a_model(pool):
     run(pool, "x", ME, "t1")
     run(pool, "y", "bob", "t2")
     run(pool, "z", "bob", "t3", "small")  # another model
-    pool.start("w", ME, "wake", "f9_swarm.swarm.wake", [], {}, pool.board.path, "m", False, own=True)
+    pool.start("w", ME, "wake", "f9_ai.swarm.wake", [], {}, pool.board.path, "m", False, own=True)
     assert pool.sharers("m", "x") == 2 and pool.sharers("m", "v") == 3  # not the Admin's wake, which is outside
     assert PoolExecutor(pool, "x", ME, pool.board).sharers("m") == 2  # what its crew sees
     pool.demand[("u", "m")] = (time.time(), "carol")  # u waits for it
@@ -280,7 +280,7 @@ def test_the_agents_of_an_owner_who_added_atlas_search_run_where_there_is_room_a
     pool.hello("frank", "pc5", {ATLAS: "no token of ATLAS Search"}, None)
     assert not pool.atlas_user("frank")  # its runner says why not
     assert PoolExecutor(pool, "w", "carol", pool.board).atlas() is True
-    assert pool.start("w", "carol", "t1", "f9_swarm.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"
+    assert pool.start("w", "carol", "t1", "f9_ai.swarm.member", [], {}, pool.board.path, "claude", False) == "bob"
     assert pool.serves("carol", "atlas") and not pool.serves("bob", "atlas")  # carol's runner reads it, for her agents
 
 
@@ -291,8 +291,8 @@ def test_whatever_starts_a_server_leaves_out_the_pcs_out_of_its_model_now(pool, 
     assert found == {"out": {"a": ["m"], "b": ["*"]}, "hours": {"b": "23:00-07:00"}, "closed": ["b"]}
     assert [host.name for host in hosts_for(config, "m", found["out"])] == []  # a out of m, b of all till 23:00
     assert [host.name for host in hosts_for(config, "small", found["out"])] == ["a"]
-    assert why_out(found, "b", "m") == "b takes the swarm's work only 23:00-07:00, as the swarm's masters allow it"
-    assert why_out(found, "a", "m") == "the swarm's masters took a out of m"
+    assert why_out(found, "b", "m") == "b takes F9 AI's work only 23:00-07:00, as F9 AI's masters allow it"
+    assert why_out(found, "a", "m") == "F9 AI's masters took a out of m"
     assert leaving_out(config, "small", found["out"]).swarm.skip_hosts == [*config.swarm.skip_hosts, "b"]
     assert leaving_out(config, "small", {}) is config  # for the embedder and Docling, which look over the pcs
     pool.allocate(Allocations(out={"a": ["*"]}))
@@ -301,8 +301,8 @@ def test_whatever_starts_a_server_leaves_out_the_pcs_out_of_its_model_now(pool, 
 
 
 def test_a_server_starts_on_no_pc_out_of_its_model(config_file, monkeypatch, capsys):
-    from f9_swarm.cli import main as cli
-    from f9_swarm.compute import hosts
+    from f9_ai.cli import main as cli
+    from f9_ai.compute import hosts
 
     path = config_file(daemon={"login_first": True})
     started = []
@@ -311,14 +311,14 @@ def test_a_server_starts_on_no_pc_out_of_its_model(config_file, monkeypatch, cap
     found = {"out": {"b": ["*"]}, "hours": {"b": "23:00-07:00"}, "closed": ["b"]}
     monkeypatch.setattr(cli, "user_client", lambda config: SimpleNamespace(get=lambda path: found))
     assert cli.main(["server", "start", "b", "--config", str(path)]) == 1
-    assert started == [] and "b takes the swarm's work only 23:00-07:00" in capsys.readouterr().err
+    assert started == [] and "b takes F9 AI's work only 23:00-07:00" in capsys.readouterr().err
     assert cli.main(["server", "start", "a", "--config", str(path)]) == 0 and started == [("a", "m")]
     monkeypatch.setattr(cli, "user_client", lambda config: None)
     with pytest.raises(SystemExit):  # the daemon says which pcs are out
         cli.main(["server", "start", "a", "--config", str(path)])
 
     def silent(path):
-        raise HubError("The swarm's daemon on pc12 does not answer")
+        raise HubError("The F9 AI daemon on pc12 does not answer")
 
     monkeypatch.setattr(cli, "user_client", lambda config: SimpleNamespace(get=silent))
     with pytest.raises(SystemExit):

@@ -9,13 +9,13 @@ from pathlib import Path
 import pytest
 from test_allocations import pool  # noqa: F401  the fixture
 
-from f9_swarm.compute import remote
-from f9_swarm.compute.hosts import HostState, ServerState, host_report
-from f9_swarm.compute.speeds import Speeds, since_start, speed_between
-from f9_swarm.config import load_config
-from f9_swarm.swarm.pool import state_to_json
+from f9_ai.compute import remote
+from f9_ai.compute.hosts import HostState, ServerState, host_report
+from f9_ai.compute.speeds import Speeds, since_start, speed_between
+from f9_ai.config import load_config
+from f9_ai.swarm.pool import state_to_json
 
-FRONT = Path(__file__).resolve().parents[1] / "f9_swarm" / "web" / "front.html"
+FRONT = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "front.html"
 
 # What llama.cpp's server answers at /metrics with --metrics, in part.
 METRICS = """# HELP llamacpp:prompt_tokens_total Number of prompt tokens processed, excluding cached tokens
