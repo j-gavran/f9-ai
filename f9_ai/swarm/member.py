@@ -373,14 +373,16 @@ def heartbeat(client: HubClient, task: dict[str, Any], model: str) -> Any:
     return beat
 
 
-def run_cap(config: Config, model: ClaudeModel, tokens: int, left: float) -> float:
-    """Return the dollars a Claude session of a task may spend: enough for its budget of `tokens` at the model's
-    prices, cache writes and output alike, and at least `claude.run_usd` when that is set; at most `left`, what is
-    left of the swarm's money. The hub stops the task at its budget of tokens; this cap is the backstop.
+def run_cap(config: Config, budget: float, spent: float) -> float:
+    """Return the dollars a Claude session of a task may spend, 0 for no cap: `claude.run_usd` if set, and at most
+    what is left of the swarm's `budget` of dollars if it has one, a cent at least. The hub stops a task at its
+    budget of tokens: a cap priced from those, which counted every turn's cache reads, stopped long tasks early.
     """
-    needed = tokens * (model.input_usd * 1.25 + model.output_usd) / 1e6
-    cap = max(config.claude.run_usd, needed)
-    return round(max(min(cap, left), 0.01), 2) if left > 0 else cap
+    cap = config.claude.run_usd  # 0: no cap of its own
+    if budget > 0:  # the swarm's money: what is left of it, at most
+        left = max(budget - spent, 0.01)
+        cap = min(cap, left) if cap > 0 else left
+    return round(cap, 2)
 
 
 def connect(
@@ -563,12 +565,9 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     effort = spec.effort or model.effort  # the agent's, else the model's own
     met: UsageLimit | None = None  # the usage limit of its Claude login that its session met
     if isinstance(model, ClaudeModel):
-        tokens = int((budget or {}).get("tokens") or spec.task_tokens)
         state = client.get("/api/state")
-        left = float(state.get("budget_usd") or 0) - float((state.get("spend") or {}).get("usd") or 0)
-        claude = dataclasses.replace(
-            config, claude=dataclasses.replace(config.claude, run_usd=run_cap(config, model, tokens, left))
-        )
+        cap = run_cap(config, float(state.get("budget_usd") or 0), float((state.get("spend") or {}).get("usd") or 0))
+        claude = dataclasses.replace(config, claude=dataclasses.replace(config.claude, run_usd=cap))
         try:
             services = [*(reads.specs if reads else {}), *(indico.specs if indico else {})]
             final = claude_session(
