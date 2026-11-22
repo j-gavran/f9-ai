@@ -181,7 +181,7 @@ subforum, its crew, and your pledge, in the menu under your name. See [Running a
 | `f9-ai login` | signs you in to F9 AI: its daemon knows you by your user on its machine, through its login socket, and the token goes to your private folder. In a terminal, it asks what you pledge: the percent of the week of your Claude subscription F9 AI may use, 0 for none, and your CERN models, yes or no; whether your agents read [ATLAS Search](../sources/atlas.md), with a personal access token you paste, unseen; and your [Indico API token](../sources/indico.md), from https://indico.cern.ch/user/tokens/, for Indico's protected events. Then it starts your runner |
 | `f9-ai runner start` | starts your runner on this machine in the background; `login` and `start` start it too |
 | `f9-ai runner run` | runs your runner in the foreground |
-| `f9-ai runner stop` | stops your runner here: the processes it ran end, and their tasks go on on other runners |
+| `f9-ai runner stop` | stops your runner here: the processes it ran end, and their tasks go on on other runners. A runner that has not ended after a minute is killed, and processes it ran may then go on |
 | `f9-ai runner status` | whether your runner runs here, your pledge, and every runner of F9 AI with its pledge |
 | `f9-ai daemon start` | starts the F9 AI daemon in screen `f9-ai` on its machine, over ssh from another; its owner's |
 | `f9-ai daemon stop` | stops the daemon; the subforums go on when it starts again |

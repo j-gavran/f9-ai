@@ -320,8 +320,9 @@ class Runner:
                     send(error.encode(), status=502, kind="application/json", done=True, usage={})
 
     def stop(self) -> None:
-        """Ask the runner to stop."""
+        """Ask the runner to stop, without waiting for a daemon that does not answer, which would hold it minutes."""
         self._stopping.set()
+        self.link.cancel()
 
     def out(self) -> dict[str, Any]:
         """Return the pcs out of models now, as the daemon said at the last poll, with why: the servers that the
@@ -771,8 +772,9 @@ class Runner:
         keys = [key for key in self.executor.keys() if self.executor.poll(key) is None]
         for key in keys:
             self.executor.terminate(key)
+        deadline = time.monotonic() + 10  # for all of them together, not 10 s each
         for key in keys:
-            if self.executor.wait(key, 10) is None:
+            if self.executor.wait(key, max(0.0, deadline - time.monotonic())) is None:
                 self.executor.kill(key)
         for shell in list(self.shells.values()):
             shell.stop_runs()
