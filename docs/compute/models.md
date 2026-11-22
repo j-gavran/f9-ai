@@ -93,7 +93,9 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   instead of being read again. Two agents take turns on inkling-2-mini's one slot (`agents_per_slot: 2`), as its
   agents spent a third to half of their time in tools with the GPU idle; its transcripts take 88 KiB a token in RAM,
   so 32 GiB hold two of up to 190k. Its server needs 40 GiB of RAM free to start (`ram_mib`), and stops when the
-  pc has less than 8 GiB left (`server.min_ram_available_mib`). With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
+  pc has less than 8 GiB left (`server.min_ram_available_mib`). With `--slot-prompt-similarity 0.9`, a switch
+  between its two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share
+  a long start kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
   again. On a pc whose owner needs its RAM, the caches can be off (`server.cache_ram_mib: 0` in its entry of
   `hosts`): a server there takes about 16 GB less, and reads a transcript again when its slot served another agent.
 - Every chat model returns parsed tool calls and its reasoning.
