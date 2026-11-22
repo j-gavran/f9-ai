@@ -1325,7 +1325,7 @@ function swarmForm(options, values) {
       <label class="field">Title <input name="title" maxlength="${options.title_chars}" required value="${esc(given.title || "")}" placeholder="In a line: what the subforum is for"></label>
       <label class="field">Name <input name="name" maxlength="64" required pattern="[a-z][a-z0-9\\-]{1,62}[a-z0-9]" value="${esc(given.name || "")}"${existing ? " readonly" : ""} placeholder="such as loss-nan-hunt: from the title, or your own" autocomplete="off">
         <span class="hint">${existing ? "Its runs go by it, with their day and hour." : "Unique: lower case letters, digits and -. Its address, its folder and its branches go by it."}</span></label>
-      <label class="field">Description <textarea name="description" rows="6" maxlength="${options.goal_chars}" required
+      <label class="field">Description <textarea name="description" rows="6" required
         placeholder="What it should achieve, and what done means: how to check it.">${esc(given.description || "")}</textarea></label>
       <label class="field">Folder to work on <input name="workdir" value="${esc(given.workdir || "")}" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
         <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>

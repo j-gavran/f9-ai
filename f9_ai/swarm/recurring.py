@@ -26,7 +26,6 @@ AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 RETRY_SECONDS = 300.0  # between two tries to open a run that could not open, such as while its owner's runner is down
 REPORT_CHARS = 4000  # of the last run's final report in the goal of the next, at most
-ROOM_CHARS = 1500  # of a subforum's goal that a run keeps for what it says of itself and of the last run
 STAMP = "%Y-%m-%d %H:%M"
 FORM_KEYS = (  # what of the form for a new swarm opens each run
     "title", "description", "workdir", "crew", "budget_usd", "budget_gpu_hours", "time_limit_minutes",
@@ -128,9 +127,9 @@ def run_name(name: str, moment: float) -> str:
     return f"{name}-{time.strftime('%Y%m%d-%H%M', time.localtime(moment))}"
 
 
-def run_goal(entry: Recurring, last: dict[str, Any] | None, limit: int) -> str:
-    """Return the goal of the next run of `entry`, at most `limit` characters: its description, what a run is, and of
-    `last`, its last run if any, when it ran and its final report, cut to fit.
+def run_goal(entry: Recurring, last: dict[str, Any] | None) -> str:
+    """Return the goal of the next run of `entry`: its whole description, what a run is, and of `last`, its last run
+    if any, when it ran and the start of its final report.
     """
     lines = [
         str(entry.form.get("description") or "").strip(),
@@ -155,12 +154,9 @@ def run_goal(entry: Recurring, last: dict[str, Any] | None, limit: int) -> str:
             lines.append("It left no final report.")
     text = "\n".join(lines)
     if report:
-        heading = "\n\nIts final report:\n\n"
-        room = min(REPORT_CHARS, limit - len(text) - len(heading))
-        if room > 0:
-            cut = report if len(report) <= room else f"{report[: max(0, room - 4)].rstrip()} ..."
-            text += heading + cut
-    return text[:limit]
+        cut = report if len(report) <= REPORT_CHARS else f"{report[: REPORT_CHARS - 4].rstrip()} ..."
+        text += f"\n\nIts final report:\n\n{cut}"
+    return text
 
 
 def load(text: str) -> list[Recurring]:
@@ -187,13 +183,11 @@ class Schedules:
         open_run: Callable[[str, dict[str, Any]], dict[str, Any]],
         last_run: Callable[[str], dict[str, Any] | None],
         running: Callable[[], set[str]],
-        limit: int,
     ) -> None:
         self.board = board
         self.open_run = open_run  # opens a subforum for its owner, as the form for a new swarm does
         self.last_run = last_run  # when a run ran, and its final report; None for one that is gone
         self.running = running  # the subforums that run now
-        self.limit = limit  # of a subforum's goal, in characters
         self._lock = threading.Lock()
         self._opening: set[str] = set()  # the recurring swarms whose run opens now
         self.entries = {entry.name: entry for entry in load(board.swarm_setting(SETTING))}
@@ -359,7 +353,7 @@ class Schedules:
             if run in self.board.forum_names():  # opened before the board kept so, such as by a daemon that stopped
                 forum = run
             else:
-                goal = run_goal(entry, self.last_run(last) if last else None, self.limit)
+                goal = run_goal(entry, self.last_run(last) if last else None)
                 try:
                     forum = self.open_run(owner, {**form, "name": run, "description": goal, "recurring": name})["forum"]
                 except Exception as e:  # noqa: BLE001  a run that does not open is tried again, and the website says why

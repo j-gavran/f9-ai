@@ -47,7 +47,7 @@ class SwarmConfig:
     wrap_up_percent: float = 80.0  # the share of its time limit from which its Admin wraps up at the latest
     title_chars: int = 100
     body_chars: int = 1500
-    admin_body_chars: int = 6000  # the Admin's posts may be longer: its goal, guidance, decisions and notes
+    admin_body_chars: int = 6000  # the Admin's posts may be longer: guidance, decisions, notes; a goal has no limit
     refresh: float = 3.0  # seconds between the hub's rounds, and between updates of the website
     meter_every: float = 60.0  # seconds between the hub's probes of the hosts, for the GPU meter
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed

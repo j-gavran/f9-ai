@@ -537,8 +537,6 @@ class Hub:
         self.powers.check(actor, "goal")
         if not text.strip():
             raise BoardError("Describe the goal: what the subforum should achieve, and what done means.")
-        if len(text) > self.board.admin_body_chars:  # as long as the New swarm form takes it
-            raise BoardError(f"The goal has {len(text)} characters, the limit is {self.board.admin_body_chars}.")
         title = " ".join(title.split())
         if len(title) > self.settings.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")

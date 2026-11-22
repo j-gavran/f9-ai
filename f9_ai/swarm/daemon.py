@@ -75,7 +75,7 @@ from f9_ai.swarm.master import Master
 from f9_ai.swarm.optimize import Optimizer
 from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
-from f9_ai.swarm.recurring import ROOM_CHARS, Schedules, check_address
+from f9_ai.swarm.recurring import Schedules, check_address
 from f9_ai.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_ai.swarm.roles import NAME, RESERVED, Skill
 from f9_ai.swarm.subagents import Subagents
@@ -205,9 +205,7 @@ class Swarm:
         self.seed_library()
         self.optimizer = Optimizer(self)  # how F9 AI learns from its board: distillations, versions
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
-        self.schedules = Schedules(
-            self.board, self.open_forum, self.last_run, self.open_forums, limits.admin_body_chars
-        )
+        self.schedules = Schedules(self.board, self.open_forum, self.last_run, self.open_forums)
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of F9 AI, who steers every subforum, job, pc and user: one of
@@ -514,8 +512,8 @@ class Swarm:
             if not directory.is_dir():
                 raise BoardError(f"The folder of subforum {forum} is missing: {directory}.")
             goal = str(data.get("goal", "")).strip()
-            if not goal or len(goal) > self.config.swarm.admin_body_chars:
-                raise BoardError(f"The goal is empty or longer than {self.config.swarm.admin_body_chars} characters.")
+            if not goal:
+                raise BoardError("The goal is empty.")
             caps: dict[str, float] = {}  # 0 for no cap, the default
             for key in ("budget_usd", "budget_gpu_hours"):
                 given = data.get(key)
@@ -591,7 +589,7 @@ class Swarm:
             "runner": next((found for found in self.pool.listing() if found["user"] == user), None),
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
-            "title_chars": settings.title_chars, "goal_chars": settings.admin_body_chars,
+            "title_chars": settings.title_chars,
             "prompts": self.library.active(), "mail": bool(settings.mail_host),
         }  # fmt: skip
 
@@ -638,22 +636,11 @@ class Swarm:
         self.hub_of(forum).set_crew(Actor(owner_actor(self.board.scope(forum)), "user"), settings)
         return answer
 
-    def check_recurring(self, data: dict[str, Any]) -> None:
-        """Check `data`, the website's form of a recurring swarm, as each of its runs is checked when it opens, and
-        its goal for the room a run needs to tell what the last run did.
-        """
-        _, goal, _, _ = self.check_form(data)
-        room = self.config.swarm.admin_body_chars - ROOM_CHARS
-        if len(goal) > room:
-            raise BoardError(
-                f"The goal of a recurring swarm is at most {room} characters: each run adds what the last did."
-            )
-
     def add_recurring(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Keep a recurring swarm of `user` from the website's form for a new swarm, with the times it runs at: each
         opens a run of it as the form would, whose goal tells what the last run did. Return it as the website lists it.
         """
-        self.check_recurring(data)
+        self.check_form(data)  # as each of its runs is checked when it opens
         found = self.schedules.add(user, data, self.taken_names())
         self._front = None  # the website lists it at once
         return found
@@ -665,7 +652,7 @@ class Swarm:
         """
         found: dict[str, Any]
         if action == "edit":
-            self.check_recurring(data)
+            self.check_form(data)
             found = self.schedules.edit(name, user, data)
         elif action == "run":
             found = {"run": self.schedules.run_now(name, user)}

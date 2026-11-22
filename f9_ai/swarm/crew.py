@@ -1708,7 +1708,12 @@ class Crew:
             ask += " Include the closure table of the review comments below as it is, one row per comment."
         if guidance.strip():
             ask += f"\nThe Admin asks: {guidance.strip()}"
-        material = [f"The goal: {board.get('goal')}"]
+        goal = board.get("goal")
+        if len(goal) > self.settings.admin_body_chars:  # a goal has no limit: the material keeps room for the rest
+            goal = (
+                f"{goal[: self.settings.admin_body_chars]} ... (the whole goal: board_read #{board.get('goal_post')})"
+            )
+        material = [f"The goal: {goal}"]
         if closed:
             material += ["", "The review comments, and how each was closed, from the hub's ledger:", closed]
         head = f"{ask}\n\n" + "\n".join(material)
