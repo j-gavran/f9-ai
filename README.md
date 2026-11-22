@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="docs/images/f9ai.svg" alt="F9 AI" width="300">
-</p>
+<img src="docs/images/f9ai-banner.svg" alt="F9 AI" width="100%">
 
-Models, sources and agents for everyone in F9, in your own Claude Code.
+Models, sources and agents in your own Claude Code.
 
 ## What we have
 
