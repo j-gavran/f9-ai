@@ -223,11 +223,16 @@ models:
     # to 184k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
     # third to half of their time in tools, with the GPU idle: two take turns on the slot now, and the one that waits
     # keeps its transcript in RAM, 88 KiB a token (10.4 GB at 121k), so 32 GiB of --cache-ram hold two of up to 190k.
+    # llama.cpp keeps a slot whose start matches a request by more than --slot-prompt-similarity, 0.10 by default,
+    # and reads the rest again without looking in that cache: two agents of a swarm share a long start, 19k of 35k and
+    # 70k, so each switch read 30k to 74k tokens again, 4 of 10 minutes of a GPU. At 0.9 a switch saves the transcript
+    # it leaves in RAM and loads the other's from there; an agent's next turn, 98% the same, keeps the slot.
     # The sampling is its model card's. Its chat template keeps the thinking of earlier turns and takes
     # reasoning_effort, which no request without thinking turns off (enable_thinking means nothing to it).
     binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
-           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "32768", -ub, "256", --flash-attn, "on",
+           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "32768", --slot-prompt-similarity, "0.9",
+           -ub, "256", --flash-attn, "on",
            --spec-type, draft-dspark, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "128",
            -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/dspark-Inkling-2-Mini-Q8_0.gguf,
            --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.0"]
