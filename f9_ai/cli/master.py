@@ -128,7 +128,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "agents",
         nargs="+",
         metavar="MODEL=N",
-        help="a model and its agents at once, 0 for none; a local model =slots for as many as its servers' slots",
+        help="a model and its agents at once, 0 for none; a local model =slots for as many as its servers take",
     )
     budget.add_argument("--reason", required=True, help=REASON)
     corpus = actions.add_parser(
@@ -230,7 +230,7 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         budget = dict(link.call("GET", "/api/master", token)["budget"])  # the models not given keep theirs
         for pair in args.agents:
             name, _, count = pair.partition("=")
-            if count.strip() == "slots":  # a local model: as many as its servers' slots, no cap
+            if count.strip() == "slots":  # a local model: as many as its servers take, no cap
                 budget.pop(name.strip(), None)
                 continue
             if not count.strip().isdigit():

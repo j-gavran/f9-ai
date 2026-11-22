@@ -24,7 +24,7 @@ from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.board_graph.graph import input_state
 from f9_ai.cern.gateway import CernClient, CernModel, GatewayError
-from f9_ai.compute.hosts import Aborted, LocalModel, Server, choose_server
+from f9_ai.compute.hosts import Aborted, HostUnavailable, LocalModel, Server, choose_server
 from f9_ai.config import Config, load_config
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.allocations import hosts_for, taken_out
@@ -419,16 +419,20 @@ def local_client(
 ) -> ModelClient:
     """Return a chat client of local `model` at `effort`, on a server chosen and started for `run`: not on the pcs out
     of the model now by `out`, which asks the daemon, each with the models it is out of; and, when the connection
-    drops, on the same server started again while its pc is in the model, else on another, as its pc was reserved, or
-    taken out of the model, since. `abort` says while a server loads whether the run still needs it.
+    drops, on the same server started again while its pc is in the model and it may start there, else on another, as
+    its pc was reserved, or taken out of the model, since, or its owner needs its RAM. `abort` says while a server
+    loads whether the run still needs it.
     """
 
     def place(server: Server | None) -> Server:
         found = out()
         if server is not None and not taken_out(found, server.host.name, model.name):
-            server.ensure()
-            return server
-        if server is not None:
+            try:
+                server.ensure()
+                return server
+            except HostUnavailable as e:  # it stopped, and may not start there now: its pc's owner needs the RAM
+                logger.info(f"{e} The run goes on on another pc.")
+        elif server is not None:
             logger.info(f"{server.host.name} is out of {model.name} now: the run goes on on another pc")
         return choose_server(hosts_for(config, model.name, found), model, run, store, abort)
 

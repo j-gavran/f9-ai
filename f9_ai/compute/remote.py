@@ -387,6 +387,10 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
             if ready:
                 logger.info("The server is ready")
             continue
+        floor = int(server["min_ram_available_mib"])  # 0: no check
+        available = available_ram_mib() if floor else None
+        if available is not None and available < floor:  # with clients connected too: the pc's owner comes first
+            return f"leaving the RAM to the pc's owner: {available} MiB available, under {floor}"
         if connections(port) > 0:
             last_active = time.monotonic()
             continue
@@ -416,7 +420,7 @@ def crowding(processes: list[dict[str, Any]], own: int, limit: int) -> list[str]
 
 
 def supervise(settings: dict[str, Any]) -> int:
-    """Run the first server of `settings` until it is idle, asked to stop, or someone else wants the GPU."""
+    """Run the first server of `settings` until it is idle, asked to stop, or someone else wants the GPU or the RAM."""
     server = settings["servers"][0]
     directory = Path(settings["remote_dir"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)

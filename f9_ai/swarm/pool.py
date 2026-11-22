@@ -33,7 +33,7 @@ from f9_ai.swarm.executor import Executor
 from f9_ai.swarm.knowledge import MAX_BYTES
 from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, WEEK, attribute, blocked, clock, hold
 from f9_ai.swarm.reservations import Reservation
-from f9_ai.swarm.roles import slots
+from f9_ai.swarm.roles import seats
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
 DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
@@ -51,7 +51,7 @@ PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF 
 FILE_BYTES = MAX_BYTES  # of such a file, at most: the knowledge base's
 UNLIMITED = 1_000_000
 BUDGET = "budget"  # the setting of the whole board that holds the masters' budget: agents at once by model; of a local
-# model, at most that many, as many as its servers' slots when it is left out
+# model, at most that many, as many as its servers take when it is left out: their slots, each for agents_per_slot
 MAX_BUDGET = 100  # agents at once of one model the masters' budget gives at most
 NO_EXTRA = "F9 AI pays nothing beyond a subscription"  # why a spent login takes no agent
 NO_BUDGET = "the masters' budget gives it no agent"  # why no runner takes one on a Claude or CERN model, until they do
@@ -110,7 +110,7 @@ def pledge_text(pledge: dict[str, Any]) -> str:
 def check_budget(models: dict[str, Any], budget: Any) -> dict[str, int]:
     """Return the masters' `budget`, agents at once by model for the whole swarm, checked: models agents run on, 0 to
     MAX_BUDGET agents each. A Claude or CERN model it leaves out runs no agent; a local model it leaves out runs as many
-    as its servers' slots, and one at 0 none.
+    as its servers take, its slots times its agents_per_slot, and one at 0 none.
     """
     if not isinstance(budget, dict):
         raise ValueError("A budget maps each model agents run on to the agents F9 AI runs of it at once.")
@@ -429,9 +429,7 @@ class Pool:
                         reached = any(not runner.ready.get(LOCAL) for runner in runners)
                         hosts = [pc for pc in model.hosts if not taken_out(out, pc, name)]  # by masters, or reserved
                         cap = self.budget.get(name)  # the masters' cap, None for none
-                        agents = (
-                            slots(model.args) * len(hosts) if cap is None else min(cap, slots(model.args) * len(hosts))
-                        )
+                        agents = seats(model) * len(hosts) if cap is None else min(cap, seats(model) * len(hosts))
                         found[name] = {
                             "backend": model.backend, "agents": agents, "hosts": hosts, "users": [GPU_OWNER],
                             "online": reached, "running": running, "free": max(0, agents - running) if reached else 0,
@@ -730,7 +728,7 @@ class Pool:
         if runner.draining or runner.restart or model not in self.models:
             return 0
         if isinstance(self.models[model], LocalModel):
-            cap = self.budget.get(model)  # the masters' cap of its agents, if any: else its servers' slots bound them
+            cap = self.budget.get(model)  # the masters' cap of its agents, if any: else what its servers take bounds it
             if runner.ready.get(LOCAL):
                 return 0
             return UNLIMITED if cap is None else max(0, cap - self._paid(model))
@@ -755,7 +753,7 @@ class Pool:
     def _paid(self, model: str) -> int:
         """Return how many processes on `model` the masters' budget counts, under the lock: those that run but on an
         owner's own account, such as the Admin's wake; of a local model, the slots users lease for their own sessions
-        neither, which its servers' slots alone bound.
+        neither, which what its servers take alone bounds.
         """
         local = isinstance(self.models.get(model), LocalModel)
         count = 0
@@ -993,7 +991,7 @@ class Pool:
         process.metered = now
         if now > since:
             key = (process.forum, model.name)
-            self._unmetered[key] = self._unmetered.get(key, 0.0) + (now - since) / slots(model.args)
+            self._unmetered[key] = self._unmetered.get(key, 0.0) + (now - since) / seats(model)
 
     def atlas_user(self, user: str) -> bool:
         """Return whether `user` added ATLAS Search: their runner has their token."""

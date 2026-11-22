@@ -20,6 +20,7 @@ from f9_ai.compute.hosts import (
     GpuProcess,
     Host,
     HostState,
+    HostUnavailable,
     LocalModel,
     ServerConfig,
     ServerState,
@@ -234,7 +235,9 @@ def wait_for(condition, timeout: float) -> bool:
     return False
 
 
-def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: float | None = 600, paths=None) -> dict:
+def fake_settings(
+    tmp_path: Path, port: int, delay: str = "0", idle_timeout: float | None = 600, paths=None, min_ram_mib: int = 0
+) -> dict:
     server: dict[str, object] = {
         "name": "m",
         "port": port,
@@ -244,9 +247,45 @@ def fake_settings(tmp_path: Path, port: int, delay: str = "0", idle_timeout: flo
         "poll_interval": 0.2,
         "yield_to_others": False,
         "others_max_mib": 500,
+        "min_ram_available_mib": min_ram_mib,
         "paths": paths or [],
     }
     return {"remote_dir": str(tmp_path / "remote"), "programs": [BINARY], "servers": [server]}
+
+
+def test_supervisor_leaves_the_ram_to_the_pcs_owner_with_a_client_connected_too(tmp_path):
+    port = free_port()
+    settings = fake_settings(tmp_path, port, min_ram_mib=10**9)  # more than any pc has: its owner needs the RAM
+    server = settings["servers"][0]
+    supervisor = subprocess.Popen([sys.executable, str(Path(remote.__file__)), "supervise", remote.encode(settings)])
+    try:
+        assert wait_for(lambda: remote.read_state(settings, server) is not None and _accepts(port), 5)
+        with socket.create_connection(("127.0.0.1", port)):  # an agent connected does not keep it up
+            supervisor.wait(timeout=10)
+    finally:
+        supervisor.kill()
+    assert remote.read_state(settings, server) is None
+    assert "Stopped the server: leaving the RAM to the pc's owner" in remote._path(settings, server, "log").read_text()
+
+
+def test_a_server_that_may_not_start_says_it_is_for_the_ram(config_file, monkeypatch):
+    config = load_config(config_file())
+    server = config.make_hosts()[0].servers["m"]
+    server.model.ram_mib = 40960
+    state = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 100, 24564, 0)], ram_available_mib=6000)
+    monkeypatch.setattr(hosts.Tunnel, "open", lambda self: None)
+    monkeypatch.setattr(hosts.Tunnel, "healthy", lambda self, *args, **kwargs: False)
+    with pytest.raises(HostUnavailable, match="cannot start m: 6 GB of RAM available, m needs 41 GB"):
+        server.ensure(state)  # not "GPU free enough": the run that wanted it goes on on another pc
+
+
+def test_a_server_holds_the_pc_to_its_ram_floor_only_for_a_model_with_a_ram_mib(config_file):
+    config = load_config(config_file())
+    server = config.make_hosts()[0].servers["m"]
+    server.host.settings.min_ram_available_mib = 8192
+    assert server.settings()["min_ram_available_mib"] == 0  # a server that holds little RAM never stops for it
+    server.model.ram_mib = 40960  # what the pc must have free to start it: well above the floor, so it waits
+    assert server.settings()["min_ram_available_mib"] == 8192
 
 
 def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):

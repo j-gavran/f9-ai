@@ -72,7 +72,7 @@ from f9_ai.swarm.library import Library
 from f9_ai.swarm.lifecycle import OVER_GRACE, check_time, discard, files_of, time_left, time_text
 from f9_ai.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_ai.swarm.reputation import Reputation
-from f9_ai.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, slots, spec_of
+from f9_ai.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, seats, spec_of
 from f9_ai.swarm.tools import SPECS as EVERY_AGENTS
 from f9_ai.web import page
 
@@ -1787,7 +1787,8 @@ class Hub:
 
     def meter_tasks(self, seconds: float, states: list[HostState]) -> None:
         """Record the GPU time of the subforum's tasks on local models, since every subforum shares the servers: a task
-        that holds one of a server's slots for `seconds` takes that share of its GPU's time, and of what it draws.
+        that holds one of a server's places for `seconds`, a slot or its share of one, takes that share of its GPU's
+        time, and of what it draws.
 
         Its GPU draws what `model_power` says.
         """
@@ -1795,7 +1796,7 @@ class Hub:
         for task in self.board.tasks("working"):
             model = self.config.models.get(task["model"])
             if isinstance(model, LocalModel):
-                self.board.record_gpu(model.name, seconds / slots(model.args), True, None, power.get(model.name))
+                self.board.record_gpu(model.name, seconds / seats(model), True, None, power.get(model.name))
 
     def check_caps(self) -> None:
         """Tell the Admin at `notify_at` of a cap, and pause the swarm at the cap itself."""

@@ -18,12 +18,13 @@ tools run here, on local files               binary and models read from /ceph
    the pc, whether it answers, which model it serves, how many clients are connected and what each slot
    is doing; and for the GPU, the memory in use, the load, the power and every process with its user.
 2. **Rank.** An idle server comes first, then a server with a free slot next to someone else's request,
-   then one that is starting, then a GPU with room for a new server, and last a server whose slots are
-   all taken. A pc that cannot serve the model is skipped, with the reason in the error message if no pc
+   then one that is starting, then a GPU with room for a new server, then a server whose slots are all taken but
+   where a run may take turns on one with another run (`agents_per_slot`), and last a server that holds as many
+   runs as it takes. A pc that cannot serve the model is skipped, with the reason in the error message if no pc
    is left.
 3. **Place.** Your runs place themselves one at a time, under a lock in the state directory, and count
-   your runs already placed on a server as taking a slot there. Several runs started together therefore
-   spread over the free slots: one per idle server first, then a second one per server. A resumed run
+   your runs already placed on a server as taking a place there: a slot, or a turn on one. Several runs started
+   together therefore spread over the free slots: one per idle server first, then a second one per server. A resumed run
    prefers the pc it ran on, whose server still caches its prompt.
 4. **Start.** On a pc whose GPU has room, `f9-ai` copies `remote.py` to `/tmp/f9-ai-$USER` and
    starts `remote.py supervise` in a detached `screen` session named after the port. The supervisor runs
@@ -52,7 +53,10 @@ tools run here, on local files               binary and models read from /ceph
   program its server then runs on the GPU (`gpu_process`), which F9 AI takes for one of its servers. It may
   need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
-  when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. Any process of
+  when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. A server of a model with
+  a `ram_mib` also stops when the pc has less RAM available than `min_ram_available_mib`, its agents connected or
+  not, since the pc's owner needs it: they go on on another pc, and it starts there again only once the pc has the
+  model's `ram_mib`. Any process of
   a configured server binary is one of F9 AI's servers, whoever started it, so the servers on
   one GPU do not push each other off.
 - **Reserved pcs.** A user who needs the GPU of a pc reserves it: on the Compute page of the website, from now or

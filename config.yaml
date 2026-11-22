@@ -16,6 +16,9 @@ server:
                              # and running next to them; a server gives the GPU up when they take more
   python: python3            # runs the supervisor on the host, standard library only
   remote_dir: /tmp/f9-ai-{user}      # supervisor script, state and server logs on each host
+  min_ram_available_mib: 8192   # RAM a pc keeps for its owner: a server of a model with a ram_mib stops when less is
+                                # available, its agents connected or not, and starts there again once the pc has that
+                                # model's ram_mib; 0: no check
 
 ssh:
   # accept-new trusts a host key the first time it is seen, so new users need no manual ssh first.
@@ -37,6 +40,9 @@ ssh:
 # another.
 # `family`: a review goes to an agent on a model of another family than the work's when one is free, else to any
 # agent but the author; each Claude model is a family of its own.
+# `agents_per_slot`: agents that share each slot of a server, taking turns on it, so that the GPU works while one of
+# them runs a tool; the transcript of the one that waits stays in RAM (--cache-ram). `ram_mib`: RAM a pc must have
+# available for the server to start; such a server also stops when the pc has less than server.min_ram_available_mib.
 # A Claude model runs as a headless Claude Code session; its prices, in dollars per million tokens, are for
 # the cost meter. A model of the CERN AI Gateway (backend: cern) is free with your API key, see the cern section.
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
@@ -194,6 +200,8 @@ models:
     port: 8090
     hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: six models, five pcs
     vram_mib: 24250            # measured 24.0 GB at most, with 184k of its 192k read, its draft with it
+    ram_mib: 40960             # RAM free on the pc to start: its 32 GiB of --cache-ram, its buffers and room to spare
+    agents_per_slot: 2         # two agents take turns on its one slot: the GPU works while one of them runs a tool
     fallbacks:
       - {context: 163840, vram_mib: 23050}   # measured 22.5 GB loaded
       - {context: 131072, vram_mib: 21750}   # measured 21.1 GB loaded
@@ -212,12 +220,14 @@ models:
     # Unsloth's DSpark draft, 0.4 GB, proposes three tokens at a time, as Unsloth advises: 77 tok/s at the start of
     # a task, 77 with 30k of transcript, 59 at 100k, 36 to 39 at 184k; five drafted were as fast on average, faster
     # at 30k and slower at 100k, and 67 tok/s without a draft. A prompt is read at 1,800 tok/s, 1,500 at 184k. Filled
-    # to 184k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. The sampling is its
-    # model card's. Its chat template keeps the thinking of earlier turns and takes reasoning_effort, which no
-    # request without thinking turns off (enable_thinking means nothing to it).
+    # to 184k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
+    # third to half of their time in tools, with the GPU idle: two take turns on the slot now, and the one that waits
+    # keeps its transcript in RAM, 88 KiB a token (10.4 GB at 121k), so 32 GiB of --cache-ram hold two of up to 190k.
+    # The sampling is its model card's. Its chat template keeps the thinking of earlier turns and takes
+    # reasoning_effort, which no request without thinking turns off (enable_thinking means nothing to it).
     binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
-           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "16384", -ub, "256", --flash-attn, "on",
+           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "32768", -ub, "256", --flash-attn, "on",
            --spec-type, draft-dspark, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "128",
            -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/dspark-Inkling-2-Mini-Q8_0.gguf,
            --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.0"]

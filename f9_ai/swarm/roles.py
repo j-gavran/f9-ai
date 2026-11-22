@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from f9_ai.agents.tools import MODE_TOOLS
+from f9_ai.compute.hosts import LocalModel
 
 # What an agent does: work on the goal, review a conclusion, summarize a thread, turn the goal or a plan into
 # tasks, handle what the hub flags about an agent, write the Admin's briefing, and lead a subforum: break its
@@ -239,3 +240,8 @@ def slots(args: list[str]) -> int:
         if PARALLEL.match(arg):
             return max(1, int(args[index + 1]))
     return 1
+
+
+def seats(model: LocalModel) -> int:
+    """Return how many agents a server of `model` takes: its slots, each shared by its agents_per_slot."""
+    return slots(model.args) * model.agents_per_slot

@@ -159,6 +159,23 @@ def test_a_pc_taken_out_of_a_model_takes_no_new_agent_of_it(pool, config_file, t
     assert member.taken(client) == {"a": ["m"]}
 
 
+def test_two_agents_take_turns_on_each_slot_of_a_model_that_shares_them(pool, config_file, tmp_path, monkeypatch):
+    from test_crew import ROLES, make_swarm
+
+    pool.models["m"].agents_per_slot = 2
+    assert (pool.supply()["m"]["agents"], pool.supply()["m"]["free"]) == (4, 4)  # one slot on each of a and b
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    m = hub.config.models["m"]
+    m.agents_per_slot = 2
+    assert hub.crew.capacity(m) == 4  # before a probe
+    hub.crew.hosts_report = [
+        {"name": name, "error": None, "servers": [{"name": "m", "healthy": True, "capacity": 1, "usable": True}]}
+        for name in ("a", "b")
+    ]  # fmt: skip
+    assert hub.crew.capacity(m) == 4 and hub.crew.slots_up(m) == 4
+    hub.board.close()
+
+
 def test_the_crew_counts_no_slot_on_a_pc_taken_out_of_a_model(config_file, tmp_path, monkeypatch):
     from test_crew import ROLES, make_swarm
 

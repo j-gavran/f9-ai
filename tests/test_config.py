@@ -295,6 +295,8 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"models": models(m={"effort": "max"})}, "models.m.effort 'max' is not one of low, medium, high"),
         ({"agent": {"effort": "medium"}}, r"Unknown key\(s\) effort in agent"),
         ({"claude": {"run_usd": -1}}, "claude.run_usd must be 0, for no cap, or more"),
+        ({"models": models(m={"agents_per_slot": 0})}, "models.m.agents_per_slot must be 1 or more"),
+        ({"server": {"binary": "b", "min_ram_available_mib": -1}}, "min_ram_available_mib must be 0, for no check"),
     ],
 )
 def test_invalid_configs_are_rejected(config_file, change, message):
