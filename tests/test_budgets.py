@@ -183,13 +183,14 @@ def test_a_blocker_reported_once_told_to_wrap_up_is_a_stop_at_the_budget(crew):
     assert [item for item in crew.board.inbox("admin") if item["kind"] == "blocker"] == []
 
 
-def test_a_claude_session_may_spend_what_its_budget_needs(crew):
-    model = crew.config.models["claude"]  # $1 in and $5 out per million tokens
-    assert run_cap(crew.config, model, 600_000, left=50.0) == pytest.approx(600_000 * (1.25 + 5) / 1e6)
-    assert run_cap(crew.config, model, 600_000, left=2.0) == 2.0  # never more than the swarm has left
-    assert run_cap(crew.config, model, 1_000, left=50.0) == 0.01  # what its tokens cost, a cent at least
+def test_a_claude_session_has_no_dollar_cap_unless_its_swarm_or_the_config_sets_one(crew):
+    assert crew.config.claude.run_usd == 0
+    assert run_cap(crew.config, budget=0.0, spent=7.0) == 0  # none: the hub stops a task at its budget of tokens
+    assert run_cap(crew.config, budget=50.0, spent=48.0) == 2.0  # what the swarm has left of its cap
+    assert run_cap(crew.config, budget=50.0, spent=60.0) == 0.01  # a cent at least: the hub stops the swarm
     capped = dataclasses.replace(crew.config, claude=dataclasses.replace(crew.config.claude, run_usd=0.5))
-    assert run_cap(capped, model, 1_000, left=50.0) == 0.5  # at least claude.run_usd, when that is set
+    assert run_cap(capped, budget=0.0, spent=7.0) == 0.5  # claude.run_usd, when that is set
+    assert run_cap(capped, budget=50.0, spent=49.8) == 0.2  # and never more than the swarm has left
 
 
 def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, monkeypatch):
@@ -211,8 +212,7 @@ def test_a_claude_session_stopped_at_its_dollars_is_metered_and_goes_on(crew, mo
     assert crew.board.spend()["usd"] == pytest.approx(1.0)  # metered at what Claude Code counted
     assert found["status"] == "open"  # open for its next attempt
     assert crew.board.get_post(found["result"])["title"].startswith("Unfinished, its next run goes on: Stopped")
-    budget = crew.crew.budget("claudia")["tokens"]
-    assert caps == [max(crew.config.claude.run_usd, round(budget * (1.25 + 5) / 1e6, 2))]
+    assert caps == [float(crew.board.get("budget_usd"))]  # what the swarm has left of its cap, not a price of tokens
 
 
 def test_a_claude_session_at_its_logins_usage_limit_reports_nothing_and_tells_its_runner(crew, monkeypatch, tmp_path):

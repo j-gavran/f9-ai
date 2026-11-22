@@ -515,7 +515,7 @@ and any other command, such as a pipe or a loop, with `run`, which the board's M
 of a local agent's `run`: to recount, recompute or fetch what a claim rests on, changing nothing but its scratch. The
 server's instructions tell it so, since its `Bash` refuses any other command without saying why. Its tokens and dollars
 are metered response by response, so a session the hub stops still counts, and its spend counts against the
-subforum's cap, on the pledge of the runner that ran it. It may spend what its token budget needs at the model's prices, at least `claude.run_usd` when that is set; a
-session that Claude Code stops at that cap is metered at Claude Code's own count, and the task goes on in its
-next run. It hears no news between its turns: it reads its messages with the `messages` tool, and the hub
+subforum's cap, on the pledge of the runner that ran it. It has no cap of dollars, and the hub stops it at its
+budget of tokens, unless `claude.run_usd` is set or its subforum has a budget: then a session that Claude Code stops
+at what is left of that is metered at Claude Code's own count, and the task goes on in its next run. It hears no news between its turns: it reads its messages with the `messages` tool, and the hub
 lists those that wait for its answer when it reports.

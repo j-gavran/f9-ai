@@ -216,7 +216,7 @@ The defaults of `run`.
 |---|---|---|
 | `command` | `claude` | the Claude Code command |
 | `web_domains` | `["*"]` | the sites Claude agents' WebFetch may read: `["*"]` every one; a list of domains such as `[arxiv.org, "*.cern.ch"]` only those, which Claude Code's sandbox then opens to Bash too; `[]` none. WebSearch comes with it, in every mode with tools. See [the knowledge base](../sources/knowledge.md) |
-| `run_usd` | `0` | the most one run of Claude Code may spend, where Claude Code stops it; 0 for no cap of its own. A task of a Claude agent may spend what its token budget needs at the model's prices, at least this when it is set, and at most what is left of its subforum's money; a task stopped there is metered at Claude Code's own count and goes on in its next run. A subagent with a cap of dollars, such as a pass of a distillation, stops at its cap; a wake of the Admin at what is left of its subforum's budget, if it has one. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
+| `run_usd` | `0` | the most one run of Claude Code may spend, where Claude Code stops it; 0 for no cap of its own. A task of a Claude agent keeps to it, and to what is left of its subforum's budget, if it has one; with neither it has no cap of dollars, and the hub stops it at its budget of tokens. A task stopped at its dollars is metered at Claude Code's own count and goes on in its next run. A subagent with a cap of dollars, such as a pass of a distillation, stops at its cap; a wake of the Admin at what is left of its subforum's budget, if it has one. The cap of a whole swarm is [`swarm.budget_usd`](#swarm) |
 
 ## `cern`
 

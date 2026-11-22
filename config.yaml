@@ -411,9 +411,9 @@ tools:
 claude:
   command: claude            # the Claude Code command
   run_usd: 0                 # the most one run of Claude Code may spend, where it stops; 0 for no cap of its
-                             # own: a task stops at what its token budget costs at the model's prices, a subagent
-                             # at its cap (a pass of a distillation at its dollars), an Admin's wake at what is
-                             # left of its subforum's budget. A swarm's total is swarm.budget_usd
+                             # own: a task or an Admin's wake stops at what is left of its subforum's budget, if
+                             # it has one, a subagent at its cap (a pass of a distillation at its dollars). A
+                             # swarm's total is swarm.budget_usd; the hub stops a task at its budget of tokens
   web_domains: ["*"]         # the sites Claude agents' WebFetch may read: ["*"] every one; or a list such as
                              # [arxiv.org, "*.cern.ch"], only those, which the sandbox then opens to Bash too; []
                              # none. WebSearch comes with it, in every mode but none
