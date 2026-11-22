@@ -639,6 +639,44 @@ def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
         kb.arxiv_search(" ")
 
 
+def test_a_paper_an_arxiv_search_found_costs_arxiv_its_files_alone(kb, web):
+    abstract = "We study bottom quarks. " * 40  # longer than the 600 characters a search shows of it
+    query = f"{API}?search_query=ti%3Abottom&start=0&max_results=5&sortBy=relevance"
+    web.pages[query] = feed(("2301.00002v1", "Bottom quarks", abstract))
+    assert [entry["id"] for entry in kb.arxiv_search("ti:bottom", 5)] == ["2301.00002"]
+    web.asked.clear()
+    added = kb.add("arXiv:2301.00002", "researcher-1")
+    assert web.asked == [SOURCE.format(id="2301.00002")]  # its source alone: the search brought its record
+    assert added["title"] == "Bottom quarks" and added["abstract"] == " ".join(abstract.split())  # the whole of it
+
+
+def test_the_same_arxiv_search_within_the_hour_takes_its_last_answer(kb, web, monkeypatch):
+    query = f"{API}?search_query=ti%3Acharm&start=0&max_results=5&sortBy=relevance"
+    web.pages[query] = feed(("2401.00001v2", "Charm at the LHC", "x"), ("2501.00009v1", "More charm", "y"))
+    assert [entry["in_base"] for entry in kb.arxiv_search("ti:charm", 5)] == [False, False]
+    kb.add("2401.00001v2", "researcher-1")
+    web.asked.clear()
+    again = kb.arxiv_search("ti:charm", 5)
+    assert web.asked == [] and [(entry["id"], entry["in_base"]) for entry in again] == [
+        ("2401.00001", True),
+        ("2501.00009", False),
+    ]  # arXiv's answer of a minute ago, with the base as it is now
+    later = knowledge_module.time.monotonic() + knowledge_module.SEARCH_SECONDS + 1
+    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: later)
+    kb.arxiv_search("ti:charm", 5)
+    assert web.asked == [query]  # an hour on: arXiv again
+
+
+def test_the_records_kept_for_adds_are_the_newest(kb, web, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "RECORDS_KEPT", 1)
+    query = f"{API}?search_query=ti%3Aquarks&start=0&max_results=5&sortBy=relevance"
+    web.pages[query] = feed(("2301.00002v1", "Bottom quarks", "x"), ("2401.00001v2", "Charm at the LHC", "y"))
+    kb.arxiv_search("ti:quarks", 5)
+    web.asked.clear()
+    kb.add("2301.00002", "researcher-1")
+    assert web.asked[0] == f"{API}?id_list=2301.00002"  # the older record is gone: arXiv is asked for it
+
+
 def test_a_doi_brings_its_record_and_page_and_an_arxiv_doi_its_paper(kb, web):
     doi = "10.1000/xyz.1"
     record = {"title": "A journal paper", "author": [{"given": "C.", "family": "Author"}],
