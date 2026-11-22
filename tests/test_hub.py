@@ -146,7 +146,7 @@ def test_the_website_needs_a_token(running):
     assert page.status_code == 200
     assert "{{" not in page.text
     assert httpx.get(f"{admin.base}/", timeout=5).status_code == 403
-    assert '<svg class="logo"' in page.text and 'rel="icon" href="data:image/svg+xml,' in page.text  # no request
+    assert ">F9 AI</a>" in page.text and 'rel="icon" href="data:image/svg+xml,' in page.text  # no request
     assert httpx.get(f"{admin.base}/elsewhere", params={"token": viewer}, timeout=5).status_code == 404
 
 

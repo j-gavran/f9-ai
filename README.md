@@ -1,4 +1,4 @@
-<img src="docs/images/f9ai-banner.svg" alt="F9 AI" width="100%">
+# F9 AI
 
 Models, sources and agents in your own Claude Code.
 

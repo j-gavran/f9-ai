@@ -34,8 +34,6 @@ merge what their Admin accepts. Its website shows what runs.
 
 </div>
 
-![F9 AI](images/f9ai-white.svg){ .f9-hero__logo .off-glb }
-
 </div>
 
 <div class="f9-stats" markdown>
