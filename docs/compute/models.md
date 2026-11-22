@@ -88,9 +88,12 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
   way. With fixed slots an agent hands its work off at 85% of its own slot instead; in the swarms so far, 7% of
   the tasks of qwen3.8-27b grew past 80k.
-- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`): when an agent's turn comes after
-  another agent's, and its slot served the other one, its transcript comes back from RAM instead of being read
-  again. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
+- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), inkling-2-mini 32 GiB: when an
+  agent's turn comes after another agent's, and its slot served the other one, its transcript comes back from RAM
+  instead of being read again. Two agents take turns on inkling-2-mini's one slot (`agents_per_slot: 2`), as its
+  agents spent a third to half of their time in tools with the GPU idle; its transcripts take 88 KiB a token in RAM,
+  so 32 GiB hold two of up to 190k. Its server needs 40 GiB of RAM free to start (`ram_mib`), and stops when the
+  pc has less than 8 GiB left (`server.min_ram_available_mib`). With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
   again. On a pc whose owner needs its RAM, the caches can be off (`server.cache_ram_mib: 0` in its entry of
   `hosts`): a server there takes about 16 GB less, and reads a transcript again when its slot served another agent.
 - Every chat model returns parsed tool calls and its reasoning.

@@ -41,7 +41,7 @@ from f9_ai.swarm.roles import (
     CrewModel,
     Role,
     Skill,
-    slots,
+    seats,
     spec_of,
 )
 
@@ -237,11 +237,11 @@ def efforts_of(model: Any) -> list[str]:
 
 
 def capacity_of(model: LocalModel, report: list[dict[str, Any]], out: dict[str, list[str]], skip: list[str]) -> int:
-    """Return how many requests the servers of `model` can take at once, by `report`, a probe of the pcs: those
-    that run, and those that could start where the GPU is free; by the config before the first probe. Not on the
-    pcs of `out`, which F9 AI's masters took out of models, nor on those of `skip`.
+    """Return how many agents the servers of `model` take at once, by `report`, a probe of the pcs: those that run,
+    and those that could start where the GPU is free; by the config before the first probe. Not on the pcs of `out`,
+    which F9 AI's masters took out of models, nor on those of `skip`. A slot takes the model's agents_per_slot.
     """
-    per_server = slots(model.args)
+    per_server = seats(model)
     total = 0
     if not report:  # not probed yet: trust the config
         for host_name in model.hosts:
@@ -253,7 +253,7 @@ def capacity_of(model: LocalModel, report: list[dict[str, Any]], out: dict[str, 
             if server["name"] != model.name or host["error"] or taken_out(out, host["name"], model.name):
                 continue
             if server["healthy"]:
-                total += server["capacity"]
+                total += server["capacity"] * model.agents_per_slot
             elif server["usable"]:
                 total += per_server
     return total
@@ -768,7 +768,7 @@ class Crew:
                     if sharers > 1 else ""
                 )  # fmt: skip
                 mine = up // sharers if sharers > 1 else up
-                each = slots(model.args)
+                each = seats(model)
                 where = f"local, {up} slot(s) running now{shared}" + (
                     f"; it may start on the free GPU of {', '.join(gpus)}, with {each} slot(s) each, which another "
                     f"model may take first: up to {mine + each * len(gpus)} of its agents work at once"
@@ -913,8 +913,8 @@ class Crew:
         return capacity_of(model, self.hosts_report, self.executor.taken_out(), self.settings.skip_hosts)
 
     def slots_up(self, model: LocalModel) -> int:
-        """Return the slots of the servers of `model` that run now, from the last probe; none before it, nor on a pc
-        F9 AI's masters took out of it.
+        """Return the slots of the servers of `model` that run now, each for its agents_per_slot, from the last probe;
+        none before it, nor on a pc F9 AI's masters took out of it.
         """
         out = self.executor.taken_out()
         total = 0
@@ -922,7 +922,7 @@ class Crew:
             for server in host["servers"]:
                 if server["name"] == model.name and server["healthy"] and not host["error"]:
                     if not taken_out(out, host["name"], model.name):
-                        total += server["capacity"]
+                        total += server["capacity"] * model.agents_per_slot
         return total
 
     def free_gpus(self, models: list[LocalModel]) -> dict[str, list[str]]:
@@ -2019,11 +2019,11 @@ class Crew:
                 if need <= 0:
                     break
                 del gpus[host]
-                need -= slots(model.args)
+                need -= seats(model)
             spare[model.name] = max(-need, 0)
         for host, names in list(gpus.items()):
             if len(names) == 1:
-                spare[names[0]] += slots(local[names[0]].args)
+                spare[names[0]] += seats(local[names[0]])
                 del gpus[host]
         found = []
         for offer in self.offers():
@@ -2042,7 +2042,7 @@ class Crew:
                 if free:
                     found.append(f"{offer.model} {free} free slot(s)")
         for host, names in gpus.items():
-            choices = ", ".join(f"{name} ({slots(local[name].args)} slots)" for name in names)
+            choices = ", ".join(f"{name} ({seats(local[name])} slots)" for name in names)
             found.append(f"a free GPU on {host}, which runs one of {choices}")
         return found
 

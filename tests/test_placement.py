@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import socket
 import subprocess
@@ -10,8 +11,11 @@ from f9_ai.agents.runs import Run, RunStore
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import (
     BUSY,
+    IDLE,
     SHARED,
+    STARTABLE,
     STARTING,
+    TURNS,
     GpuInfo,
     Host,
     HostState,
@@ -174,6 +178,15 @@ def test_a_resumed_run_goes_back_to_its_host(placement):
     run = new_run(1)
     run.host, run.model = "b", "m"
     assert place(config, host_list, store, run) == "b"
+
+
+def test_runs_take_turns_on_a_slot_once_no_free_gpu_is_left(config_file):
+    model = dataclasses.replace(load_config(config_file()).model("m"), agents_per_slot=2)
+    one = host_state(m=ServerState(healthy=True, slots=[SlotState(0, False, 1, 65536, 0, 0, 0, 0)]))
+    assert [one.rank(model, 1000, reserved=runs) for runs in (0, 1, 2)] == [IDLE, TURNS, BUSY]
+    two = host_state(m=idle_with_two_slots())
+    assert [two.rank(model, 1000, reserved=runs) for runs in (1, 2, 3, 4)] == [SHARED, TURNS, TURNS, BUSY]
+    assert STARTABLE < TURNS < BUSY  # a free GPU first, where a run has a slot to itself
 
 
 def test_reserved_runs_take_slots_in_the_ranking(config_file):

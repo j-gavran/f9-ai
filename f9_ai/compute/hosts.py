@@ -31,12 +31,14 @@ IDLE = 0  # the server runs and nobody uses it
 SHARED = 1  # the server runs and has a free slot next to someone else's request
 STARTING = 2  # a supervisor is loading the model
 STARTABLE = 3  # the server is stopped and the GPU has room for it
-BUSY = 4  # every slot of the server is taken, a request will queue
+TURNS = 4  # every slot is taken, but a run may take turns on one with another run: the model's agents_per_slot
+BUSY = 5  # the server holds as many runs as it takes, a request will queue
 VERDICTS = {
     IDLE: "usable, a run starts at once",
     SHARED: "usable, a run shares the server with whoever uses it now",
     STARTING: "usable, a run waits for the model to load",
     STARTABLE: "usable, a run starts a server here first (1 to 3 min)",
+    TURNS: "usable, a run takes turns on a slot with another run",
     BUSY: "usable, a run waits for the current request to finish",
     None: "not usable now",
 }
@@ -73,6 +75,9 @@ class ServerConfig:
     # MiB of RAM for the prompt caches of each llama.cpp server, instead of the --cache-ram of the models' args; 0
     # turns them off, on a pc whose owner needs its RAM. None keeps the models' own.
     cache_ram_mib: int | None = None
+    # MiB of RAM a pc keeps available: a server of a model with a ram_mib stops when less is left, its clients
+    # connected or not, as the pc's owner needs it, and starts again there once the pc has its ram_mib. 0: no check.
+    min_ram_available_mib: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.env, dict):
@@ -95,6 +100,11 @@ class ServerConfig:
                 raise ValueError(
                     f"server.cache_ram_mib must be 0, which turns the caches off, or more, not {self.cache_ram_mib}."
                 )
+        self.min_ram_available_mib = int(self.min_ram_available_mib)
+        if self.min_ram_available_mib < 0:
+            raise ValueError(
+                f"server.min_ram_available_mib must be 0, for no check, or more, not {self.min_ram_available_mib}."
+            )
         for name in ("idle_timeout", "startup_timeout", "poll_interval"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"server.{name} must be positive, got {getattr(self, name)}.")
@@ -127,6 +137,9 @@ class LocalModel:
     binary: str | None = None
     gpu_process: str | None = None
     ram_mib: int = 0  # RAM the pc must have available for its server to start, 0 for no check
+    # Agents that share each slot of its server, taking turns on it: while one runs a tool, another thinks, and the
+    # transcript of the one that waits stays in RAM, in the server's --cache-ram. 1: a slot each.
+    agents_per_slot: int = 1
     # Seconds without a client before its server stops, instead of the server section's; 0 for never, for a server
     # that every user needs at once, such as the board's embedder. It still gives the GPU up to others' jobs.
     idle_timeout: float | None = None
@@ -149,6 +162,9 @@ class LocalModel:
         self.binary = None if self.binary is None else str(self.binary)
         self.gpu_process = None if self.gpu_process is None else str(self.gpu_process)
         self.ram_mib = int(self.ram_mib)
+        self.agents_per_slot = int(self.agents_per_slot)
+        if self.agents_per_slot < 1:
+            raise ValueError(f"models.{self.name}.agents_per_slot must be 1 or more, got {self.agents_per_slot}.")
         self.idle_timeout = None if self.idle_timeout is None else float(self.idle_timeout)
         if self.idle_timeout is not None and self.idle_timeout < 0:
             raise ValueError(f"models.{self.name}.idle_timeout must not be negative.")
@@ -447,9 +463,10 @@ class HostState:
     def rank(self, model: LocalModel, max_used_mib: int, reserved: int = 0, coming: Collection[str] = ()) -> int | None:
         """Return how good the host is for a new run of `model`, lower is better, or None when it cannot serve.
 
-        `reserved` counts your runs already placed on this server. They hold a slot even between two turns,
-        when they have no connection open. `coming` are the models of your runs placed on the host's other
-        servers: one that does not answer yet loads first.
+        `reserved` counts your runs already placed on this server. They hold a place even between two turns,
+        when they have no connection open: a slot takes the model's agents_per_slot runs, which take turns on it.
+        `coming` are the models of your runs placed on the host's other servers: one that does not answer yet loads
+        first.
         """
         server = self.servers.get(model.name)
         if self.error is not None or server is None:
@@ -457,10 +474,13 @@ class HostState:
         if server.healthy:
             if not server.serves(model):
                 return None  # another model answers on this port
-            used = min(max(server.in_use, reserved), server.capacity)
+            places = server.capacity * model.agents_per_slot
+            used = min(max(server.in_use, reserved), places)
             if used == 0:
                 return IDLE
-            return SHARED if used < server.capacity else BUSY
+            if used < server.capacity:
+                return SHARED
+            return TURNS if used < places else BUSY  # a free GPU comes first: a run alone on a slot is faster
         if reserved:
             return BUSY  # one of your runs is starting a server here, whose slots are not known yet
         if server.supervised:
@@ -647,6 +667,8 @@ class Server:
             "poll_interval": config.poll_interval,
             "yield_to_others": config.yield_to_others,
             "others_max_mib": config.others_max_mib,
+            # The pc's owner needs the RAM back from a server that holds much of it: one of a model with a ram_mib.
+            "min_ram_available_mib": config.min_ram_available_mib if self.model.ram_mib else 0,
             # The contexts to choose from by the free GPU memory, largest first, with what each takes.
             "contexts": [[self.model.context, self.model.vram_mib], *self.model.fallbacks]
             if self.model.fallbacks
@@ -722,9 +744,8 @@ class Server:
             self.tunnel.open()
         elif not server.supervised:
             if state.rank(self.model, self.host.settings.max_gpu_used_mib) is None:
-                raise HostUnavailable(
-                    f"{host} cannot start {self.name}: {state.describe(self.host.settings.max_gpu_used_mib)}."
-                )
+                why = state.why_not(self.model, self.host.settings.max_gpu_used_mib)  # the RAM too, not the GPU alone
+                raise HostUnavailable(f"{host} cannot start {self.name}: {why}.")
             logger.info(f"Starting {self.name} on {host}")
             self.start()
         self._wait_until_healthy(abort)

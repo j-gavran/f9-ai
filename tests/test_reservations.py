@@ -20,7 +20,7 @@ from f9_ai.agents import model as model_module
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cli import complain as complain_commands
 from f9_ai.cli import main as cli
-from f9_ai.compute.hosts import HostState, ServerState
+from f9_ai.compute.hosts import HostState, HostUnavailable, ServerState
 from f9_ai.config import load_config
 from f9_ai.swarm import member
 from f9_ai.swarm import pool as pool_module
@@ -374,6 +374,30 @@ def test_an_agent_goes_on_on_another_pc_when_its_pc_is_reserved_rather_than_star
     assert client.place(servers["a"]) is servers["a"] and ensured == ["a"]  # still in: the same, started again
     out["a"] = ["*"]  # reserved since
     assert client.place(servers["a"]) is servers["b"] and chosen[-1] == ["b"] and ensured == ["a"]
+
+
+def test_a_run_whose_server_may_not_start_again_goes_on_on_another_pc(config_file, tmp_path, monkeypatch):
+    config = load_config(config_file())
+
+    def refuse() -> None:
+        raise HostUnavailable("a cannot start m: 6 GB of RAM available, m needs 40 GB.")
+
+    servers = {
+        "a": SimpleNamespace(host=SimpleNamespace(name="a"), ensure=refuse),
+        "b": SimpleNamespace(host=SimpleNamespace(name="b"), ensure=lambda: None),
+    }
+    chosen = []
+
+    def choose(hosts, model, *args):
+        chosen.append([host.name for host in hosts])
+        return servers["a"] if len(chosen) == 1 else servers["b"]
+
+    monkeypatch.setattr(member, "choose_server", choose)
+    monkeypatch.setattr(member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-1]))
+    run = Run.new("x", "none", tmp_path, "")
+    client = member.local_client(config, config.models["m"], None, run, RunStore(tmp_path / "runs"), dict)
+    assert client.server is servers["a"]
+    assert client.place(servers["a"]) is servers["b"] and len(chosen) == 2  # its pc's owner needs the RAM: another
 
 
 def test_the_model_client_goes_on_where_it_is_placed_when_the_connection_drops(monkeypatch):

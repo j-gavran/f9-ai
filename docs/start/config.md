@@ -27,6 +27,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 | `python` | `python3` | runs the supervisor on the pc, standard library only |
 | `remote_dir` | `/tmp/f9-ai-{user}` | the supervisor script, state and server logs on each pc |
 | `cache_ram_mib` | none | the RAM, in MiB, of each llama.cpp server's prompt caches, instead of the `--cache-ram` of the models' args; 0 turns them off, such as on a pc whose owner needs its RAM: set it for that pc under [`hosts`](#hosts). None keeps the models' own |
+| `min_ram_available_mib` | `0` | the RAM, in MiB, a pc keeps for its owner: a server of a model with a `ram_mib` stops when the pc has less available, its agents connected or not, and they go on on another pc; it starts there again once the pc has the model's `ram_mib`. The shipped config keeps 8192. `0` for no check |
 
 ## `ssh`
 
@@ -57,7 +58,8 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `effort` | `null` | the model's reasoning effort, `low`, `medium` or `high`, for a template that reads one; the shipped config sets it for every model, `null` for those that have none, such as Qwen3.5, whose template only switches thinking on or off |
 | `binary` | the server section's | the program that starts its server, instead of the server section's, such as another build of llama.cpp or the launcher of another engine; `args` follow it |
 | `gpu_process` | none | the program its server runs on the GPU, when `binary` starts another one, so that F9 AI takes that process for one of its servers |
-| `ram_mib` | `0` | the RAM a pc must have available for its server to start there, for a server that keeps much of the model in RAM; `0` for no check |
+| `ram_mib` | `0` | the RAM a pc must have available for its server to start there, for a server that keeps much of the model or many prompt caches in RAM; such a server also stops when the pc has less than `server.min_ram_available_mib` left. `0` for no check |
+| `agents_per_slot` | `1` | the agents that share each slot of its server, taking turns on it: while one runs a tool, another thinks, and the transcript of the one that waits stays in RAM (`--cache-ram`). The pool runs as many agents of the model as its servers' slots times this; a run takes turns on a slot only when no free GPU can start another server |
 | `idle_timeout` | the server section's | seconds without a client before its server stops; `0` for never, for a server every user needs at once, such as the board's embedder, which still gives the GPU up to the jobs of others |
 
 Start each server with `--alias {name}`: a pc's server is used only when it serves the expected model,
