@@ -711,13 +711,52 @@ def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(t
         kbLabels(ctx, {card: "#fff", text: "#000", muted: "#888"}, chosen, new Set(), () => false);
         return drawn.slice();
       };
-      return {small: place(9, 1).length, crowded: place(90, 1).length, closer: place(90, 6).length,
+      const found = {small: place(9, 1).length, crowded: place(90, 1).length, closer: place(90, 6).length,
         focus: place(90, 1, 89).includes("Paper 89")};
+      KB.labels = false;  // the titles turned off
+      return {...found, off: place(9, 6), hovered: place(90, 6, 89)};
     })()"""
     found = run_front(tmp_path, code)
     assert found["small"] == 9  # a small graph shows every title
     assert 0 < found["crowded"] < 90 and found["crowded"] < found["closer"]  # zoomed in, more fit
     assert found["focus"]  # the node in focus always has its title
+    assert found["off"] == [] and found["hovered"] == ["Paper 89"]  # titles off: the dots alone, but the one in focus
+    page = FRONT.read_text()
+    assert 'id="kb-labels" type="button" aria-pressed="${KB.labels}"' in page  # its button, by the zoom
+    toggle = page[page.index('on("kb-labels", "click", (event) => {') :]
+    assert "KB.labels = !KB.labels;" in toggle[: toggle.index("});")] and "kbRequestDraw();" in toggle
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_topics_page_drops_the_topics_marked_on_it_and_adds_others_as_this_browser_chose(tmp_path):
+    code = """(() => {
+      const doc = (id, topics) => ({id, kind: "arxiv", title: id, topics});
+      const nodes = [doc("d1", ["r", "a", "b"]), doc("d2", ["r", "a", "b"]), doc("d3", ["r", "a", "c"]), doc("d4", ["x"]),
+        ...["a", "b", "c", "r"].map((tag) => ({id: `topic:${tag}`, kind: "topic", title: tag}))];
+      KB.graph = {nodes, edges: []};
+      KB.index = new Map(nodes.map((node, index) => [node.id, index]));
+      const marks = () => kbScopeGraph({kind: "topic", topic: "r"}).nodes.filter((node) => node.kind === "topic").map((node) => node.title);
+      const first = marks();
+      kbMarkTopic("a", false);  // its x in the legend
+      const dropped = marks();
+      kbMarkTopic("c", true);  // + Add a topic, which one document has
+      const added = {marks: marks(), kept: KB.marked};
+      kbMarkTopic("a", true);  // back
+      return {first, dropped, added, back: marks(), tags: kbScopeGraph({kind: "topic", topic: "r"}).tags};
+    })()"""
+    prelude = 'globalThis.location = {hash: "#/knowledge/topic:r"}; globalThis.refresh = () => {};'
+    found = run_front(tmp_path, code, prelude)
+    assert found["first"] == ["a", "b"]  # those two or more of its documents have, the most used first; not c
+    assert found["dropped"] == ["b"]  # a dropped: no mark, no name, no color
+    assert found["added"] == {"marks": ["c", "b"], "kept": {"dropped": ["a"], "added": ["c"]}}  # c, which one has
+    assert found["back"] == ["a", "c", "b"] and found["tags"] == ["a", "b", "c"]  # what + Add a topic may offer
+    page = FRONT.read_text()
+    assert 'data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button>' in page  # in the legend
+    assert (
+        'kbComboHtml("kb-mark-pick", "+ Add a topic")' in page
+        and "else if (drop) kbMarkTopic(drop.dataset.kbDrop, false);" in page
+    )
+    assert "localStorage.removeItem(KB_MARKED);" in page[page.index("function kbReset() {") :]  # Reset forgets it
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

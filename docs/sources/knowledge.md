@@ -265,6 +265,8 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
   click shows its documents.
 - **A topic**: its documents, close in meaning close together, and the twelve other topics most of them have,
   marked by their names at the middle of their documents and in the legend's colors, which show the topic's parts.
+  × in the legend drops a topic from the graph, its name and its color, the next taking its color; **+ Add a topic**
+  marks any other topic of its documents. Your browser keeps your choice for every topic, search and neighbourhood.
 - **A search**, by words and by meaning: the 30 documents it finds, with the lines between them, listed beside the
   graph with the passage of each that matches. From a topic's page it searches that topic alone, and says how to
   search every topic.
@@ -276,9 +278,10 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
   choice.
 
 **Pick a topic** finds any topic by the words of its name as you type, the most used first; the arrows move in its
-list and Enter goes there. **+** and **−** zoom, **Fit** fits the graph to its box, and **Reset** starts over: the
-map of the topics, nothing open, the lines as at first, and every part laid out anew. Press `/` to search, and
-Escape to close what is open.
+list and Enter goes there. **+** and **−** zoom, **Titles** turns the titles on the graph off and on again: off,
+only the colored dots show, and the one under the pointer is named. **Fit** fits the graph to its box, and **Reset**
+starts over: the map of the topics, nothing open, the lines and the topics marked as at first, and every part laid
+out anew. Press `/` to search, and Escape to close what is open.
 
 In a graph of documents:
 
