@@ -730,31 +730,41 @@ def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(t
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_a_topics_page_drops_the_topics_marked_on_it_and_adds_others_as_this_browser_chose(tmp_path):
     code = """(() => {
-      const doc = (id, topics) => ({id, kind: "arxiv", title: id, topics});
-      const nodes = [doc("d1", ["r", "a", "b"]), doc("d2", ["r", "a", "b"]), doc("d3", ["r", "a", "c"]), doc("d4", ["x"]),
-        ...["a", "b", "c", "r"].map((tag) => ({id: `topic:${tag}`, kind: "topic", title: tag}))];
+      // Topics t0 to t12 on 14 to 2 of topic r's 14 documents, the most used first, and c on one of them.
+      const tags = Array.from({length: 13}, (_, i) => `t${i}`);
+      const docs = Array.from({length: 14}, (_, j) => ({id: `d${j}`, kind: "arxiv", title: `d${j}`,
+        topics: ["r", ...tags.filter((_, i) => j < 14 - i), ...(j === 0 ? ["c"] : [])]}));
+      const nodes = [...docs, ...[...tags, "c", "r"].map((tag) => ({id: `topic:${tag}`, kind: "topic", title: tag}))];
       KB.graph = {nodes, edges: []};
       KB.index = new Map(nodes.map((node, index) => [node.id, index]));
-      const marks = () => kbScopeGraph({kind: "topic", topic: "r"}).nodes.filter((node) => node.kind === "topic").map((node) => node.title);
-      const first = marks();
-      kbMarkTopic("a", false);  // its x in the legend
-      const dropped = marks();
+      const look = () => {
+        const part = kbScopeGraph({kind: "topic", topic: "r"});
+        return {slots: part.slots, marks: part.nodes.filter((node) => node.kind === "topic").map((node) => node.title)};
+      };
+      const first = look();
+      kbMarkTopic("t3", false);  // its x in the legend
+      const dropped = look();
       kbMarkTopic("c", true);  // + Add a topic, which one document has
-      const added = {marks: marks(), kept: KB.marked};
-      kbMarkTopic("a", true);  // back
-      return {first, dropped, added, back: marks(), tags: kbScopeGraph({kind: "topic", topic: "r"}).tags};
+      return {first, dropped, added: look(), kept: KB.marked};
     })()"""
     prelude = 'globalThis.location = {hash: "#/knowledge/topic:r"}; globalThis.refresh = () => {};'
     found = run_front(tmp_path, code, prelude)
-    assert found["first"] == ["a", "b"]  # those two or more of its documents have, the most used first; not c
-    assert found["dropped"] == ["b"]  # a dropped: no mark, no name, no color
-    assert found["added"] == {"marks": ["c", "b"], "kept": {"dropped": ["a"], "added": ["c"]}}  # c, which one has
-    assert found["back"] == ["a", "c", "b"] and found["tags"] == ["a", "b", "c"]  # what + Add a topic may offer
+    tags = [f"t{i}" for i in range(13)]
+    assert found["first"] == {"slots": tags[:10], "marks": tags[:12]}  # ten colored, twelve marked, the most used
+    assert found["dropped"]["slots"] == [*tags[:3], None, *tags[4:10]]  # its place empty: no other moves up into it
+    assert found["dropped"]["marks"] == [*tags[:3], *tags[4:12]]  # nor into the marks: t12 stays out
+    assert found["added"]["slots"] == [*tags[:3], "c", *tags[4:10]]  # c, which one has, in the empty place
+    assert found["kept"] == {"dropped": ["t3"], "added": ["c"]}  # as this browser keeps it
     page = FRONT.read_text()
     assert 'data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button>' in page  # in the legend
     assert (
-        'kbComboHtml("kb-mark-pick", "+ Add a topic")' in page
-        and "else if (drop) kbMarkTopic(drop.dataset.kbDrop, false);" in page
+        'KB.part.slots.includes(null) || KB.part.slots.length < KB_TOPIC_COLORS.length ? kbComboHtml("kb-mark-pick"'
+        in page
+    )
+    assert "else if (drop) kbMarkTopic(drop.dataset.kbDrop, false);" in page
+    # each colored topic in the color of its place, whatever was dropped before it
+    assert (
+        "KB.part.slots.flatMap((topic, index) => (marked.has(topic) ? [[topic, KB_TOPIC_COLORS[index]]] : []))" in page
     )
     assert "localStorage.removeItem(KB_MARKED);" in page[page.index("function kbReset() {") :]  # Reset forgets it
 
