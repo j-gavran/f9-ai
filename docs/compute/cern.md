@@ -49,7 +49,7 @@ them going:
 
 - **Renew it early,** when it suits you: `f9-ai cern vpn login` starts a new session of 12 hours at any time,
   and moves the tunnel to it at once. `f9-ai cern vpn status` says how long the session has left.
-- **The Pledges page shows it,** for every user: until when the CERN models of their pledge last, from the session
+- **The Pledges page shows it,** for every user whose runner runs: until when the CERN models of their pledge last, from the session
   of their last sign-in, and that they ended once they have.
 - **One click.** When your browser is still signed in at CERN, the sign-in only asks you to approve eduVPN.
 

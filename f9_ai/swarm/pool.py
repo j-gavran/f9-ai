@@ -413,8 +413,8 @@ class Pool:
     def supply(self) -> dict[str, dict[str, Any]]:
         """Return what F9 AI has of each model agents run on, for picking a crew: of a model of the GPU pcs, which
         {GPU_OWNER} pledges, the agents its pcs run at once, the pcs, and whether a runner reaches them now; of a Claude or
-        CERN model, the agents at once the masters' budget gives it, the users who pledge it, whether a runner gives
-        it now, and why not, such as a tunnel to CERN that does not run, or a login whose share of the week is used.
+        CERN model, the agents at once the masters' budget gives it, the users who pledge it, those whose runner gives
+        it now, whether a runner gives it now, and why not, such as a tunnel to CERN that does not run, or a login whose share of the week is used.
         Of each, too, how many agents of every subforum run on it now, and how many more could: free.
         """
         pledges = self.board.pledges()
@@ -432,8 +432,9 @@ class Pool:
                         agents = seats(model) * len(hosts) if cap is None else min(cap, seats(model) * len(hosts))
                         found[name] = {
                             "backend": model.backend, "agents": agents, "hosts": hosts, "users": [GPU_OWNER],
-                            "online": reached, "running": running, "free": max(0, agents - running) if reached else 0,
-                            "budget": cap, "why": NO_BUDGET if cap == 0 else None,
+                            "givers": [GPU_OWNER], "online": reached, "running": running,
+                            "free": max(0, agents - running) if reached else 0, "budget": cap,
+                            "why": NO_BUDGET if cap == 0 else None,
                         }  # fmt: skip
                     continue
                 claude = self._claude(name)
@@ -449,7 +450,8 @@ class Pool:
                     (f"the Claude login of {r.user}: {barred[r.token]}" for r in givers if barred[r.token]), None
                 )
                 found[name] = {
-                    "backend": model.backend, "agents": agents, "users": users, "online": online, "running": running,
+                    "backend": model.backend, "agents": agents, "users": users,
+                    "givers": sorted({runner.user for runner in givers}), "online": online, "running": running,
                     "free": max(0, online - running),
                     "why": NO_BUDGET if not agents else why or spent,
                 }  # fmt: skip

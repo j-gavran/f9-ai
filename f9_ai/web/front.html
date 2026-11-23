@@ -1166,20 +1166,19 @@ function pledgeText(pledge) {
 }
 
 // What F9 AI runs on: the GPU pcs, which F9 pledges, and what each user pledges, a share of the week of their
-// Claude subscription and their CERN models, which their runner gives while it runs. The masters' budget says how
+// Claude subscription and their CERN models, which their runner gives while it runs: only what is given now shows. The masters' budget says how
 // many agents of each Claude and CERN model run at once, for all of F9 AI.
 function viewPledges() {
   const supply = front.supply || {};
   const models = Object.entries(supply).map(([name, found]) => found.backend === "local"
     ? `<tr><td>${esc(name)}</td><td>GPU pcs: ${found.hosts.map(esc).join(", ")}</td><td>${found.agents}</td>
-       <td>${found.users.map(esc).join(", ")}</td><td>${found.why ? `<span class="meta">${esc(found.why)}</span>` : found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
+       <td>${found.givers.map(esc).join(", ")}</td><td>${found.why ? `<span class="meta">${esc(found.why)}</span>` : found.online ? "reachable" : '<span class="error">no runner reaches them</span>'}</td></tr>`
     : `<tr><td>${esc(name)}</td><td>${esc(BACKENDS[found.backend] || found.backend)}</td><td>${found.agents || '<span class="meta">none</span>'}</td>
-       <td>${found.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td>
+       <td>${found.givers.map(esc).join(", ") || '<span class="meta">nobody now</span>'}</td>
        <td>${found.online ? `${found.running} running` : `<span class="meta">${esc(found.why || "no runner gives it now")}</span>`}</td></tr>`).join("");
   // Until when the CERN models of a user's pledge last: the eduVPN session of their last sign-in, 12 hours.
   const cern = (pledge, runner) => {
     if (!pledge.cern) return '<span class="meta">-</span>';
-    if (!runner) return "pledged";
     if (runner.cern_ends === null) return '<span class="error">not signed in</span>';
     const left = runner.cern_ends - Date.now() / 1000;
     const time = new Date(runner.cern_ends * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
@@ -1193,9 +1192,9 @@ function viewPledges() {
   // login has left of its subscription, as their runner last read it: of the 5 hours, F9 AI may use all.
   const quota = (pledge, runner) => {
     if (!pledge.quota_pct) return '<span class="meta">-</span>';
-    const use = runner && runner.swarm_use && runner.swarm_use.seven_day !== undefined ? runner.swarm_use.seven_day : null;
+    const use = runner.swarm_use && runner.swarm_use.seven_day !== undefined ? runner.swarm_use.seven_day : null;
     const share = `<b>${pledge.quota_pct}%</b> of the week${use === null ? "" : `: F9 AI used ${Math.round(use)}%, ${Math.max(0, Math.round(pledge.quota_pct - use))}% left`}`;
-    if (!runner || !runner.quota) return `<div>${share}</div><div class="meta">${runner ? "not read yet" : "its runner does not run"}</div>`;
+    if (!runner.quota) return `<div>${share}</div><div class="meta">not read yet</div>`;
     const windows = runner.quota.windows || {};
     const account = runner.quota.key ? "<div class=\"meta\">on a key of Anthropic's API: every token is paid, so it takes no agent</div>"
       : [["five_hour", "5 hours"], ["seven_day", "week"]].filter(([key]) => windows[key]).map(([key, label]) =>
@@ -1204,19 +1203,18 @@ function viewPledges() {
     const error = runner.quota.error ? `<div class="meta">Read ${runner.quota.read ? ago(runner.quota.read) : "never"}: ${esc(runner.quota.error)}</div>` : "";
     return `<div>${share}</div>${account || '<div class="meta">no window read</div>'}${why}${error}`;
   };
-  const users = new Set([...Object.keys(front.pledges || {}), ...front.runners.map((runner) => runner.user)]);
-  const rows = [...users].sort().map((user) => {
-    const pledge = (front.pledges || {})[user] || {quota_pct: 0, cern: false};
-    const runner = front.runners.find((found) => found.user === user);
-    const where = runner ? `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}` : '<span class="meta">not running</span>';
-    return `<tr><td>${esc(user)}</td><td>${quota(pledge, runner)}</td><td>${cern(pledge, runner)}</td><td>${where}</td></tr>`;
+  // A user whose runner does not run gives nothing: their pledge waits for their next `f9-ai login`.
+  const rows = [...front.runners].sort((a, b) => a.user.localeCompare(b.user)).map((runner) => {
+    const pledge = (front.pledges || {})[runner.user] || {quota_pct: 0, cern: false};
+    const where = `${esc(runner.host)}, ${runner.running} running, since ${ago(runner.since)}`;
+    return `<tr><td>${esc(runner.user)}</td><td>${quota(pledge, runner)}</td><td>${cern(pledge, runner)}</td><td>${where}</td></tr>`;
   }).join("");
   return `<div class="card"><h3>What F9 AI runs on</h3>
-    <table><tr><th>Model</th><th>Where</th><th title="Of a Claude or CERN model, the masters' budget">Agents at once</th><th>Pledged by</th><th>Now</th></tr>${models}</table>
+    <table><tr><th>Model</th><th>Where</th><th title="Of a Claude or CERN model, the masters' budget">Agents at once</th><th title="The users whose runner gives it now">Given by</th><th>Now</th></tr>${models}</table>
     <div class="meta" style="margin-top:6px">The masters' budget says how many agents of each Claude and CERN model F9 AI runs at once, on all pledges together${front.master ? ': <a href="#/budget">Agent budget</a>' : ""}.
       A Claude agent goes to the pledge with the most of its share of the week left; a CERN agent to a pledge whose way to CERN answers.</div></div>
     <div class="card"><h3>Pledges and runners</h3>
-    <table><tr><th>User</th><th>Claude subscription</th><th>CERN models</th><th>Runner</th></tr>${rows || '<tr><td colspan="4" class="meta">Nobody pledges yet.</td></tr>'}</table>
+    <table><tr><th>User</th><th>Claude subscription</th><th>CERN models</th><th>Runner</th></tr>${rows || '<tr><td colspan="4" class="meta">No runner runs now.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-ai login</span> starts yours. <a href="#/pledge">Your pledge</a>.
       Of a Claude subscription, F9 AI uses all of each 5 hours and the share of the week its user pledges: it starts no agent on it once it used that much of the week itself, whatever its user used, or once a limit of the subscription is met; those that run finish. It never pays for extra usage.
       The CERN models of a pledge last as long as its user's eduVPN session to CERN, 12 hours from their sign-in, which <span class="mono">f9-ai cern vpn login</span> renews.</div></div>
@@ -1812,10 +1810,11 @@ async function viewMaster() {
   }).join("");
   const users = data.users.map((user) => {
     const name = encodeURIComponent(user.name);
-    const acts = user.master ? '<span class="meta">a master</span>' : act("Sign out", `users/${name}/signout`)
+    const acts = user.master ? '<span class="meta">a master</span>' : (user.signed_out ? "" : act("Sign out", `users/${name}/signout`))
       + (user.blocked ? act("Unblock", `users/${name}/unblock`) : act("Block", `users/${name}/block`, {}, true));
+    const state = [user.signed_out ? `signed out ${ago(user.signed_out)}` : "", user.blocked ? `blocked by ${esc(user.blocked)}` : ""].filter(Boolean).join("; ");
     return `<tr><td>${esc(user.name)}</td><td>${ago(user.created)}</td><td>${user.subforums}</td><td>${pledgeText(user.pledge) || '<span class="meta">none</span>'}</td>
-      <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${user.blocked ? `blocked by ${esc(user.blocked)}` : ""}</td><td class="acts">${acts}</td></tr>`;
+      <td>${esc(user.runner || "")}</td><td>${usd(user.usd)}</td><td>${state}</td><td class="acts">${acts}</td></tr>`;
   }).join("");
   const events = data.log.map((event) => `<div class="event"><span class="meta">${ago(event.created)}</span> ${esc(event.reason)}</div>`);
   const log = events.length ? `<details id="masters-log"${logOpen ? " open" : ""}><summary>${plural(events.length, "action")}, the latest ${ago(data.log[0].created)}: ${esc(data.log[0].reason)}</summary>${events.join("")}</details>` : "";
@@ -1864,8 +1863,8 @@ async function viewMaster() {
       <div class="meta" style="margin-top:6px">Stop asks the runners: the one of the user whose agent started the server stops it. The pcs' other jobs are only shown.</div></div>
     <div class="card"><h3>Runners</h3>${runners ? `<table><tr><th>User</th><th>Machine</th><th>Pledge</th><th>Running</th><th>Since</th><th>State</th><th></th></tr>${runners}</table>` : none("None connected.")}
       <div class="meta" style="margin-top:6px">A drained runner takes no new work, and what it runs finishes; a restarted one takes no new work either, and starts again on F9 AI's code of now once it runs nothing; a disconnected one stops, until its user starts it again.</div></div>
-    <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>Blocked</th><th></th></tr>${users}</table>
-      <div class="meta" style="margin-top:6px">Sign out gives a user a new token: their links and sign-in work again once they sign in. A blocked user can do nothing, and their runner stops.</div></div>
+    <div class="card"><h3>Users</h3><table><tr><th>User</th><th>Since</th><th>Subforums</th><th>Pledge</th><th>Runner on</th><th>Paid</th><th>State</th><th></th></tr>${users}</table>
+      <div class="meta" style="margin-top:6px">Sign out gives a user a new token and stops their runner: their links, sign-in and runner work again once they sign in with <span class="mono">f9-ai login</span>. A blocked user can do nothing, and their runner stops.</div></div>
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and that alone: it still reports its GPU use, the agents on it finish their tasks, and its server stops once idle. A pc that takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock, is out of every model the rest of the day.</div></div>
@@ -1947,7 +1946,7 @@ async function viewBudget() {
     const value = local ? (model.name in data.budget ? data.budget[model.name] : "") : data.budget[model.name] || 0;
     return `<tr><td><b>${esc(model.name)}</b></td><td>${esc(BACKENDS[model.backend] || model.backend)}</td>
       <td><input type="number" min="0" max="${data.max_budget}" step="1" value="${value}" data-model="${esc(model.name)}"${local ? ' data-local placeholder="all slots"' : ""} aria-label="Agents at once of ${esc(model.name)}" style="width:80px"></td>
-      <td>${esc(price)}</td><td>${model.users.map(esc).join(", ") || '<span class="meta">nobody yet</span>'}</td><td>${now}</td></tr>`;
+      <td>${esc(price)}</td><td>${model.users.map(esc).join(", ") || '<span class="meta">nobody now</span>'}</td><td>${now}</td></tr>`;
   };
   mounts.push(() => {
     const form = document.getElementById("budget-form");
@@ -1980,7 +1979,7 @@ async function viewBudget() {
         A Claude agent goes to the pledge with the most of its share of the week left, a CERN agent to a pledge whose way to CERN answers.
         A model of the GPU pcs runs as many agents as its servers take, its slots times the agents that share each, unless you give it fewer: at 0 the Admins hire none on it.</div></div>
     <form class="card form" id="budget-form">
-      ${data.models.length ? `<table><tr><th>Model</th><th>On</th><th>Agents at once</th><th>Price</th><th>Pledged by</th><th>Now</th></tr>${data.models.map(row).join("")}</table>` : '<div class="meta">F9 AI has no Claude or CERN model.</div>'}
+      ${data.models.length ? `<table><tr><th>Model</th><th>On</th><th>Agents at once</th><th>Price</th><th title="The users whose runner gives it now">Given by</th><th>Now</th></tr>${data.models.map(row).join("")}</table>` : '<div class="meta">F9 AI has no Claude or CERN model.</div>'}
       <label>Why <input name="reason" placeholder="The masters' log keeps it" style="width:min(520px, 100%)"></label>
       <div><button type="submit" class="primary">Save the budget</button> <span class="hint note"></span></div>
       <div class="hint">0 runs no agent of a model; an empty field of a model of the GPU pcs, all its slots. Agents beyond a smaller budget finish their tasks. The masters' allocations still weigh and cap who gets the agents: <a href="#/master">Master</a>.</div>

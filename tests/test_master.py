@@ -192,10 +192,18 @@ def test_a_master_drains_and_disconnects_a_runner(master):
 def test_a_master_signs_a_user_out_and_blocks_them_but_no_master(master):
     daemon = master.daemon
     path = "/api/master/users/bob"
+    running = daemon.pool.hello("bob", "pc9", {}, None)
     call(master, master.mine, f"{path}/signout", {"reason": "the link leaked"})
     assert call(master, master.bob, "/api/user").status_code == 403  # the old token works no more
-    renewed = daemon.board.user_token("bob")
+    answer = daemon.pool.poll(running.token, {}, 0)  # nor the runner, which polls with a token of its own
+    assert answer["stop"] and answer["why"] == f"F9 AI's master {ME} signed bob out: the link leaked"
+    assert logged(daemon.board)[0].startswith(f"F9 AI's master {ME} signed bob out: their links, sign-in and runner")
+    users = {user["name"]: user for user in call(master, master.mine, "/api/master").json()["users"]}
+    assert users["bob"]["signed_out"] > 0 and users[ME]["signed_out"] == 0
+    renewed = daemon.board.user_token("bob")  # bob signs in again
     assert renewed != master.bob and call(master, renewed, "/api/user").json()["user"] == "bob"
+    users = {user["name"]: user for user in call(master, master.mine, "/api/master").json()["users"]}
+    assert users["bob"]["signed_out"] == 0
     runner = Runner("bob", "pc9", {}, None)
     daemon.pool.runners[runner.token] = runner
     blocked = call(master, master.mine, f"{path}/block", {"reason": "runs jobs on pc04 outside the swarm"}).json()
@@ -306,7 +314,16 @@ def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(mast
     assert logged(daemon.board)[0] == f"F9 AI's master {ME} set the agent budget to claude x4: a busy week"
     daemon.board.set_pledge("bob", 30.0, False)
     claude = [model for model in call(master, master.mine, "/api/master").json()["models"] if model["name"] == "claude"]
-    assert claude[0]["users"] == ["bob"]  # who pledges what it runs on
+    assert claude[0]["users"] == []  # bob pledges it, but no runner of his gives it
+    supply = call(master, master.bob, "/api/front").json()["supply"]["claude"]
+    assert supply["users"] == ["bob"] and supply["givers"] == []
+    runner = daemon.pool.hello("bob", "pc9", {}, None)
+    claude = [model for model in call(master, master.mine, "/api/master").json()["models"] if model["name"] == "claude"]
+    assert claude[0]["users"] == ["bob"]  # whose runner gives what it runs on now
+    assert call(master, master.bob, "/api/front").json()["supply"]["claude"]["givers"] == ["bob"]
+    daemon.pool.disconnect("bob", "done")
+    daemon.pool.poll(runner.token, {}, 0)  # the runner hears it and leaves
+    assert call(master, master.bob, "/api/front").json()["supply"]["claude"]["givers"] == []
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     more = argparse.Namespace(master_command="budget", agents=["claude=6"], reason="more")  # the command line
     assert master_commands._act(more, link, master.mine) == 0 and daemon.pool.budget == {"claude": 6}

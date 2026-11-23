@@ -1567,3 +1567,35 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
     assert 'tile("Running swarms", compact(forums.length))' in front and "Open subforums" not in front  # Home's tile
     assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_pledges_page_shows_only_what_the_runners_that_run_give(tmp_path):
+    page = FRONT.read_text()
+    helpers = page[page.index("const esc = ") : page.index("// A call of the daemon's API")]
+    views = page[page.index("function untilText(when) {") : page.index("// Your pledge: a share")]
+    rules = {"weights": {}, "caps": {}, "reserves": {}, "no_gpu": [], "out": {}, "hours": {}}
+    claude = {"backend": "claude", "agents": 4, "users": ["andrazt", "jang"], "online": 4, "running": 1, "why": None}
+    runner = {"user": "jang", "host": "pc18", "running": 1, "since": 0, "quota": None, "ready": {}, "cern_ends": None}
+    front = {
+        "supply": {"claude": {**claude, "givers": ["jang"]}}, "runners": [runner], "allocations": rules,
+        "pledges": {"andrazt": {"quota_pct": 50, "cern": False}, "jang": {"quota_pct": 75, "cern": False}},
+    }  # fmt: skip
+    gone = {**front, "supply": {"claude": {**claude, "givers": [], "online": 0}}, "runners": []}
+    code = f"[{json.dumps(front)}, {json.dumps(gone)}].map((found) => {{ front = found; return viewPledges(); }})"
+    script = tmp_path / "pledges.js"
+    script.write_text(f"let front;\n{helpers}\n{views}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    given, nobody = json.loads(done.stdout)
+    assert "andrazt" not in given  # pledged, but his runner does not run: he gives nothing
+    assert "<td>jang</td>" in given and "<b>75%</b> of the week" in given and "pc18, 1 running" in given
+    assert "andrazt" not in nobody and "jang" not in nobody
+    assert "nobody now" in nobody and "No runner runs now." in nobody
+
+
+def test_a_signed_out_user_shows_so_to_the_masters_until_they_sign_in():
+    front = FRONT.read_text()
+    master = front[front.index("async function viewMaster()") : front.index("// A master's action on the Master page")]
+    assert '(user.signed_out ? "" : act("Sign out", `users/${name}/signout`))' in master  # once is enough
+    assert 'user.signed_out ? `signed out ${ago(user.signed_out)}` : ""' in master
+    assert "<th>State</th>" in master and "Sign out gives a user a new token and stops their runner" in master

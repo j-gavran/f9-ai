@@ -47,17 +47,16 @@ def _number(value: Any, name: str) -> float:
 
 def budget_models(swarm: "Swarm") -> list[dict[str, Any]]:
     """Return the models the masters' budget gives agents of, for their page: of the GPU pcs, which F9 pledges, of
-    Claude and of CERN, each with its price, and the users who pledge what it runs on.
+    Claude and of CERN, each with its price, and the users whose runner gives what it runs on now.
     """
-    pledges = swarm.board.pledges()
+    supply = swarm.pool.supply()
     found: list[dict[str, Any]] = []
     for model in swarm.config.models.values():
         if isinstance(model, LocalModel):
             if model.kind == "chat":
                 found.append({"name": model.name, "backend": model.backend, "price": None, "users": [GPU_OWNER]})
             continue
-        claude = isinstance(model, ClaudeModel)
-        users = sorted(user for user, given in pledges.items() if (given["quota_pct"] if claude else given["cern"]))
+        users = list(supply.get(model.name, {}).get("givers", []))
         price = [model.input_usd, model.output_usd] if isinstance(model, ClaudeModel) else None
         found.append({"name": model.name, "backend": model.backend, "price": price, "users": users})
     return found
@@ -408,13 +407,14 @@ class Master:
         return name
 
     def user(self, master: str, name: str, action: str, reason: str) -> dict[str, Any]:
-        """Sign user `name` out, with a new token, or block them, or unblock them."""
+        """Sign user `name` out, with a new token, and stop their runner, or block them, or unblock them."""
         board = self.swarm.board
         if name not in {user["name"] for user in board.users()}:
             raise NotFound(f"No user {name}.")
         if action == "signout":
             board.renew_user_token(name)
-            did = f"signed {name} out: their links and sign-in work no more, until they sign in again"
+            self.swarm.pool.disconnect(name, f"F9 AI's master {master} signed {name} out: {reason}")
+            did = f"signed {name} out: their links, sign-in and runner work no more, until they sign in again"
         elif action == "block":
             if self.swarm.is_master(name):
                 raise BoardError(f"{name} is a master of F9 AI, whom no one blocks.")
