@@ -757,16 +757,36 @@ def test_a_topics_page_drops_the_topics_marked_on_it_and_adds_others_as_this_bro
     assert found["kept"] == {"dropped": ["t3"], "added": ["c"]}  # as this browser keeps it
     page = FRONT.read_text()
     assert 'data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button>' in page  # in the legend
-    assert (
-        'KB.part.slots.includes(null) || KB.part.slots.length < KB_TOPIC_COLORS.length ? kbComboHtml("kb-mark-pick"'
-        in page
-    )
     assert "else if (drop) kbMarkTopic(drop.dataset.kbDrop, false);" in page
     # each colored topic in the color of its place, whatever was dropped before it
     assert (
         "KB.part.slots.flatMap((topic, index) => (marked.has(topic) ? [[topic, KB_TOPIC_COLORS[index]]] : []))" in page
     )
     assert "localStorage.removeItem(KB_MARKED);" in page[page.index("function kbReset() {") :]  # Reset forgets it
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_each_view_of_the_knowledge_base_has_its_legend_the_map_of_topics_without_drops(tmp_path):
+    code = """(() => {
+      KB.topics = [{topic: "a", documents: 3}];
+      KB.colors = new Map([["a", "#4e79a7"]]);
+      KB.colored = ["a"];
+      KB.part = {nodes: [], edges: []};  // the map of the topics: no places of colors
+      const map = kbLegend({kind: "topics"});
+      const all = kbLegend({kind: "all"});
+      KB.part = {nodes: [], edges: [], tags: ["a"], slots: ["a", null]};
+      const topic = kbLegend({kind: "topic", topic: "r"});
+      KB.part.slots = Array.from({length: KB_TOPIC_COLORS.length}, (_, i) => `t${i}`);
+      return {map, all, topic, full: kbLegend({kind: "topic", topic: "r"})};
+    })()"""
+    prelude = "globalThis.document = {}; globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});"
+    found = run_front(tmp_path, code, prelude)
+    assert ">a</a>" in found["map"] and "data-kb-drop" not in found["map"] and "kb-mark-pick" not in found["map"]
+    assert 'data-kb-uncolor="a"' in found["all"] and "kb-color-pick" in found["all"]  # every document: x and + Color
+    assert 'data-kb-drop="a"' in found["topic"] and "kb-mark-pick" in found["topic"]  # a topic: x and + Add a topic
+    assert "kb-mark-pick" not in found["full"]  # no color free: nothing to add
+    page = FRONT.read_text()
+    assert "const legend = kbLegend(scope);" in page  # what the page shows
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
