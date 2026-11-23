@@ -2497,8 +2497,8 @@ async function viewKnowledge(parts) {
   }
   KB.part = kbScopeGraph(scope);
   if (scope.kind !== "topics" && scope.kind !== "all") {
-    const marks = KB.part.nodes.filter((node) => node.kind === "topic").map((node) => node.title);
-    KB.colors = new Map(marks.slice(0, KB_TOPIC_COLORS.length).map((topic, index) => [topic, KB_TOPIC_COLORS[index]]));
+    const marked = new Set(KB.part.nodes.filter((node) => node.kind === "topic").map((node) => node.title));
+    KB.colors = new Map(KB.part.slots.flatMap((topic, index) => (marked.has(topic) ? [[topic, KB_TOPIC_COLORS[index]]] : [])));
   }
   // Citations are drawn where they are not too many to see, until you choose the lines yourself.
   const cites = KB.part.edges.filter((edge) => edge[2] === "cites").length;
@@ -2511,7 +2511,7 @@ async function viewKnowledge(parts) {
       + (KB.colors.size < KB_TOPIC_COLORS.length ? kbComboHtml("kb-color-pick", "+ Color a topic") : "")
       + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>the others</span>`
     : [...KB.colors].map(([topic, color]) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a><button type="button" data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button></span>`).join("")
-      + kbComboHtml("kb-mark-pick", "+ Add a topic")
+      + (KB.part.slots.includes(null) || KB.part.slots.length < KB_TOPIC_COLORS.length ? kbComboHtml("kb-mark-pick", "+ Add a topic") : "")
       + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`;
   const map = scope.kind === "topics";
   const toggles = map
@@ -2626,16 +2626,27 @@ function kbScopeGraph(scope) {
   for (const index of keep) {
     for (const tag of graph.nodes[index].topics || []) if (!(scope.kind === "topic" && tag === scope.topic)) counts.set(tag, (counts.get(tag) || 0) + 1);
   }
-  const {dropped, added} = KB.marked ??= kbMarked();  // as this browser chose: dropped, or added however few have it
-  const marks = [...counts].filter(([tag, count]) => !dropped.includes(tag) && (count >= 2 || own.includes(tag) || added.includes(tag)))
-    .sort((a, b) => own.includes(b[0]) - own.includes(a[0]) || added.includes(b[0]) - added.includes(a[0]) || b[1] - a[1])
-    .slice(0, KB_MARKS);
-  for (const [tag] of marks) if (KB.index.has(`topic:${tag}`)) keep.add(KB.index.get(`topic:${tag}`));
+  // The topics most of its documents have, the first of them colored, each in the color of its place: one this browser
+  // dropped leaves its place empty, so no other moves up into it, and one it added takes an empty place.
+  const {dropped, added} = KB.marked ??= kbMarked();
+  const ranked = [...counts].filter(([tag, count]) => count >= 2 || own.includes(tag))
+    .sort((a, b) => own.includes(b[0]) - own.includes(a[0]) || b[1] - a[1]).slice(0, KB_MARKS).map(([tag]) => tag);
+  const slots = ranked.slice(0, KB_TOPIC_COLORS.length).map((tag) => (dropped.includes(tag) ? null : tag));
+  for (const tag of added) {
+    if (!counts.has(tag) || slots.includes(tag)) continue;
+    const free = slots.indexOf(null);
+    if (free >= 0) slots[free] = tag;
+    else if (slots.length < KB_TOPIC_COLORS.length) slots.push(tag);
+  }
+  for (const tag of [...slots, ...ranked]) {
+    if (tag && !dropped.includes(tag) && KB.index.has(`topic:${tag}`)) keep.add(KB.index.get(`topic:${tag}`));
+  }
   const place = new Map([...keep].map((index, at) => [index, at]));
   return {
     nodes: [...keep].map((index) => graph.nodes[index]),
     edges: graph.edges.filter(([a, b]) => place.has(a) && place.has(b)).map(([a, b, kind, weight]) => [place.get(a), place.get(b), kind, weight]),
     tags: [...counts.keys()],  // the topics of its documents, which it may mark
+    slots,  // the colored topics by the place of their color, null where one was dropped
   };
 }
 
@@ -2860,9 +2871,8 @@ function kbMount() {
   on("kb-add", "submit", (event) => { event.preventDefault(); kbAdd(); });
   kbCombo("kb-pick", kbPickMatches, (topic) => kbGo(kbHashOf([`topic:${topic}`])));
   kbCombo("kb-color-pick", (text) => kbPickMatches(text).filter((item) => !KB.colored.includes(item.topic)), (topic) => kbColorTopic(topic, true));
-  // A part: any topic of its documents not marked yet, most used first.
-  const marked = new Set(part.nodes.filter((node) => node.kind === "topic").map((node) => node.title));
-  const markable = new Set((part.tags || []).filter((topic) => !marked.has(topic)));
+  // A part: any topic of its documents without a color, most used first.
+  const markable = new Set((part.tags || []).filter((topic) => !KB.colors.has(topic)));
   kbCombo("kb-mark-pick", (text) => kbPickMatches(text).filter((item) => markable.has(item.topic)), (topic) => kbMarkTopic(topic, true));
   on("kb-legend", "click", (event) => {
     const button = event.target.closest("[data-kb-uncolor]");
