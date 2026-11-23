@@ -239,6 +239,31 @@ def test_spend_adds_up_dollars_tokens_and_gpu_hours(board):
     assert {row["tier"] for row in spend["by_tier"]} == {"admin", "local"}
 
 
+def test_the_subforums_settings_task_counts_and_spend_are_read_for_all_at_once(board):
+    first, second = board.scope("first"), board.scope("second")
+    first.set("owner", "ann")
+    first.set("status", "running")
+    second.set("owner", "bob")
+    board.scope("~ann").record_usage("ann", "opus", "claude", usd=5.0)  # outside the boards: no subforum
+    board.set_swarm_setting("owner", "nobody")  # of the whole board: no subforum either
+    for title in ("a", "b", "c"):
+        first.add_task("admin", title)
+    first.update_task(2, status="done")
+    first.record_usage("admin", "opus", "admin", input_tokens=4000, usd=0.12)
+    first.record_usage("worker-1", "opus", "claude", output_tokens=10, usd=0.03)
+    first.record_gpu("pc13", 1800, True, 90, 300.0)
+    first.record_gpu("pc13", 1800, False, 0, 20.0)  # no swarm server on it: not counted
+    assert board.forum_settings(("owner", "status")) == {
+        "first": {"owner": "ann", "status": "running"},
+        "second": {"owner": "bob"},  # what it has
+    }
+    assert first.task_counts() == {"open": 2, "done": 1} and second.task_counts() == {}
+    spent = board.spent_by_forum()
+    assert spent["first"] == {"usd": 0.15, "gpu_hours": 0.5}
+    assert (first.spend()["usd"], first.spend()["gpu_hours"]) == (0.15, 0.5)  # as spend totals them
+    assert "second" not in spent and spent["~ann"]["usd"] == 5.0  # the subforums that spent, and each user's own use
+
+
 def test_ranks_have_their_powers_and_the_admin_has_all():
     powers = PowersConfig()
     assert powers.allows(Actor("worker-1", "member"), "post")

@@ -621,6 +621,64 @@ def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
     assert "<th>GPU-hours</th><th>kWh</th>" in front and "${Number(row.kwh || 0).toFixed(2)}" in front
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+@pytest.mark.parametrize("path", [FRONT, SITE])
+def test_a_page_refreshes_one_at_a_time_and_a_click_meanwhile_takes_over(tmp_path, path):
+    page = path.read_text()
+    block = page[page.index("let refreshing = null;") : page.index("async function redraw(")]
+    script = tmp_path / "refresh.js"
+    script.write_text(
+        """
+const log = [];
+const answers = [];  // each redraw waits for its answer, as from a slow daemon
+async function redraw(force) {
+  log.push(`asks ${force}`);
+  await new Promise((resolve) => answers.push(resolve));
+  log.push(queued ? "draws nothing: a newer one waits" : `draws ${force}`);
+}
+"""
+        + block
+        + """
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+(async () => {
+  refresh(false);
+  refresh(false);  // the page's ticks while the first waits: no more requests
+  refresh(false);
+  const clicked = refresh(true);  // a click: runs once the first ends
+  refresh(true);  // and a second click joins it
+  await settle();
+  answers.shift()();
+  await settle();
+  answers.shift()();
+  await clicked;
+  refresh(false);
+  await settle();
+  answers.shift()();
+  await settle();
+  process.stdout.write(JSON.stringify({log, waiting: answers.length}));
+})();
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    assert json.loads(done.stdout) == {
+        "log": [
+            "asks false",
+            "draws nothing: a newer one waits",
+            "asks true",
+            "draws true",
+            "asks false",
+            "draws false",
+        ],
+        "waiting": 0,
+    }
+    redraw = page[page.index("async function redraw(") :]
+    lines = [line.strip() for line in redraw[: redraw.index("\n}\n")].splitlines()]
+    for at, line in enumerate(lines):  # the page's own redraw draws nothing once a newer refresh waits
+        if "await " in line:
+            assert lines[at + 1] == "if (queued) return;" or "await " in lines[at + 1], line
+    assert lines[lines.index("} catch (error) {") + 1] == "if (queued) return;"  # nor its old error
+
+
 def run_front(tmp_path: Path, code: str, prelude: str = ""):
     """Return what `code` prints as JSON, run in node after `prelude` and the knowledge base's part of the front page's
     script.
@@ -1484,7 +1542,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     assert "F9 AI has no code base" in found["none"] and found["mounts"] == 4
     assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
     held = 'const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");'
-    assert held in page[page.index("async function refresh(") :]  # a repository's page follows it live, as the list
+    assert held in page[page.index("async function redraw(") :]  # a repository's page follows it live, as the list
     assert 'const wide = location.hash.startsWith("#/knowledge");  // its graph wide' in page
     header = FRONT.with_name("header.html").read_text()
     assert '<a href="#/code" data-view="code">Code base</a>' in header

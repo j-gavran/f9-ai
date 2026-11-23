@@ -415,9 +415,7 @@ class Hub:
         board = self.board
         goal = board.get("goal_post")
         spend = board.spend()
-        tasks: dict[str, int] = {}
-        for task in board.tasks():
-            tasks[task["status"]] = tasks.get(task["status"], 0) + 1
+        tasks = board.task_counts()
         return {
             "swarm": self.swarm,
             "owner": board.get("owner"),

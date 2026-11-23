@@ -171,11 +171,13 @@ CREATE TABLE IF NOT EXISTS usage (
     usd REAL NOT NULL DEFAULT 0, seconds REAL NOT NULL DEFAULT 0, extra_usd REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS usage_time ON usage(time);
+CREATE INDEX IF NOT EXISTS usage_forum ON usage(forum);
 CREATE TABLE IF NOT EXISTS gpu (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', time REAL NOT NULL, host TEXT NOT NULL, seconds REAL NOT NULL,
     serving INTEGER NOT NULL, utilization INTEGER, power_w REAL
 );
 CREATE INDEX IF NOT EXISTS gpu_time ON gpu(time);
+CREATE INDEX IF NOT EXISTS gpu_forum ON gpu(forum);
 CREATE TABLE IF NOT EXISTS tools (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, tool TEXT NOT NULL,
     calls INTEGER NOT NULL, via TEXT NOT NULL, client TEXT NOT NULL DEFAULT ''
@@ -1392,6 +1394,20 @@ class Board:
         )
         return [str(row["forum"]) for row in rows]
 
+    def forum_settings(self, keys: tuple[str, ...]) -> dict[str, dict[str, str]]:
+        """Return the settings `keys` that every subforum has, of those `forums` lists and in its order: in one query,
+        where `get` takes one for each setting of each subforum.
+        """
+        rows = self._all(
+            f"SELECT forum, key, value FROM meta WHERE key IN ({','.join('?' * len(keys))})",  # noqa: S608  marks only
+            *keys,
+        )
+        found: dict[str, dict[str, str]] = {forum: {} for forum in self.forums()}
+        for row in rows:
+            if row["forum"] in found:
+                found[row["forum"]][str(row["key"])] = str(row["value"])
+        return found
+
     def get_message(self, message_id: int) -> dict[str, Any] | None:
         """Return message `message_id`, or None."""
         return self._one("SELECT * FROM messages WHERE id = ? AND forum = ?", message_id, self.forum)
@@ -1551,6 +1567,11 @@ class Board:
         if status is None:
             return self._all("SELECT * FROM tasks WHERE forum = ? ORDER BY priority, id", self.forum)
         return self._all("SELECT * FROM tasks WHERE forum = ? AND status = ? ORDER BY priority, id", self.forum, status)
+
+    def task_counts(self) -> dict[str, int]:
+        """Return how many tasks have each status."""
+        rows = self._all("SELECT status, COUNT(*) AS n FROM tasks WHERE forum = ? GROUP BY status", self.forum)
+        return {str(row["status"]): int(row["n"]) for row in rows}
 
     # The moderation log: every decision, reward and penalty, with its reason.
 
@@ -2412,3 +2433,17 @@ class Board:
             "by_model": by_model,
             "by_host": by_host,
         }
+
+    def spent_by_forum(self) -> dict[str, dict[str, float]]:
+        """Return the dollars and the GPU-hours of every subforum that spent any, as `spend` totals them: in two
+        queries of the whole board, where `spend` takes three for each subforum.
+        """
+        found: dict[str, dict[str, float]] = {}
+        for row in self._all("SELECT forum, SUM(usd) AS usd FROM usage GROUP BY forum"):
+            found.setdefault(str(row["forum"]), {"usd": 0.0, "gpu_hours": 0.0})["usd"] = round(row["usd"] or 0.0, 4)
+        for row in self._all(
+            "SELECT forum, SUM(CASE WHEN serving THEN seconds ELSE 0 END) / 3600.0 AS gpu_hours FROM gpu GROUP BY forum"
+        ):
+            spent = found.setdefault(str(row["forum"]), {"usd": 0.0, "gpu_hours": 0.0})
+            spent["gpu_hours"] = round(row["gpu_hours"] or 0.0, 3)
+        return found

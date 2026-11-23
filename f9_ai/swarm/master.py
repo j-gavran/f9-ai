@@ -101,7 +101,7 @@ class Master:
         for forum in forums:
             owned[forum["owner"]] = owned.get(forum["owner"], 0) + 1
         runners = {runner["user"]: runner for runner in swarm.pool.listing()}
-        spent = {row["user"]: row["usd"] for row in swarm.board.costs()["by_user"]}
+        spent = {row["user"]: row["usd"] for row in swarm.costs()["by_user"]}
         pledges = swarm.board.pledges()
         users = [
             {**user, "master": swarm.is_master(user["name"]), "subforums": owned.get(user["name"], 0),
@@ -157,7 +157,7 @@ class Master:
             raise BoardError(str(e)) from None
         given = ", ".join(f"{name} x{count}" for name, count in budget.items()) or "no Claude or CERN agent"
         self.record(master, f"set the agent budget to {given}", reason)
-        self.swarm._front = None  # the front page shows it
+        self.swarm.show_now()  # the front page shows it
         return {"budget": budget}
 
     def reset_costs(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -171,6 +171,7 @@ class Master:
             )
         swarm = self.swarm
         cleared = swarm.board.clear_costs()
+        swarm.show_now()  # the Costs tab and the subforums' spend show zero at once
         did = (
             f"reset every cost of F9 AI to zero ({cleared['calls']} calls and {cleared['gpu']} records of GPU time "
             "cleared): each subforum's costs and what its caps count start again from zero"

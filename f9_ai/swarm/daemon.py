@@ -59,6 +59,7 @@ from f9_ai.swarm.board import (
     tool_counts,
     tool_name,
 )
+from f9_ai.swarm.cached import Cached
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_ai.swarm.crew import capacity_of
@@ -83,7 +84,8 @@ from f9_ai.web import WEB, page
 
 OPEN = ("starting", "running", "paused")  # a subforum in one of these states has its hub running
 REOPENS = ("/api/posts", "/api/goal")  # what its owner writes there opens a closed subforum again
-FRONT_SECONDS = 2.0  # the front page is made again at most this often
+FRONT_SECONDS = 2.0  # the front page, its now and the list of the subforums are made again at most this often
+COSTS_SECONDS = 30.0  # the Costs page is made again at most this often: it sums every call and GPU interval
 DAY = 86400  # the step of the history by local day
 STEPS = (60, 300, 900, 3600, 3 * 3600, 6 * 3600, DAY)  # the steps of history the front page may ask for, in seconds
 MAX_BUCKETS = 400  # steps of one range of history at most
@@ -97,6 +99,10 @@ MCP_DAY = 86400.0  # the front page shows the users whose MCP clients F9 AI hear
 SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
+LISTED = (
+    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "admin_mode", "background", "recurring",
+)  # what the list of the subforums shows of their settings  # fmt: skip
+COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host")  # of a subforum, for a runner's poll
 SOURCES = (
     "board",
     "subagent",
@@ -169,8 +175,12 @@ class Swarm:
         self._lock = threading.RLock()
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
-        self._front: tuple[float, int, dict[str, Any]] | None = None
-        self._histories: dict[tuple[float, float, int, bool], tuple[float, dict[str, Any]]] = {}  # ranges, when made
+        # What the website shows every user, each made by one request at a time: see Cached.
+        self._front = Cached(FRONT_SECONDS, self._make_front)
+        self._forums = Cached(FRONT_SECONDS, self._make_forums)
+        self._activity = Cached(FRONT_SECONDS, self._make_activity)
+        self._costs = Cached(COSTS_SECONDS, self._make_costs)
+        self._histories: dict[tuple[float, float, int, bool], Cached[dict[str, Any]]] = {}  # the last asked last
         self._sampled = 0.0  # when the pcs and the models were last sampled
         self._atlas_specs: tuple[float, dict[str, Any]] = (
             0.0,
@@ -563,6 +573,7 @@ class Swarm:
             board.add_actor(user if user not in RESERVED else "user", "user")
             hub = self.open_hub(forum)
             hub.set_goal(Actor("admin", "admin"), goal, str(data.get("title") or ""))
+            self.show_now()  # the website lists it at once
             logger.info(f"{user} opened subforum {forum}: {goal[:100]}")
             return {"forum": forum, "path": f"/f/{forum}/"}
 
@@ -642,7 +653,7 @@ class Swarm:
         """
         self.check_form(data)  # as each of its runs is checked when it opens
         found = self.schedules.add(user, data, self.taken_names())
-        self._front = None  # the website lists it at once
+        self.show_now()  # the website lists it at once
         return found
 
     def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -669,7 +680,7 @@ class Swarm:
             raise NotFound(
                 f"A recurring swarm runs now, pauses, resumes, is edited, deleted or subscribed to: not {action}."
             )
-        self._front = None
+        self.show_now()
         return found
 
     def last_run(self, forum: str) -> dict[str, Any] | None:
@@ -744,35 +755,41 @@ class Swarm:
         self.board.delete_forum(forum)
         left: list[str] = []
         shutil.rmtree(self.forums / forum, onexc=lambda function, path, error: left.append(str(path)))
-        self._front = None
+        self.show_now()
         logger.info(f"{user} deleted subforum {forum}" + (f"; left {len(left)} path(s) in its folder" if left else ""))
         return {"deleted": forum, "left": left}
 
     def forums_of(self, user: str | None = None) -> list[dict[str, Any]]:
-        """Return the subforums, the newest first, of `user` only if given: owner, status, goal, counts."""
+        """Return the subforums, the newest first, of `user` only if given: owner, status, goal, counts. Made again at
+        most every FRONT_SECONDS, each a copy of its own for the caller to change.
+        """
+        return [dict(found) for found in self._forums.get() if user is None or found["owner"] == user]
+
+    def _make_forums(self) -> list[dict[str, Any]]:
+        """Return every subforum for `forums_of`: their settings and what they spent read for all at once."""
+        spent = self.board.spent_by_forum()
         found = []
-        for forum in self.board.forums():
+        for forum, settings in self.board.forum_settings(LISTED).items():
             board = self.board.scope(forum)
-            owner = board.get("owner")
-            if user is not None and owner != user:
-                continue
-            goal_id = board.get("goal_post")
+            goal_id = settings.get("goal_post")
             goal = board.get_post(int(goal_id)) if goal_id else None
-            tasks: dict[str, int] = {}
-            for task in board.tasks():
-                tasks[task["status"]] = tasks.get(task["status"], 0) + 1
-            spend = board.spend()
+            spend = spent.get(forum, {"usd": 0.0, "gpu_hours": 0.0})
             found.append({
-                "forum": forum, "owner": owner, "status": board.get("status"),
-                "created": float(board.get("created") or 0), "goal": goal["title"] if goal else "",
-                "tasks": tasks,
+                "forum": forum, "owner": settings.get("owner", ""), "status": settings.get("status", ""),
+                "created": float(settings.get("created") or 0), "goal": goal["title"] if goal else "",
+                "tasks": board.task_counts(),
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
-                "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": board.get("run_on") or "any",
-                "crew": bool(board.get("crew")), "closed": float(board.get("closed") or 0),
-                "time": time_left(board), "seat": board.get("admin_mode") == "manual",  # its owner's Claude Code plays it
-                "background": bool(board.get("background")), "recurring": board.get("recurring"),
+                "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": settings.get("run_on") or "any",
+                "crew": bool(settings.get("crew")), "closed": float(settings.get("closed") or 0),
+                "time": time_left(board), "seat": settings.get("admin_mode") == "manual",  # its owner's Claude Code plays it
+                "background": bool(settings.get("background")), "recurring": settings.get("recurring", ""),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
+
+    def show_now(self) -> None:
+        """Make what the website shows every user anew at its next request: what a user just did shows at once."""
+        for cached in (self._front, self._forums, self._activity, self._costs):
+            cached.drop()
 
     def tier(self, model: str, recorded: str = "") -> str:
         """Return where `model` runs, one of TIERS, by the config; else as it was recorded, else "other"."""
@@ -788,8 +805,13 @@ class Swarm:
     def activity(self) -> dict[str, Any]:
         """Return what F9 AI does now, for the front page: every process that runs; the open subforums, each with
         its crew, every agent at work or not, and whether its Admin is awake; the subagents and the sessions of the
-        users without a board; how busy each model is; the runners; and today's tokens and dollars.
+        users without a board; how busy each model is; the runners; and today's tokens and dollars. Made again at most
+        every FRONT_SECONDS.
         """
+        return self._activity.get()
+
+    def _make_activity(self) -> dict[str, Any]:
+        """Return what F9 AI does now, for `activity`."""
         now = time.time()
         running = []
         for job in self.pool.running():
@@ -804,7 +826,7 @@ class Swarm:
         with self._lock:
             hubs = dict(self.hubs)
         forums = []
-        for forum in self.listed_forums():
+        for forum in self.forums_of():
             if forum["status"] not in OPEN:
                 continue
             hub = hubs.get(forum["forum"])
@@ -832,12 +854,6 @@ class Swarm:
             "sessions": self.board.open_sessions(now - SESSION_SECONDS), "models": self.loads(),
             "runners": self.pool.listing(), "today": day["buckets"][0],
         }  # fmt: skip
-
-    def listed_forums(self) -> list[dict[str, Any]]:
-        """Return every subforum as `forums_of` does, made again at most every FRONT_SECONDS or when the board
-        changed.
-        """
-        return list(self.front_data()["forums"])
 
     def loads(self) -> list[dict[str, Any]]:
         """Return how busy each chat model is now: the processes on it, its slots or the agents its pledges give at once
@@ -901,8 +917,9 @@ class Swarm:
 
     def history(self, start: float, end: float, step: int, details: bool = True) -> dict[str, Any]:
         """Return F9 AI's history from `start` to `end` in buckets of `step` seconds, one of STEPS, local days for
-        DAY, for the pictures of the front page: made again at most every HISTORY_SECONDS. Without `details`, the
-        totals alone, without its breakdowns by who and what, as the front page's now takes today's.
+        DAY, for the pictures of the front page: made again at most every HISTORY_SECONDS, by one request at a time.
+        Without `details`, the totals alone, without its breakdowns by who and what, as the front page's now takes
+        today's.
         """
         if step not in STEPS:
             raise BoardError(f"A step is one of {', '.join(str(step) for step in STEPS)} seconds.")
@@ -911,17 +928,14 @@ class Swarm:
         if (end - start) / step > MAX_BUCKETS:
             raise BoardError(f"A range of history has at most {MAX_BUCKETS} steps: take longer ones.")
         key = (start, end, step, details)
-        now = time.time()
         with self._lock:
-            cached = self._histories.get(key)
-        if cached is not None and now - cached[0] < HISTORY_SECONDS:
-            return cached[1]
-        found = self._history(start, end, step, details)
-        with self._lock:
-            self._histories[key] = (now, found)
-            for old in sorted(self._histories, key=lambda each: self._histories[each][0])[:-HISTORY_KEPT]:
+            found = self._histories.pop(key, None)
+            if found is None:
+                found = Cached(HISTORY_SECONDS, lambda: self._history(start, end, step, details))
+            self._histories[key] = found  # the last asked for last
+            for old in list(self._histories)[:-HISTORY_KEPT]:
                 del self._histories[old]
-        return found
+        return found.get()
 
     def _history(self, start: float, end: float, step: int, details: bool = True) -> dict[str, Any]:
         """Return F9 AI's history for `history`."""
@@ -1027,7 +1041,7 @@ class Swarm:
                 key: round(float(row[key]), 1) for key in ("utilization", "used_mib", "total_mib", "swarm_mib")
                 if row[key] is not None
             }  # fmt: skip
-        forums = self.listed_forums()
+        forums = self.forums_of()
         owners = {forum["forum"]: forum["owner"] for forum in forums}
         merged: dict[str, dict[str, Any]] = {}  # by model: a model recorded under two tiers, such as an Admin's, is one
         for row in raw["by_model"]:
@@ -1138,19 +1152,18 @@ class Swarm:
         return [{**entry, "clients": sorted(entry["clients"])} for entry in found.values()]
 
     def front_data(self) -> dict[str, Any]:
-        """Return what `front` shows every user: made again at most every FRONT_SECONDS, or when the board changed."""
-        version = self.board.everywhere_version
-        cached = self._front
-        if cached is None or cached[1] != version or time.time() - cached[0] > FRONT_SECONDS:
-            front = {
-                "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
-                "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
-                "mcp": self.mcp_users(), "budget": self.pool.budget,
-                "allocations": self.pool.allocations.as_dict(), "recurring": self.schedules.listing(),
-                "version": version, "refresh": self.config.swarm.refresh,
-            }  # fmt: skip
-            self._front = cached = (time.time(), version, front)
-        return cached[2]
+        """Return what `front` shows every user: made again at most every FRONT_SECONDS."""
+        return self._front.get()
+
+    def _make_front(self) -> dict[str, Any]:
+        """Return what `front` shows every user, for `front_data`."""
+        return {
+            "forums": self.forums_of(), "topics": self.board.topics(30, everywhere=True),
+            "runners": self.pool.listing(), "pledges": self.board.pledges(), "supply": self.pool.supply(),
+            "mcp": self.mcp_users(), "budget": self.pool.budget,
+            "allocations": self.pool.allocations.as_dict(), "recurring": self.schedules.listing(),
+            "version": self.board.everywhere_version, "refresh": self.config.swarm.refresh,
+        }  # fmt: skip
 
     def topic_threads(self, topic: str, kind: str | None = None) -> dict[str, Any]:
         """Return the threads of topic `topic` in every subforum, the latest active first, of type `kind` alone if
@@ -1241,8 +1254,12 @@ class Swarm:
 
     def costs(self) -> dict[str, Any]:
         """Return what every subforum spent together, for the front page, with the owner and state of each; and what
-        each user spent outside the boards, as state outside.
+        each user spent outside the boards, as state outside. Made again at most every COSTS_SECONDS.
         """
+        return self._costs.get()
+
+    def _make_costs(self) -> dict[str, Any]:
+        """Return what every subforum spent together, for `costs`."""
         found = self.board.costs()
         known = {forum["forum"]: forum for forum in self.forums_of()}
         for row in found["by_forum"]:
@@ -1269,7 +1286,7 @@ class Swarm:
         """
         old = self.board.pledge_of(user)
         pledge = self.pool.set_pledge(user, data.get("quota_pct", old["quota_pct"]), data.get("cern", old["cern"]))
-        self._front = None  # the front page shows every pledge
+        self.show_now()  # the front page shows every pledge
         logger.info(f"{user} pledges {pledge_text(pledge)}")
         return self.pledge(user)
 
@@ -2147,15 +2164,19 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 raise NotFound("Unknown runner: say hello again.")
             polled = pool.runner(token)
             sources, finished = [], []  # the copies of its user's subforums, open or ended with work to give back
-            for forum in swarm.forums_of(polled.user) if polled is not None else []:
-                board = swarm.board.scope(forum["forum"])
-                if not board.get("source") or board.get("workdir") == board.get("source"):
+            # Read for every subforum in one query: a runner polls often, and the answer waits for it.
+            copies = swarm.board.forum_settings(COPIES) if polled is not None else {}
+            for forum, settings in copies.items():
+                source = settings.get("source", "")
+                if polled is None or settings.get("owner") != polled.user or not source:
+                    continue
+                if settings.get("workdir", "") == source:
                     continue  # no copy: worked on in place
-                found = {"forum": forum["forum"], "source": board.get("source"), "repo": board.get("workdir")}
-                if forum["status"] in OPEN:
+                found = {"forum": forum, "source": source, "repo": settings.get("workdir", "")}
+                if settings.get("status") in OPEN:
                     sources.append(found)
-                elif forum["status"] == "stopped" and not board.get("given_back"):
-                    if polled is not None and board.get("source_host") == polled.host:
+                elif settings.get("status") == "stopped" and not settings.get("given_back"):
+                    if settings.get("source_host") == polled.host:
                         finished.append(found)
             return {**answer, "sources": sources, "finished": finished}
         if parts == ["given"]:
