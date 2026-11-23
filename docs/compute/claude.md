@@ -77,9 +77,9 @@ How F9 AI knows:
 - **Each session says when it would pay.** Claude Code tells a session when its requests go on extra usage, and on
   which key it runs. F9 AI gives each of its agents nothing to pay beyond the subscription, so the session stops
   itself there, and its runner tells the daemon. A session of your own, outside F9 AI, has no such cap.
-- **What the website shows.** The Pledges page shows each user's share of the week and what F9 AI used of it,
-  what is left of their 5 hours and of their week, when each resets, and why F9 AI starts no agent on their login
-  now.
+- **What the website shows.** The Pledges page shows, for each user whose runner runs, their share of the week and
+  what F9 AI used of it, what is left of their 5 hours and of their week, when each resets, and why F9 AI starts no
+  agent on their login now.
 
 When a session meets a limit it may not go past, Claude Code says so: a `rate_limit_event` that is rejected, then a
 result such as "You've hit your limit"; or the session stops itself at what it may pay. What happens next:

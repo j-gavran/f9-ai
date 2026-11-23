@@ -45,8 +45,8 @@ alone. Its page shows, and refreshes as they change:
   again by itself on F9 AI's code and config of now, as after a deploy. A runner of a version from before
   restarts says so, and its user restarts it once, with `f9-ai runner stop` and `f9-ai runner start`.
   **Disconnect** stops it, and what it ran goes to other runners; it runs again when its user starts it.
-- **Sign out** a user: they get a new token, so their links and sign-in work again only once they sign in anew,
-  with `f9-ai login`. Their runner goes on.
+- **Sign out** a user: they get a new token and their runner stops, so their links, sign-in and runner work again
+  only once they sign in anew, with `f9-ai login`. The Users table shows them signed out until then.
 - **Block** a user: nothing they ask is done, and their runner stops, until a master unblocks them. A master is
   never blocked.
 - **Reset every cost to zero**, on the Costs tab or the Master page: clears the books of the whole swarm, once you

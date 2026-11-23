@@ -55,6 +55,7 @@ MAX_THREADS = 1000  # threads a board lists at most, the latest active first: it
 ADDED = (
     ("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "blocked", "TEXT NOT NULL DEFAULT ''"),
+    ("users", "signed_out", "REAL NOT NULL DEFAULT 0"),
     ("tasks", "tools", "TEXT NOT NULL DEFAULT '[]'"),
     ("usage", "client", "TEXT NOT NULL DEFAULT ''"),
     ("usage", "requests", "INTEGER NOT NULL DEFAULT 0"),
@@ -158,7 +159,8 @@ CREATE TABLE IF NOT EXISTS inbox (
     agent TEXT, event INTEGER
 );
 CREATE TABLE IF NOT EXISTS users (
-    name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT ''
+    name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT '',
+    signed_out REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS pledges (
     name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL, quota_pct REAL NOT NULL DEFAULT 50,
@@ -2156,9 +2158,14 @@ class Board:
         return sorted(found.values(), key=lambda row: row["version"])
 
     def user_token(self, name: str) -> str:
-        """Return the token of user `name`, made at their first sign-in."""
-        row = self._one("SELECT token FROM users WHERE name = ?", name)
+        """Return the token of user `name`, made at their first sign-in; they are signed in again, if a master signed
+        them out.
+        """
+        row = self._one("SELECT token, signed_out FROM users WHERE name = ?", name)
         if row is not None:
+            if row["signed_out"]:
+                with self._write() as db:
+                    db.execute("UPDATE users SET signed_out = 0 WHERE name = ?", (name,))
             return str(row["token"])
         token = secrets.token_urlsafe(24)
         with self._write() as db:
@@ -2166,10 +2173,15 @@ class Board:
         return token
 
     def renew_user_token(self, name: str) -> str:
-        """Give user `name` a new token, and return it: their links and sign-ins of the old one work no more."""
+        """Sign user `name` out with a new token, and return it: their links and sign-ins of the old one work no more,
+        and they are signed out until they sign in again.
+        """
         token = secrets.token_urlsafe(24)
         with self._write() as db:
-            if db.execute("UPDATE users SET token = ? WHERE name = ?", (token, name)).rowcount == 0:
+            changed = db.execute(
+                "UPDATE users SET token = ?, signed_out = ? WHERE name = ?", (token, time.time(), name)
+            )
+            if changed.rowcount == 0:
                 raise BoardError(f"There is no user {name}.")
         return token
 
@@ -2185,10 +2197,10 @@ class Board:
         return str((row or {}).get("blocked") or "")
 
     def users(self) -> list[dict[str, Any]]:
-        """Return the users, the first to sign in first: their names, since when, and why they are blocked, if they
-        are; not their tokens.
+        """Return the users, the first to sign in first: their names, since when, why they are blocked, if they are,
+        and since when they are signed out, 0 while signed in; not their tokens.
         """
-        return self._all("SELECT name, created, blocked FROM users ORDER BY created")
+        return self._all("SELECT name, created, blocked, signed_out FROM users ORDER BY created")
 
     def pledge_of(self, user: str) -> dict[str, Any]:
         """Return what `user` gives F9 AI: the share of the week of their Claude subscription it may use, in

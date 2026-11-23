@@ -916,8 +916,9 @@ def test_a_runner_gives_the_pledge_its_user_sets_and_a_change_counts_at_once(swa
     daemon.board.set_pledge("bob", 20.0, False)
     supply = httpx.get(f"{url}/api/front", params={"token": runner.token}).json()["supply"]
     assert supply["claude"] == {
-        "backend": "claude", "agents": 2, "users": ["bob", ME], "online": 2, "running": 0, "free": 2, "why": None,
-    }  # fmt: skip  # the budget's agents, on every pledge of Claude
+        "backend": "claude", "agents": 2, "users": ["bob", ME], "givers": [ME], "online": 2, "running": 0, "free": 2,
+        "why": None,
+    }  # fmt: skip  # the budget's agents, on every pledge of Claude; given now by the runners that run, not bob's
     assert supply["m"]["users"] == ["F9"] and supply["m"]["hosts"] == ["a", "b"] and "small" in supply
     assert supply["m"]["agents"] == 2  # one slot on each of its two pcs
     daemon.pool.set_budget({})
@@ -1597,7 +1598,7 @@ def test_the_pool_says_why_the_runners_of_a_pledged_model_do_not_give_it(tmp_pat
     pool.set_budget({"glm": 2})
     runner = pool.hello("bob", "pc17", {"glm": "The eduVPN tunnel to CERN does not run on this machine"}, None)
     assert pool.supply()["glm"] == {
-        "backend": "cern", "agents": 2, "users": ["bob"], "online": 0, "running": 0, "free": 0,
+        "backend": "cern", "agents": 2, "users": ["bob"], "givers": ["bob"], "online": 0, "running": 0, "free": 0,
         "why": "The eduVPN tunnel to CERN does not run on this machine",
     }  # fmt: skip
     runner.ready["glm"] = None  # its tunnel runs now
