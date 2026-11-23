@@ -2399,6 +2399,7 @@ const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
 const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
 const KB_FEW_CITES = 150;  // as many on a part of the base: a topic's papers cite each other a lot
+const KB_MARKED = "f9-ai-kb-marked";  // the topics this browser drops from the parts of the base, and those it adds
 const KB_COLORED = "f9-ai-kb-colored";     // where this browser keeps the topics it colors on the graph of every document
 const KB_COLORED_FIRST = 5;  // the biggest topics colored there until it chooses
 const KB_PLACES = "f9-ai-kb-places-2";     // where this browser keeps the layout, so that the next look starts settled
@@ -2425,7 +2426,7 @@ const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: n
   view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null, shown: {...KB_SHOWN}, frame: 0,
   drawing: 0, canvas: null, order: [], topics: [], list: {sort: "date", order: "", page: 1, topic: ""},
   scope: {kind: "all", topic: "", query: "", id: "", open: "", trail: ["all"]}, places: new Map(), index: new Map(),
-  fetched: 0, map: false, pull: KB_PULL, colored: [], titles: true, fade: false, own: new Map(), morph: null};
+  fetched: 0, map: false, pull: KB_PULL, colored: [], marked: null, titles: true, labels: true, fade: false, own: new Map(), morph: null};
 
 async function kbApi(path, params = {}, data) {
   const options = data === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)};
@@ -2509,7 +2510,8 @@ async function viewKnowledge(parts) {
     ? "<span>Colored:</span>" + KB.colored.filter(Boolean).map((topic) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${KB.colors.get(topic)}"></span>${esc(topic)}</a><button type="button" data-kb-uncolor="${esc(topic)}" title="Color it no more">&times;</button></span>`).join("")
       + (KB.colors.size < KB_TOPIC_COLORS.length ? kbComboHtml("kb-color-pick", "+ Color a topic") : "")
       + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>the others</span>`
-    : [...KB.colors].map(([topic, color]) => `<a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a>`).join("")
+    : [...KB.colors].map(([topic, color]) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a><button type="button" data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button></span>`).join("")
+      + kbComboHtml("kb-mark-pick", "+ Add a topic")
       + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`;
   const map = scope.kind === "topics";
   const toggles = map
@@ -2528,7 +2530,7 @@ async function viewKnowledge(parts) {
         ${kbComboHtml("kb-pick", scope.topic ? `Topic: ${esc(scope.topic)}` : "Pick a topic")}</div>
       <div class="kb-legend" id="kb-legend">${legend}</div><div class="kb-kinds">${toggles}</div>
       <div class="kb-stage" id="kb-stage"><div class="kb-graph" id="kb-graph"><canvas id="kb-canvas"></canvas><div class="kb-tip" id="kb-tip"></div>
-        <div class="kb-controls"><button class="kb-button" id="kb-zoom-in" type="button" title="Zoom in">+</button><button class="kb-button" id="kb-zoom-out" type="button" title="Zoom out">&minus;</button><button class="kb-button" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button><button class="kb-button" id="kb-reset" type="button" title="Start over: the map of the topics, nothing open, the lines as at first, everything laid out anew">Reset</button></div>
+        <div class="kb-controls"><button class="kb-button" id="kb-zoom-in" type="button" title="Zoom in">+</button><button class="kb-button" id="kb-zoom-out" type="button" title="Zoom out">&minus;</button><button class="kb-button${KB.labels ? " on" : ""}" id="kb-labels" type="button" aria-pressed="${KB.labels}" title="Titles on the graph: off, only the colored dots, and the dot under the pointer named">Titles</button><button class="kb-button" id="kb-fit" type="button" title="Fit the graph to its box">Fit</button><button class="kb-button" id="kb-reset" type="button" title="Start over: the map of the topics, nothing open, the lines and the topics marked as at first, everything laid out anew">Reset</button></div>
         <div class="kb-hint">${kbHint(scope)}</div></div>
         <aside class="kb-side" id="kb-doc" hidden></aside></div></div>
     <div class="card"><h3>Add to it</h3><form class="kb-tools" id="kb-add"><input type="text" id="kb-source" placeholder="arXiv id or link, DOI, or the address of a web page or a PDF">
@@ -2624,14 +2626,35 @@ function kbScopeGraph(scope) {
   for (const index of keep) {
     for (const tag of graph.nodes[index].topics || []) if (!(scope.kind === "topic" && tag === scope.topic)) counts.set(tag, (counts.get(tag) || 0) + 1);
   }
-  const marks = [...counts].filter(([tag, count]) => count >= 2 || own.includes(tag))
-    .sort((a, b) => own.includes(b[0]) - own.includes(a[0]) || b[1] - a[1]).slice(0, KB_MARKS);
+  const {dropped, added} = KB.marked ??= kbMarked();  // as this browser chose: dropped, or added however few have it
+  const marks = [...counts].filter(([tag, count]) => !dropped.includes(tag) && (count >= 2 || own.includes(tag) || added.includes(tag)))
+    .sort((a, b) => own.includes(b[0]) - own.includes(a[0]) || added.includes(b[0]) - added.includes(a[0]) || b[1] - a[1])
+    .slice(0, KB_MARKS);
   for (const [tag] of marks) if (KB.index.has(`topic:${tag}`)) keep.add(KB.index.get(`topic:${tag}`));
   const place = new Map([...keep].map((index, at) => [index, at]));
   return {
     nodes: [...keep].map((index) => graph.nodes[index]),
     edges: graph.edges.filter(([a, b]) => place.has(a) && place.has(b)).map(([a, b, kind, weight]) => [place.get(a), place.get(b), kind, weight]),
+    tags: [...counts.keys()],  // the topics of its documents, which it may mark
   };
+}
+
+// The topics this browser drops from the marks of the parts of the base, and those it adds, as it keeps them.
+function kbMarked() {
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(KB_MARKED) || "null"); } catch (error) { kept = null; }
+  const names = (list) => (Array.isArray(list) ? list.filter((name) => typeof name === "string") : []);
+  return {dropped: names(kept && kept.dropped), added: names(kept && kept.added)};
+}
+
+// Mark topic `topic` on the parts of the base whose documents have it, or drop it from them: the browser keeps the
+// choice, and the graph shows it.
+function kbMarkTopic(topic, on) {
+  const {dropped, added} = KB.marked ??= kbMarked();
+  KB.marked = {dropped: dropped.filter((name) => name !== topic).concat(on ? [] : [topic]),
+    added: added.filter((name) => name !== topic).concat(on ? [topic] : [])};
+  try { localStorage.setItem(KB_MARKED, JSON.stringify(KB.marked)); } catch (error) {}
+  kbGo(location.hash);
 }
 
 // Every document, and of the topics those colored alone: the names of the others would cover the map.
@@ -2824,6 +2847,12 @@ function kbMount() {
   if (KB.served && !whole && !own) kbOwnPlaces(part);
   const on = (id, type, handler) => document.getElementById(id).addEventListener(type, handler);
   on("kb-fit", "click", () => { KB.autofit = false; kbFit(); kbDraw(); });
+  on("kb-labels", "click", (event) => {  // titles off: only the dot under the pointer, or the one open, is named
+    KB.labels = !KB.labels;
+    event.currentTarget.classList.toggle("on", KB.labels);
+    event.currentTarget.setAttribute("aria-pressed", String(KB.labels));
+    kbRequestDraw();
+  });
   on("kb-reset", "click", kbReset);
   on("kb-zoom-in", "click", () => kbZoom(1.5));
   on("kb-zoom-out", "click", () => kbZoom(1 / 1.5));
@@ -2831,9 +2860,15 @@ function kbMount() {
   on("kb-add", "submit", (event) => { event.preventDefault(); kbAdd(); });
   kbCombo("kb-pick", kbPickMatches, (topic) => kbGo(kbHashOf([`topic:${topic}`])));
   kbCombo("kb-color-pick", (text) => kbPickMatches(text).filter((item) => !KB.colored.includes(item.topic)), (topic) => kbColorTopic(topic, true));
+  // A part: any topic of its documents not marked yet, most used first.
+  const marked = new Set(part.nodes.filter((node) => node.kind === "topic").map((node) => node.title));
+  const markable = new Set((part.tags || []).filter((topic) => !marked.has(topic)));
+  kbCombo("kb-mark-pick", (text) => kbPickMatches(text).filter((item) => markable.has(item.topic)), (topic) => kbMarkTopic(topic, true));
   on("kb-legend", "click", (event) => {
     const button = event.target.closest("[data-kb-uncolor]");
+    const drop = event.target.closest("[data-kb-drop]");
     if (button) kbColorTopic(button.dataset.kbUncolor, false);
+    else if (drop) kbMarkTopic(drop.dataset.kbDrop, false);
   });
   kbKeys();
   // The lines shown change what is drawn, never where the documents lie.
@@ -2879,11 +2914,12 @@ function kbGo(hash) {
   else location.hash = hash;
 }
 
-// Start over: the map of the topics, nothing open, the lines as at first, and every part laid out anew, the whole map
-// too, which this browser forgets.
+// Start over: the map of the topics, nothing open, the lines and the topics marked as at first, and every part laid out
+// anew, the whole map too, which this browser forgets.
 function kbReset() {
   KB.places.clear();
-  try { localStorage.removeItem(KB_PLACES); } catch (error) {}
+  try { localStorage.removeItem(KB_PLACES); localStorage.removeItem(KB_MARKED); } catch (error) {}
+  KB.marked = null;
   KB.shown = {...KB_SHOWN};
   KB.chosen = false;
   KB.selected = "";
@@ -3248,7 +3284,8 @@ function kbDraw() {
 // The titles, where they fit: of the node in focus, of those a search or a topic lit and of those around the focus
 // first, then of the topics and the most connected documents. Each goes right of its node, or else left, above or
 // below it; in a graph of more than KB_ALL_TITLES nodes, a title that would cover one written already wherever it goes
-// is left out, so the closer you zoom the more show, and the tooltip names any node.
+// is left out, so the closer you zoom the more show, and the tooltip names any node. With the titles off, only the
+// node in focus has one.
 function kbLabels(ctx, palette, focus, near, dim) {
   const {w, h, ratio} = KB.size;
   const view = KB.view;
@@ -3274,7 +3311,7 @@ function kbLabels(ctx, palette, focus, near, dim) {
   const docs = view.k < 0.4 ? 12 : view.k < 0.8 ? 40 : Infinity;
   const all = KB.nodes.length <= KB_ALL_TITLES;
   const seen = new Set();
-  for (const node of [...first, ...KB.order]) {
+  for (const node of KB.labels ? [...first, ...KB.order] : [focus]) {
     if (!node || seen.has(node)) continue;
     seen.add(node);
     if (dim(node) || (!KB.titles && node.kind !== "topic")) continue;
