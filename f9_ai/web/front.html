@@ -2506,13 +2506,7 @@ async function viewKnowledge(parts) {
   const docs = graph.nodes.filter((node) => node.kind !== "topic");
   const summarized = docs.filter((node) => node.summarized).length;
   const links = graph.edges.filter((edge) => edge[2] !== "topic").length;
-  const legend = scope.kind === "all"
-    ? "<span>Colored:</span>" + KB.colored.filter(Boolean).map((topic) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${KB.colors.get(topic)}"></span>${esc(topic)}</a><button type="button" data-kb-uncolor="${esc(topic)}" title="Color it no more">&times;</button></span>`).join("")
-      + (KB.colors.size < KB_TOPIC_COLORS.length ? kbComboHtml("kb-color-pick", "+ Color a topic") : "")
-      + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>the others</span>`
-    : [...KB.colors].map(([topic, color]) => `<span class="kb-chip"><a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a><button type="button" data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button></span>`).join("")
-      + (KB.part.slots.includes(null) || KB.part.slots.length < KB_TOPIC_COLORS.length ? kbComboHtml("kb-mark-pick", "+ Add a topic") : "")
-      + `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>other topics</span>`;
+  const legend = kbLegend(scope);
   const map = scope.kind === "topics";
   const toggles = map
     ? `<span>The ${Math.min(KB_MAP_TOPICS, topics.length)} biggest of ${topics.length} topics, the others a search away in Pick a topic. A line joins two that share many documents, the thicker the more; a topic without a color of its own takes that of the big one it shares the most with.</span>`
@@ -2536,6 +2530,22 @@ async function viewKnowledge(parts) {
     <div class="card"><h3>Add to it</h3><form class="kb-tools" id="kb-add"><input type="text" id="kb-source" placeholder="arXiv id or link, DOI, or the address of a web page or a PDF">
       <button class="button" type="submit">Add</button></form><div class="meta" id="kb-added">Or <code>f9-ai knowledge add</code>, which also takes files of yours.</div></div>
     <div class="card" id="kb-list"><h3>Every document</h3><div class="meta">Loading...</div></div></div>`;
+}
+
+// The legend of the graph of `scope`: of every document, the topics this browser colors, each with x and + Color a
+// topic; of a topic, a search or a neighbourhood, those its documents have, each with x to drop it and + Add a topic
+// while a color is free; of the map of the topics, the colors of its biggest topics.
+function kbLegend(scope) {
+  const link = (topic, color) => `<a href="${kbHashOf([`topic:${topic}`])}" title="Its documents"><span class="kb-swatch" style="background:${color}"></span>${esc(topic)}</a>`;
+  const others = (words) => `<span><span class="kb-swatch" style="background:${kbColor("topic")}"></span>${words}</span>`;
+  if (scope.kind === "all") {
+    return "<span>Colored:</span>" + KB.colored.filter(Boolean).map((topic) => `<span class="kb-chip">${link(topic, KB.colors.get(topic))}<button type="button" data-kb-uncolor="${esc(topic)}" title="Color it no more">&times;</button></span>`).join("")
+      + (KB.colors.size < KB_TOPIC_COLORS.length ? kbComboHtml("kb-color-pick", "+ Color a topic") : "") + others("the others");
+  }
+  if (scope.kind === "topics") return [...KB.colors].map(([topic, color]) => link(topic, color)).join("") + others("other topics");
+  const slots = KB.part.slots;
+  return [...KB.colors].map(([topic, color]) => `<span class="kb-chip">${link(topic, color)}<button type="button" data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button></span>`).join("")
+    + (slots.includes(null) || slots.length < KB_TOPIC_COLORS.length ? kbComboHtml("kb-mark-pick", "+ Add a topic") : "") + others("other topics");
 }
 
 // Topics as links that show their documents.
