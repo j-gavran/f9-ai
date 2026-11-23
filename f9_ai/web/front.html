@@ -487,10 +487,10 @@ function homeGpus(hosts) {
     const gb = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
     const bar = total ? thinBar([["swarm", "F9 AI's servers", swarm], ["others", "others' work", used - swarm], ["free", "free", total - used]],
       `GPU memory of ${host.name}, in MiB`) : `<div class="thin-bar empty"></div>`;
-    const state = host.error ? `<span class="meta">${esc(host.error).slice(0, 60)}</span>` : models || '<span class="meta">no server of F9 AI</span>';
+    const state = host.error ? `<span class="meta">${esc(host.error)}</span>` : models || '<span class="meta">no server of F9 AI</span>';
     return `<div class="gpu-row"><b>${esc(host.name)}</b>${bar}
       <span class="meta gpu-fig">${total ? `${gb(used)} of ${gb(total)} GB` : "no GPU seen"}${util != null ? ` &middot; ${util}% busy` : ""}</span>
-      <span class="gpu-models">${state}</span></div>`;
+      <span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>${state}</span></div>`;
   }).join("");
   return `<div class="card home"><div class="label">Now</div><h3 class="home-sub">The GPU pcs</h3>
     ${legend([["p-swarm", "F9 AI's servers"], ["p-others", "others' work"], ["p-free", "free"]])}<div class="gpus">${rows}</div>

@@ -1599,3 +1599,14 @@ def test_a_signed_out_user_shows_so_to_the_masters_until_they_sign_in():
     assert '(user.signed_out ? "" : act("Sign out", `users/${name}/signout`))' in master  # once is enough
     assert 'user.signed_out ? `signed out ${ago(user.signed_out)}` : ""' in master
     assert "<th>State</th>" in master and "Sign out gives a user a new token and stops their runner" in master
+
+
+def test_the_empty_bar_of_a_pc_no_runner_reaches_is_as_thin_as_the_others_and_its_error_shows_whole():
+    css = (FRONT.parent / "site.css").read_text()
+    assert ".empty { color: var(--muted); padding: 16px 4px; }" in css  # the note of an empty list, also a class
+    rule = css[css.index(".thin-bar.empty {") :]
+    assert "padding: 0;" in rule[: rule.index("}")]  # which would make the bar of 8 px about 32 px high
+    gpus = FRONT.read_text()[FRONT.read_text().index("function homeGpus(hosts) {") :]
+    gpus = gpus[: gpus.index("function homeHistory(")]
+    assert ".slice(" not in gpus  # cut by the row's width, with an ellipsis, not after 60 characters, mid-escape
+    assert '<span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus  # whole, on hover
