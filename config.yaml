@@ -204,7 +204,7 @@ models:
     agents_per_slot: 2         # two agents take turns on its one slot: the GPU works while one of them runs a tool
     fallbacks:
       - {context: 163840, vram_mib: 23050}   # measured 22.3 GB loaded
-      - {context: 131072, vram_mib: 21750}   # measured 20.9 GB loaded
+      - {context: 131072, vram_mib: 21750}   # measured 21.0 GB loaded
     # Thinking Machines' Inkling 2 Mini, Unsloth's UD-IQ4_XS, 15.7 GB: a mixture of 128 experts, 8 active, whose
     # middle 12 of 24 layers run three times, 5.4B parameters active per token; text alone here (no --mmproj).
     # Unsloth measures it as close to the 8-bit weights as its UD-Q4_K_XL (mean KLD 0.0109 against 0.0107), which
