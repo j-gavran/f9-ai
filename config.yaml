@@ -199,28 +199,33 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
     port: 8090
     hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: six models, five pcs
-    vram_mib: 24250            # measured 24.0 GB at most, with 184k of its 192k read, its draft with it
+    vram_mib: 24250            # measured 23.8 GB at most, with up to 178k of its 192k read, its draft with it
     ram_mib: 40960             # RAM free on the pc to start: its 32 GiB of --cache-ram, its buffers and room to spare
     agents_per_slot: 2         # two agents take turns on its one slot: the GPU works while one of them runs a tool
     fallbacks:
-      - {context: 163840, vram_mib: 23050}   # measured 22.5 GB loaded
-      - {context: 131072, vram_mib: 21750}   # measured 21.1 GB loaded
+      - {context: 163840, vram_mib: 23050}   # measured 22.3 GB loaded
+      - {context: 131072, vram_mib: 21750}   # measured 21.0 GB loaded
     # Thinking Machines' Inkling 2 Mini, Unsloth's UD-IQ4_XS, 15.7 GB: a mixture of 128 experts, 8 active, whose
     # middle 12 of 24 layers run three times, 5.4B parameters active per token; text alone here (no --mmproj).
     # Unsloth measures it as close to the 8-bit weights as its UD-Q4_K_XL (mean KLD 0.0109 against 0.0107), which
     # is 1.9 GB larger: 192k fit instead of 144k, at the same speed. It needs Unsloth's llama.cpp
-    # b12588-mix-c0c3de8, built as the other (docs/compute/llama.md). Only 8 of its 48 layer passes attend to the
+    # b12651-mix-c7059d6, built as the other (docs/compute/llama.md): 1.45 times as fast as b12588-mix-c0c3de8,
+    # which also ran out of GPU memory, twice, on a 100k-token prompt after a 30k one. Unsloth's files of
+    # November 23, the same weights in mainline llama.cpp's layout with a draft of 0.5 GB, were as fast, took
+    # 0.3 GB more and ran out of memory at 30k: these are the files of November 21, which its repository now keeps
+    # in Old_Support/ and as dspark-Inkling-2-Mini-Q8_0_Old.gguf. Only 8 of its 48 layer passes attend to the
     # whole context, the others to a window of 1024 tokens: 32 KiB per token in f16. Its attention, with a
-    # relative-position bias, is fast only with an f16 cache in a single stream (llama.cpp's banded FlashAttention):
-    # a q8_0 cache needs 17.7 GB more for its scratch, and two slots fall back to the same slow path. So one slot of
+    # relative-position bias, is fastest with an f16 cache in a single stream (llama.cpp's banded FlashAttention):
+    # a q8_0 cache takes 2.2 GB less at 192k but is 6% slower at the start of a task, 21% at 30k and 31% at 100k,
+    # and two slots need 3.4 GB more for their scratch, more than is left. So one slot of
     # 192k, -ub 256, as the scratch grows with the batch times the context. Of its 1M, no more fits a 24 GB GPU:
-    # 1M would take 34 GB for its cache alone. With the experts of its last 4 layers on the CPU, 256k fit at 45 to 58
-    # tok/s and half the prompt speed, and failed for lack of scratch at 165k; of its 12 layers that run once,
-    # 352k at 38 to 48 tok/s.
-    # Unsloth's DSpark draft, 0.4 GB, proposes three tokens at a time, as Unsloth advises: 77 tok/s at the start of
-    # a task, 77 with 30k of transcript, 59 at 100k, 36 to 39 at 184k; five drafted were as fast on average, faster
-    # at 30k and slower at 100k, and 67 tok/s without a draft. A prompt is read at 1,800 tok/s, 1,500 at 184k. Filled
-    # to 184k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
+    # 1M would take 34 GB for its cache alone. On b12588, with the experts of its last 4 layers on the CPU, 256k fit
+    # at 45 to 58 tok/s and half the prompt speed, and failed for lack of scratch at 165k; of its 12 layers that run
+    # once, 352k at 38 to 48 tok/s.
+    # Unsloth's DSpark draft, 0.4 GB, proposes three tokens at a time: 113 tok/s at the start of a task, 116 with
+    # 30k of transcript, 91 at 100k, 67 at 178k; two, which Unsloth advises for this build, were as fast at the start
+    # and slower after, and 94 tok/s without a draft. A prompt is read at 2,700 tok/s, 2,200 at 178k. Filled
+    # to 178k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
     # third to half of their time in tools, with the GPU idle: two take turns on the slot now, and the one that waits
     # keeps its transcript in RAM, 88 KiB a token (10.4 GB at 121k), so 32 GiB of --cache-ram hold two of up to 190k.
     # llama.cpp keeps a slot whose start matches a request by more than --slot-prompt-similarity, 0.10 by default,
