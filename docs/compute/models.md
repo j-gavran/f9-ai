@@ -65,7 +65,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
 | `nemotron-3.5-bolt-74b-a9b` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
-| `inkling-2-mini` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 24.0 GB | 77 tok/s, also with a 30k-token transcript, 59 at 100k, 36 to 39 at 184k; 67 without the draft |
+| `inkling-2-mini` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.8 GB | 113 tok/s, 116 with a 30k-token transcript, 91 at 100k, 67 at 178k; 94 without the draft |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
@@ -74,8 +74,8 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   128k or 96k, nanbeige4.3-33b 48k or 40k, nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini 160k or 128k. A server starts with the largest context the free memory
   holds, and tries the next when it runs out of memory while loading; agents read the context from their
   server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
-  its first line; Nanbeige4.3-33B did the same with 48k in 27 s, and Inkling 2 Mini, filled to 184k, found three codes
-  hidden at 10%, 50% and 90% of it, read in two minutes, and took three more turns.
+  its first line; Nanbeige4.3-33B did the same with 48k in 27 s, and Inkling 2 Mini, filled to 178k, found three codes
+  hidden at 10%, 50% and 90% of it, read in 81 s, and took three more turns.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, nemotron-3.5-bolt-74b-a9b and
   inkling-2-mini: an
   agent gets the whole context, and a second agent's request waits for the first's.
