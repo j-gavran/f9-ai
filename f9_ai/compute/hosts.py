@@ -842,8 +842,9 @@ def choose_server(
 ) -> Server:
     """Pick the best server of `model` for `run`, record it in the run, start it if needed, and return it.
 
-    Your runs pick one at a time, under a lock, and count your runs already placed on a server as taking a
-    slot there, so runs started together spread over the free slots. The lock covers the probe and the
+    Of pcs equally good, the model's first choice wins: its `hosts` list them best first. Your runs pick one at a
+    time, under a lock, and count your runs already placed on a server as taking a slot there, so runs started
+    together spread over the free slots. The lock covers the probe and the
     pick, not the server start, which can take minutes. A resumed run goes back to its previous host
     unless that server is busy, so the server can reuse the prompt it has cached. While a server loads, `abort`
     is asked now and then whether the run still needs it.
@@ -861,7 +862,7 @@ def choose_server(
         with store.placement():
             placed = store.placed(exclude=run.id)
             candidates = []
-            for index, (host, state) in enumerate(zip(remaining, probe_all(remaining), strict=True)):
+            for host, state in zip(remaining, probe_all(remaining), strict=True):
                 max_used = host.settings.max_gpu_used_mib
                 reserved = placed.get((host.name, model.name), 0)
                 coming = {name for (where, name), count in placed.items() if where == host.name and count}
@@ -877,7 +878,7 @@ def choose_server(
                 confined = rank == STARTABLE and any(
                     other.hosts == [host.name] for other in host.models if other.name != model.name
                 )
-                candidates.append((rank, confined, index, host, state))
+                candidates.append((rank, confined, model.hosts.index(host.name), host, state))
             if not candidates:
                 raise HostUnavailable(f"No host can serve {model.name}. {'; '.join(reasons)}")
             *_, host, state = min(candidates, key=lambda candidate: candidate[:3])
