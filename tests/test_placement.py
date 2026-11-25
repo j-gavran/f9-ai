@@ -143,6 +143,20 @@ def test_a_server_to_start_leaves_alone_the_only_pc_of_another_model(config_file
     assert on_a["pinned"].settings()["idle_timeout"] == usual and on_a["pinned2"].settings()["idle_timeout"] == usual
 
 
+def test_among_equal_pcs_the_model_s_first_choice_wins(config_file, monkeypatch):
+    models = {"m": {"family": "f", "file": "/m.gguf", "port": 8080, "hosts": ["b", "a"], "args": []}}
+    config = load_config(config_file(models=models))  # F9 AI's hosts list a first, the model b
+    stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: stopped)
+    monkeypatch.setattr(hosts.Server, "ensure", lambda server, state=None, abort=None: None)
+    store = RunStore(config.state_dir / "runs")
+    assert place(config, config.make_hosts(), store, new_run(1)) == "b"  # a server to start
+    up = host_state(m=idle_with_two_slots())
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: up)
+    assert place(config, config.make_hosts(), store, new_run(2)) == "a"  # b holds that run, a is idle
+    assert place(config, config.make_hosts(), RunStore(config.state_dir / "other"), new_run(3)) == "b"  # both idle
+
+
 def test_finished_and_dead_runs_hold_no_slot(placement):
     config, host_list, store, _ = placement
     done = new_run(1)
