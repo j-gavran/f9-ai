@@ -7,6 +7,7 @@ import struct
 import tarfile
 from urllib.parse import quote
 
+import pypdfium2
 import pytest
 
 from f9_ai.swarm import knowledge as knowledge_module
@@ -186,6 +187,24 @@ def test_a_pdf_brings_its_images_and_its_pages_and_a_source_previews_of_its_pdf_
     paper = kb.add("2301.00002", "researcher-1")
     assert paper["images"] == ["figures/source-plots-fit.png"]
     assert "source/plots/fit.pdf" in [entry["path"] for entry in paper["files"]]
+
+
+def test_a_long_pdfs_pages_are_rendered_in_parts_at_once_up_to_the_cap(tmp_path, monkeypatch):
+    document = pypdfium2.PdfDocument.new()
+    for _ in range(7):
+        document.new_page(200, 200)
+    document.save(str(tmp_path / "long.pdf"))
+    monkeypatch.setattr(knowledge_module, "RENDER_PAGES", 2)
+    monkeypatch.setattr(knowledge_module, "PAGES", 5)
+    ran, run = [], knowledge_module._run
+    monkeypatch.setattr(knowledge_module, "_run", lambda command, seconds=300: ran.append(command[4:8]) or run(command))
+    knowledge_module.pdf_pages(tmp_path / "long.pdf", tmp_path / "pages")
+    assert sorted(ran) == [["-f", "1", "-l", "2"], ["-f", "3", "-l", "4"], ["-f", "5", "-l", "5"]]  # of 7, 5 at most
+    assert sorted(path.name for path in (tmp_path / "pages").iterdir()) == [f"page-{page}.png" for page in range(1, 6)]
+    (tmp_path / "broken.pdf").write_bytes(b"%PDF-1.4 no pages")  # pdfinfo cannot say: one pdftoppm, which fails
+    knowledge_module.pdf_pages(tmp_path / "broken.pdf", tmp_path / "none")
+    assert ran[-1] == ["-l", "5", str(tmp_path / "broken.pdf"), str(tmp_path / "none" / "page")]
+    assert not list((tmp_path / "none").iterdir())
 
 
 def test_the_small_images_of_a_pdf_stay_out(tmp_path, monkeypatch):

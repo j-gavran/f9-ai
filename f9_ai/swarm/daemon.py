@@ -1479,7 +1479,11 @@ class Swarm:
             knowledge.missed_reading(doc, queued, "It has no PDF or image to read.")
             return 0.1
         settings = self.config.docling
-        timeout = READ_START + settings.max_pages * settings.page_seconds / settings.concurrency
+        try:  # as long as its pages may take, should one pc read them all: never that of the longest of all
+            pages = min(docling.pages_of(path), settings.max_pages)
+        except (RuntimeError, OSError):  # a PDF that pdfium cannot open: the runner says why
+            pages = 1
+        timeout = READ_START + pages * settings.page_seconds / settings.concurrency
         status, output = self.pool.convert(path, timeout)
         if status == "wait":
             if output != self._read_wait:

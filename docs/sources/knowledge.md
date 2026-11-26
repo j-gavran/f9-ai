@@ -27,7 +27,7 @@ knowledge_base/
     paper.pdf | page.html   a PDF, or a web page, as fetched
     document.<suffix>       or another file Docling reads, such as document.docx or document.png
     figures/                its images: those a PDF holds, PNG previews of a source's PDF figures, a page's images
-    pages/                  the pages of its PDF as PNG, for the plots a PDF draws rather than holds as images
+    pages/                  the pages of its PDF as PNG, the first 1000, for the plots a PDF draws rather than holds as images
     text.md                 its readable text, which the search reads: without a TeX source, Docling's Markdown
     summary.md              its summary and conclusions, and who wrote them
   .trash/<id>-<time>/       removed documents, which a person can move back
@@ -145,9 +145,11 @@ For the PDFs and images:
   room, as for any model, next to another small model if both fit; the server stops once idle.
 - **While it cannot.** While no such runner runs, or no pc has room for the model, the file waits, and the daemon
   tries again five minutes later.
-- **When it fails.** A PDF of more than 200 pages (`max_pages`), one with a page the model could not read, or a file
+- **When it fails.** A PDF of more than 1000 pages (`max_pages`), one with a page the model could not read, or a file
   in which it found no text is tried again after the others, three times in all; then a PDF keeps pdftotext's text
-  for good, and `meta.json` says `"text_by": "pdftotext"`. Adding it again reads it again.
+  for good, and `meta.json` says `"text_by": "pdftotext"`. Adding it again reads it again. A read may take as long
+  as its own pages would on one pc, `page_seconds` each and four at once, besides ten minutes for the server of the
+  model to start; one that takes longer is a try too.
 - **The documents from before**: when the daemon starts, it writes the web pages in Markdown, and queues the PDFs.
 - **The record.** `log.jsonl` has a line for each file that the model read (`read`) or gave up on (`unread`), and so
   does the daemon's log.
