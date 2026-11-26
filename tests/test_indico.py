@@ -232,7 +232,7 @@ def test_the_knowledge_base_takes_a_protected_page_of_indico_through_its_users_r
     protected = "https://indico.cern.ch/event/1752432/contributions/7/attachments/8/9/talk.pdf"
     sign_in = "https://auth.cern.ch/auth/realms/cern/protocol/openid-connect/auth?client_id=indico-cern"
     kb.fetch.pages[protected] = Page(sign_in, "text/html", b"<html><title>Sign in to CERN</title></html>")
-    with pytest.raises(KnowledgeError, match="asks for a CERN login, and the knowledge base keeps nothing of it"):
+    with pytest.raises(KnowledgeError, match="asks for a CERN login or an access key, and the knowledge base keeps"):
         kb.add(protected, "ann")  # never CERN's sign-in as the document
     asked = []
     kb.through_indico = lambda url, user: asked.append((url, user)) or Page(url, "application/pdf", b"%PDF-1.5 talk")
@@ -243,6 +243,26 @@ def test_the_knowledge_base_takes_a_protected_page_of_indico_through_its_users_r
     kb.fetch.pages[protected.replace("talk", "notes")] = kb.fetch.pages[protected]
     kb.add(protected.replace("talk", "notes"), "bob")  # a person's own: theirs
     assert asked[-1] == (protected.replace("talk", "notes"), "bob")
+
+
+def test_the_knowledge_base_never_keeps_the_form_for_an_events_access_key(kb):  # noqa: F811
+    keyed = "https://indico.cern.ch/event/1738926/contributions/7311119/attachments/3364544/6037075/talk.pdf"
+    form = (  # what Indico answers, with HTTP 200 at the file's own address, to who brings no key
+        b"<html><title>Indico</title><h1>Access Denied</h1><p>This event is protected with an access key.</p>"
+        b'<form action="/event/1738926/key-access" method="post" id="access-key-form"></form></html>'
+    )
+    kb.fetch.pages[keyed] = Page(keyed, "text/html", form)
+    with pytest.raises(KnowledgeError, match="asks for a CERN login or an access key, and the knowledge base keeps"):
+        kb.add(keyed, "ann")  # no runner to ask: never the form as the document
+    asked = []
+    kb.through_indico = lambda url, user: asked.append((url, user)) or Page(url, "text/html", form)
+    with pytest.raises(KnowledgeError, match=r"Indico protects .* from ann too"):
+        kb.add(keyed, "ann")  # a token that may not see it either
+    kb.through_indico = lambda url, user: asked.append((url, user)) or Page(url, "application/pdf", b"%PDF-1.5 talk")
+    found = kb.add(keyed, "ann")
+    assert asked == [(keyed, "ann"), (keyed, "ann")]
+    assert found["kind"] == "pdf" and (kb.documents_dir / found["id"] / "paper.pdf").read_bytes() == b"%PDF-1.5 talk"
+    assert not list(kb.documents_dir.glob("web-*"))
 
 
 def test_the_agents_tools_carry_indicos_when_they_may_read_it(tmp_path, monkeypatch):

@@ -15,6 +15,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 SSO_HOSTS = ("auth.cern.ch", "login.cern.ch")  # where Indico sends who it does not know: a page it protects
+# The form for the key of an event that has one: what Indico gives, with HTTP 200 at the file's own address, to who
+# brings no key, in place of the event's pages and files.
+ACCESS_KEY = re.compile(r'id="access-key-form"|action="[^"]*/key-access"')
 # The path of an event's own page: its overview, its timetable or its list of contributions; not a talk's or a file's.
 EVENT_PAGE = re.compile(r"/(?:event|e)/(\d+)(?:/(?:overview|contributions|program|timetable(?:/[^?#]*)?))?/?")
 CANCELLED = re.compile(r"\bcancel+ed\b", re.IGNORECASE)  # a talk that did not take place, as its title says

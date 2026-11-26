@@ -36,7 +36,7 @@ from urllib.parse import quote, urljoin, urlsplit
 import httpx
 
 from f9_ai.compute import docling
-from f9_ai.indico import SSO_HOSTS, IndicoConfig, event_of, talks_of
+from f9_ai.indico import ACCESS_KEY, SSO_HOSTS, IndicoConfig, event_of, talks_of
 from f9_ai.log import logger
 from f9_ai.swarm import layout
 
@@ -444,6 +444,15 @@ def page_text(markup: str) -> tuple[str, str]:
     """Return the title and the readable text of web page `markup`."""
     title, text, _ = page_info(markup)
     return title, text
+
+
+def signs_in(page: Page) -> bool:
+    """Return whether `page` is what Indico gives in place of what it protects: CERN's sign-in, where it sends who it
+    does not know, or the form for the key of an event that has one.
+    """
+    if (urlsplit(page.url).hostname or "").lower() in SSO_HOSTS:
+        return True
+    return page.type == "text/html" and ACCESS_KEY.search(page.text()) is not None
 
 
 def wall_of(markup: str) -> str:
@@ -1175,14 +1184,20 @@ class Knowledge:
 
     def _url(self, url: str, user: str = "") -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of the page or PDF at `url`: never a page that a site gives a program instead
-        of the document, such as a bot check, or CERN's sign-in. What Indico protects comes through the runner of
-        `user`, who adds it, with their Indico API token.
+        of the document, such as a bot check, CERN's sign-in or the form for an event's access key. What Indico
+        protects comes through the runner of `user`, who adds it, with their Indico API token.
         """
         page = self.fetch(url, {})
-        if (urlsplit(page.url).hostname or "").lower() in SSO_HOSTS:  # a protected page: never CERN's sign-in
+        if signs_in(page):  # a protected page: never CERN's sign-in, nor the form for an event's access key
             if self.through_indico is None:
-                raise KnowledgeError(f"{url} asks for a CERN login, and the knowledge base keeps nothing of it.")
+                raise KnowledgeError(
+                    f"{url} asks for a CERN login or an access key, and the knowledge base keeps nothing of it."
+                )
             page = self.through_indico(url, user)
+            if signs_in(page):
+                raise KnowledgeError(
+                    f"Indico protects {url} from {user} too, and the knowledge base keeps nothing of it."
+                )
         files = page_files(page, self.uses_docling)
         if not files:
             raise KnowledgeError(f"{url} is {page.type or 'of no media type'}, which the knowledge base cannot read.")
