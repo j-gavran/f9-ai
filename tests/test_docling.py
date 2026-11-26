@@ -1,5 +1,7 @@
+import base64
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,6 +261,41 @@ def test_the_pool_has_a_runner_that_reaches_the_gpu_pcs_read_a_pdf_and_takes_its
         pool.result(runner.token, job["id"], answer)
         thread.join(10)
         assert taken == [found]
+    text = "## R\u00e9sultats\n\n" + "A long book. " * 10
+    taken = []
+    thread = threading.Thread(target=lambda: taken.append(pool.convert(paper, 60)))
+    thread.start()
+    wait_for(lambda: runner.jobs)
+    [job] = pool.poll(runner.token, {}, 0)["jobs"]
+    pool.part(runner.token, job["id"], text.encode()[:5])  # bytes: a part may end within a character
+    pool.part(runner.token, job["id"], text.encode()[5:])
+    pool.result(runner.token, job["id"], ["done", 0, ""])
+    thread.join(10)
+    assert taken == [("done", text)]  # its Markdown in parts, as a long book's is larger than a request may be
+
+
+def test_a_runner_sends_the_markdown_of_a_long_pdf_in_parts_that_each_fit_a_request(config_file, tmp_path, monkeypatch):
+    running = runner_module.Runner(load_config(config_file()), None, "")
+    sent: list[tuple[str, dict]] = []
+    running.link = SimpleNamespace(call=lambda method, path, token, data: sent.append((path, data)))
+    text = "## R\u00e9sultats\n\n" + "A table of the fit. " * 200  # 4015 bytes
+    monkeypatch.setattr(runner_module, "markdown", lambda config, path, out: text)
+    monkeypatch.setattr(runner_module, "PART_BYTES", 1000)
+    running.convert({"id": "j1", "path": str(tmp_path / "book.pdf")})
+    parts = [data for path, data in sent if path == "/runner/part"]
+    assert len(parts) == 5 and {data["id"] for data in parts} == {"j1"}
+    assert b"".join(base64.b64decode(data["data"]) for data in parts).decode() == text
+    assert sent[-1] == ("/runner/result", {"id": "j1", "result": ["done", 0, ""]})
+
+
+def test_a_result_too_large_for_a_request_fails_rather_than_stop_every_poll(config_file, monkeypatch):
+    running = runner_module.Runner(load_config(config_file()), None, "")
+    running._ready_at = time.time()  # no readiness in this report
+    monkeypatch.setattr(runner_module, "RESULT_BYTES", 1000)
+    running.results = {"j1": ["done", 0, "x" * 2000], "j2": ["done", 0, "## Results"]}
+    why = "Its result, of 2015 bytes, is larger than a request to the F9 AI daemon may be."
+    assert running.report()["results"] == {"j1": ["fail", None, why], "j2": ["done", 0, "## Results"]}
+    assert running.results["j1"] == ["fail", None, why]  # until a poll brings it
 
 
 def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_path):

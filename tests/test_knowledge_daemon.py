@@ -580,7 +580,7 @@ def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemo
         answers[:] = ["A plot of the muon fit"]
         assert daemon.read_round() == 0.1 and read[-1] == png  # an image, as a PDF
         assert "A plot of the muon fit" in (knowledge.documents_dir / plot / "text.md").read_text()
-        monkeypatch.setattr(daemon.pool, "ask", lambda *args: ("timeout", None, "The runner gave no result in time."))
+        monkeypatch.setattr(daemon.pool, "_ask", lambda *args: pool_module.Job("j1", "", "r1"))  # no result in time
         assert daemon.pool.convert(knowledge.documents_dir / doc / "paper.pdf", 1.0) == (
             "fail",
             "The runner gave no result in time.",
