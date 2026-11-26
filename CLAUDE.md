@@ -25,8 +25,10 @@ pledge by `f9-ai login`), never in files.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-ai`, and
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-ai`. A change here is live for all
-  users at once, so run the checks before saving. After a dependency change, rebuild the shared venv
-  with `uv sync --python /usr/bin/python3.14`.
+  users at once, so run the checks before saving. The shared venv runs on uv's own Python 3.14 in
+  `/ceph/grid/home/atlas/jang/local_llm/python`, never a system Python, so that `f9-ai` runs in the el9
+  containers too. After a dependency change, rebuild it with
+  `uv sync --python /ceph/grid/home/atlas/jang/local_llm/python/cpython-3.14-linux-x86_64-gnu/bin/python3.14 --group docs`.
 - ssh to the GPU pcs needs a valid Kerberos ticket (`klist`). `uv run f9-ai hosts` shows the
   state of every pc.
 - The GPU pcs are colleagues' workstations. Live tests start servers of up to 23 GB there: keep them
