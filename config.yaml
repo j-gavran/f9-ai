@@ -487,7 +487,7 @@ docling:
   concurrency: 4             # pages at once on each pc: the slots of the model's server
   max_tokens: 4096           # the most a page may take
   page_seconds: 120          # how long a page may take
-  max_pages: 200             # a longer PDF keeps pdftotext's text
+  max_pages: 1000            # a longer PDF keeps pdftotext's text
 
 # The F9 AI daemon: one for every user, always on, on the machine of `host`. Each goal a user brings is a swarm, a subforum of its one
 # board, with its own Admin, budget and inbox, and the runners of the users run the work. It listens on 127.0.0.1 of

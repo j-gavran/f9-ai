@@ -28,6 +28,7 @@ import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -75,8 +76,10 @@ IMAGE_BYTES = 4000  # images of a PDF or a web page smaller than this, such as l
 IMAGE_MAX = 5_000_000  # bytes of one image of a web page, at most
 PAGE_IMAGES = 20  # images of a web page, at most
 IMAGES_SECONDS = 60.0  # spent on the images of a web page in all: a slow site's images stay out, not the add
-PAGES = 80  # pages of a PDF rendered as images, at most: its plots are mostly drawn, not images
+PAGES = 1000  # pages of a PDF rendered as images, at most: its plots are mostly drawn, not images
 PAGE_DPI = 100
+RENDER_PAGES = 50  # pages of a PDF that one pdftoppm renders, a part of them
+RENDERERS = 4  # pdftoppm at once, each rendering a part of the pages of one PDF
 CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
 CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
@@ -430,9 +433,34 @@ def pdf_images(pdf: Path, folder: Path) -> None:
 
 
 def pdf_pages(pdf: Path, folder: Path) -> None:
-    """Render the first PAGES pages of PDF `pdf` into `folder` as PNG, with pdftoppm: its drawn plots too."""
+    """Render the first PAGES pages of PDF `pdf` into `folder` as PNG, with pdftoppm: its drawn plots too. RENDERERS
+    pdftoppm render them at once, RENDER_PAGES each, so that a long PDF's pages do not hold up its add; their files
+    are named as one pdftoppm names them, page-001.png and on.
+    """
     _folder(folder)
-    _run(["pdftoppm", "-png", "-r", str(PAGE_DPI), "-l", str(PAGES), str(pdf), str(folder / "page")])
+    render = ["pdftoppm", "-png", "-r", str(PAGE_DPI)]
+    pages = min(pdf_page_count(pdf), PAGES)
+    if not pages:  # pdfinfo cannot say: one pdftoppm, which renders what it can
+        _run([*render, "-l", str(PAGES), str(pdf), str(folder / "page")])
+        return
+    parts = [(first, min(first + RENDER_PAGES - 1, pages)) for first in range(1, pages + 1, RENDER_PAGES)]
+    with ThreadPoolExecutor(min(RENDERERS, len(parts))) as pool:
+        list(
+            pool.map(
+                lambda part: _run([*render, "-f", str(part[0]), "-l", str(part[1]), str(pdf), str(folder / "page")]),
+                parts,
+            )
+        )
+
+
+def pdf_page_count(pdf: Path) -> int:
+    """Return how many pages PDF `pdf` has, as pdfinfo says: 0 when it cannot say."""
+    try:
+        found = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, timeout=60, check=False)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return 0
+    pages = re.search(r"^Pages:\s+(\d+)\s*$", found.stdout, re.MULTILINE)
+    return int(pages.group(1)) if pages else 0
 
 
 def figure_preview(figure: Path, target: Path) -> None:

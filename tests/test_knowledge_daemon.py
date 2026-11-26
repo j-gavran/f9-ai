@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import httpx
+import pypdfium2
 import pytest
 from test_daemon import ME, join, repository, sign_in, swarm, wait_for  # noqa: F401  the fixture
 from test_knowledge import API, FORUM, MAIN, SOURCE, Fake, feed, png_bytes, tar, typed
@@ -587,6 +588,25 @@ def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemo
     finally:
         running.stop()
         thread.join(timeout=10)
+
+
+def test_a_read_may_take_as_long_as_the_pages_of_its_own_pdf(base, monkeypatch, tmp_path):
+    daemon, _, _ = base
+    knowledge = daemon.knowledge
+    knowledge.uses_docling = True
+    document = pypdfium2.PdfDocument.new()
+    for _ in range(3):
+        document.new_page(595, 842)
+    document.save(str(tmp_path / "talk.pdf"))
+    knowledge.add("", "jang", content=base64.b64encode((tmp_path / "talk.pdf").read_bytes()).decode(), filename="t.pdf")
+    asked: list[float] = []
+    monkeypatch.setattr(daemon.pool, "convert", lambda path, timeout: asked.append(timeout) or ("done", "## A talk"))
+    settings = daemon.config.docling
+    assert daemon.read_round() == 0.1 and knowledge.unread() is None
+    assert asked == [daemon_module.READ_START + 3 * settings.page_seconds / settings.concurrency]  # not max_pages'
+    knowledge.add("", "jang", content=base64.b64encode(b"%PDF-1.4 the slides").decode(), filename="slides.pdf")
+    daemon.read_round()  # a PDF that pdfium cannot open: the runner says why at once
+    assert asked[-1] == daemon_module.READ_START + settings.page_seconds / settings.concurrency
 
 
 def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplog):

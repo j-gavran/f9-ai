@@ -55,7 +55,7 @@ class DoclingConfig:
     concurrency: int = 4  # pages at once on each pc: as many as the model's server has slots
     max_tokens: int = 4096  # the most a page may take
     page_seconds: float = 120.0  # how long a page may take
-    max_pages: int = 200  # a longer PDF keeps pdftotext's text
+    max_pages: int = 1000  # a longer PDF keeps pdftotext's text
 
     def __post_init__(self) -> None:
         self.enabled = bool(self.enabled)
@@ -170,27 +170,36 @@ def _written(result: Any, what: str) -> str:
     return export(result.document)
 
 
+def pages_of(path: Path) -> int:
+    """Return how many pages PDF or image `path` has: 1 of an image. Raises RuntimeError, pdfium's, of a PDF that
+    pdfium cannot open.
+    """
+    if path.suffix.lower() != ".pdf":
+        return 1
+    # Here: Docling takes a second to import, and only a runner converts, or the daemon that hands it a PDF.
+    import pypdfium2
+    from docling.utils.locks import pypdfium2_lock
+
+    with pypdfium2_lock:  # pdfium is not thread-safe, and Docling uses it too
+        document = pypdfium2.PdfDocument(str(path))
+        try:
+            return len(document)
+        finally:
+            document.close()
+
+
 def markdown(config: "Config", path: Path, out: dict[str, list[str]] | None = None) -> str:
     """Return the text of PDF or image `path` in Markdown, as Docling reads it with the model of `docling.model`:
     the pages of a PDF shared among the pcs that serve the model, one for each `docling.concurrency` pages at most.
     Raises HostUnavailable when no pc serves the model now, and RuntimeError when it cannot read it: a PDF of more
     than `docling.max_pages` pages, or of which a page failed, as its text would lack it, or one without text.
     """
-    # Here: Docling takes a second to import, and only a runner converts.
-    import pypdfium2
-    from docling.utils.locks import pypdfium2_lock
-
     settings = config.docling
     model = config.models[settings.model]
     if not isinstance(model, LocalModel):
         raise RuntimeError(f"docling.model {settings.model} is no local model.")
     config = leaving_out(config, model.name, out or {})  # not on the pcs out of it now, as the daemon says
-    pages = 1  # of an image
-    if path.suffix.lower() == ".pdf":
-        with pypdfium2_lock:  # pdfium is not thread-safe, and Docling uses it too
-            document = pypdfium2.PdfDocument(str(path))
-            pages = len(document)
-            document.close()
+    pages = pages_of(path)
     if not 0 < pages <= settings.max_pages:
         raise RuntimeError(
             f"{path.name} has {pages} pages: Docling reads 1 to {settings.max_pages} (docling.max_pages)."

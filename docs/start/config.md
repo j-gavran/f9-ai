@@ -275,7 +275,7 @@ shared among the pcs of the model that serve it or have room, in the order of it
 | `concurrency` | `4` | pages at once on each pc: as many as the model's server has slots (`--parallel`) |
 | `max_tokens` | `4096` | the most a page may take |
 | `page_seconds` | `120` | how long a page may take |
-| `max_pages` | `200` | a longer PDF keeps pdftotext's text |
+| `max_pages` | `1000` | a longer PDF keeps pdftotext's text |
 
 ## `daemon`
 
