@@ -1231,9 +1231,9 @@ class Pool:
 
     def convert(self, path: Path, timeout: float) -> tuple[str, str]:
         """Return how a runner that reaches the GPU pcs read PDF or image `path` with Docling, whoever's it is: "done" and its
-        Markdown; "wait" and why, when no runner with Docling reaches the pcs or no pc serves the model now; or "fail"
-        and why, when it could not read it or gave no answer within `timeout` seconds. A runner of a version from
-        before, which would not answer, is not asked.
+        Markdown, which comes in parts; "wait" and why, when no runner with Docling reaches the pcs or no pc serves the
+        model now; or "fail" and why, when it could not read it or gave no answer within `timeout` seconds. A runner of
+        a version from before, which would not answer, is not asked.
         """
         with self._lock:
             runner = self._newest(
@@ -1245,8 +1245,10 @@ class Pool:
             )
         if runner is None:
             return "wait", "No runner with Docling reaches the GPU pcs."
-        job = {"kind": "convert", "path": str(path)}
-        status, _, output = self.ask("", runner.user, job, timeout, "No runner with Docling reaches the GPU pcs.")
+        found = self._ask("", runner, {"kind": "convert", "path": str(path)}, timeout)
+        status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        if status == "done" and found.parts:  # a runner from before sends the Markdown in its result
+            output = b"".join(found.parts).decode()
         return (status if status in ("done", "wait") else "fail"), output
 
     def through_cern(self, url: str, timeout: float) -> tuple[str, str, bytes]:

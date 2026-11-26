@@ -64,6 +64,7 @@ from f9_ai.swarm.subagents import KEEP_SECONDS
 from f9_ai.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
+RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
 READY_SECONDS = 120.0  # how often the runner says again what is ready
 ANSWER_SECONDS = 5.0  # how long the CERN AI Gateway may take to answer the runner's check that the way is open
 NO_ANSWER = (
@@ -355,6 +356,11 @@ class Runner:
         """Return what the next poll tells the daemon."""
         with self._lock:
             running = [key for key in self.executor.keys() if self.executor.poll(key) is None]
+            for key, result in self.results.items():
+                size = len(json.dumps(result))
+                if size > RESULT_BYTES:  # the daemon would refuse every poll that brought it
+                    why = f"Its result, of {size} bytes, is larger than a request to the F9 AI daemon may be."
+                    self.results[key] = ["fail", None, why]
             report: dict[str, Any] = {"running": running, "exits": dict(self.exits), "results": dict(self.results)}
             if self.limits:
                 report["limits"] = dict(self.limits)
@@ -541,10 +547,14 @@ class Runner:
         """Send `page` to the daemon for `job`, in parts, and return what came: its address, media type and charset, as
         JSON, for the job's result.
         """
-        for start in range(0, len(page.body), PART_BYTES):
-            data = base64.b64encode(page.body[start : start + PART_BYTES]).decode()
-            self.link.call("POST", "/runner/part", self.runner, {"id": job["id"], "data": data})
+        self.send_parts(job, page.body)
         return json.dumps({"url": page.url, "type": page.type, "charset": page.charset})
+
+    def send_parts(self, job: dict[str, Any], body: bytes) -> None:
+        """Send `body` to the daemon for `job`, before its result, in parts that each fit a request."""
+        for start in range(0, len(body), PART_BYTES):
+            data = base64.b64encode(body[start : start + PART_BYTES]).decode()
+            self.link.call("POST", "/runner/part", self.runner, {"id": job["id"], "data": data})
 
     def cern_fetch(self, job: dict[str, Any]) -> None:
         """Fetch a file of CDS for the knowledge base through this machine's way to CERN, as CDS lets CERN's network in
@@ -663,14 +673,13 @@ class Runner:
 
     def convert(self, job: dict[str, Any]) -> None:
         """Read a PDF or an image of the knowledge base with Docling, through the vision model of the GPU pcs, and
-        send its Markdown back at once; or why not: to wait while no pc serves the model, or that it failed.
+        send its Markdown back at once, in parts, as a long book's is larger than a request may be; or why not: to
+        wait while no pc serves the model, or that it failed.
         """
         try:
-            result: list[Any] = [
-                "done",
-                0,
-                markdown(self.config, Path(str(job["path"])), self.pcs_out.get("out") or {}),
-            ]
+            text = markdown(self.config, Path(str(job["path"])), self.pcs_out.get("out") or {})
+            self.send_parts(job, text.encode())
+            result: list[Any] = ["done", 0, ""]
         except HostUnavailable as e:
             result = ["wait", None, str(e)]
         except Exception as e:  # noqa: BLE001  Docling fails in many ways, and the daemon hears of each
