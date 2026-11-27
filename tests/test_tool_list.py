@@ -90,7 +90,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     assert row("your own Claude Code and VS Code: f9-ai mcp", len(yours), chars) + f" {start // 4:>13,}\n" in out
     assert "tools   tokens  at its start\n" in out and "the Admin of a subforum on Claude" in out
     assert f"What Claude reads of it when a session starts ({len(instructions):,} characters):" in out
-    assert "    | F9 AI: shared models, sources and agents." in out  # its instructions, as Claude reads them
+    assert "    | F9 AI: the group's shared sources, models and agents" in out  # its instructions, as Claude reads them
     for name in ("knowledge_search", "code_list_projects", "code_search_graph", "start_agent"):
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
@@ -113,4 +113,4 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
         "\nATLAS Search's, on the servers of agents and subagents, for a user who added their token: 1 tools" in out
         and "ATLAS Search's tools are not listed" not in out
     )
-    assert "aos_describe first, to pick a scope" in out  # the instructions of f9-ai mcp tell of it
+    assert "aos_describe to pick a scope" in out  # the instructions of f9-ai mcp tell of it

@@ -474,9 +474,9 @@ indico:
   timeout: 60                # seconds a request may take
 
 # CERN's GitLab, read only, as each user sees it: a user who adds a personal access token at `f9-ai login`, of the
-# scope read_api alone, made at `tokens`, keeps it in cern.private_dir. Their agents read the merge requests of the
-# projects they may see, with gitlab_merge_requests, gitlab_merge_request and gitlab_merge_request_diff, through
-# their runner. GET requests alone: nothing is posted, commented or opened. See docs/sources/gitlab.md.
+# scope read_api alone, made at `tokens`, keeps it in cern.private_dir. Their agents read, with the gitlab_ tools,
+# through their runner, the merge requests, issues, pipelines and job logs, files and commits of the projects they
+# may see, and search them. GET requests alone: nothing is posted, commented or opened. See docs/sources/gitlab.md.
 gitlab:
   url: https://gitlab.cern.ch
   tokens: https://gitlab.cern.ch/-/user_settings/personal_access_tokens

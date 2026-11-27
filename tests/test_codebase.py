@@ -26,7 +26,7 @@ from f9_ai.swarm import codebase
 from f9_ai.swarm.codebase import (
     CODE,
     NO_PUSH,
-    PROJECT,
+    QUIET,
     SCHEMAS,
     TOOLS,
     CodeBase,
@@ -362,6 +362,8 @@ def test_a_user_adds_a_repository_that_their_runner_clones_and_codebase_memory_i
     assert (
         said == f'{indexed}search_graph {{"project": "{PROJECT}", "query": "fit"}}'
     )  # its last part, and no parameter it lacks
+    said = tool(master.bob, "search_graph", {"project": "SeeSawML", "query": "fit", "max_output_tokens": 900}).json()
+    assert '"max_output_tokens": 900' in said  # not offered, but passed on when an agent gives it
     assert tool(master.bob, "trace_path", {"project": PROJECT, "function_name": "fit"}).json() == (
         f'{indexed}trace_path {{"function_name": "fit", "project": "{PROJECT}"}}'
     )  # by its project too, as codebase-memory-mcp's answers name it
@@ -778,14 +780,12 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
     specs = tool_specs()
     for name, tool in TOOLS.items():  # as codebase-memory-mcp describes them, of a repository of the code base
         description, properties, required = specs[name]
-        assert description.endswith(
-            f"codebase-memory-mcp's {tool}, on a repository of F9 AI's code base: of the index of its selected "
-            "branch, main unless its users chose another, at the commit its answer names."
-        )
+        assert tool == "manage_adr" or description == SCHEMAS[tool]["description"]  # CODE_GUIDE tells the rest once
         assert required == SCHEMAS[tool]["inputSchema"].get("required", [])
         for key in ("project", "base_project", "target_project"):
             if key in SCHEMAS[tool]["inputSchema"]["properties"]:
-                assert properties[key] == {"type": "string", "description": PROJECT}
+                assert properties[key] == {"type": "string"}  # what a project is, CODE_GUIDE says
+        assert not set(properties) & set(QUIET)  # what tunes an answer is not offered
     assert "config_path" not in specs["code_detect_changes"][1] and "since" in specs["code_detect_changes"][1]
     adr = specs["code_manage_adr"]
     assert adr[1]["mode"]["enum"] == ["outline", "get", "sections"] and not {"content", "section_updates"} & set(adr[1])

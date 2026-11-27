@@ -2,6 +2,7 @@
 tools, who may use whose token, and that nothing but GET requests ever goes to GitLab.
 """
 
+import json
 import re
 import stat
 from pathlib import Path
@@ -41,7 +42,7 @@ ITEM = {
 DETAILS = {
     **ITEM, "detailed_merge_status": "not_approved", "author": {"name": "Ann Doe", "username": "adoe"},
     "created_at": "2026-11-20T10:00:00Z", "labels": ["physics"], "milestone": {"title": "v2"},
-    "head_pipeline": {"status": "success", "web_url": "https://gitlab.cern.ch/atlas/athena/-/pipelines/7"},
+    "head_pipeline": {"id": 7, "status": "success", "web_url": "https://gitlab.cern.ch/atlas/athena/-/pipelines/7"},
     "description": "The fit used the wrong **range**.",
 }  # fmt: skip
 DIFFS = [
@@ -75,6 +76,8 @@ class GitLab:
             return found
         if found is None:
             return httpx.Response(404, json={"message": "404 Not Found"})
+        if isinstance(found, str):  # a job's log, or a file's text
+            return httpx.Response(200, text=found)
         body, headers = found if isinstance(found, tuple) else (found, {})
         return httpx.Response(200, json=body, headers=headers)
 
@@ -187,9 +190,12 @@ def test_gitlab_merge_request_reads_its_description_changes_and_discussion(gitla
     )  # GitLab's own note, "added 1 commit", is left out
     monkeypatch.setattr(gitlab_module, "LISTED", 1)  # the comments in parts
     first = tools.call("gitlab_merge_request", {"merge_request": "!303", "project": "atlas/athena"})
-    assert first.endswith("Why 2?\n[comments from 2 on: pass offset 1]")
-    rest = tools.call("gitlab_merge_request", {"merge_request": "303", "project": "atlas/athena", "offset": 1})
-    assert "Its discussion, 2 comment(s), from 2:\n[2] Ann Doe" in rest and "Why 2?" not in rest
+    assert first.endswith(
+        "Its discussion, 2 comment(s), page 1 of 2:\n[1] Bob Roe (broe), 2026-11-21 09:15, on "
+        "src/fit.py line 1:\nWhy 2?\n[page 2 has the next comments]"
+    )
+    rest = tools.call("gitlab_merge_request", {"merge_request": "303", "project": "atlas/athena", "page": 2})
+    assert "Its discussion, 2 comment(s), page 2 of 2:\n[2] Ann Doe" in rest and "Why 2?" not in rest
     with pytest.raises(GitLabError, match=re.escape("Give the project of merge request !303 too, or its address.")):
         tools.call("gitlab_merge_request", {"merge_request": "303"})
     with pytest.raises(GitLabError, match="names no merge request"):
@@ -220,13 +226,173 @@ def test_gitlab_merge_request_diff_reads_its_changes_by_file_and_offset(gitlab, 
     )
 
 
+PROJECT = "/api/v4/projects/atlas%2Fathena"
+PIPELINE = {"id": 7, "status": "failed", "ref": "fix-fit", "sha": "abcdef1234567890", "created_at": "2026-11-27T08:00:00Z",
+            "web_url": "https://gitlab.cern.ch/atlas/athena/-/pipelines/7"}  # fmt: skip
+JOBS = [
+    {"id": 9875, "stage": "build", "name": "wheel", "status": "success"},
+    {"id": 9876, "stage": "test", "name": "pytest", "status": "failed", "failure_reason": "script_failure"},
+]
+JOB = {"id": 9876, "stage": "test", "name": "pytest", "status": "failed", "failure_reason": "script_failure",
+       "web_url": "https://gitlab.cern.ch/atlas/athena/-/jobs/9876"}  # fmt: skip
+LOG = (
+    "section_start:1700000000:step_script\r\x1b[0K\x1b[32;1m$ pytest\x1b[0;m\n"
+    "collecting 10%\rcollecting 100%\r\n"
+    "2026-11-27T15:58:24.880875Z 00O \x1b[31mFAILED tests/test_fit.py::test_range - assert 1 == 2\x1b[0m\n"
+    "section_end:1700000060:step_script\r\x1b[0K\n"
+)
+ISSUE = {
+    "iid": 12, "title": "The fit's range is wrong", "state": "opened", "author": {"name": "Bob Roe", "username": "broe"},
+    "created_at": "2026-11-19T10:00:00Z", "updated_at": "2026-11-26T10:00:00Z", "labels": ["bug"],
+    "assignees": [{"username": "adoe"}], "description": "It ends at 1.",
+    "web_url": "https://gitlab.cern.ch/atlas/athena/-/issues/12", "references": {"short": "#12", "full": "atlas/athena#12"},
+}  # fmt: skip
+COMMIT = {"short_id": "abcdef12", "committed_date": "2026-11-27T08:00:00Z", "author_name": "Ann Doe",
+          "title": "Fix the fit's range"}  # fmt: skip
+
+
+def test_gitlab_pipeline_lists_the_jobs_and_gitlab_job_log_reads_one_from_its_end(gitlab, monkeypatch):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    gitlab.answers.update(
+        {f"{API}/303": DETAILS, f"{PROJECT}/pipelines/7": PIPELINE, f"{PROJECT}/pipelines/7/jobs": JOBS}
+    )
+    assert tools.call("gitlab_pipeline", {"merge_request": ADDRESS}) == (  # the merge request's head pipeline
+        "Pipeline 7 of atlas/athena: failed, of fix-fit at abcdef12, 2026-11-27, "
+        "https://gitlab.cern.ch/atlas/athena/-/pipelines/7\nIts jobs, 2: 1 success, 1 failed\n"
+        "  build/wheel [success] id 9875\n  test/pytest [failed, script_failure] id 9876\n"
+        "[gitlab_job_log reads a job's log by its id]"
+    )
+    gitlab.answers[f"{PROJECT}/pipelines"] = [{"id": 7}]  # the latest of a branch
+    assert tools.call("gitlab_pipeline", {"project": "atlas/athena", "ref": "fix-fit"}).startswith("Pipeline 7 of")
+    assert gitlab.asked[-3][4] == {"per_page": "1", "ref": "fix-fit"}
+    monkeypatch.setattr(gitlab_module, "JOBS_LISTED", 1)  # a pipeline of many jobs: those that did not succeed
+    many = tools.call("gitlab_pipeline", {"pipeline": "https://gitlab.cern.ch/atlas/athena/-/pipelines/7"})
+    assert "  test/pytest [failed, script_failure] id 9876\n" in many and "wheel" not in many
+    gitlab.answers.update({f"{PROJECT}/jobs/9876": JOB, f"{PROJECT}/jobs/9876/trace": LOG})
+    log = tools.call("gitlab_job_log", {"job": "https://gitlab.cern.ch/atlas/athena/-/jobs/9876"})
+    assert log == (
+        "Job 9876 of atlas/athena, test/pytest: failed, script_failure, https://gitlab.cern.ch/atlas/athena/-/jobs/9876\n"
+        "$ pytest\ncollecting 100%\nFAILED tests/test_fit.py::test_range - assert 1 == 2\n\n"
+    )  # plain: no colours, no markers of GitLab's sections, no steps of a progress line
+    monkeypatch.setattr(gitlab_module, "READ_CHARS", 20)
+    end = tools.call("gitlab_job_log", {"job": "9876", "project": "atlas/athena"})
+    assert end.splitlines()[1] == "[59 characters before: pass offset 39]" and end.endswith("assert 1 == 2\n\n")
+    start = tools.call("gitlab_job_log", {"job": "9876", "project": "atlas/athena", "offset": 0})
+    assert start.splitlines()[1] == "$ pytest" and start.endswith("[59 more characters: pass offset 20]")
+
+
+def test_gitlab_issue_reads_one_or_lists_them(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    gitlab.answers.update({f"{PROJECT}/issues/12": ISSUE, f"{PROJECT}/issues/12/notes": NOTES[1:]})
+    assert tools.call("gitlab_issue", {"issue": "https://gitlab.cern.ch/atlas/athena/-/issues/12"}) == (
+        "#12 of atlas/athena: The fit's range is wrong\n"
+        "State: opened; by Bob Roe (broe); opened 2026-11-19, updated 2026-11-26\n"
+        "Labels: bug; assigned to adoe\nAddress: https://gitlab.cern.ch/atlas/athena/-/issues/12\n\n"
+        "Description:\nIt ends at 1.\n\nIts discussion, 2 comment(s):\n"
+        "[1] Bob Roe (broe), 2026-11-21 09:15, on src/fit.py line 1:\nWhy 2?\n"
+        "[2] Ann Doe (adoe), 2026-11-21 10:00:\nThe range ends at 2."
+    )
+    assert tools.call("gitlab_issue", {"issue": "#12", "project": "atlas/athena"}).startswith("#12 of atlas/athena")
+    gitlab.answers["/api/v4/issues"] = [ISSUE]
+    listed = tools.call("gitlab_issue", {"search": "range", "state": "all"})
+    assert listed == (
+        "The issues of the projects you can see, the last updated first, page 1:\n"
+        "atlas/athena#12 [opened] The fit's range is wrong: by broe, updated 2026-11-26, "
+        "https://gitlab.cern.ch/atlas/athena/-/issues/12"
+    )
+    assert gitlab.asked[-1][4]["scope"] == "all" and "state" not in gitlab.asked[-1][4]
+    with pytest.raises(GitLabError, match="Give the state as opened, closed, all, not merged"):
+        tools.call("gitlab_issue", {"state": "merged"})
+
+
+def test_gitlab_search_finds_code_in_a_project_and_projects_across_gitlab(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    hit = {"path": "src/fit.py", "startline": 3, "data": "def fit():\n    return range(1, 2)\n"}
+    gitlab.answers[f"{PROJECT}/search"] = [hit]
+    assert tools.call("gitlab_search", {"query": "range", "project": "atlas/athena"}) == (
+        "The code of atlas/athena that match 'range', page 1:\nsrc/fit.py:3: def fit(): | return range(1, 2)"
+    )
+    assert gitlab.asked[-1][4] == {"scope": "blobs", "search": "range", "per_page": "20", "page": "1"}
+    gitlab.answers[f"{PROJECT}/search"] = [COMMIT]
+    found = tools.call("gitlab_search", {"query": "range", "project": "atlas/athena", "scope": "commits"})
+    assert found.endswith("abcdef12 2026-11-27 Ann Doe: Fix the fit's range")
+    project = {"path_with_namespace": "atlas/athena", "description": "The ATLAS software.",
+               "last_activity_at": "2026-11-27T08:00:00Z", "web_url": "https://gitlab.cern.ch/atlas/athena"}  # fmt: skip
+    gitlab.answers["/api/v4/search"] = [project]
+    assert tools.call("gitlab_search", {"query": "athena"}) == (
+        "The projects you can see that match 'athena', page 1:\n"
+        "atlas/athena: The ATLAS software. (active 2026-11-27), https://gitlab.cern.ch/atlas/athena"
+    )
+    with pytest.raises(GitLabError, match=re.escape("Search code in a project: give project.")):
+        tools.call("gitlab_search", {"query": "range", "scope": "code"})
+    gitlab.answers[f"{PROJECT}/search"] = []
+    found = tools.call("gitlab_search", {"query": "nothing", "project": "atlas/athena", "scope": "issues"})
+    assert found == "GitLab finds no issues of atlas/athena for 'nothing'."
+
+
+def test_gitlab_file_reads_a_file_or_lists_a_folder_at_a_ref(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    gitlab.answers.update(
+        {PROJECT: {"default_branch": "main"}, f"{PROJECT}/repository/files/src%2Ffit.py/raw": "x = 2\n"}
+    )
+    assert tools.call("gitlab_file", {"project": "atlas/athena", "path": "src/fit.py"}) == (
+        "src/fit.py of atlas/athena at main:\nx = 2\n"
+    )  # at its default branch
+    assert gitlab.asked[-1][4] == {"ref": "main"}
+    blob = "https://gitlab.cern.ch/atlas/athena/-/blob/fix-fit/src/fit.py"  # an address, with its branch
+    assert tools.call("gitlab_file", {"project": blob}).startswith("src/fit.py of atlas/athena at fix-fit:")
+    gitlab.answers[f"{PROJECT}/repository/tree"] = [
+        {"name": "src", "type": "tree"},
+        {"name": "README.md", "type": "blob"},
+    ]
+    assert tools.call("gitlab_file", {"project": "atlas/athena", "ref": "v1.0"}) == (
+        "The folder / of atlas/athena at v1.0:\n  src/\n  README.md"
+    )
+    assert tools.call("gitlab_file", {"project": "atlas/athena", "path": "src", "ref": "v1.0"}).startswith(
+        "The folder src of atlas/athena at v1.0:"
+    )  # no file of that name: a folder
+    gitlab.answers[f"{PROJECT}/repository/files/logo.png/raw"] = "\x89PNG\x00\x01"
+    assert tools.call("gitlab_file", {"project": "atlas/athena", "path": "logo.png", "ref": "main"}) == (
+        "logo.png of atlas/athena at main is a binary file."
+    )
+
+
+def test_gitlab_commits_of_a_branch_a_file_or_a_merge_request(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    gitlab.answers[f"{PROJECT}/repository/commits"] = ([COMMIT], {"x-next-page": "2"})
+    assert tools.call("gitlab_commits", {"project": "atlas/athena", "ref": "main", "path": "src/fit.py"}) == (
+        "The commits of atlas/athena at main, of src/fit.py, the newest first, page 1:\n"
+        "abcdef12 2026-11-27 Ann Doe: Fix the fit's range\n[page 2 has the next]"
+    )
+    assert gitlab.asked[-1][4] == {"per_page": "20", "page": "1", "ref_name": "main", "path": "src/fit.py"}
+    gitlab.answers[f"{API}/303/commits"] = [COMMIT]
+    assert tools.call("gitlab_commits", {"merge_request": ADDRESS}).startswith("The commits of !303 of atlas/athena")
+
+
+def test_the_gitlab_tools_stay_lean_and_the_guide_names_every_one():
+    tools = {name: {"name": name, "description": text, "parameters": schema} for name, (text, schema) in SPECS.items()}
+    assert len(json.dumps(tools)) < 4000  # every agent of a user with a token carries them with each request
+    assert all(name in GUIDE for name in SPECS) and all(len(text) < 150 for text, _ in SPECS.values())
+
+
 def test_nothing_but_gets_goes_to_gitlab_and_the_token_to_gitlab_alone(gitlab):
     tools = GitLabTools(SETTINGS, TOKEN)
     gitlab.answers.update({API: [ITEM], f"{API}/303": DETAILS, f"{API}/303/diffs": DIFFS, f"{API}/303/notes": NOTES})
+    gitlab.answers.update({f"{PROJECT}/pipelines/7": PIPELINE, f"{PROJECT}/pipelines/7/jobs": JOBS})
+    gitlab.answers.update({f"{PROJECT}/jobs/9876": JOB, f"{PROJECT}/jobs/9876/trace": LOG})
+    gitlab.answers.update({f"{PROJECT}/issues/12": ISSUE, f"{PROJECT}/issues/12/notes": NOTES, f"{PROJECT}/search": []})
+    gitlab.answers.update({PROJECT: {"default_branch": "main"}, f"{PROJECT}/repository/tree": [{"name": "a"}]})
+    gitlab.answers[f"{PROJECT}/repository/commits"] = [COMMIT]
     for name, arguments in (
         ("gitlab_merge_requests", {"project": "atlas/athena"}),
         ("gitlab_merge_request", {"merge_request": ADDRESS}),
         ("gitlab_merge_request_diff", {"merge_request": ADDRESS}),
+        ("gitlab_pipeline", {"merge_request": ADDRESS}),
+        ("gitlab_job_log", {"job": "9876", "project": "atlas/athena"}),
+        ("gitlab_issue", {"issue": "12", "project": "atlas/athena"}),
+        ("gitlab_search", {"query": "fit", "project": "atlas/athena"}),
+        ("gitlab_file", {"project": "atlas/athena"}),
+        ("gitlab_commits", {"project": "atlas/athena"}),
     ):
         tools.call(name, arguments)
     assert {(method, host, token) for method, host, token, _, _ in gitlab.asked} == {("GET", "gitlab.cern.ch", TOKEN)}
@@ -275,7 +441,7 @@ def test_the_agents_tools_carry_gitlabs_when_they_may_read_it(tmp_path, gitlab):
     agent_spec = CrewAgent("worker-1", "worker", "m", None, "work", "read", 10, 1000, 30.0, "")
     actor = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
     rule = member.preamble(actor, agent_spec, [], "Digest", gitlab=list(SPECS))
-    assert "You can read CERN's GitLab with gitlab_merge_requests" in rule and "You cannot post, comment" in rule
+    assert "You can read CERN's GitLab with the gitlab_ tools" in rule and "You cannot post, comment" in rule
     assert "GitLab" not in member.preamble(actor, agent_spec, [], "Digest")
 
 

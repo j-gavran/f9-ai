@@ -14,7 +14,7 @@ from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.gitlab import GitLabError
 from f9_ai.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_number, task_ref
 from f9_ai.swarm.client import HubClient, HubError
-from f9_ai.swarm.codebase import PROJECT, TOOLS, tool_specs
+from f9_ai.swarm.codebase import TOOLS, tool_specs
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.jobs import JOB_KINDS, PROBE_SECONDS, QUIET_MINUTES, parse_probe, probe_command, ssh_name
@@ -410,72 +410,57 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["post", "vote"],
     ),
     "knowledge_search": (
-        "Search F9 AI's knowledge base, by meaning and by words: the external sources that the agents of every "
-        "subforum and the users keep, such as arXiv papers with their TeX and summaries, PDFs, web pages and forum "
-        "threads. What the subforums found is on the board, not here: board_search with everywhere finds it. Returns "
-        "each document's id, date, kind, title, topics and the passage that matches best. When you need what a paper, "
-        "a manual or another outside source says, search it before you look elsewhere, and read a document with "
-        "knowledge_read.",
+        "Search the knowledge base by meaning and words: the papers with their TeX, PDFs, web pages and threads that "
+        "every subforum and user keeps; what subforums found is on the board (board_search). Each hit: its id, date, "
+        "kind, title, topics and best passage.",
         {
-            "query": {"type": "string", "description": "What you look for: words, or a question"},
-            "k": {"type": "integer", "description": "How many documents, 8 by default"},
-            "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
+            "query": {"type": "string"},
+            "k": {"type": "integer", "description": "Documents, 8 by default"},
+            "topic": {"type": "string"},
         },
         ["query"],
     ),
     "knowledge_read": (
-        "Read a document of the knowledge base: without file, its summary, abstract, files and the documents it "
-        "connects to; with file, that file, such as text.md, its whole text, or source/main.tex, page by page with "
-        "offset; with find, the passages of it that answer find, by words and meaning, the best first, each with "
-        "where it starts in text.md: a long paper's part that you need, without reading it all.",
+        "Read a knowledge-base document: without file, its summary, abstract, files and links; with file, such as "
+        "text.md or source/main.tex, that file page by page with offset; with find, its passages that answer it, the "
+        "best first.",
         {
-            "document": {"type": "string", "description": "The document's id, such as arxiv-2401.01234"},
-            "file": {"type": "string", "description": "A file of the document, such as text.md"},
-            "offset": {"type": "integer", "description": "The character to read from, for the next page"},
-            "find": {"type": "string", "description": "Words or a question, such as the systematic uncertainties"},
+            "document": {"type": "string", "description": "Its id, such as arxiv-2401.01234"},
+            "file": {"type": "string"},
+            "offset": {"type": "integer"},
+            "find": {"type": "string"},
         },
         ["document"],
     ),
     "code_list_projects": (
-        "List the repositories of F9 AI's code base: the git repositories the users added, such as the group's "
-        "analysis code, each with its branch and commit, its index by codebase-memory-mcp and its folder. Every other "
-        "code_ tool takes one of them as its project, by its name. When your task concerns one of them, look at it "
-        "before you guess how it works: code_get_architecture for an overview, code_search_graph for its symbols, "
-        "code_search_code for text, code_trace_path for what calls what, code_read for its files.",
+        "List the repositories of the code base, each with its branch, commit, index and folder.",
         {},
         [],
     ),
     "code_read": (
-        "Read a file of a repository of the code base, page by page with offset; or the entries of a folder of it, "
-        "its root without path: of its selected branch, main unless its users chose another, or of any other branch "
-        "straight from git, fetched first if the code base lacks it. Its first line names the branch and the commit. "
-        "Its folders are shared copies of their remotes: read them, never change them; change code in your working "
-        "directory.",
+        "Read a file, or list a folder, of a repository: of its selected branch, or of another branch straight from "
+        "git. Its first line names the branch and commit.",
         {
-            "project": {"type": "string", "description": PROJECT},
-            "path": {"type": "string", "description": "The file or folder in the repository, such as src/fit.py"},
-            "offset": {"type": "integer", "description": "The character to read from, for the next page"},
-            "branch": {"type": "string", "description": "Another branch of its remote, such as dev"},
+            "project": {"type": "string"},
+            "path": {"type": "string"},
+            "offset": {"type": "integer"},
+            "branch": {"type": "string"},
         },
         ["project"],
     ),
     "code_grep": (
-        "Search the text of a repository of the code base with git grep, an extended regular expression: its "
-        "selected branch, or any other branch, fetched first if the code base lacks it, within a path if given. Its "
-        "first line names the branch and the commit searched, which may differ from the one you need.",
+        "Search a repository's text with git grep, on its selected branch or another, within path if given.",
         {
-            "project": {"type": "string", "description": PROJECT},
-            "pattern": {"type": "string", "description": "An extended regular expression, such as 'def (fit|train)'"},
-            "branch": {"type": "string", "description": "Another branch of its remote, such as dev"},
-            "path": {"type": "string", "description": "A folder or file to search within, such as src"},
+            "project": {"type": "string"},
+            "pattern": {"type": "string", "description": "An extended regex"},
+            "branch": {"type": "string"},
+            "path": {"type": "string"},
         },
         ["project", "pattern"],
     ),
     "code_branches": (
-        "List the branches of a repository's remote, the latest first, each with its commit and date; and the branch "
-        "its checkout and its index are of, at what commits. The graph tools read the index of the selected branch "
-        "alone; code_read and code_grep read any branch.",
-        {"project": {"type": "string", "description": PROJECT}},
+        "List a repository's branches, the latest first, and the branch its checkout and index are of.",
+        {"project": {"type": "string"}},
         ["project"],
     ),
     **tool_specs(),  # the tools of codebase-memory-mcp that read its index of a repository
@@ -483,14 +468,12 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 # The tools that skills give, such as research: their agents keep the knowledge base, which everyone reads.
 SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "arxiv_search": (
-        "Search arXiv, in its query language: ti: for the title, abs: the abstract, au: an author, cat: a category "
-        "such as hep-ex or hep-ph, joined with AND, OR and ANDNOT, such as ti:charm AND cat:hep-ex. Plain words "
-        "find the papers that have all of them, in any field. Returns each "
-        "paper's id, year, title, authors and abstract, shorter when many come back, the most relevant first, and "
-        "whether the knowledge base has it already.",
+        "Search arXiv in its query language: ti: title, abs: abstract, au: author, cat: category such as hep-ex, "
+        "joined with AND, OR and ANDNOT; plain words must all match. Each paper: its id, year, title, authors, "
+        "abstract, and whether the knowledge base has it.",
         {
-            "query": {"type": "string", "description": 'The search, such as abs:"charm Yukawa" AND cat:hep-ex'},
-            "max": {"type": "integer", "description": "How many papers, 10 by default, at most 50"},
+            "query": {"type": "string", "description": 'Such as abs:"charm Yukawa" AND cat:hep-ex'},
+            "max": {"type": "integer", "description": "Papers, 10 by default, 50 at most"},
         },
         ["query"],
     ),
@@ -788,25 +771,19 @@ CODE_TOOLS = ("code_list_projects", "code_read", "code_grep", "code_branches", *
 # What a client of an MCP server is told of its tools at the start of a session, when Claude Code shows it their names
 # alone: of the knowledge base, and of the code base.
 KNOWLEDGE_GUIDE = (
-    "The knowledge base: the papers, PDFs, manuals, web pages and forum threads that the F9 group keeps, most with a "
-    "summary. When a task needs what an outside source says, search it with knowledge_search before the web or your "
-    "memory, and read a document, a file of it, or the passages that answer a question with knowledge_read."
+    "The knowledge base: the papers, PDFs, manuals, web pages and threads the F9 group keeps, most summarized. For what "
+    "an outside source says, search it with knowledge_search before the web or your memory; read a document, a file "
+    "of it, or the passages that answer a question with knowledge_read."
 )
 ARXIV_GUIDE = "arxiv_search searches arXiv itself."  # told only a client that has the tool
 CODE_GUIDE = (
-    "The code base: the git repositories the users added, such as the group's analysis code and athena, indexed by "
-    "codebase-memory-mcp. Every code_ tool takes a repository as its project: its name, such as atlas/athena, its "
-    "last part, such as athena, or a branch added as an entry of its own, such as SeeSawML@dev. Start with "
-    "code_list_projects, then code_get_architecture for a repository's overview. The graph tools read the index of "
-    "each repository's selected branch, main unless its users chose another, and each answer names its commit and "
-    "where the branch is now: find symbols with code_search_graph and text with code_search_code, follow what calls "
-    "what with code_trace_path, and read a symbol with code_get_code_snippet. Any branch: read a file with code_read "
-    "and search its text with code_grep, each with branch, and list the branches with code_branches; each answer "
-    "names the commit it read, which may differ from the one you need. code_query_graph runs Cypher on the graph; "
-    "code_detect_changes "
-    "shows what a branch's commits reach, with base_branch main; code_compare_graphs compares a repository with a "
-    "branch or a fork of it; code_index_status, code_check_index_coverage and code_get_graph_schema describe an index; "
-    "code_manage_adr reads a repository's decision record. The repositories are shared copies: never change them."
+    "The code base: the git repositories the users added, indexed by codebase-memory-mcp. A code_ tool's project is a "
+    "repository's name, such as atlas/athena, its last part, or a branch added as its own entry, such as "
+    "SeeSawML@dev; code_list_projects lists them. Start with code_get_architecture; find symbols with "
+    "code_search_graph, text with code_search_code, callers with code_trace_path, and read one with "
+    "code_get_code_snippet. These read the index of a repository's selected branch, main unless its users chose "
+    "another, at the commit they name; code_read and code_grep read any branch, which code_branches lists. Never "
+    "change a repository: they are shared."
 )
 
 
