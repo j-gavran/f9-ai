@@ -217,12 +217,17 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
-| You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page |
+| You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, `knowledge_edit` and `knowledge_tag`. You remove only what you added, and what your subforums' agents added for you |
+| Masters of F9 AI | also remove any document |
 
 A skill gives tools with its `tools` list in `skills.yaml`, and the Admin may give these skills to any agent it
 hires. The `research` skill gives none: it is the know-how of answering a question from the base, which every agent
 reads, so any agent may have it without changing the base. The daemon checks the skills on every write: an agent
 without one that gives the tool reads, and that is all.
+
+A document is removed by whoever added it, or by a master of F9 AI: an agent, and the Admin of a subforum, act for
+the subforum's owner, so they remove only what that owner added. A removed document goes to the knowledge base's
+`.trash/` folder, with who removed it and why in its log, where it can be taken back by hand.
 
 ## The researcher and the librarian
 
@@ -321,7 +326,7 @@ In a graph of documents:
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
   connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, **Edit**
-  to correct its title, authors or date, and
+  to correct its title, authors or date, **Remove**, for whoever added it and the masters, with why, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.

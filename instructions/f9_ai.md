@@ -42,7 +42,8 @@ f9-ai run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"      #
 
 ## F9 AI's tools in this session
 
-`f9-ai mcp` gives a Claude Code session F9 AI's tools: the group's knowledge base, ATLAS Search when
+`f9-ai mcp` gives a Claude Code session F9 AI's tools: the group's knowledge base, which it adds to as the user
+with `knowledge_add`, also of a local file, and corrects with `knowledge_edit` and `knowledge_tag`, ATLAS Search when
 the user added it, Indico, protected events too, with `indico_search`, `indico_category`, `indico_event` and
 `indico_read` when they added their Indico API token, GitLab, read only, with the `gitlab_` tools (merge requests
 and their diffs, issues, CI pipelines and job logs, files, commits, and search) when they added a GitLab token, and

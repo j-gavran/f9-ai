@@ -3647,8 +3647,14 @@ async function kbOpen(id, push) {
     const links = [...grouped].map(([other, entry]) => `<div class="side-link">${kbDocLink(other, entry.title)}<span class="meta">${esc(entry.kinds.join(", "))}</span></div>`).join("");
     const near = KB.scope.kind === "near" && KB.scope.id === id ? ""
       : `<a class="kb-button" href="${kbHashOf([...KB.scope.trail, `near:${id}`])}" title="It and the documents it connects to">Its neighbourhood</a>`;
+    const removable = doc.user === front.user || front.master;  // whoever added it, or a master: as the daemon checks
     const actions = `<div class="kb-actions">${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button>
-      <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or date, such as a title its source gave wrong">Edit</button></div>
+      <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or date, such as a title its source gave wrong">Edit</button>
+      ${removable ? '<button type="button" class="kb-button" id="kb-remove-open" title="Move it to the trash of the knowledge base, with why">Remove</button>' : ""}</div>
+      ${removable ? `<form class="kb-edit" id="kb-remove" hidden>
+        <label>Why it goes <input name="reason" required placeholder="Such as: a duplicate of arxiv-2401.01234"></label>
+        <div class="kb-actions"><button class="kb-button" type="submit">Remove</button><span class="meta" id="kb-remove-said"></span></div>
+      </form>` : ""}
       <form class="kb-edit" id="kb-edit" hidden>
         <label>Title <input name="title" value="${esc(doc.title || "")}"></label>
         <label>Authors, separated by semicolons <input name="authors" value="${esc((doc.authors || []).join("; "))}"></label>
@@ -3675,6 +3681,11 @@ async function kbOpen(id, push) {
     const editing = document.getElementById("kb-edit");
     document.getElementById("kb-edit-open").addEventListener("click", () => { editing.hidden = !editing.hidden; });
     editing.addEventListener("submit", (event) => { event.preventDefault(); kbEdit(id, editing, doc); });
+    const removing = document.getElementById("kb-remove");
+    if (removing) {
+      document.getElementById("kb-remove-open").addEventListener("click", () => { removing.hidden = !removing.hidden; });
+      removing.addEventListener("submit", (event) => { event.preventDefault(); kbRemove(id, removing); });
+    }
     for (const link of box.querySelectorAll("[data-file]")) {
       link.addEventListener("click", async (event) => {
         event.preventDefault();
@@ -3738,6 +3749,21 @@ async function kbEdit(id, form, doc) {
     await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}/edit`, {}, body);
     KB.fetched = 0;  // the graph anew, with its new title
     kbOpen(id, false);
+  } catch (error) {
+    said.innerHTML = `<span class="error">${esc(error.message)}</span>`;
+  }
+}
+
+// Move document `id` to the trash of the knowledge base, with the reason `form` gives; then the knowledge base without
+// it, closed where it was open.
+async function kbRemove(id, form) {
+  const said = form.querySelector("#kb-remove-said");
+  said.textContent = "Removing...";
+  try {
+    await kbApi(`/api/knowledge/documents/${encodeURIComponent(id)}/remove`, {}, {reason: form.querySelector('[name="reason"]').value.trim()});
+    KB.fetched = 0;  // the graph anew, without it
+    KB.selected = null;
+    kbGo(kbHashOf(KB.scope.trail.filter((part) => part !== `near:${id}`)));
   } catch (error) {
     said.innerHTML = `<span class="error">${esc(error.message)}</span>`;
   }

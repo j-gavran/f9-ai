@@ -680,15 +680,16 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 
 def run_front(tmp_path: Path, code: str, prelude: str = ""):
-    """Return what `code` prints as JSON, run in node after `prelude` and the knowledge base's part of the front page's
-    script.
+    """Return what `code` gives as JSON, once it settles, run in node after `prelude` and the knowledge base's part of
+    the front page's script.
     """
     page = FRONT.read_text()
     helpers = page[page.index("const esc = ") : page.index("const BACKENDS")]
     knowledge = page[page.index("const KB_KINDS = ") : page.index("function kbLoop() {")]
     script = tmp_path / "front.js"
     math = (FRONT.parent / "math.js").read_text()
-    script.write_text(f"{prelude}\n{math}\n{helpers}\n{knowledge}\nprocess.stdout.write(JSON.stringify({code}));\n")
+    settled = f"Promise.resolve({code}).then((found) => process.stdout.write(JSON.stringify(found)));"
+    script.write_text(f"{prelude}\n{math}\n{helpers}\n{knowledge}\n{settled}\n")
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     return json.loads(done.stdout)
 
@@ -819,6 +820,27 @@ def test_the_edit_of_a_document_sends_its_date_when_it_changed(tmp_path):
         {"reason": "Its meeting.", "date": "2026-11-19"},
         {"reason": "Its meeting.", "date": ""},
     ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_removal_of_a_document_sends_why_and_leaves_it(tmp_path):
+    page = FRONT.read_text()
+    remove = page[page.index("async function kbRemove(") : page.index("// Copy the id of a document")]
+    code = """(async () => {
+      const sent = [], went = [];
+      kbApi = async (path, params, body) => { sent.push([path, body]); return "arxiv-1 went to .trash/arxiv-1-x"; };
+      kbGo = (hash) => { went.push(hash); };
+      Object.assign(KB, {scope: {trail: ["topic:jets", "near:arxiv-1"]}, selected: "arxiv-1", fetched: 1});
+      await kbRemove("arxiv-1", {querySelector: (selector) => selector === "#kb-remove-said" ? {} : {value: " A duplicate. "}});
+      return {sent, went, selected: KB.selected, fetched: KB.fetched};
+    })()"""
+    assert run_front(tmp_path, code, prelude=remove) == {
+        "sent": [["/api/knowledge/documents/arxiv-1/remove", {"reason": "A duplicate."}]],
+        "went": ["#/knowledge/topic:jets"],  # its neighbourhood goes with it
+        "selected": None,
+        "fetched": 0,  # the graph anew, without it
+    }
+    assert "const removable = doc.user === front.user || front.master;" in page  # the button: as the daemon checks
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

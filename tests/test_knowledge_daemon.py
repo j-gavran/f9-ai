@@ -1,4 +1,5 @@
 import base64
+import json
 import struct
 import threading
 from pathlib import Path
@@ -28,6 +29,7 @@ from f9_ai.swarm.indico import SPECS as INDICO_SPECS
 from f9_ai.swarm.knowledge import Knowledge, Page
 from f9_ai.swarm.link import DaemonLink
 from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.resources import YOUR_KNOWLEDGE_GUIDE, AssistantTools
 from f9_ai.swarm.roles import Skill
 from f9_ai.swarm.runner import Runner
 from f9_ai.swarm.services import Relayed
@@ -625,6 +627,66 @@ def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplo
     assert not reader.is_alive()  # back at once
     assert "Docling reads no PDF: docling.preset granite_doclin is none of Docling's: " in caplog.text
     assert daemon.knowledge.unread() is None  # not even queued: each would fail, and keep pdftotext's text for good
+
+
+def test_a_document_is_removed_by_whoever_added_it_or_by_a_master(base, tmp_path):
+    daemon, config, url = base
+    mine, bob = sign_in(daemon), daemon.board.user_token("bob")
+    page = {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
+    doc = call(url, mine, "POST", "/api/knowledge/documents", page)[1]["id"]
+    gone = {"reason": "A test."}
+    status, error = call(url, bob, "POST", f"/api/knowledge/documents/{doc}/remove", gone)
+    assert status == 403 and error["error"] == f"{ME} added {doc}: only they, or a master, may remove it."
+    forum = join(daemon, config, bob, repository(tmp_path / "proj"))  # bob's: its agents act for bob
+    hub = daemon.hubs[forum]
+    tools = ["knowledge_add", "knowledge_remove"]
+    hub.crew.config.skills["curate"] = Skill("curate", "Keep it in order.", "Remove duplicates.", tools=tools)
+    [librarian] = hub.crew.hire("admin", "worker", "claude", skills=["curate"])
+    keeper = hub.board.token(librarian)
+    assert call(url, keeper, "POST", f"/api/knowledge/documents/{doc}/remove", gone)[0] == 403  # not for bob
+    theirs = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})[1]
+    assert theirs["user"] == "bob"
+    status, error = call(url, mine, "POST", f"/api/knowledge/documents/{theirs['id']}/remove", gone)
+    assert status == 403 and error["error"].startswith("bob added")
+    status, said = call(url, bob, "POST", f"/api/knowledge/documents/{theirs['id']}/remove", gone)  # his agent's
+    assert status == 200 and "went to .trash/" in said
+    daemon.settings.masters = ["carol"]
+    status, said = call(url, daemon.board.user_token("carol"), "POST", f"/api/knowledge/documents/{doc}/remove", gone)
+    assert status == 200 and "went to .trash/" in said  # a master removes any
+    again = call(url, mine, "POST", "/api/knowledge/documents", page)[1]["id"]
+    assert call(url, mine, "POST", f"/api/knowledge/documents/{again}/remove", gone)[0] == 200  # whoever added it
+
+
+def test_your_claude_code_adds_a_file_of_yours_and_corrects_a_document_as_you(config_file, tmp_path):
+    config = load_config(config_file())
+    posted: list[tuple[str, dict[str, Any]]] = []
+
+    def post(path: str, data: dict[str, Any], timeout: float = 0) -> dict[str, Any]:
+        posted.append((path, data))
+        return {"topics": ["f9-notes", "fits"]} if path.endswith("/topics") else {"id": "file-fit-1", "title": "Fit"}
+
+    client = SimpleNamespace(post=post, get=lambda path, **params: {})
+    proj = tmp_path / "proj"
+    (proj / "notes").mkdir(parents=True)
+    (proj / "notes" / "fit.md").write_text("# Fit notes\n")
+    tools = AssistantTools(config, tmp_path / "config.yaml", client, workdir=proj)
+    names = {schema["function"]["name"] for schema in tools.schemas()}
+    assert {"knowledge_add", "knowledge_edit", "knowledge_tag"} <= names and "knowledge_remove" not in names
+    assert YOUR_KNOWLEDGE_GUIDE in tools.instructions()
+    copy = "https://gitlab.cern.ch/miham/notes/-/blob/main/fit.md"
+    arguments = {"file": "notes/fit.md", "source": copy, "topics": ["f9-notes"]}
+    assert tools.call("knowledge_add", json.dumps(arguments)) == "Kept file-fit-1: Fit. Read it with knowledge_read."
+    path, data = posted[-1]
+    assert path == "/api/knowledge/documents" and data["filename"] == "fit.md" and data["source"] == copy
+    assert base64.b64decode(data["content"]) == b"# Fit notes\n" and data["topics"] == ["f9-notes"]
+    assert tools.call("knowledge_add", '{"file": "nope.md"}') == f"Error: No file {proj / 'nope.md'}."
+    assert tools.call("knowledge_add", "{}") == "Error: Give a source, or a file."
+    assert tools.call("knowledge_tag", '{"document": "file-fit-1", "topics": ["fits"]}') == (
+        "file-fit-1 has topics f9-notes, fits."
+    )
+    assert posted[-1] == ("/api/knowledge/documents/file-fit-1/topics", {"topics": ["fits"], "replace": False})
+    signed_out = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)
+    assert "knowledge_add" not in {schema["function"]["name"] for schema in signed_out.schemas()}
 
 
 def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(base, tmp_path):
