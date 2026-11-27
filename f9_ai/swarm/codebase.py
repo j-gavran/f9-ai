@@ -62,11 +62,17 @@ TOOLS = {
 SCHEMAS = {tool["name"]: tool for tool in json.loads(Path(__file__).with_name("cbm_tools.json").read_text())}
 REPOS = ("project", "base_project", "target_project")  # their parameters that name a repository
 HIDDEN = ("config_path", "content", "section_updates")  # a file of any path; a record's text, which agents never write
+# Their parameters that tune an answer's size or form, or page a part of it: not offered, as every agent carries the
+# tools with each request, but passed on when an agent gives one, such as an answer that names it asks.
+QUIET = (
+    "format", "max_output_tokens", "debug", "diagnostics", "verbose", "expected_generation",
+    "include_behavior_evidence", "semantic_limit", "semantic_offset", "raw_content_offset", "raw_limit", "raw_offset",
+    "directory_limit", "directory_offset", "result_limit", "result_offset", "match_limit", "member_limit",
+    "member_offset", "section_limit", "section_offset", "path_limit", "path_offset", "scope_limit", "scope_offset",
+    "changed_cursor", "changed_limit", "changed_offset", "impact_cursor", "impact_offset", "module_cursor",
+    "module_limit", "module_offset", "seed_cursor", "seed_limit", "seed_offset", "scan_limit", "fixpoint",
+)  # fmt: skip
 ADR_READS = ("outline", "get", "sections")  # the modes of manage_adr that read the record
-PROJECT = (
-    "The repository of the code base, by its name, such as atlas/athena, or a branch of it added as an entry of its "
-    "own, such as atlas/athena@dev; its last part, such as athena@dev, when no other ends so"
-)
 OUTPUT_CHARS = 4000  # of what git said when it failed, kept to say why
 READ_CHARS = 20000  # of a file that code_read gives at once, a page
 LISTED = 500  # entries of a folder that code_read lists at most
@@ -898,8 +904,8 @@ def page_text(head: str, path: str, data: bytes, offset: int) -> str:
 
 def tool_specs() -> dict[str, tuple[str, dict[str, Any], list[str]]]:
     """Return the specs of the tools of codebase-memory-mcp that every agent has, as the agents' tools are: by their
-    names here, as it describes them, of a repository of the code base where it takes a project, without what agents
-    never set, and manage_adr with its modes that read.
+    names here, as it describes them, of a repository of the code base where it takes a project, which CODE_GUIDE says
+    once, without what agents never set nor QUIET, and manage_adr with its modes that read.
     """
     specs = {}
     for name, tool in TOOLS.items():
@@ -907,20 +913,16 @@ def tool_specs() -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         properties: dict[str, Any] = {}
         for key, value in schema["properties"].items():
             if key in REPOS:
-                properties[key] = {"type": "string", "description": PROJECT}
+                properties[key] = {"type": "string"}
             elif key == "mode" and tool == "manage_adr":
                 properties[key] = {"type": "string", "enum": list(ADR_READS), "default": "outline"}
-            elif key not in HIDDEN:
+            elif key not in HIDDEN and key not in QUIET:
                 properties[key] = value
-        described = (
-            "Read the architecture decision record of a repository: its outline, its whole text with get, or its "
+        description = (
+            "Read a repository's architecture decision record: its outline, its whole text with get, or its "
             "sections. The users write it, in Lens."
             if tool == "manage_adr"
             else SCHEMAS[tool]["description"]
-        )
-        description = (
-            f"{described} codebase-memory-mcp's {tool}, on a repository of F9 AI's code base: of the index of its "
-            "selected branch, main unless its users chose another, at the commit its answer names."
         )
         specs[name] = (description, properties, list(schema.get("required") or []))
     return specs

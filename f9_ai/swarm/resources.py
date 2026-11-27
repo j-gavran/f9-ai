@@ -47,10 +47,8 @@ from f9_ai.swarm.tools import (
 # The shared sources, described for an agent that has no board.
 SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_search": (
-        "Search the F9 knowledge base, by meaning and by words: the external sources that the group keeps, such as "
-        "arXiv papers with their TeX and summaries, PDFs, web pages and forum threads. Returns each document's id, "
-        "date, kind, title, topics and the passage that matches best. When you need what a paper, a manual or another "
-        "outside source says, search it before you look elsewhere, and read a document with knowledge_read.",
+        "Search the F9 knowledge base by meaning and words: the papers with their TeX, PDFs, web pages and threads the "
+        "group keeps, most summarized. Each hit: its id, date, kind, title, topics and best passage.",
         SPECS["knowledge_search"][1],
         SPECS["knowledge_search"][2],
     ),
@@ -61,22 +59,19 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 # What a client of `f9-ai mcp` is told, besides the guides of the knowledge base and the code base: of ATLAS Search,
 # and of the agents and pcs of F9 AI.
 ATLAS_GUIDE = (
-    "ATLAS Search, with your ATLAS token: ATLAS's internal notes, twiki pages, Indico meetings, papers, GitLab code and "
-    "JIRA tickets. For anything about ATLAS, search it before the web: aos_describe first, to pick a scope, aos_search "
-    "to find, aos_inspect to read a hit before you cite it, aos_aggregate to count."
+    "ATLAS Search, with your ATLAS token: ATLAS's internal notes, twiki, Indico meetings, papers, GitLab code and JIRA. "
+    "For anything about ATLAS, search it before the web: aos_describe to pick a scope, aos_search, then aos_inspect a "
+    "hit before you cite it; aos_aggregate counts."
 )
 AGENTS_GUIDE = (
-    "Agents on F9 AI's models: models lists the models, those of the group's GPU pcs first, which are free; "
-    "start_agent starts an agent on a task in the background and returns its id at once; agent_status waits for "
-    "agents and gives their reports; what an agent with files changed goes into your folder once it is done; "
-    "stop_agent stops one. reserve_pc and "
-    "release_pc keep F9 AI off a GPU pc while you use it yourself."
+    "Agents on F9 AI's models: models lists them, the GPU pcs' first, which are free; start_agent starts one on a task "
+    "in the background, agent_status waits for agents and gives their reports, stop_agent stops one; an agent's "
+    "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
 SWARM_GUIDE = (
-    "Your subforums: with swarm you stand in for the user watching a subforum of theirs. Open one, which they confirm "
-    "in a dialog first; pick its crew and change it as the work needs; and play its Admin, in place of its headless "
-    "Admin, which the hub then wakes no more: read its manual and its briefing, act with the Admin's tools, wait for "
-    "what comes in, and release the seat when you are done."
+    "Your subforums: with swarm you stand in for the user watching one of theirs: open it, which they confirm first, "
+    "pick its crew, and play its Admin in place of the headless one: read its manual and briefing, act with the "
+    "Admin's tools, wait for what comes in, and release the seat when you are done."
 )
 PLAYING = (
     "No scribe sums up a briefing for you, as you keep your own context. Where the Admin's manual (action manual) says "
@@ -229,113 +224,71 @@ class ResourceTools(SourceTools, Tools):
 
 ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "models": (
-        "List the models of F9 AI that agents may run on: the local ones on the group's GPU pcs, free and in "
-        "the F9 network, which start on a free GPU when an agent needs them; those of the CERN AI Gateway, free, "
-        "whose data goes to CERN; and Claude's, which cost money.",
+        "List the models agents may run on: the GPU pcs' (free, local), the CERN AI Gateway's (free; the data goes to "
+        "CERN) and Claude's (paid).",
         {},
         [],
     ),
     "start_agent": (
-        "Start an agent of F9 AI on a task, in the background, and return its id at once: a subagent that "
-        "runs on a model of F9 AI, local by default, on the runner of a user who pledges it, with the tools of "
-        "its mode and the knowledge base, arXiv and ATLAS Search. With files, it works on its own copy of the "
-        "working directory as it is now, your uncommitted changes and the repositories nested in it with it; once "
-        "it is done, what it changed goes into that folder, unless it no longer applies, such as to lines you "
-        "changed since: then its patch stays for you. Start several to work side by side, then wait for them with "
-        "agent_status. The agent sees only the task text and the files it reads: name the files, say what done "
-        "means and how to check it, and what must not change. One goal per task. A local model is slower and "
-        "weaker than you, and a task that fails costs only time: check every result.",
+        "Start an agent on a task in the background and return its id: on a model of F9 AI, local by default, with "
+        "its mode's tools and the shared sources. With files it works on a copy of workdir, and its changes come into "
+        "that folder once it is done, as a patch for you if they no longer apply. It sees only the task and the files "
+        "it reads: give one goal, the files, what done means and how to check it; check what it reports.",
         {
-            "task": {"type": "string", "description": "The whole task"},
-            "model": {"type": "string", "description": "A model that models lists; empty for the default local one"},
+            "task": {"type": "string"},
+            "model": {"type": "string", "description": "From models; empty for the default local one"},
             "mode": {
                 "type": "string",
                 "enum": list(MODE_TOOLS),
-                "description": "none (no files), read (the default: read-only), write (edits its copy) or full (also bash)",
+                "description": "none, read (the default), write (its copy) or full (also bash)",
             },
             "workdir": {
                 "type": "string",
-                "description": "The folder it works on a copy of, by its full path: the project's (default: the "
-                "workspace folder); never the home folder",
+                "description": "Full path of the folder it copies: the workspace's by default",
             },
-            "effort": {
-                "type": "string",
-                "description": "Its reasoning effort, such as low or high; empty for the model's",
-            },
+            "effort": {"type": "string", "description": "Such as low or high; empty for the model's"},
         },
         ["task"],
     ),
     "agent_status": (
-        "Show the agents you started. Without ids, a line for each, the newest first: its state, model, cost and "
-        "task. With ids, those agents: each one running, or its report once it is over, with its cost and what "
-        "became of its changes: in your folder once it is done, else a patch of yours. With wait, it waits up to that "
-        "many seconds, at most 600, until those of ids, or all of yours without ids, are over.",
-        {
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "The agents whose reports you want"},
-            "wait": {"type": "number", "description": "Seconds to wait for them to end, 0 by default"},
-        },
+        "Show your agents: without ids, a line each, the newest first; with ids, each one's state, or its report with "
+        "its cost and what became of its changes. With wait, wait up to that many seconds, 600 at most, for them to "
+        "end.",
+        {"ids": {"type": "array", "items": {"type": "string"}}, "wait": {"type": "number"}},
         [],
     ),
-    "stop_agent": (
-        "Stop an agent you started: it ends at once, and keeps its transcript.",
-        {"id": {"type": "string"}},
-        ["id"],
-    ),
+    "stop_agent": ("Stop an agent you started; its transcript stays.", {"id": {"type": "string"}}, ["id"]),
     "reserve_pc": (
-        "Keep F9 AI off the GPU of one of its pcs, so the user has it: from now on for 30 minutes by default, as "
-        "`f9-ai complain` does, when the user complains that F9 AI takes a GPU they need; or for longer, up to "
-        f"a week, or from a time to come, up to {AHEAD_DAYS} days ahead, when they ask. While it holds, nothing of "
-        "F9 AI starts there, and its servers there stop, their agents going on on other pcs; once it ends, F9 AI "
-        "uses the pc again only while its GPU is free.",
+        f"Keep F9 AI off a GPU pc for the user: for {COMPLAINT_MINUTES:g} minutes from now by default, as `f9-ai "
+        f"complain` does, or longer, up to a week, or from a later time, up to {AHEAD_DAYS} days ahead. F9 AI's servers "
+        "there stop, and their agents go on elsewhere.",
         {
-            "pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"},
-            "minutes": {"type": "number", "description": f"How long, without an end: {COMPLAINT_MINUTES} by default"},
-            "start": {
-                "type": "string",
-                "description": "When it starts, by the local clock, as YYYY-MM-DD HH:MM; empty for now",
-            },
-            "end": {
-                "type": "string",
-                "description": "When it ends, by the local clock, as YYYY-MM-DD HH:MM, such as 08:00 tomorrow for a "
-                "night; empty to end after minutes",
-            },
+            "pc": {"type": "string", "description": "Such as 12 or pc12"},
+            "minutes": {"type": "number"},
+            "start": {"type": "string", "description": "YYYY-MM-DD HH:MM, local; empty for now"},
+            "end": {"type": "string", "description": "YYYY-MM-DD HH:MM, local; empty to end after minutes"},
         },
         ["pc"],
     ),
     "release_pc": (
-        "Give a pc the user reserved back to F9 AI before their reservation of it ends, or cancel their next "
-        "one when none holds now: F9 AI uses the pc again once its GPU is free.",
-        {"pc": {"type": "string", "description": "The pc, by its number, such as 12 for pc12, or by its name"}},
+        "End the user's reservation of a pc now, or cancel their next one.",
+        {"pc": {"type": "string", "description": "Such as 12 or pc12"}},
         ["pc"],
     ),
     "swarm": (
-        "Stand in for the user watching a subforum of theirs on F9 AI: open it, pick and change its crew, and "
-        "play its Admin from here, in place of its headless Admin, which the hub then wakes no more: no wakes, and no "
-        "briefing summed up before each, as you keep your own context. Actions: subforums lists theirs; open opens a "
-        "new one, which the user confirms in a dialog first, with arguments title and goal (what it should achieve, "
-        "and what done means), and as the work needs name, workdir (the folder whose repository it works on, such as "
-        "the project's), crew (as pick_crew sets it, the models the work needs; else the suggested crew), "
-        "budget_usd, budget_gpu_hours, time_limit_hours, wrap_up_percent, my_runner_alone, external, "
-        "optimized_prompts, and seat (true by default: you play its Admin); take takes the Admin's seat of forum and "
-        "gives its briefing; briefing gives what a wake would read now, its inbox, news, crew, work and time left, "
-        f"and marks it read; wait waits up to arguments.seconds, at most {WAIT_MOST:.0f}, for anything new in the "
-        "Admin's inbox; pick_crew shows the crew and what it may be picked from, the models with their free agents "
-        "and prices, or with arguments.crew sets it, such as with more models when the work needs them; release "
-        "gives the seat back to the headless Admin; manual gives the Admin's manual, which you follow as it does; "
-        "tools lists the Admin's tools with their arguments. Any other action is one of those tools, such as hire, "
-        "add_task, plan, accept, reject, post, message or write_report, with its arguments. The hub keeps the same "
-        "rules for you as for the headless Admin. The seat stays yours until you release it, also when this session "
-        "ends.",
+        "Stand in for the user watching a subforum of theirs: play its Admin from here, in place of the headless one, "
+        "which the hub wakes no more. Actions: subforums lists theirs; open opens one, which the user confirms first, "
+        "with arguments title and goal (what done means), and as needed name, workdir, crew, budget_usd, "
+        "budget_gpu_hours, time_limit_hours, wrap_up_percent, my_runner_alone, external, optimized_prompts and seat; "
+        "take takes the Admin's seat of forum and gives its briefing; briefing gives what a wake would read now; wait "
+        f"waits up to arguments.seconds, {WAIT_MOST:.0f} at most, for news; pick_crew shows the crew and its choices, "
+        "or sets arguments.crew; release gives the seat back; manual gives the Admin's manual, which you follow; tools "
+        "lists the Admin's tools. Any other action is an Admin's tool, such as hire, add_task, plan, accept, reject, "
+        "post or write_report, with its arguments. The seat stays yours until you release it.",
         {
-            "action": {
-                "type": "string",
-                "description": f"{', '.join(SWARM_ACTIONS)}, or a tool of the Admin, as tools lists them",
-            },
-            "forum": {"type": "string", "description": "The subforum, by its name; for every action but subforums"},
-            "arguments": {
-                "type": "object",
-                "description": "The action's arguments: seconds for wait, a tool's own for a tool of the Admin",
-            },
+            "action": {"type": "string", "description": f"{', '.join(SWARM_ACTIONS)}, or an Admin's tool"},
+            "forum": {"type": "string", "description": "The subforum, by its name; for all but subforums"},
+            "arguments": {"type": "object"},
         },
         ["action"],
     ),
@@ -427,8 +380,8 @@ class AssistantTools(ResourceTools):
 
     upfront: tuple[str, ...] = (*ResourceTools.upfront, "start_agent")
     intro = (
-        "F9 AI: shared models, sources and agents. Search these tools when a task needs the group's papers and "
-        "documents, its code, ATLAS's internal knowledge, or agents on the group's GPU models."
+        "F9 AI: the group's shared sources, models and agents, for its papers and documents, its code, ATLAS's internal "
+        "sources, and agents on its GPU models."
     )
 
     def __init__(

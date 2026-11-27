@@ -118,11 +118,10 @@ def preamble(
         )
     if gitlab:
         more.append(
-            f"You can read CERN's GitLab with {', '.join(gitlab)}, as the owner of this subforum sees it, read only: "
-            "the merge requests of the projects they may see, each with its description, the files it changes, its "
-            "discussion and its diff. For a change under review, read it there, and cite a merge request by its "
-            "address. You cannot post, comment or approve on GitLab: what you find goes in your posts and your "
-            "report."
+            "You can read CERN's GitLab with the gitlab_ tools, as the owner of this subforum sees it, read only: "
+            "merge requests and their diffs, issues, CI pipelines and their job logs, files, commits, and search; a "
+            "project by its path, such as atlas/athena, or its address. Cite what you read by its address. You "
+            "cannot post, comment or approve there: what you find goes in your posts and your report."
         )
     reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
     if skills:

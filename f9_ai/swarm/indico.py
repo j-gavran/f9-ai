@@ -23,71 +23,62 @@ WHEN = re.compile(r"today|yesterday|tomorrow|[+-]\d+d|\d{4}-\d{2}-\d{2}(T\d{2}:\
 KINDS = {"event": "event", "contribution": "contribution", "file": "attachment", "minutes": "event_note"}
 EXCERPT_CHARS = 200  # of a hit's description or minutes, in indico_search
 GUIDE = (
-    "CERN's Indico, as your user sees it, the protected events too: indico_search finds events, talks, files and "
-    "minutes by words, as Indico's search box; indico_category lists a category's events between two days; "
-    "indico_event shows an event's contributions with their speakers and files, or its timetable; indico_read reads a "
-    "page or a file of Indico, such as slides, as text. To keep a file in the knowledge base, add its address with "
-    "knowledge_add; the address of an event adds every talk of it."
+    "CERN's Indico as your user sees it, protected events too: indico_search finds talks, events, files and minutes by "
+    "words; indico_category lists a category's events between two days; indico_event gives an event's talks with "
+    "their speakers and files, or its timetable; indico_read reads a page or a file, such as slides, as text. "
+    "knowledge_add, or `f9-ai knowledge add ADDRESS` in a shell, keeps a file, or every talk of an event, in the "
+    "knowledge base."
 )
 SPECS: dict[str, tuple[str, dict[str, Any]]] = {
     "indico_search": (
-        "Search CERN's Indico by words, as its search box does, the protected events that your user may see too: "
-        "contributions (talks and posters, the default), events, files, or minutes. Each hit with its date, speakers, "
-        "event and address, 10 a page. Narrow it by the days of its start, by a person, or the newest first.",
+        "Search Indico by words, as its search box: contributions (the default), events, files or minutes, 10 a page, "
+        "each with its date, speakers, event and address.",
         {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "The words, such as jet tagging"},
-                "kind": {"type": "string", "enum": list(KINDS), "description": "What to find (default contribution)"},
-                "since": {"type": "string", "description": "Only from this day on, YYYY-MM-DD"},
-                "until": {"type": "string", "description": "Only up to this day, YYYY-MM-DD"},
-                "person": {"type": "string", "description": "Only of this speaker or author, such as Maurizio Pierini"},
-                "newest": {"type": "boolean", "description": "The newest first, rather than the best match"},
-                "page": {"type": "integer", "description": "The page of hits, from 1 (default 1)"},
+                "query": {"type": "string"},
+                "kind": {"type": "string", "enum": list(KINDS)},
+                "since": {"type": "string", "description": "YYYY-MM-DD"},
+                "until": {"type": "string", "description": "YYYY-MM-DD"},
+                "person": {"type": "string", "description": "A speaker or author"},
+                "newest": {"type": "boolean"},
+                "page": {"type": "integer"},
             },
             "required": ["query"],
         },
     ),
     "indico_category": (
-        "List the events of a category of CERN's Indico between two days, as your user sees them, the protected ones "
-        "too: a group's meetings this week, a workshop series. Give the category's address or number; the days as "
-        f"today, +14d, -7d or YYYY-MM-DD (default from today to +14d). {LISTED} events at a time: pass offset.",
+        "List a category's events between two days: since and until as today, +14d, -7d or YYYY-MM-DD, today to +14d "
+        f"by default; {LISTED} at a time, from offset.",
         {
             "type": "object",
             "properties": {
-                "category": {"type": "string", "description": "The category's address or number, such as 6725"},
-                "since": {"type": "string", "description": "From this day: today, -7d, YYYY-MM-DD (default today)"},
-                "until": {"type": "string", "description": "Up to this day: +14d, YYYY-MM-DD (default +14d)"},
-                "offset": {"type": "integer", "description": "First event to list, from 0 (default 0)"},
+                "category": {"type": "string", "description": "Its address or number"},
+                "since": {"type": "string"},
+                "until": {"type": "string"},
+                "offset": {"type": "integer"},
             },
             "required": ["category"],
         },
     ),
     "indico_event": (
-        "Read an event of CERN's Indico, public or protected, as your user sees it: its title, dates, place and "
-        "chairs, and its contributions in order, each with its time, speakers, session and files, whose addresses "
-        "indico_read reads; or with timetable, its timetable day by day: its sessions with their rooms, their talks "
-        f"and the breaks. {LISTED} entries at a time: pass offset for the next.",
+        "Read an event, by its address or number: its title, dates, place and chairs, and its talks in order with "
+        f"their times, speakers and files; or with timetable, its timetable. {LISTED} entries at a time, from offset.",
         {
             "type": "object",
             "properties": {
-                "event": {"type": "string", "description": "The event's address or number, such as 1752432"},
-                "timetable": {"type": "boolean", "description": "Its timetable rather than its contributions"},
-                "offset": {"type": "integer", "description": "First entry to list, from 0 (default 0)"},
+                "event": {"type": "string"},
+                "timetable": {"type": "boolean"},
+                "offset": {"type": "integer"},
             },
             "required": ["event"],
         },
     ),
     "indico_read": (
-        "Read a page or a file of CERN's Indico, public or protected, as your user sees it: an event's or a "
-        "contribution's page as its text, a PDF such as slides or a poster as its text. A long text comes in parts: "
-        f"pass offset for the next {READ_CHARS} characters. Addresses of Indico alone.",
+        f"Read a page or a file of Indico, such as slides, as text: {READ_CHARS} characters at a time, from offset.",
         {
             "type": "object",
-            "properties": {
-                "url": {"type": "string", "description": "An address of Indico, such as the download_url of a file"},
-                "offset": {"type": "integer", "description": "First character to read, from 0 (default 0)"},
-            },
+            "properties": {"url": {"type": "string"}, "offset": {"type": "integer"}},
             "required": ["url"],
         },
     ),
