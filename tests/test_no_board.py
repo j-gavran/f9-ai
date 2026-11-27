@@ -1346,7 +1346,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     (proj / "a.py").write_text("x = 1\n")
     copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)
     assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
-    assert seen[-1].settings is None  # on its own user's runner: as theirs, unconfined
+    assert seen[-1].settings is None and seen[-1].sandbox is None  # on its own user's runner: as theirs, unconfined
     server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-ai"]
     assert "mcp__f9-ai__run" in seen[-1].mcp_tools  # without bash: its commands check in run's sandbox
     assert server["env"][RUN_VARIABLE] == str(copy / "repo") and server["env"]["TMPDIR"] == str(tmp_path)
@@ -1355,6 +1355,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     sandbox = json.loads(Path(seen[-1].settings).read_text())["sandbox"]
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
+    assert seen[-1].sandbox == [str(copy), str(tmp_path)]  # the whole session in the sandbox: its copy and scratch
     monkeypatch.setenv("F9_AI_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
     monkeypatch.setenv(EXTRA_VARIABLE, "0.75")  # what the pool gave it to pay on top of the Claude subscription
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0

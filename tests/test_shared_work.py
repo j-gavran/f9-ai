@@ -9,7 +9,7 @@ from test_teamwork import Direct
 
 from f9_ai.agents.model import Reply, ToolCall
 from f9_ai.agents.runs import Run
-from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.sandbox import RUN_VARIABLE, SANDBOX_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.cli.swarm import show_diff
 from f9_ai.compute import hosts
@@ -305,9 +305,16 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools and RUN_VARIABLE not in servers[0]  # its Bash runs them
     assert sessions[0].write_dirs == []  # no scratch here: it writes in its working directory alone
     assert sessions[0].extra_usd == 0.5  # and it stops itself there
+    assert sessions[0].settings is None and sessions[0].sandbox is None  # a task of its own user's: unconfined
     read = Run.new("Check it.", "read", tmp_path, "Check it.")  # a review, say: its server gives it run
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, read, None, None, "Check it.")
     assert sessions[1].mcp_tools[-1] == "mcp__swarm__run" and servers[1][RUN_VARIABLE] == str(tmp_path)
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(tmp_path))  # on the runner of another user: its subforum's folder
+    scratch = tmp_path / "scratch"
+    member.claude_session(
+        config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.", None, scratch
+    )
+    assert sessions[2].settings is not None and sessions[2].sandbox == [str(tmp_path), str(scratch)]
 
 
 def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):

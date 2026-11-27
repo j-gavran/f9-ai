@@ -115,7 +115,7 @@ tools run here, on local files               binary and models read from /ceph
   command where one stands, such as `reboot` or `sudo`, and no word of an argument: `pdflatex -halt-on-error`
   runs. In a swarm, a task
   from another user's subforum runs its commands in a real sandbox, bubblewrap, which hides your home, AFS, your
-  Claude login and your folders on local disk.
+  Claude login, your folders on local disk, and `/tmp`, `/var/tmp` and your runtime folder.
 - A call of `bash` or `run` returns when bash ends. A command still running at its timeout, `max_bash_timeout`
   at most, is killed with every process it started, in the sandbox too. A long job, such as a training, outlives
   its call when it starts in a session of its own with its output in a file, `setsid nohup CMD > LOG 2>&1 &`, as
