@@ -1868,6 +1868,11 @@ class Knowledge:
             self._write_index()
             return f"{doc} went to {gone.relative_to(self.folder)}, where it can be taken back by hand."
 
+    def user_of(self, doc: str) -> str:
+        """Return the user who added document `doc`, as `_user_of` tells; a KnowledgeError when the base has none."""
+        self._folder_of(doc)
+        return self._user_of(self._meta(doc) or {})
+
     def _trash_of(self, doc: str) -> Path:
         """Return a new place in the trash for document `doc`, named by when it went: one of its own, should the same
         document go twice within a second.

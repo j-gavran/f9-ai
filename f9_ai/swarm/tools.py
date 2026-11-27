@@ -518,30 +518,23 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["document", "summary", "conclusions"],
     ),
     "knowledge_tag": (
-        "File a document of the knowledge base under topics besides those it has, or with replace under those alone: "
-        "to drop a vague or wrong topic, or to merge two topics that mean the same into the one the base uses more. "
-        f"A document has {TOPICS} topics at most.",
+        "File a knowledge-base document under more topics, or with replace under these alone, such as to drop a wrong "
+        f"topic or merge two that mean the same; {TOPICS} at most.",
         {
-            "document": {"type": "string", "description": "The document's id"},
-            "topics": {"type": "array", "items": {"type": "string"}, "description": "Topics, such as charm-tagging"},
-            "replace": {"type": "boolean", "description": "Whether they replace its topics, false by default"},
+            "document": {"type": "string"},
+            "topics": {"type": "array", "items": {"type": "string"}, "description": "Such as charm-tagging"},
+            "replace": {"type": "boolean"},
         },
         ["document", "topics"],
     ),
     "knowledge_edit": (
-        "Correct the title, the authors or the date of a document of the knowledge base, with the reason: where the "
-        "right ones come from, such as its first page. For what its source gave wrong, such as a file's name for a "
-        "title, or a site's name around it, or what it lacks, such as the day a meeting's slides were shown. Give "
-        "only what you change; it stays when the document is fetched again.",
+        "Correct a knowledge-base document's title, authors or date that its source gave wrong or lacks, with the "
+        "reason, such as its first page: only what you change; it stays when the document is fetched again.",
         {
-            "document": {"type": "string", "description": "The document's id"},
-            "title": {"type": "string", "description": "Its title, as the document itself gives it"},
-            "authors": {"type": "array", "items": {"type": "string"}, "description": "Its authors, each First Last"},
-            "date": {
-                "type": "string",
-                "description": "When it came out or took place: a day such as 2026-11-19, a month such as 2026-11, "
-                "or a year such as 2012; its year follows",
-            },
+            "document": {"type": "string"},
+            "title": {"type": "string"},
+            "authors": {"type": "array", "items": {"type": "string"}, "description": "Each First Last"},
+            "date": {"type": "string", "description": "A day such as 2026-11-19, a month or a year"},
             "reason": {"type": "string", "description": "Where the right ones come from"},
         },
         ["document", "reason"],
@@ -967,6 +960,32 @@ class SourceTools(CodeTools):
         of = f" of topic {topic}" if topic.strip() else ""
         return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
 
+    def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
+        data = {"topics": topics, "replace": bool(replace)}
+        found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
+        return f"{document} has topics {', '.join(found['topics']) or 'none'}."
+
+    def _knowledge_edit(
+        self,
+        document: str,
+        reason: str,
+        title: str | None = None,
+        authors: list[str] | None = None,
+        date: str | int | None = None,
+    ) -> str:
+        given = {"title": title, "authors": authors, "date": None if date is None else str(date)}
+        data = {key: value for key, value in given.items() if value is not None}
+        if not data:
+            raise ToolError("Give the title, the authors or the date that you correct.")
+        found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
+        names = list(found.get("authors") or [])
+        by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
+        when = found.get("date") or found.get("year")
+        return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
+
+    def _knowledge_remove(self, document: str, reason: str) -> str:
+        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
+
     def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
         if find.strip():
             passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
@@ -1161,29 +1180,6 @@ class SwarmTools(SourceTools, Tools):
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
 
-    def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
-        data = {"topics": topics, "replace": bool(replace)}
-        found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
-        return f"{document} has topics {', '.join(found['topics']) or 'none'}."
-
-    def _knowledge_edit(
-        self,
-        document: str,
-        reason: str,
-        title: str | None = None,
-        authors: list[str] | None = None,
-        date: str | int | None = None,
-    ) -> str:
-        given = {"title": title, "authors": authors, "date": None if date is None else str(date)}
-        data = {key: value for key, value in given.items() if value is not None}
-        if not data:
-            raise ToolError("Give the title, the authors or the date that you correct.")
-        found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
-        names = list(found.get("authors") or [])
-        by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
-        when = found.get("date") or found.get("year")
-        return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
-
     def _knowledge_topics(self, match: str = "") -> str:
         found = self.client.get("/api/knowledge/topics")
         if match.strip():
@@ -1224,9 +1220,6 @@ class SwarmTools(SourceTools, Tools):
             old = ", its summary of an earlier version" if entry.get("old") else ""
             lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}{old}) {entry['title']}")
         return "\n".join(lines)
-
-    def _knowledge_remove(self, document: str, reason: str) -> str:
-        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
 
     def _graph_node(self, task: int | str | None = None, post: int | None = None) -> str:
         if task is None and post is None:

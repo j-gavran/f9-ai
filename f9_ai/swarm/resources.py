@@ -7,6 +7,7 @@ token of your login, and an agent you start here runs as `f9-ai run` does, on a 
 AI Gateway or of Claude.
 """
 
+import base64
 import datetime as dt
 import getpass
 import json
@@ -31,10 +32,12 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import CopyError, give_back, make_copy, patched_files, repo_root
 from f9_ai.swarm.hub import check_crew, crew_text
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
+from f9_ai.swarm.knowledge import MAX_BYTES, import_said
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, token_path
 from f9_ai.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_ai.swarm.services import Service
 from f9_ai.swarm.tools import (
+    ADD_SECONDS,
     ARXIV_GUIDE,
     CODE_GUIDE,
     CODE_TOOLS,
@@ -67,6 +70,33 @@ AGENTS_GUIDE = (
     "Agents on F9 AI's models: models lists them, the GPU pcs' first, which are free; start_agent starts one on a task "
     "in the background, agent_status waits for agents and gives their reports, stop_agent stops one; an agent's "
     "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
+)
+# What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
+YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    "knowledge_add": (
+        "Add to the knowledge base, as you: a source, such as an arXiv id, a DOI, an INSPIRE or CDS link, the address "
+        "of a page or a PDF, or an Indico event, every talk of it; or with file, a file of yours, which added again "
+        "under its name replaces its document. The librarian summarizes it.",
+        {
+            "source": {"type": "string", "description": "With file: an address it links to, or the DOI it is"},
+            "file": {"type": "string", "description": "Its path here, such as notes/fit.md"},
+            "title": {"type": "string"},
+            "topics": {"type": "array", "items": {"type": "string"}},
+        },
+        [],
+    ),
+    "knowledge_edit": SKILL_SPECS["knowledge_edit"],
+    "knowledge_tag": SKILL_SPECS["knowledge_tag"],
+    "knowledge_remove": (
+        "Remove a document you added from the knowledge base, with the reason: it goes to the trash, where it can be "
+        "taken back.",
+        {"document": {"type": "string"}, "reason": {"type": "string"}},
+        ["document", "reason"],
+    ),
+}
+YOUR_KNOWLEDGE_GUIDE = (
+    "As you, knowledge_add adds a source or a file of yours to the knowledge base, knowledge_edit and knowledge_tag "
+    "correct a document's title, authors, date and topics, and knowledge_remove removes one you added."
 )
 SWARM_GUIDE = (
     "Your subforums: with swarm you stand in for the user watching one of theirs: open it, which they confirm first, "
@@ -407,11 +437,32 @@ class AssistantTools(ResourceTools):
         """Return what your Claude Code hears of these tools at the start of its session: the agents and your
         subforums too.
         """
-        return f"{super().instructions()}\n\n{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
+        written = f"\n\n{YOUR_KNOWLEDGE_GUIDE}" if self.client is not None else ""
+        return f"{super().instructions()}{written}\n\n{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
-        """Return the shared sources but arXiv's search, as your Claude Code searches the web itself."""
-        return {name: spec for name, spec in super().sources().items() if name != "arxiv_search"}
+        """Return the shared sources but arXiv's search, as your Claude Code searches the web itself, and what it keeps
+        in the knowledge base, as you.
+        """
+        found = {name: spec for name, spec in super().sources().items() if name != "arxiv_search"}
+        return {**found, **YOUR_KNOWLEDGE} if found else found
+
+    def _knowledge_add(self, source: str = "", file: str = "", title: str = "", topics: list[str] | None = None) -> str:
+        data: dict[str, Any] = {"source": source, "title": title, "topics": topics or []}
+        if file:  # of this machine, read here: the daemon reads no one's files
+            path = Path(file).expanduser()
+            path = path if path.is_absolute() else self.folder("") / path
+            if not path.is_file():
+                raise ToolError(f"No file {path}.")
+            if path.stat().st_size > MAX_BYTES:
+                raise ToolError(f"{path} is larger than {MAX_BYTES // 1_000_000} MB.")
+            data.update(content=base64.b64encode(path.read_bytes()).decode(), filename=path.name)
+        elif not source:
+            raise ToolError("Give a source, or a file.")
+        found = self.client.post("/api/knowledge/documents", data, timeout=ADD_SECONDS)
+        if "import" in found:
+            return import_said(found["import"])
+        return f"Kept {found['id']}: {found.get('title', '')}. Read it with knowledge_read."
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-ai mcp -C`, such

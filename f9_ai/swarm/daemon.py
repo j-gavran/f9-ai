@@ -1673,6 +1673,14 @@ class Swarm:
                 return base.edit(parts[1], changes, str(data.get("reason", "")), who, forum)
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "remove":
                 allow("knowledge_remove")
+                # Whoever added it removes it, or a master of F9 AI in person.
+                added = base.user_of(parts[1])
+                acting = self.owner_of(forum) if forum else who  # an agent or an Admin acts for its subforum's owner
+                master = not forum and self.is_master(who)
+                if acting != added and not master:
+                    raise Forbidden(
+                        f"{added or 'Someone else'} added {parts[1]}: only they, or a master, may remove it."
+                    )
                 return base.remove(parts[1], str(data.get("reason", "")), who, forum)
         raise NotFound(f"No page /api/knowledge/{'/'.join(parts)}.")
 
