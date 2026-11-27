@@ -671,7 +671,7 @@ def test_your_claude_code_adds_a_file_of_yours_and_corrects_a_document_as_you(co
     (proj / "notes" / "fit.md").write_text("# Fit notes\n")
     tools = AssistantTools(config, tmp_path / "config.yaml", client, workdir=proj)
     names = {schema["function"]["name"] for schema in tools.schemas()}
-    assert {"knowledge_add", "knowledge_edit", "knowledge_tag"} <= names and "knowledge_remove" not in names
+    assert {"knowledge_add", "knowledge_edit", "knowledge_tag", "knowledge_remove"} <= names
     assert YOUR_KNOWLEDGE_GUIDE in tools.instructions()
     copy = "https://gitlab.cern.ch/miham/notes/-/blob/main/fit.md"
     arguments = {"file": "notes/fit.md", "source": copy, "topics": ["f9-notes"]}
@@ -685,6 +685,8 @@ def test_your_claude_code_adds_a_file_of_yours_and_corrects_a_document_as_you(co
         "file-fit-1 has topics f9-notes, fits."
     )
     assert posted[-1] == ("/api/knowledge/documents/file-fit-1/topics", {"topics": ["fits"], "replace": False})
+    tools.call("knowledge_remove", '{"document": "file-fit-1", "reason": "An old copy."}')  # the daemon says whose
+    assert posted[-1] == ("/api/knowledge/documents/file-fit-1/remove", {"reason": "An old copy."})
     signed_out = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)
     assert "knowledge_add" not in {schema["function"]["name"] for schema in signed_out.schemas()}
 

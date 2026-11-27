@@ -71,7 +71,7 @@ AGENTS_GUIDE = (
     "in the background, agent_status waits for agents and gives their reports, stop_agent stops one; an agent's "
     "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
-# What your own Claude Code keeps in the knowledge base, as you; removing a document is for whoever added it.
+# What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
 YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_add": (
         "Add to the knowledge base, as you: a source, such as an arXiv id, a DOI, an INSPIRE or CDS link, the address "
@@ -87,10 +87,16 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_edit": SKILL_SPECS["knowledge_edit"],
     "knowledge_tag": SKILL_SPECS["knowledge_tag"],
+    "knowledge_remove": (
+        "Remove a document you added from the knowledge base, or as a master any, with the reason: it goes to the "
+        "trash, where it can be taken back.",
+        {"document": {"type": "string"}, "reason": {"type": "string"}},
+        ["document", "reason"],
+    ),
 }
 YOUR_KNOWLEDGE_GUIDE = (
-    "As you, knowledge_add adds a source or a file of yours to the knowledge base, and knowledge_edit and knowledge_tag "
-    "correct a document's title, authors, date and topics."
+    "As you, knowledge_add adds a source or a file of yours to the knowledge base, knowledge_edit and knowledge_tag "
+    "correct a document's title, authors, date and topics, and knowledge_remove removes one you added."
 )
 SWARM_GUIDE = (
     "Your subforums: with swarm you stand in for the user watching one of theirs: open it, which they confirm first, "

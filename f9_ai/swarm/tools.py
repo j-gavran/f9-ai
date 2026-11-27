@@ -983,6 +983,9 @@ class SourceTools(CodeTools):
         when = found.get("date") or found.get("year")
         return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
 
+    def _knowledge_remove(self, document: str, reason: str) -> str:
+        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
+
     def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
         if find.strip():
             passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
@@ -1217,9 +1220,6 @@ class SwarmTools(SourceTools, Tools):
             old = ", its summary of an earlier version" if entry.get("old") else ""
             lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}{old}) {entry['title']}")
         return "\n".join(lines)
-
-    def _knowledge_remove(self, document: str, reason: str) -> str:
-        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
 
     def _graph_node(self, task: int | str | None = None, post: int | None = None) -> str:
         if task is None and post is None:
