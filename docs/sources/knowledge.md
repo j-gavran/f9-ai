@@ -50,7 +50,10 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
 - **An arXiv paper**, by its id (`2401.01234`, `arXiv:hep-ph/0101001`) or link: its record and its TeX source,
   or its PDF when it has none, or one larger than 150 MB. A paper an `arxiv_search` found takes its record from that
   search, so that it costs arXiv its files alone; the same search again within an hour takes its last answer, though
-  it says anew which papers the base has. arXiv is asked once every 3 seconds at most, as its terms ask.
+  it says anew which papers the base has. arXiv is asked once every 3 seconds at most, as its terms ask. When it
+  answers that it is busy (HTTP 429, too many requests, or 503), nothing more goes to arXiv for 15 seconds, then
+  1 minute, then 3 minutes, or as long as arXiv asks up to 3 minutes, before it is asked again. If it is still busy
+  after that, the add or the search fails with arXiv's answer.
 - **A DOI**: its record, and the page or PDF it leads to when that is public. An arXiv DOI brings the paper.
 - **An INSPIRE record**, by its link, such as `inspirehep.net/literature/1124337`: through INSPIRE's API, as its
   website shows a record with JavaScript alone. Its arXiv paper with the TeX when it has one, else its DOI's

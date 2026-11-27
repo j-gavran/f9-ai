@@ -59,6 +59,9 @@ CDS_WAIT = 2.0  # seconds between them
 ARCHIVE_API = "https://archive.org/metadata/{item}/metadata"  # the record of an item of the Internet Archive
 USER_AGENT = "f9-ai"  # a generic name, as arXiv asks of the clients of its API
 ARXIV_GAP = 3.0  # seconds between two requests to arXiv, as its terms ask
+# Seconds that no request goes to arXiv after it answers that it is busy, HTTP 429 or 503, one after the other: or as
+# long as its Retry-After asks, up to the last of them. Then the request fails.
+ARXIV_WAITS = (15.0, 60.0, 180.0)
 FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 150_000_000  # of a document: a download, a file that a person adds, and a TeX source unpacked
@@ -221,6 +224,14 @@ class KnowledgeError(ValueError):
     """What the knowledge base cannot do, said for the agent or the person who asked."""
 
 
+class Busy(KnowledgeError):
+    """A site's answer that it is busy, HTTP 429 or 503: ask again later, after `wait` seconds when it says."""
+
+    def __init__(self, message: str, wait: float) -> None:
+        super().__init__(message)
+        self.wait = wait
+
+
 def check_date(text: str) -> str:
     """Return `text`, the date of a document, checked: a day such as 2026-11-19, a month such as 2026-11 or a year
     such as 2026, or "" for none.
@@ -292,6 +303,11 @@ def fetch(
                     if response.is_redirect and "location" in response.headers:
                         url = urljoin(url, response.headers["location"])
                         continue
+                    if response.status_code in (429, 503):  # too many requests, or later
+                        wait = response.headers.get("retry-after", "").strip()
+                        raise Busy(
+                            f"{url} answered HTTP {response.status_code}.", float(wait) if wait.isdigit() else 0.0
+                        )
                     if response.status_code >= 400:
                         raise KnowledgeError(f"{url} answered HTTP {response.status_code}.")
                     body = bytearray()
@@ -1127,6 +1143,8 @@ class Knowledge:
         meta["source"] = f"arXiv:{paper}{version}"
         try:
             files = unpack(self._arxiv_get(ARXIV_SOURCE.format(id=paper + version)).body)
+        except Busy:
+            raise  # arXiv, still busy after its waits, is not asked for the PDF besides
         except KnowledgeError as e:  # no source, or one larger than MAX_BYTES: its PDF, as of a paper without TeX
             try:
                 pdf = self._arxiv_get(ARXIV_PDF.format(id=paper + version)).body
@@ -1164,13 +1182,24 @@ class Knowledge:
             self._records.popitem(last=False)
 
     def _arxiv_get(self, url: str) -> Page:
-        """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask."""
+        """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask. When
+        arXiv answers that it is busy, no request goes to it for the next of ARXIV_WAITS, and then this one is asked
+        again.
+        """
         with self._arxiv_lock:
-            time.sleep(max(0.0, self._arxiv_next - time.monotonic()))
-            try:
-                return self.fetch(url, {})
-            finally:
-                self._arxiv_next = time.monotonic() + ARXIV_GAP
+            waits = list(ARXIV_WAITS)
+            while True:
+                time.sleep(max(0.0, self._arxiv_next - time.monotonic()))
+                pause = ARXIV_GAP
+                try:
+                    return self.fetch(url, {})
+                except Busy as e:
+                    if not waits:
+                        raise
+                    pause = min(max(waits.pop(0), e.wait), ARXIV_WAITS[-1])
+                    logger.warning(f"{e} arXiv is asked again in {pause:.0f} s.")
+                finally:
+                    self._arxiv_next = time.monotonic() + pause
 
     def _record(self, doi: str) -> dict[str, Any]:
         """Return the meta of DOI `doi`, its id and its record from doi.org: title, authors, year, journal and
