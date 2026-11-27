@@ -989,7 +989,9 @@ class Knowledge:
         what it holds. A source is an arXiv id or link, a DOI, or a web address: of a page, such as a forum thread,
         or of a PDF; or `content`, a file in base64 named `filename`, such as a PDF a person has, under `title` if
         given; with a DOI as its source, the file is the paper of that DOI, whose document it becomes, such as one
-        that its site keeps behind a bot check. The document is filed under `topics` too, besides those it has. The base keeps external sources
+        that its site keeps behind a bot check, and with a web address, where the document links. A file that `who`
+        adds again under its name replaces its document, which keeps its summary and topics, as a page added again
+        does. The document is filed under `topics` too, besides those it has. The base keeps external sources
         only: what the agents write themselves stays on the board. The address of an event of Indico adds every talk of
         it, in the background, and what it adds is returned: see add_event.
         """
@@ -1000,7 +1002,19 @@ class Knowledge:
         if content and doi is not None and not ARXIV_DOI.match(doi):
             found = self._doi_file(doi, filename or "paper.pdf", base64.b64decode(content, validate=False), title)
         elif content:
-            found = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
+            meta, files = self._file(filename or source or "file", base64.b64decode(content, validate=False), title)
+            with self._lock:  # its own file of that name again, changed maybe: in its place, as a page added again
+                rows = self._db.execute(
+                    "SELECT id FROM documents WHERE kind = 'file' AND source = ? AND added_by = ? ORDER BY added DESC",
+                    (meta["source"], who),
+                ).fetchall()
+            for row in rows:
+                if str((self._meta(str(row[0])) or {}).get("added_in") or "") == forum:
+                    meta["id"] = str(row[0])
+                    break
+            if source.startswith(("http://", "https://")):
+                meta["url"] = source  # where a copy of it is, such as in a repository
+            found = meta, files
         elif (paper := arxiv_id(source)) is not None:
             found = self._arxiv(*paper)
         elif (doi := doi_of(source)) is not None:
