@@ -356,7 +356,7 @@ def open_text(data: dict[str, Any]) -> str:
         "Your Claude Code asks to open a subforum of yours on F9 AI, with:",
         f"Title: {data['title']}",
         f"Name: {data['name'] or 'from the title'}",
-        f"Folder: {data['workdir'] or 'none: a new, empty repository'}",
+        f"Folder: {data['workdir'] or 'none: a new, empty repository, whose agents run sandboxed on your runner too'}",
         f"Crew: {crew_text(data['crew'])}",
         f"Admin: {admin}",
         f"Caps: {', '.join(caps) or 'none'}. Time limit: {limit}.",

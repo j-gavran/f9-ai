@@ -1089,13 +1089,14 @@ class Pool:
 
     def start(
         self, forum: str, owner: str, key: str, module: str, args: list[str], env: dict[str, str], log: Path,
-        model: str, owner_only: bool, own: bool = False, sandbox: str = "",
+        model: str, owner_only: bool, own: bool = False, sandbox: str = "", confine: bool = False,
     ) -> str:  # fmt: skip
         """Hand process `key` of subforum `forum` to a runner, and return the runner's user: on a Claude model, to the
         login of a pledge with the most of its share of the week left; else to the owner's first, then the one with the
         most room. A process `own` runs on the owner's runner and account, such as the Admin's wake:
         it needs the model ready there, and no pledge. On another user's runner it is sandboxed, and writes the
-        subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent.
+        subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent; on the owner's
+        too when `confine`.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -1128,7 +1129,7 @@ class Pool:
             self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)
             runner.jobs.append({
                 "kind": "start", "key": name, "forum": forum, "owner": owner, "module": module, "args": args,
-                "env": env, "log": str(log), "model": model, "sandbox": sandbox,
+                "env": env, "log": str(log), "model": model, "sandbox": sandbox, "confine": confine,
             })  # fmt: skip
             self._changed.notify_all()
             return runner.user
@@ -1399,7 +1400,11 @@ class PoolExecutor(Executor):
         self, key: str, module: str, args: list[str], env: dict[str, str], log: Path, model: str = "",
         owner: bool = False,
     ) -> None:  # fmt: skip
-        self.pool.start(self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner), own=owner)
+        confine = not owner and self.board.get("confined") == "1"  # all but the Admin's wake, on its owner's account
+        self.pool.start(
+            self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner), own=owner,
+            confine=confine,
+        )  # fmt: skip
 
     def poll(self, key: str) -> int | None:
         return self.pool.code(self.forum, key)

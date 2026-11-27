@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import gzip
 import io
 import json
@@ -7,11 +8,12 @@ import struct
 import tarfile
 from urllib.parse import quote
 
+import httpx
 import pypdfium2
 import pytest
 
 from f9_ai.swarm import knowledge as knowledge_module
-from f9_ai.swarm.knowledge import Knowledge, KnowledgeError, Page, page_text, public, unpack
+from f9_ai.swarm.knowledge import Busy, Knowledge, KnowledgeError, Page, page_text, public, unpack
 
 API = knowledge_module.ARXIV_API
 SOURCE = knowledge_module.ARXIV_SOURCE
@@ -824,6 +826,69 @@ def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
     monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
     kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
     assert slept == [0.0, 3.0]
+
+
+def test_a_busy_site_says_so_with_how_long_to_wait(monkeypatch):
+    monkeypatch.setattr(knowledge_module, "public", lambda url: None)  # no name lookup in the test
+    answers = [(429, {"Retry-After": "30"}), (503, {}), (429, {"Retry-After": "Fri, 27 Nov 2026 18:00:00 GMT"})]
+
+    @contextlib.contextmanager
+    def stream(client, method, url):
+        status, headers = answers.pop(0)
+        yield httpx.Response(status, headers=headers, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx.Client, "stream", stream)
+    waits = []
+    for _ in range(3):
+        with pytest.raises(Busy, match=r"https://export\.arxiv\.org/api/query answered HTTP (429|503)\.") as busy:
+            knowledge_module.fetch("https://export.arxiv.org/api/query")
+        waits.append(busy.value.wait)
+    assert waits == [30.0, 0.0, 0.0]  # a date is no number of seconds
+
+
+def busy_arxiv(kb, monkeypatch, url, answers):
+    """Make arXiv busy at `url` for `kb`: its next requests there answer `answers`, Busy errors, before the page of
+    the web comes. Return the seconds slept, on a clock that moves only when the base sleeps.
+    """
+    now = [100.0]
+    slept = []
+
+    def sleep(seconds):
+        slept.append(round(seconds, 3))
+        now[0] += seconds
+
+    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(knowledge_module.time, "sleep", sleep)
+    web = kb.fetch
+
+    def fetch(asked, headers):
+        if asked == url and answers:
+            web.asked.append(asked)
+            raise answers.pop(0)
+        return web(asked, headers)
+
+    kb.fetch = fetch
+    return slept
+
+
+def test_a_busy_arxiv_is_left_alone_for_a_while_then_asked_again(kb, web, monkeypatch):
+    record = f"{API}?id_list=2301.00002"
+    busy = [Busy(f"{record} answered HTTP 429.", 40.0), Busy(f"{record} answered HTTP 503.", 1000.0)]
+    slept = busy_arxiv(kb, monkeypatch, record, busy)
+    assert kb.add("2301.00002", "researcher-1")["id"] == "arxiv-2301.00002"
+    # As long as its Retry-After asks, above the first wait, and the last wait at most; then the source in turn.
+    assert slept == [0.0, 40.0, 180.0, 0.0]
+    assert web.asked == [record, record, record, SOURCE.format(id="2301.00002")]
+
+
+def test_an_arxiv_still_busy_after_its_waits_fails_the_add_and_is_not_asked_for_the_pdf(kb, web, monkeypatch):
+    source = SOURCE.format(id="2301.00002")
+    slept = busy_arxiv(kb, monkeypatch, source, [Busy(f"{source} answered HTTP 429.", 0.0) for _ in range(5)])
+    with pytest.raises(Busy, match=r"e-print/2301\.00002 answered HTTP 429"):
+        kb.add("2301.00002", "researcher-1")
+    assert slept == [0.0, 0.0, 15.0, 60.0, 180.0]  # the record, then the source: at once, then after each wait
+    assert web.asked == [f"{API}?id_list=2301.00002", source, source, source, source]
+    assert kb.documents()["total"] == 0
 
 
 def test_the_user_who_added_a_document_is_kept_and_named_for_the_documents_from_before(kb, tmp_path, web):

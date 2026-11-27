@@ -566,6 +566,9 @@ class Swarm:
                 ("admin_mode", "manual" if data.get("seat") else ""),  # its owner's Claude Code plays the Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
+                # Opened without a folder of its owner's: its agents need nothing of theirs, and run sandboxed on the
+                # owner's runner too, as on any other.
+                ("confined", "" if data.get("source") else "1"),
                 ("background", "1" if data.get("background") else ""),  # it takes what no other swarm waits for
                 ("email", email),  # its final report goes there when it closes
                 ("recurring", str(data.get("recurring") or "")),  # the recurring swarm it is a run of
