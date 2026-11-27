@@ -41,9 +41,10 @@ GONE = -1  # the exit code of a process whose runner left
 LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach them
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 INDICO = "indico"  # the readiness of Indico as its user, for a runner: their Indico API token
+GITLAB = "gitlab"  # the readiness of GitLab as its user, read only, for a runner: their GitLab token
 # The services whose tools an agent calls with the token of the user whose work it does, on that user's runner: by
 # the name the agents' calls give, the readiness that says a runner has the token, and the service's name.
-SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico")}
+SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico"), "gitlab": (GITLAB, "GitLab")}
 SWARM_USE = "claude_swarm_use"  # on a user's own board: what F9 AI used of their Claude week, see quota.attribute
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN

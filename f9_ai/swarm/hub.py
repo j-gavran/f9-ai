@@ -34,6 +34,7 @@ from f9_ai.board_graph.planning import plan_nodes
 from f9_ai.compute.embed import embed, embedding_model
 from f9_ai.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_ai.config import Config, check_effort, config_path, load_config, parse_crew
+from f9_ai.gitlab import GitLabError, gitlab_tools
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.admin import URGENT, AdminDesk, briefing
 from f9_ai.swarm.board import (
@@ -388,16 +389,18 @@ class Hub:
     # The state of the swarm, for the website and `f9-ai status`.
 
     def own_service(self, service: str) -> Any:
-        """Return the tools of `service`, atlas or indico, with the token of the user this hub runs as, on a swarm of
-        your own: None when they added none, and on the daemon's hubs, whose agents' calls the daemon passes to the
-        runner of the subforum's owner itself.
+        """Return the tools of `service`, atlas, indico or gitlab, with the token of the user this hub runs as, on a
+        swarm of your own: None when they added none, and on the daemon's hubs, whose agents' calls the daemon passes
+        to the runner of the subforum's owner itself.
         """
-        if service not in ("atlas", "indico"):
-            raise NotFound(f"No service {service}: atlas or indico.")
+        if service not in ("atlas", "indico", "gitlab"):
+            raise NotFound(f"No service {service}: atlas, indico or gitlab.")
         if self.crew.executor.atlas() is not None:  # the daemon's hub: the daemon answers, never here
             return None
         if service == "indico":
             return indico_tools(self.config.indico, self.config.cern.private())
+        if service == "gitlab":
+            return gitlab_tools(self.config.gitlab, self.config.cern.private())
         token = self.config.atlas.token(self.config.cern.private())
         if token is None:  # none, or removed since: no session of it stays
             self._atlas = None
@@ -2172,7 +2175,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
     """Answer one API call."""
     board = hub.board
     parts = path.strip("/").split("/")[1:]  # after "api"
-    if parts[:1] == ["relay"] and len(parts) == 2:  # ATLAS Search or Indico, on a swarm of your own, as you
+    if parts[:1] == ["relay"] and len(parts) == 2:  # ATLAS Search, Indico or GitLab, on a swarm of your own, as you
         service = hub.own_service(parts[1])
         if method == "GET":
             return {
@@ -2183,7 +2186,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
         found = data.get("arguments")
         try:
             return {"text": service.call(str(data.get("name") or ""), found if isinstance(found, dict) else {})}
-        except (McpError, IndicoError) as e:
+        except (McpError, IndicoError, GitLabError) as e:
             raise BoardError(str(e)) from None
     if method == "GET":
         if parts == ["state"]:

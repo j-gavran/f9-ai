@@ -226,8 +226,9 @@ def test_relayed_tools_are_those_the_daemon_gives_and_their_errors_the_services(
         return {"text": "8 records"}
 
     client = SimpleNamespace(get=get, post=post)
-    reads, indico = relayed(client)
+    reads, indico, gitlab = relayed(client)
     assert indico is None  # the daemon did not answer: the agent goes on without it
+    assert gitlab is None  # no tools: its user added no GitLab token
     assert reads is not None and reads.specs == {"aos_search": ("Search ATLAS.", {"type": "object", "properties": {}})}
     assert reads.call("aos_search", {"query": "ttH"}) == "8 records"
     assert posted == [("/api/relay/atlas", {"name": "aos_search", "arguments": {"query": "ttH"}})]

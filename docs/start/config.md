@@ -258,6 +258,18 @@ base of the users who add an Indico API token at `f9-ai login`.
 | `token_file` | `indico.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
 | `timeout` | `60` | seconds a request may take |
 
+## `gitlab`
+
+[GitLab](../sources/gitlab.md), CERN's, as each user sees it, read only: its merge requests, for the agents of the
+users who add a GitLab token at `f9-ai login`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `https://gitlab.cern.ch` | the GitLab the tokens are of: the only site a token is sent to |
+| `tokens` | `https://gitlab.cern.ch/-/user_settings/personal_access_tokens` | where you make a personal access token, of the scope read_api, which `login` asks for |
+| `token_file` | `gitlab.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
+| `timeout` | `60` | seconds a request may take |
+
 ## `docling`
 
 [Docling](../sources/knowledge.md#markdown-with-docling) for the knowledge base's documents without a TeX source: it

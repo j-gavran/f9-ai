@@ -32,6 +32,7 @@ from f9_ai.cli import swarm as commands
 from f9_ai.cli import tool_list
 from f9_ai.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server, host_report, probe_all
 from f9_ai.config import Config, Model, check_effort, config_path, load_config
+from f9_ai.gitlab import gitlab_tools
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.allocations import taken_out, why_out
 from f9_ai.swarm.board import client_name
@@ -312,6 +313,7 @@ def execute(
         Path(run.workdir), run.mode, tools_config, user_client(config), atlas_tools(config), args.allow_outside
     )
     tools.indico = indico_tools(config.indico, config.cern.private())  # yours, with your own token
+    tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # yours too, read only
     logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
@@ -497,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
         tools.indico = indico_tools(config.indico, config.cern.private())  # your own Indico API token
+        tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # your own GitLab token, read only
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
         tools.ask = server.ask  # the user confirms in their client's dialog, such as a subforum the swarm tool opens

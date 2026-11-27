@@ -22,6 +22,7 @@ from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern.gateway import CernModel, ready
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config
+from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.log import logger
 from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
 from f9_ai.swarm.admin import AdminTools, manual_of
@@ -178,7 +179,10 @@ class ResourceTools(SourceTools, Tools):
         """
         knowledge = f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" if "arxiv_search" in self.sources() else KNOWLEDGE_GUIDE
         parts = [self.intro, knowledge, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
-        return "\n\n".join([*parts, *([INDICO_GUIDE] if self.indico is not None else [])])
+        for guide, service in ((INDICO_GUIDE, self.indico), (GITLAB_GUIDE, self.gitlab)):
+            if service is not None:
+                parts.append(guide)
+        return "\n\n".join(parts)
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the specs of the shared sources it has: none when you are not logged in."""
@@ -193,18 +197,20 @@ class ResourceTools(SourceTools, Tools):
             )
         extra = {**(self.atlas.specs if self.atlas is not None else {})}
         extra.update(self.indico.specs if self.indico is not None else {})
+        extra.update(self.gitlab.specs if self.gitlab is not None else {})
         for name, (description, schema) in extra.items():
             schemas.append(tool_schema(name, description, schema))
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: of ATLAS Search on its server, of Indico, of the shared sources at the daemon, or a file
-        tool.
+        """Run tool `name`: of ATLAS Search on its server, of Indico or of GitLab, of the shared sources at the
+        daemon, or a file tool.
         """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
-        if self.indico is not None and name in self.indico.specs:
-            return self._indico(name, arguments)
+        for service in (self.indico, self.gitlab):
+            if service is not None and name in service.specs:
+                return self._relayed(service, name, arguments)
         if name not in self.sources():
             return super().call(name, arguments)
         try:

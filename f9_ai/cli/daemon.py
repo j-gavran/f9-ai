@@ -18,6 +18,8 @@ from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel
 from f9_ai.config import Config
+from f9_ai.gitlab import GitLabError
+from f9_ai.gitlab import whoami as gitlab_whoami
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.indico import IndicoError, whoami
 from f9_ai.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
@@ -86,7 +88,10 @@ def login(
         ask = input
     if ask is None:
         _print(f"To pledge your Claude account and CERN models: {WEBSITE}.")
-        _print("To have your agents read ATLAS Search or Indico's protected events: run `f9-ai login` in a terminal.")
+        _print(
+            "To have your agents read ATLAS Search, Indico's protected events or GitLab's merge requests: run "
+            "`f9-ai login` in a terminal."
+        )
     else:
         try:
             pledge = ask_pledge(config, token, ask)
@@ -105,6 +110,11 @@ def login(
         except (EOFError, KeyboardInterrupt):
             _print("")
             _print("Indico as it was: `f9-ai login` asks again.")
+        try:
+            _print(ask_gitlab(config, ask, secret))
+        except (EOFError, KeyboardInterrupt):
+            _print("")
+            _print("GitLab as it was: `f9-ai login` asks again.")
     started = start_runner(config, config_file)
     _print("Your runner started: it gives F9 AI your pledge and runs its work." if started else "Your runner runs.")
     return 0
@@ -208,6 +218,44 @@ def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str]
         f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read the protected "
         "events you can see, on your runner, with your token alone, and the knowledge base takes the protected pages "
         "you add. Your runner tells F9 AI within two minutes."
+    )
+
+
+def ask_gitlab(config: Config, ask: Callable[[str], str], secret: Callable[[str], str]) -> str:
+    """Ask whether your agents read CERN's GitLab as you, read only: the merge requests you can see; keep, add or
+    remove your GitLab token, which `secret` asks for, unseen, once GitLab takes it and it reads alone; and return
+    what holds now, in a line.
+    """
+    settings = config.gitlab
+    path = settings.token_path(config.cern.private())
+    had = settings.token(config.cern.private()) is not None
+    if had:
+        question = f"Keep your GitLab token, in {path}, for your agents to read merge requests?"
+    else:
+        question = "Add a GitLab token, for your agents to read the merge requests you can see, read only?"
+    if not yes(ask, question, had):
+        if not had:
+            return "GitLab is not added; `f9-ai login` asks again."
+        path.unlink()
+        return "GitLab is removed: your token is gone, and your agents read no merge request."
+    if had:
+        return "Your agents read GitLab's merge requests as you, read only."
+    _print(
+        f"Make a personal access token at {settings.tokens}, signed in with your CERN account: with the scope "
+        "read_api alone, which reads and changes nothing, and an expiry date; then paste it here."
+    )
+    token = secret("Your GitLab token (not shown): ").strip()
+    if not token:
+        return "No token: GitLab is not added."
+    try:
+        name = gitlab_whoami(settings, token)
+    except GitLabError as e:
+        return f"GitLab is not added: {e}"
+    vpn.write_private(config.cern, settings.token_file, f"{token}\n")
+    return (
+        f"GitLab is added, with your token in {path}: GitLab knows it as {name}, and it reads alone. Your agents "
+        "read the merge requests you can see, on your runner, with your token alone, and post nothing to GitLab. "
+        "Your runner tells F9 AI within two minutes."
     )
 
 

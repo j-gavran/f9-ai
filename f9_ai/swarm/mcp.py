@@ -322,11 +322,12 @@ def main(argv: list[str]) -> int:
 
 def sources_of(client: Any) -> ResourceTools:
     """Return the shared sources of a user's subagent, through `client` with its token: the knowledge base, arXiv and
-    the code base, and ATLAS Search and Indico as its user sees them, on their runner, with their token.
+    the code base, and ATLAS Search, Indico and GitLab as its user sees them, on their runner, with their token.
     """
-    reads, indico = relayed(client)
+    reads, indico, gitlab = relayed(client)
     sources = ResourceTools(Path.cwd(), "none", ToolsConfig(), client, reads)
     sources.indico = indico
+    sources.gitlab = gitlab
     return sources
 
 
@@ -338,8 +339,8 @@ def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | Adm
         return AdminTools(client)
     task = client.get(f"/api/tasks/{int(which[0])}")
     checkout = Path(client.get("/api/state")["workdir"])
-    reads, indico = relayed(client)  # as the owner of its subforum sees them, on their runner, with their token
-    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task, atlas=reads, indico=indico)
+    reads, indico, gitlab = relayed(client)  # as the owner of its subforum sees them, on their runner, with their token
+    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task, atlas=reads, indico=indico, gitlab=gitlab)
     if len(which) == 3:
         changes = Changes(checkout, directory, task, client.get("/api/me")["name"], Path(which[1]), which[2])
         tools.before_report = changes.for_report

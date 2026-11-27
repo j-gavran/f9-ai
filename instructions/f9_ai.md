@@ -44,7 +44,9 @@ f9-ai run --model claude-haiku-5.5 -m full -C /path/to/repo --json "task"      #
 
 `f9-ai mcp` gives a Claude Code session F9 AI's tools: the group's knowledge base, ATLAS Search when
 the user added it, Indico, protected events too, with `indico_search`, `indico_category`, `indico_event` and
-`indico_read` when they added their Indico API token, and agents on F9 AI's models that you start in the
+`indico_read` when they added their Indico API token, GitLab's merge requests, read only, with
+`gitlab_merge_requests`, `gitlab_merge_request` and `gitlab_merge_request_diff` when they added a GitLab token, and
+agents on F9 AI's models that you start in the
 background, side by side, and wait for: they come from everything pledged to F9 AI, in the user's fair share, as a
 board's agents do. An agent with files works on its own copy of the folder; once it is done, what it changed goes
 into the folder, unless it no longer applies, such as to lines you changed since: then agent_status gives its patch. If you have no `mcp__f9-ai__` tools, ask the user to
@@ -74,8 +76,8 @@ From this session you may:
 
 The first time, the user runs `f9-ai login` in their own terminal (it needs no password: their Kerberos ticket
 does): it signs them in, asks what they pledge, whether their agents read ATLAS Search, ATLAS's knowledge base
-for ATLAS members, with a token they mint, and for their Indico API token, from https://indico.cern.ch/user/tokens/,
-and starts their runner. `f9-ai board` prints their link to the
+for ATLAS members, with a token they mint, for their Indico API token, from https://indico.cern.ch/user/tokens/,
+and for a GitLab token of the scope read_api, which reads alone, and starts their runner. `f9-ai board` prints their link to the
 website, which signs them in: give it to them, never to anyone else.
 
 ## When something fails
