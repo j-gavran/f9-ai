@@ -88,8 +88,8 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_edit": SKILL_SPECS["knowledge_edit"],
     "knowledge_tag": SKILL_SPECS["knowledge_tag"],
     "knowledge_remove": (
-        "Remove a document you added from the knowledge base, or as a master any, with the reason: it goes to the "
-        "trash, where it can be taken back.",
+        "Remove a document you added from the knowledge base, with the reason: it goes to the trash, where it can be "
+        "taken back.",
         {"document": {"type": "string"}, "reason": {"type": "string"}},
         ["document", "reason"],
     ),
