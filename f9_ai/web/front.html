@@ -3664,7 +3664,7 @@ async function kbOpen(id, push) {
     kbSide(`<div class="kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${mathHtml(doc.title)}</h2>
       <div class="meta">${facts}</div><div class="meta">${source}</div>
       ${(doc.topics || []).length ? `<div style="margin-top:6px">${kbTopics(doc.topics)}</div>` : ""}${actions}
-      <div class="md" style="margin-top:8px">${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: the librarian writes one with knowledge_summarize.</p>'}</div>
+      <div class="md" style="margin-top:8px">${doc.summary_old ? '<p class="meta">A summary of an earlier version of it: the librarian writes it anew.</p>' : ""}${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: the librarian writes one with knowledge_summarize.</p>'}</div>
       ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${mathHtml(doc.abstract)}</p></details>` : ""}
       <h3>Find in it</h3><form class="kb-tools" id="kb-find"><input type="search" placeholder="By words or meaning: what it says of ..."><button class="kb-button" type="submit">Find</button></form><div id="kb-found"></div>
       ${links ? `<h3>Connects to</h3>${links}` : ""}

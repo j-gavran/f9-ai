@@ -315,6 +315,8 @@ def _show(document: dict[str, Any]) -> None:
     _print(f"{'added:':<9}by {added_by(document)}")
     if document.get("abstract"):
         _print(f"\nAbstract: {document['abstract']}")
+    if document.get("summary_old"):
+        _print("\nIts summary is of an earlier version of it: the librarian writes it anew.")
     _print(f"\n{document['summary'].strip()}" if document.get("summary") else "\nNo summary yet.")
     _print("\nFiles: " + ", ".join(entry["path"] for entry in document.get("files", [])))
     for link in document.get("links", []):

@@ -407,14 +407,14 @@ def test_the_runner_tells_the_daemon_the_limit_a_process_met_and_reads_the_quota
 
     runner = Runner(load_config(config_file()), None, "")
     runner.scratch = tmp_path / "scratch"
-    for key in ("f-t1", "f-t2"):
-        (runner.scratch / key).mkdir(parents=True)
-    (runner.scratch / "f-t1" / quota.LIMIT_FILE).write_text(json.dumps({"window": "five_hour", "resets": NOW}))
+    for key in ("f/t1", "f/t2"):
+        runner.scratch_of(key).mkdir(parents=True)
+    (runner.scratch_of("f/t1") / quota.LIMIT_FILE).write_text(json.dumps({"window": "five_hour", "resets": NOW}))
     runner.quota.asked, runner.quota.next_at = NOW, NOW + QUOTA_SECONDS
     runner.executor = Ended({"f/t1": LIMIT_EXIT, "f/t2": 0})
     runner.quota.reading = parse(ANSWER, NOW)  # read before, while the daemon asked for it
     runner.collect()
-    assert runner.exits == {"f/t1": LIMIT_EXIT, "f/t2": 0} and not (runner.scratch / "f-t1").exists()
+    assert runner.exits == {"f/t1": LIMIT_EXIT, "f/t2": 0} and not runner.scratch_of("f/t1").exists()
     assert runner.limits == {"f/t1": {"window": "five_hour", "resets": NOW}}
     assert runner.quota.next_at == NOW + SOON_SECONDS  # what is left, read again soon
     report = runner.report()

@@ -56,7 +56,7 @@ from f9_ai.swarm.endpoint import Endpoint, answer, open_endpoint
 from f9_ai.swarm.executor import LocalExecutor
 from f9_ai.swarm.indico import IndicoError, IndicoTools
 from f9_ai.swarm.indico import get as indico_get
-from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch
+from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch, short_hash
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_ai.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
@@ -65,6 +65,9 @@ from f9_ai.swarm.translate import usage_of
 
 OUTPUT_CHARS = 200_000  # of a check's output, sent back
 RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
+# The longest path of a task's scratch, its TMPDIR: Claude Code's sandbox makes its sockets there, such as
+# claude-socks-<16 hex digits>.sock, and the path of a socket holds 107 characters at most.
+SCRATCH_CHARS = 72
 READY_SECONDS = 120.0  # how often the runner says again what is ready
 ANSWER_SECONDS = 5.0  # how long the CERN AI Gateway may take to answer the runner's check that the way is open
 NO_ANSWER = (
@@ -598,6 +601,16 @@ class Runner:
                 except HostUnavailable as e:
                     logger.warning(f"The server of {server.name} on {host.name} did not stop: {e}")
 
+    def scratch_of(self, key: str) -> Path:
+        """Return the scratch of the process of `key`, named after it: ending in a hash of it in place of the rest
+        when its path would be longer than SCRATCH_CHARS, as a long name of a subforum makes it.
+        """
+        name = key.replace("/", "-")
+        room = SCRATCH_CHARS - len(str(self.scratch)) - 1
+        if len(name) > room:
+            name = f"{name[: max(room - 9, 0)]}-{short_hash(key)}"
+        return self.scratch / name
+
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
         when its subforum is another user's.
@@ -605,7 +618,7 @@ class Runner:
         key = str(job["key"])
         env = {str(name): str(value) for name, value in (job.get("env") or {}).items()}
         env[API_VARIABLE] = self.api
-        scratch = self.scratch / key.replace("/", "-")
+        scratch = self.scratch_of(key)
         scratch.mkdir(parents=True, exist_ok=True)
         env["TMPDIR"] = str(scratch)
         if job.get("owner") != self.user:  # its subforum's folder, or the copy of a subagent: what it may write
@@ -629,7 +642,7 @@ class Runner:
             if code is None:
                 continue
             self.executor.forget(key)
-            scratch = self.scratch / key.replace("/", "-")
+            scratch = self.scratch_of(key)
             limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
             shutil.rmtree(scratch, ignore_errors=True)
             with self._lock:

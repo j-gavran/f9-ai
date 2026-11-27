@@ -278,7 +278,9 @@ curate-knowledge:
           knowledge_list, knowledge_todo]
   instructions: |
     knowledge_todo lists the documents without a summary, the most cited first, and the papers the base's documents
-    cite most and it lacks. knowledge_list lists the documents of a topic, page by page, to go through them.
+    cite most and it lacks. It lists too a document whose summary is of an earlier version of it, which came again
+    with another text, such as a note that changed: write its summary anew from its text.md.
+    knowledge_list lists the documents of a topic, page by page, to go through them.
     Read a document with knowledge_read: without a file, its summary, topics and files; with one, its text.md or
     TeX. Of a paper, read the abstract, introduction, results and conclusions, not the appendices.
     A summary tells a reader who has not read the document what it is about and whether to read it. The reader sees
