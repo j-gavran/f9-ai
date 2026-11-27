@@ -508,6 +508,7 @@ def claude_session(
         mcp_tools=allowed,
         write_dirs=[str(scratch)] if scratch is not None and scratch.is_dir() else [],
         settings=settings,
+        sandbox=writable,
         extra_usd=allowance(),
     )
     try:

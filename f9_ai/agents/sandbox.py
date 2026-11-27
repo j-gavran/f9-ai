@@ -2,15 +2,17 @@
 
 Its commands see the system, its work and its scratch, but none of what is that user's own: their home, AFS,
 where the private folder with the CERN key is, their Claude login wherever Claude Code keeps it
-($CLAUDE_CONFIG_DIR), and their folders on local disk, such as /data0/USER. The runner sets $F9_AI_SANDBOX to
-the folders the task may write in besides its working directory and scratch, such as its subforum's folder with
-the repository, and $F9_AI_HIDE to more folders it must not see; without $F9_AI_SANDBOX, a task runs as its
-owner's, unconfined.
+($CLAUDE_CONFIG_DIR), their folders on local disk, such as /data0/USER, and what their other programs keep in /tmp,
+/var/tmp and their runtime folder. A Claude agent's session runs in the same sandbox, its file tools too. The runner
+sets $F9_AI_SANDBOX to the folders the task may write in besides its working directory and scratch, such as its
+subforum's folder with the repository, and $F9_AI_HIDE to more folders it must not see; without $F9_AI_SANDBOX, a
+task runs as its owner's, unconfined.
 """
 
 import getpass
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,12 @@ HIDE_VARIABLE = "F9_AI_HIDE"  # more folders a sandboxed task must not see, sepa
 RUN_VARIABLE = "F9_AI_RUN_DIR"
 HIDDEN = ("/afs",)  # besides the home: where the users' private folders are
 DATA_ROOTS = ("/data0",)  # the local disks of the pcs, with a folder per user
+# Empty in the sandbox: what the user's other programs keep there, such as their Kerberos tickets and grid proxy in
+# /tmp, and in their runtime folder the socket of their session's D-Bus, through which a command starts any other.
+EMPTIED = ("/tmp", "/var/tmp", f"/run/user/{os.getuid()}")  # noqa: S108  hidden, not written
+# Claude Code in the sandbox: no update of its program, which it sees read-only, and no Anthropic key of its user's
+# in the environment of what it runs, its commands and MCP servers.
+CLAUDE_ENV = ("DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
 
 
 def sandbox_dirs() -> list[str] | None:
@@ -48,14 +56,17 @@ def hidden() -> list[str]:
 
 
 def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None = None) -> list[str]:
-    """Return `argv` run in bubblewrap: the system read-only, the home and AFS empty, `writable` as they are, and
-    `readable` seen read-only, even inside a folder that is hidden or writable, such as a working directory in the
-    home that a command only reads.
+    """Return `argv` run in bubblewrap: the system read-only, the home, AFS and the folders of EMPTIED empty,
+    `writable` as they are, and `readable` seen read-only, even inside a folder that is hidden or writable, such as
+    a working directory in the home that a command only reads.
 
     Start it in a session of its own, as the tools do, which cuts it off any terminal: the command stays in that
     session's process group, so a timeout kills every process it started, as without the sandbox.
     """
-    command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # noqa: S108  a /tmp of its own
+    command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    for path in EMPTIED:
+        if Path(path).is_dir():
+            command += ["--tmpfs", path]
     for path in hidden():
         command += ["--tmpfs", path]
     for path in writable:
@@ -65,6 +76,20 @@ def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None 
         if Path(path).exists():
             command += ["--ro-bind", path, path]
     return [*command, "--die-with-parent", "--", *argv]
+
+
+def claude_command(command: list[str], writable: list[str]) -> list[str]:
+    """Return the command line `command` of Claude Code run in bubblewrap, for a session of a task of another user's
+    subforum: its file tools, which read anywhere, see no more than its commands. It writes in `writable` and in its
+    login's folder, which it reads and refreshes and `claude_settings` denies its tools; its program, wherever its
+    user installed it, it sees read-only.
+    """
+    found = shutil.which(command[0])
+    if found is None:
+        raise RuntimeError(f"Claude Code ({command[0]}) is not installed here.")
+    program = str(Path(found).resolve())  # the home that holds it, or the link to it, is hidden
+    login = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return bubblewrap(["env", *CLAUDE_ENV, program, *command[1:]], [*writable, login], [program])
 
 
 def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:
@@ -83,7 +108,8 @@ def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:
 
 def claude_settings(workdir: Path, writable: list[str]) -> dict[str, Any]:
     """Return the settings that confine a Claude Code session the same way: its Bash in Claude Code's sandbox,
-    which refuses to start unconfined, and its file tools kept out of the home and AFS.
+    which refuses to start unconfined, and its file tools kept out of the home and AFS, and of its login, which
+    `claude_command` shows the session.
     """
     readable = [str(workdir), *writable]
     secret = hidden()

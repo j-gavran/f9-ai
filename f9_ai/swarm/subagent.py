@@ -113,12 +113,14 @@ def work(
         writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
         settings = None
         if writable is not None:
-            settings = write_settings(scratch / "settings.json", folder, [*writable, str(scratch)])
+            writable = [*writable, str(scratch)]
+            settings = write_settings(scratch / "settings.json", folder, writable)
         options = SessionOptions(
             mcp_config=sources_config(config, scratch, checks),
             mcp_tools=allowed,
             write_dirs=[str(scratch)],
             settings=settings,
+            sandbox=writable,
             extra_usd=allowance(),
         )
         cap = float(os.environ.get(CAP_VARIABLE) or 0)  # its own cap of dollars, such as a pass of a distillation's

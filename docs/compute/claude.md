@@ -27,6 +27,13 @@ f9-ai run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch aga
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final
 report.
 
+In a swarm, the session of a task of another user's subforum runs whole in the sandbox of that task's commands,
+bubblewrap, so its file tools, which read anywhere else, see no more than its commands: not your home, AFS, your
+folders on local disk, or what your other programs keep in `/tmp`, `/var/tmp` and `/run/user/<uid>`, such as your
+Kerberos tickets and grid proxy. Claude Code itself sees your Claude login, to read and refresh it; `--settings`
+denies it to its tools. The commands it runs, and its MCP servers, get no Anthropic or cloud key of your
+environment.
+
 ## What is recorded
 
 The session streams its events, and `f9-ai` writes them into the run transcript in the same shape as a

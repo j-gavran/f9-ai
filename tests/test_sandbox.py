@@ -4,14 +4,20 @@ that user's home or AFS.
 
 import getpass
 import json
+import os
 import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import alive
 
 from f9_ai.agents import sandbox
+from f9_ai.agents.claude import ClaudeConfig, ClaudeModel, SessionOptions, session_command
 from f9_ai.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
 from f9_ai.agents.tools import Tools, ToolsConfig
+
+RUNTIME = Path(f"/run/user/{os.getuid()}")  # the user's runtime folder, with the socket of their session's D-Bus
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
@@ -89,6 +95,52 @@ def test_a_timeout_in_the_sandbox_kills_every_process_the_command_started(tmp_pa
     answer = tools.call(tool, json.dumps({"command": command, "timeout": 1}))
     assert answer == "[timed out after 1s and was killed, with every process it started]"
     assert not alive(int((scratch / "job.pid").read_text()), wait=5)  # a session of the sandbox's own kept it alive
+
+
+@pytest.mark.skipif(
+    shutil.which("bwrap") is None or not RUNTIME.is_dir() or not any(RUNTIME.iterdir()),
+    reason="needs bubblewrap and a runtime folder with something in it",
+)
+def test_a_sandboxed_command_sees_nothing_of_the_users_runtime_folder(tmp_path, monkeypatch):
+    # Through the socket of the session's D-Bus there, `systemd-run --user` would start any command unconfined.
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(tmp_path))
+    tools = Tools(tmp_path, "full", ToolsConfig())
+    out = tools.call("bash", json.dumps({"command": f"echo [$(ls -A {RUNTIME} | wc -l)] [$(ls -A /var/tmp | wc -l)]"}))
+    assert "[0] [0]" in out
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+def test_a_claude_session_of_another_users_task_sees_no_more_than_its_commands(tmp_path, monkeypatch):
+    home, login, forum, scratch, install = (tmp_path / name for name in ("home", "claude", "forum", "scratch", "bin"))
+    for folder in (home, login, forum / "work", scratch, install):
+        folder.mkdir(parents=True)
+    (home / "secret").write_text("the key")
+    (login / ".credentials.json").write_text("the login")
+    ticket = tmp_path / "krb5cc_1234"  # in /tmp, as the Kerberos tickets and the grid proxy of its user are
+    ticket.write_text("the ticket")
+    (scratch / "notes").write_text("the scratch")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(login))
+    monkeypatch.setattr(sandbox, "DATA_ROOTS", ())
+    program = install / "2.1.0"  # Claude Code, which shows what it sees: its file tools read anywhere
+    program.write_text(
+        f"#!/bin/sh\ncat {ticket} || echo no-ticket; cat {home}/secret || echo no-home; cat {scratch}/notes; "
+        f"cat {login}/.credentials.json; echo refreshed > {login}/.credentials.json; echo made > made; "
+        'echo "[$DISABLE_AUTOUPDATER] [$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB] [$1]"\n'
+    )
+    program.chmod(0o755)
+    (home / "claude").symlink_to(program)  # where its user's PATH finds it, in the home that the sandbox hides
+    model = ClaudeModel(name="haiku", family="claude", id="claude-test")
+    unconfined = session_command(ClaudeConfig(command=str(home / "claude")), model, "full", None, None, forum / "work")
+    assert unconfined[0] == str(home / "claude")  # a task of its user's own
+    options = SessionOptions(sandbox=[str(forum), str(scratch)])  # what the runner of another user gives
+    command = session_command(ClaudeConfig(command=str(home / "claude")), model, "full", None, options, forum / "work")
+    assert command[0] == "bwrap"
+    done = subprocess.run(command, cwd=forum / "work", capture_output=True, text=True, timeout=60, check=False)
+    assert "the ticket" not in done.stdout and "no-ticket" in done.stdout
+    assert "the key" not in done.stdout and "no-home" in done.stdout and "the scratch" in done.stdout
+    assert "the login" in done.stdout and (login / ".credentials.json").read_text() == "refreshed\n"  # its own
+    assert (forum / "work" / "made").read_text() == "made\n" and "[1] [1] [-p]" in done.stdout
 
 
 def test_without_the_variable_a_command_runs_unconfined(tmp_path, monkeypatch):

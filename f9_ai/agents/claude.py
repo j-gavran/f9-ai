@@ -18,6 +18,7 @@ from typing import Any
 
 from f9_ai.agents.agent import DELEGATED, REPORT, Directive
 from f9_ai.agents.runs import Run, RunStore
+from f9_ai.agents.sandbox import claude_command
 from f9_ai.log import logger
 
 # The Claude Code tools of each permission mode, the counterparts of `tools.MODE_TOOLS`.
@@ -118,6 +119,9 @@ class SessionOptions:
     mcp_tools: list[str] = field(default_factory=list)  # the MCP tools it may call, such as mcp__swarm__post
     write_dirs: list[str] = field(default_factory=list)  # where it may write besides its working directory: its scratch
     settings: Path | None = None  # a settings file of Claude Code, such as the sandbox of another user's task
+    # For a task of another user's subforum, the folders it writes in besides its working directory, its scratch among
+    # them: the session then runs in the sandbox of that task's commands. None: unconfined, as its user's own.
+    sandbox: list[str] | None = None
     # The dollars it may pay on top of its login's subscription: of extra usage once the subscription is spent, or on a
     # key of Anthropic's API, where every token is paid; it stops itself there. None for no cap: its user's own.
     extra_usd: float | None = None
@@ -141,7 +145,7 @@ def session_command(
 ) -> list[str]:
     """Return the `claude` command line of a headless session in permission `mode`, which works in `workdir`. Its
     file tools read anywhere, as those of an agent on a local model do, and change files only in `workdir` and
-    the folders its options give it to write in.
+    the folders its options give it to write in; for a task of another user's subforum, anywhere its sandbox shows.
     """
     options = options or SessionOptions()
     names = list(CLAUDE_TOOLS[mode])
@@ -189,6 +193,8 @@ def session_command(
         command += ["--allowedTools", allowed, "--disallowedTools", *refused]
     if effort:
         command += ["--effort", effort]
+    if options.sandbox is not None:
+        command = claude_command(command, [places[0], *options.sandbox])
     return command
 
 
