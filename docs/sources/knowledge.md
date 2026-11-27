@@ -78,7 +78,10 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   [Docling](#markdown-with-docling).
 - **Another file Docling reads**, by its address: a Word, PowerPoint or Excel file, an OpenDocument, CSV or
   AsciiDoc file, or an image, such as the slides of a talk on Indico.
-- **A file** of yours, from the command line: any of those, TeX, or text.
+- **A file** of yours, from the command line: any of those, TeX, or text. Added again under its name, by you,
+  it replaces its document, which keeps its id, summary and topics, as a page added again does: a note that
+  changes stays one document. With a web address as its source, such as of a copy in a repository, the document
+  links there: `f9-ai knowledge add https://gitlab.cern.ch/you/notes/-/blob/main/note.md --file note.md`.
 - **A list**, with `f9-ai knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
   where it was; the arXiv records come 100 at a time ahead of the papers, so each paper costs arXiv one request.

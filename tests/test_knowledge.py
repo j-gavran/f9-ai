@@ -767,6 +767,29 @@ def test_a_person_adds_a_file_and_bad_sources_are_refused(kb):
         kb.add("", "jang", title="What we learned")
 
 
+def test_a_file_added_again_under_its_name_replaces_its_document_in_place(kb):
+    def note(text: str) -> str:
+        return base64.b64encode(f"<html><title>Averaging</title><p>{text}</p></html>".encode()).decode()
+
+    first = kb.add("", "miham", content=note("The first version."), filename="kb-note.html")
+    kb.summarize(first["id"], "How to average.", "- Weights.", "librarian-1", topics=["averaging"])
+    edited = kb.add("", "miham", content=note("The second version."), filename="kb-note.html", topics=["f9-notes"])
+    assert edited["id"] == first["id"]  # as a page added again: its summary and topics stay, its text is of now
+    assert edited["summary"].startswith("# Summary\n\nHow to average.")
+    assert edited["topics"] == ["averaging", "f9-notes"]
+    text = (kb.documents_dir / first["id"] / "text.md").read_text()
+    assert "The second version." in text and "The first version." not in text
+    assert [row["id"] for row in kb.documents()["documents"]] == [first["id"]]
+    theirs = kb.add("", "jang", content=note("Another note."), filename="kb-note.html")  # another user's
+    other = kb.add("", "miham", content=note("The first version."), filename="kb-other.html")  # another name
+    assert len({first["id"], theirs["id"], other["id"]}) == 3
+    # The address of a copy of it, as its source, is where the document links.
+    copy = "https://gitlab.cern.ch/miham/notes/-/blob/main/kb-note.md"
+    linked = kb.add(copy, "miham", content=note("The third version."), filename="kb-note.html")
+    assert linked["id"] == first["id"] and linked["url"] == copy and linked["source"] == "kb-note.html"
+    assert "url" not in other
+
+
 def test_a_site_that_cannot_be_reached_says_why_as_a_knowledge_error(monkeypatch):
     monkeypatch.setattr(knowledge_module, "public", lambda url: None)  # no name lookup in the test
 
