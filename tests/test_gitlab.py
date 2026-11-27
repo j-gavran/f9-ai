@@ -124,7 +124,8 @@ def test_login_asks_for_your_gitlab_token_and_keeps_it_yours_alone(config_file, 
     said = cli_daemon.ask_gitlab(config, lambda question: "y", lambda question: f" {TOKEN} ")
     out = capsys.readouterr().out
     path = tmp_path / "private" / "gitlab.token"
-    assert f"Make a personal access token at {SETTINGS.tokens}" in out and "read_api alone" in out
+    assert f"Make a personal access token at {SETTINGS.tokens}" in out
+    assert "click Generate legacy token, tick read_api alone" in out
     assert said.startswith(f"GitLab is added, with your token in {path}: GitLab knows it as Ann Doe, and it reads")
     assert path.read_text() == f"{TOKEN}\n" and stat.S_IMODE(path.stat().st_mode) == 0o600 and checked == [TOKEN]
     assert TOKEN not in said and TOKEN not in out  # never shown

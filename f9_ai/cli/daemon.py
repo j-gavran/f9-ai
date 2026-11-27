@@ -241,8 +241,9 @@ def ask_gitlab(config: Config, ask: Callable[[str], str], secret: Callable[[str]
     if had:
         return "Your agents read GitLab's merge requests as you, read only."
     _print(
-        f"Make a personal access token at {settings.tokens}, signed in with your CERN account: with the scope "
-        "read_api alone, which reads and changes nothing, and an expiry date; then paste it here."
+        f"Make a personal access token at {settings.tokens}, signed in with your CERN account: click Generate "
+        "legacy token, tick read_api alone, which reads and changes nothing, give it an expiry date, and paste the "
+        "token here."
     )
     token = secret("Your GitLab token (not shown): ").strip()
     if not token:

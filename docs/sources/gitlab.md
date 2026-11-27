@@ -11,9 +11,10 @@ agents, your own Claude Code, and the agents of your subforums.
 
 1. Open
    [https://gitlab.cern.ch/-/user_settings/personal_access_tokens](https://gitlab.cern.ch/-/user_settings/personal_access_tokens),
-   signed in with your CERN account, and add a token with the scope **read_api** alone and an expiry date: it reads
-   what you may read, and changes nothing. A project or group access token, with the role Reporter and the scope
-   read_api, reads that project or group alone.
+   signed in with your CERN account, click **Generate legacy token**, tick **read_api** alone, and give it an expiry
+   date: it reads what you may read, and changes nothing. Tick no other scope: `login` refuses a token that may
+   write. A project or group access token, with the role Reporter and the scope read_api, reads that project or
+   group alone.
 2. Paste it when `login` asks. It is not shown. `login` asks GitLab what the token may do and keeps it only when it
    reads alone: of the scope read_api, with no scope that writes, such as `api` or `write_repository`. It keeps it in
    your private folder, `~/.config/f9-ai-private/gitlab.token`, which only you can read.

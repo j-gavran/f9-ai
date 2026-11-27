@@ -77,7 +77,8 @@ From this session you may:
 The first time, the user runs `f9-ai login` in their own terminal (it needs no password: their Kerberos ticket
 does): it signs them in, asks what they pledge, whether their agents read ATLAS Search, ATLAS's knowledge base
 for ATLAS members, with a token they mint, for their Indico API token, from https://indico.cern.ch/user/tokens/,
-and for a GitLab token of the scope read_api, which reads alone, and starts their runner. `f9-ai board` prints their link to the
+and for a GitLab token, made with Generate legacy token and the scope read_api alone, which reads alone, and
+starts their runner. `f9-ai board` prints their link to the
 website, which signs them in: give it to them, never to anyone else.
 
 ## When something fails
