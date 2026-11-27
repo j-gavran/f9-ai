@@ -10,6 +10,8 @@ from typing import Any
 
 from f9_ai.agents.tools import ToolError, Tools, ToolsConfig, truncate
 from f9_ai.atlas.search import McpError, compact
+from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
+from f9_ai.gitlab import GitLabError
 from f9_ai.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_number, task_ref
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.codebase import PROJECT, TOOLS, tool_specs
@@ -939,19 +941,20 @@ class SourceTools(CodeTools):
     client: Any
     atlas: Service | None
     indico: Service | None = None  # Indico, as the user whose work it is sees it, when they added a token
+    gitlab: Service | None = None  # GitLab, read only, as the user whose work it is sees it, when they added a token
     config: ToolsConfig
 
-    def _indico(self, name: str, arguments: str) -> str:
-        """Run tool `name` of Indico with `arguments`, a JSON object, as the user of the token."""
+    def _relayed(self, service: Service, name: str, arguments: str) -> str:
+        """Run tool `name` of `service`, Indico or GitLab, with `arguments`, a JSON object, as the user of the token."""
         try:
             kwargs = json.loads(arguments or "{}")
         except json.JSONDecodeError as e:
             return f"Error: arguments are not valid JSON ({e}): {arguments[:500]}"
-        if not isinstance(kwargs, dict) or self.indico is None:
+        if not isinstance(kwargs, dict):
             return "Error: arguments must be a JSON object."
         try:
-            return truncate(self.indico.call(name, kwargs), self.config.max_output_chars)
-        except IndicoError as e:
+            return truncate(service.call(name, kwargs), self.config.max_output_chars)
+        except (IndicoError, GitLabError) as e:
             return f"Error: {e}"
 
     def _atlas(self, name: str, arguments: str) -> str:
@@ -1072,10 +1075,12 @@ class SwarmTools(SourceTools, Tools):
         before_post: Callable[[], str | None] | None = None,
         atlas: Service | None = None,
         indico: Service | None = None,
+        gitlab: Service | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
         self.atlas = atlas  # the read-only tools of ATLAS Search, when the owner of its subforum added a token
         self.indico = indico  # the tools of Indico, when the owner of its subforum added a token
+        self.gitlab = gitlab  # the read-only tools of GitLab, when the owner of its subforum added a token
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report
@@ -1093,6 +1098,7 @@ class SwarmTools(SourceTools, Tools):
             "Your subforum's board: read and search it, post what you find, message the other agents, and hand your "
             f"task in with report, which ends it.\n\n{knowledge}\n\n{CODE_GUIDE}"
             + (f"\n\n{INDICO_GUIDE}" if self.indico is not None else "")
+            + (f"\n\n{GITLAB_GUIDE}" if self.gitlab is not None else "")
         )
 
     def finishes(self, name: str) -> bool:
@@ -1117,6 +1123,7 @@ class SwarmTools(SourceTools, Tools):
             )
         extra = {**(self.atlas.specs if self.atlas is not None else {})}
         extra.update(self.indico.specs if self.indico is not None else {})
+        extra.update(self.gitlab.specs if self.gitlab is not None else {})
         for name, (description, schema) in extra.items():
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": schema}}
@@ -1124,13 +1131,14 @@ class SwarmTools(SourceTools, Tools):
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, of Indico, or a file tool in
-        `Tools`.
+        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, of Indico or of GitLab, or a file
+        tool in `Tools`.
         """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
-        if self.indico is not None and name in self.indico.specs:
-            return self._indico(name, arguments)
+        for service in (self.indico, self.gitlab):
+            if service is not None and name in service.specs:
+                return self._relayed(service, name, arguments)
         if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools):
             return super().call(name, arguments)
         try:

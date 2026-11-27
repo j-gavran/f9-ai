@@ -65,11 +65,12 @@ def preamble(
     knowledge: bool = False,
     code: bool = False,
     indico: list[str] | None = None,
+    gitlab: list[str] | None = None,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
-    (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, and on
-    CERN's Indico when it has `indico`, its tools.
+    (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, on
+    CERN's Indico when it has `indico`, its tools, and on CERN's GitLab when it has `gitlab`, its tools.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
@@ -114,6 +115,14 @@ def preamble(
             "event's talks or timetable, indico_read for a page or a file, such as slides, as text. Cite an event or "
             "a talk by its URL. Protected events are for their members, and every user of the swarm reads your "
             "posts: quote only what your result needs."
+        )
+    if gitlab:
+        more.append(
+            f"You can read CERN's GitLab with {', '.join(gitlab)}, as the owner of this subforum sees it, read only: "
+            "the merge requests of the projects they may see, each with its description, the files it changes, its "
+            "discussion and its diff. For a change under review, read it there, and cite a merge request by its "
+            "address. You cannot post, comment or approve on GitLab: what you find goes in your posts and your "
+            "report."
         )
     reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
     if skills:
@@ -466,8 +475,8 @@ def claude_session(
     services: list[str] | None = None,
 ) -> str:
     """Do the task as a headless Claude Code session, with the board's tools from the MCP server of the swarm, and
-    `services` besides, the tools of ATLAS Search and Indico that the server relays, as the owner of its subforum sees
-    them.
+    `services` besides, the tools of ATLAS Search, Indico and GitLab that the server relays, as the owner of its
+    subforum sees them.
 
     The server commits the work on `branch`, the task's in its working directory, before each post and the report.
     The session may write in `scratch`, the scratch directory of the task, too.
@@ -543,16 +552,18 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
     model = config.model(model_name)
-    # ATLAS Search and Indico as the owner of its subforum sees them, on their runner with their token, if they added
-    # one: whatever runner runs this task.
-    reads, indico = relayed(client)
+    # ATLAS Search, Indico and GitLab as the owner of its subforum sees them, on their runner with their token, if
+    # they added one: whatever runner runs this task.
+    reads, indico, gitlab = relayed(client)
     names = list(reads.specs) if reads is not None else []
     meetings = list(indico.specs) if indico is not None else []
+    merges = list(gitlab.specs) if gitlab is not None else []
     knows = bool(config.swarm.knowledge_dir)
     code = bool(config.swarm.code_dir)
     instructions = preamble(
-        agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code, indico=meetings
-    )
+        agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code, indico=meetings,
+        gitlab=merges,
+    )  # fmt: skip
     prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
     store = RunStore(directory / "runs")
     run = Run.new(f"{task_text(client, task)}\n\n{note}".strip(), spec.mode, workdir, prompt)
@@ -563,7 +574,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     committed = changes.for_report
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
-        atlas=reads, indico=indico,
+        atlas=reads, indico=indico, gitlab=gitlab,
     )  # fmt: skip
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
@@ -574,7 +585,11 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         cap = run_cap(config, float(state.get("budget_usd") or 0), float((state.get("spend") or {}).get("usd") or 0))
         claude = dataclasses.replace(config, claude=dataclasses.replace(config.claude, run_usd=cap))
         try:
-            services = [*(reads.specs if reads else {}), *(indico.specs if indico else {})]
+            services = [
+                *(reads.specs if reads else {}),
+                *(indico.specs if indico else {}),
+                *(gitlab.specs if gitlab else {}),
+            ]
             final = claude_session(
                 claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, services
             )  # fmt: skip

@@ -48,6 +48,7 @@ from f9_ai.compute.docling import markdown
 from f9_ai.compute.embed import embed
 from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
+from f9_ai.gitlab import GitLabError, GitLabTools
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm import copies, forums
 from f9_ai.swarm.client import API_VARIABLE, HubError
@@ -58,7 +59,7 @@ from f9_ai.swarm.indico import IndicoError, IndicoTools
 from f9_ai.swarm.indico import get as indico_get
 from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch, short_hash
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_ai.swarm.pool import ATLAS, DOCLING, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
+from f9_ai.swarm.pool import ATLAS, DOCLING, GITLAB, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_ai.swarm.subagents import KEEP_SECONDS
 from f9_ai.swarm.translate import usage_of
@@ -97,8 +98,8 @@ def claude_login(command: str) -> str | None:
 
 def readiness(config: Config) -> dict[str, str | None]:
     """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Indico as you (INDICO),
-    Docling (DOCLING) and the way to CERN (TUNNEL) cannot be used from here now; None when they can. The daemon counts
-    what you pledge of those that are ready.
+    GitLab as you (GITLAB), Docling (DOCLING) and the way to CERN (TUNNEL) cannot be used from here now; None when
+    they can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -118,6 +119,8 @@ def readiness(config: Config) -> dict[str, str | None]:
     found[ATLAS] = None if has else "no token of ATLAS Search: `f9-ai login` adds it"
     has = config.indico.token(config.cern.private()) is not None
     found[INDICO] = None if has else "no Indico API token: `f9-ai login` adds it"
+    has = config.gitlab.token(config.cern.private()) is not None
+    found[GITLAB] = None if has else "no GitLab token: `f9-ai login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
     code = (
         "no git here"
@@ -468,9 +471,9 @@ class Runner:
             threading.Thread(target=self.tool, args=(job,), daemon=True, name=f"tool-{job['id']}").start()
 
     def tool(self, job: dict[str, Any]) -> None:
-        """Call a tool of ATLAS Search or Indico for an agent or a subagent of this user's work, wherever it runs, with
-        this user's own token, as the daemon asks, and send back what it answered; with no name, the tools of ATLAS
-        Search. The token stays here: it serves this user's work alone.
+        """Call a tool of ATLAS Search, Indico or GitLab for an agent or a subagent of this user's work, wherever it
+        runs, with this user's own token, as the daemon asks, and send back what it answered; with no name, the tools
+        of ATLAS Search. The token stays here: it serves this user's work alone.
         """
         found = job.get("arguments")
         arguments: dict[str, Any] = found if isinstance(found, dict) else {}
@@ -480,7 +483,7 @@ class Runner:
                 0,
                 self.call_service(str(job.get("service")), str(job.get("name") or ""), arguments),
             ]
-        except (IndicoError, McpError, ValueError) as e:
+        except (IndicoError, GitLabError, McpError, ValueError) as e:
             result = ["fail", None, str(e)]
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
@@ -489,16 +492,21 @@ class Runner:
                 self.results[str(job["id"])] = result  # the next poll brings it
 
     def call_service(self, service: str, name: str, arguments: dict[str, Any]) -> str:
-        """Return what tool `name` of `service`, atlas or indico, answers with `arguments`, with this user's token; with
-        no `name`, the tools of ATLAS Search, as JSON.
+        """Return what tool `name` of `service`, atlas, indico or gitlab, answers with `arguments`, with this user's
+        token; with no `name`, the tools of ATLAS Search, as JSON.
         """
         if service == "indico":
             token = self.config.indico.token(self.config.cern.private())
             if token is None:
                 raise IndicoError(f"{self.user} has no Indico API token here: `f9-ai login` adds it.")
             return IndicoTools(self.config.indico, token).call(name, arguments)
+        if service == "gitlab":
+            token = self.config.gitlab.token(self.config.cern.private())
+            if token is None:
+                raise GitLabError(f"{self.user} has no GitLab token here: `f9-ai login` adds it.")
+            return GitLabTools(self.config.gitlab, token).call(name, arguments)
         if service != "atlas":
-            raise ValueError(f"No service {service}: atlas or indico.")
+            raise ValueError(f"No service {service}: atlas, indico or gitlab.")
         tools, fresh = self.atlas_session()
         try:
             return (

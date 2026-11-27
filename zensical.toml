@@ -23,6 +23,7 @@ nav = [
     { "The Code Base" = "sources/code-base.md" },
     { "ATLAS Search" = "sources/atlas.md" },
     { Indico = "sources/indico.md" },
+    { GitLab = "sources/gitlab.md" },
   ] },
   { Swarms = [
     { "How a Swarm Works" = "swarm/how-it-works.md" },

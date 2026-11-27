@@ -29,6 +29,7 @@ from f9_ai.cli import main as cli
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
 from f9_ai.config import load_config
+from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
 from f9_ai.swarm import branches, copies, forums
 from f9_ai.swarm import daemon as daemon_module
@@ -932,7 +933,7 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     (tmp_path / "private").mkdir()
     started = []
     monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
-    answers = iter(["", "", ""])  # nothing pledged, no ATLAS Search and no Indico
+    answers = iter(["", "", "", ""])  # nothing pledged, no ATLAS Search, no Indico and no GitLab
     asked = []
 
     def ask(question):
@@ -947,33 +948,35 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert asked[0] == f"{share} [0]: "
     assert asked[1] == "Add ATLAS Search, the ATLAS OpenSearch knowledge base, for ATLAS members alone? [y/N] "
     assert asked[2] == "Add your Indico API token, for the protected Indico events you can see? [y/N] "
-    del asked[-2:]
+    assert asked[3] == "Add a GitLab token, for your agents to read the merge requests you can see, read only? [y/N] "
+    del asked[-3:]
     assert daemon.board.pledge_of(ME) == {**daemon.board.pledge_of(ME), "quota_pct": 0.0, "cern": False} and started
     out = capsys.readouterr().out
     assert out.startswith("F9 AI\nSigned in to F9 AI as ")  # its name first, plain when not to a terminal
     assert "You pledge nothing but the GPU pcs" in out and "Your runner started" in out
     assert "ATLAS Search is not added; `f9-ai login` asks again." in out
     assert "Indico is not added; `f9-ai login` asks again." in out
-    answers = iter(["half", "101", "40%", "", ""])  # a share of the week, a percent
+    assert "GitLab is not added; `f9-ai login` asks again." in out
+    answers = iter(["half", "101", "40%", "", "", ""])  # a share of the week, a percent
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    del asked[-2:]  # ATLAS Search and Indico, asked last
+    del asked[-3:]  # ATLAS Search, Indico and GitLab, asked last
     assert asked[-3:] == [f"{share} [0]: "] * 3 and daemon.board.pledge_of(ME)["quota_pct"] == 40.0
     out = capsys.readouterr().out
     assert out.count("Give a percent from 0, for none, to 100.") == 2
     assert "You pledge 40% of the week of the Claude subscription." in out
     config.models["glm"] = CernModel(name="glm", family="glm", id="glm-x", context=32768)  # and a CERN model
-    answers = iter(["", "maybe", "y", "", ""])  # again: what you pledged is the default
+    answers = iter(["", "maybe", "y", "", "", ""])  # again: what you pledged is the default
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    del asked[-2:]
+    del asked[-3:]
     cern = "Pledge your CERN AI Gateway models to F9 AI, on your key and tunnel? [y/N] "
     assert asked[-3:] == [f"{share} [40]: ", cern, cern] and daemon.board.pledge_of(ME)["cern"] is True
     out = capsys.readouterr().out
     assert "Not usable from here yet: No CERN API key in " in out and "Answer y or n." in out  # it waits for one
     assert "$CERN_API_KEY. A pledge of it waits for that." in out  # one full stop
     assert "You pledge 40% of the week of the Claude subscription and the CERN models." in out
-    answers = iter(["0", "n", "", ""])  # and 0 and no mean none
+    answers = iter(["0", "n", "", "", ""])  # and 0 and no mean none
     assert cli_daemon.login(config, daemon.config_file, ask) == 0
-    assert asked[-3] == cern.replace("[y/N]", "[Y/n]")
+    assert asked[-4] == cern.replace("[y/N]", "[Y/n]")
     assert (daemon.board.pledge_of(ME)["quota_pct"], daemon.board.pledge_of(ME)["cern"]) == (0.0, False)
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
 
@@ -1110,7 +1113,7 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     cern = SimpleNamespace(private=lambda: tmp_path)  # no token of ATLAS Search
     config = SimpleNamespace(
         models={"a": model("a"), "b": model("b")}, cern=cern, claude=None, atlas=AtlasConfig(), indico=IndicoConfig(),
-        swarm=SimpleNamespace(code_dir=""),
+        gitlab=GitLabConfig(), swarm=SimpleNamespace(code_dir=""),
     )  # fmt: skip
     monkeypatch.setattr(runner_module, "ready", lambda settings, found: None)  # a key and a running tunnel
     monkeypatch.setattr(runner_module, "proxy_url", lambda settings: "http://127.0.0.1:1")

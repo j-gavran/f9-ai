@@ -46,6 +46,7 @@ from f9_ai.compute import docling
 from f9_ai.compute.embed import embedding_model
 from f9_ai.compute.hosts import LocalModel, host_report, model_power
 from f9_ai.config import Config, config_path, load_config
+from f9_ai.gitlab import SPECS as GITLAB_SPECS
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm import forums as folders
 from f9_ai.swarm import reservations
@@ -242,9 +243,9 @@ class Swarm:
         return agent.user if agent is not None else self.user(token)
 
     def relay_api(self, token: str, method: str, service: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Answer an agent's or a subagent's call to `service`, ATLAS Search or Indico, as the user whose work it does
-        sees it: GET its tools, none when that user added no token; POST a call of one, made on that user's runner, with
-        their token, wherever the caller runs. A token serves its user's work alone.
+        """Answer an agent's or a subagent's call to `service`, ATLAS Search, Indico or GitLab, as the user whose work
+        it does sees it: GET its tools, none when that user added no token; POST a call of one, made on that user's
+        runner, with their token, wherever the caller runs. A token serves its user's work alone.
         """
         if service not in SERVICES:
             raise NotFound(f"No service {service}: {', '.join(SERVICES)}.")
@@ -256,7 +257,7 @@ class Swarm:
             raise BoardError(f"Name the tool of {SERVICES[service][1]} to call.")
         found = data.get("arguments")
         arguments = found if isinstance(found, dict) else {}
-        timeout = max(self.config.atlas.timeout, self.config.indico.timeout)
+        timeout = max(self.config.atlas.timeout, self.config.indico.timeout, self.config.gitlab.timeout)
         status, output = self.pool.through_tool(user, service, name, arguments, timeout)
         if status != "done":
             raise BoardError(output)
@@ -270,6 +271,8 @@ class Swarm:
             return {}
         if service == "indico":
             return {name: [text, schema] for name, (text, schema) in INDICO_SPECS.items()}
+        if service == "gitlab":
+            return {name: [text, schema] for name, (text, schema) in GITLAB_SPECS.items()}
         when, tools = self._atlas_specs
         if tools and time.time() - when < SPECS_SECONDS:
             return tools
@@ -1984,7 +1987,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
                 return
-            if parts[:2] == ["api", "relay"] and len(parts) == 3:  # ATLAS Search or Indico, as the user of the work
+            if parts[:2] == ["api", "relay"] and len(parts) == 3:  # ATLAS Search, Indico or GitLab, as its user
                 self._json(200, swarm.relay_api(token, method, parts[2], data))
                 return
             if parts[:2] == ["api", "code"]:  # the code base: its repositories, their files and their indexes

@@ -12,6 +12,7 @@ from typing import Any
 
 from f9_ai.agents.tools import MODE_TOOLS, TOOL_SPECS, ToolsConfig
 from f9_ai.config import Config, config_path
+from f9_ai.gitlab import gitlab_tools
 from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
 from f9_ai.swarm.admin import AdminTools
 from f9_ai.swarm.board import ADMIN_SERVER
@@ -34,6 +35,7 @@ NAMES = 32  # the column of the tools' names
 UPFRONT = {"anthropic/alwaysLoad": True}  # the mark of a tool that a Claude session loads at its start
 YOURS = "f9-ai"  # the server of `f9-ai mcp` in your own Claude Code, as the docs add it, and a Claude subagent's
 BOARD = "swarm"  # the board's server in the session of a Claude agent of a subforum, as member.py names it
+NO_GITLAB = "  GitLab's tools are not listed: you added no GitLab token at f9-ai login.\n"
 Tools = dict[str, dict[str, Any]]  # tools by name: each one's definition, as its model or client gets it
 Group = tuple[str, Tools, str]  # who has the tools, the tools, and what a client reads of them at a session's start
 
@@ -70,9 +72,9 @@ def files_of(mode: str) -> Tools:
     return definitions({name: TOOL_SPECS[name] for name in MODE_TOOLS[mode]})
 
 
-def groups_of(atlas: Tools, indico: Tools) -> list[Group]:
-    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas` and Indico's
-    `indico`.
+def groups_of(atlas: Tools, indico: Tools, gitlab: Tools) -> list[Group]:
+    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`, Indico's `indico` and
+    GitLab's `gitlab`.
     """
     modes: list[str] = []
     before: set[str] = set()
@@ -101,12 +103,16 @@ def groups_of(atlas: Tools, indico: Tools) -> list[Group]:
         groups.append(("ATLAS Search: the agents and subagents of a user who added their ATLAS token", atlas, ""))
     if indico:
         groups.append(("Indico: the agents and subagents of a user who added their Indico API token", indico, ""))
+    if gitlab:
+        groups.append(
+            ("GitLab, read only: the agents and subagents of a user who added their GitLab token", gitlab, "")
+        )
     return groups
 
 
-def carried(atlas: Tools, indico: Tools) -> list[tuple[str, Tools]]:
-    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas` and Indico's `indico`:
-    who, and its tools.
+def carried(atlas: Tools, indico: Tools, gitlab: Tools) -> list[tuple[str, Tools]]:
+    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas`, Indico's `indico` and
+    GitLab's `gitlab`: who, and its tools.
     """
     found = [(f"file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
     for kind in REPORTS:
@@ -120,6 +126,8 @@ def carried(atlas: Tools, indico: Tools) -> list[tuple[str, Tools]]:
         found.append(("ATLAS Search, besides, for a user who added their token", atlas))
     if indico:
         found.append(("Indico, besides, for a user who added their API token", indico))
+    if gitlab:
+        found.append(("GitLab, besides, for a user who added their token", gitlab))
     return found
 
 
@@ -220,7 +228,11 @@ def main(args: argparse.Namespace, config: Config) -> int:
     atlas = {name: tool_schema(name, text, schema) for name, (text, schema) in (reads.specs if reads else {}).items()}
     sees = indico_tools(config.indico, config.cern.private())  # with your Indico API token alone
     indico = {name: tool_schema(name, text, schema) for name, (text, schema) in (sees.specs if sees else {}).items()}
-    groups = groups_of(atlas, indico)
+    reviews = gitlab_tools(config.gitlab, config.cern.private())  # with your GitLab token alone
+    gitlab = {
+        name: tool_schema(name, text, schema) for name, (text, schema) in (reviews.specs if reviews else {}).items()
+    }
+    groups = groups_of(atlas, indico, gitlab)
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (
@@ -229,7 +241,7 @@ def main(args: argparse.Namespace, config: Config) -> int:
     )
     sys.stdout.write(f"The tools of F9 AI's agents\n\n{textwrap.fill(intro, WIDTH)}\n\n")
     rows: list[tuple[str, int, int, int | None]] = [
-        (who, len(found), size(found), None) for who, found in carried(atlas, indico)
+        (who, len(found), size(found), None) for who, found in carried(atlas, indico, gitlab)
     ]
     table("What each agent carries", rows)
     if not atlas:
@@ -238,6 +250,8 @@ def main(args: argparse.Namespace, config: Config) -> int:
         )
     if not indico:
         sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-ai login.\n")
+    if not gitlab:
+        sys.stdout.write(NO_GITLAB)
     catalog(groups)
     return 0
 
@@ -261,10 +275,12 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
     """
     reads = atlas_tools(config)
     sees = indico_tools(config.indico, config.cern.private())  # with your Indico API token alone
+    reviews = gitlab_tools(config.gitlab, config.cern.private())  # with your GitLab token alone
     nobody = HubClient(0, "")  # the servers' tools are listed here, never called
     folder = Path.cwd()
     yours_tools = AssistantTools(config, config_path(args.config), nobody, reads, folder)
     yours_tools.indico = sees  # f9-ai mcp lists them when you added a token, as it does
+    yours_tools.gitlab = reviews
     sources_tools = ResourceTools(folder, "none", ToolsConfig(), nobody)
     admin_tools = AdminTools(nobody)
     groups: list[Group] = [
@@ -291,7 +307,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
     rows.append(("the Admin of a subforum on Claude", groups[-1]))
     # On the board's server of a Claude agent, and a subagent's, whose subforum's owner or user added a token: their
     # calls go to that user's runner, with their token.
-    for title, service in (("ATLAS Search", reads), ("Indico", sees)):
+    for title, service in (("ATLAS Search", reads), ("Indico", sees), ("GitLab", reviews)):
         if service is not None:
             served = {
                 name: {"name": name, "description": text, "inputSchema": schema}
@@ -320,5 +336,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         )
     if sees is None:
         sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-ai login.\n")
+    if reviews is None:
+        sys.stdout.write(NO_GITLAB)
     catalog(groups, upfront=True)
     return 0

@@ -28,6 +28,7 @@ from f9_ai.compute.docling import (
 )
 from f9_ai.compute.hosts import HostUnavailable
 from f9_ai.config import DEFAULT_PATH, load_config
+from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
 from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm.board import Board
@@ -306,6 +307,7 @@ def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_
         claude=None,
         atlas=AtlasConfig(),
         indico=IndicoConfig(),
+        gitlab=GitLabConfig(),
         swarm=SimpleNamespace(code_dir=""),
     )
     assert runner_module.readiness(config)[DOCLING] is None

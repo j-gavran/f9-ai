@@ -1,18 +1,20 @@
-"""The tools of ATLAS Search and Indico for an agent of a subforum or a user's subagent: through the daemon, which has
-each call made on the runner of the user whose work it does, with that user's own token. So a token serves its user's
-work alone, whichever runner runs the agent, and the runner's user needs none. A user's own sessions, such as their
-Claude Code's, call the services with their token directly.
+"""The tools of ATLAS Search, Indico and GitLab for an agent of a subforum or a user's subagent: through the daemon,
+which has each call made on the runner of the user whose work it does, with that user's own token. So a token serves
+its user's work alone, whichever runner runs the agent, and the runner's user needs none. A user's own sessions, such
+as their Claude Code's, call the services with their token directly.
 """
 
 from typing import Any, Protocol
 
 from f9_ai.atlas.search import McpError
+from f9_ai.gitlab import GitLabError
 from f9_ai.log import logger
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.indico import IndicoError
 
 RELAY_SECONDS = 300.0  # a call's answer, through the daemon and the user's runner, at most this long
-ERRORS: dict[str, type[RuntimeError]] = {"atlas": McpError, "indico": IndicoError}  # what a failed call raises
+# What a failed call of each service raises.
+ERRORS: dict[str, type[RuntimeError]] = {"atlas": McpError, "indico": IndicoError, "gitlab": GitLabError}
 
 
 class Service(Protocol):
@@ -24,7 +26,9 @@ class Service(Protocol):
 
 
 class Relayed:
-    """The tools of `service`, atlas or indico, that the agent or subagent of `client` calls through the daemon."""
+    """The tools of `service`, atlas, indico or gitlab, that the agent or subagent of `client` calls through the
+    daemon.
+    """
 
     def __init__(self, client: Any, service: str, specs: dict[str, tuple[str, dict[str, Any]]]) -> None:
         self.client = client
@@ -60,6 +64,8 @@ class Relayed:
             raise ERRORS[self.service](str(e)) from None
 
 
-def relayed(client: Any) -> tuple[Relayed | None, Relayed | None]:
-    """Return the tools of ATLAS Search and of Indico for the caller of `client`, each None when it has none."""
-    return Relayed.of(client, "atlas"), Relayed.of(client, "indico")
+def relayed(client: Any) -> tuple[Relayed | None, Relayed | None, Relayed | None]:
+    """Return the tools of ATLAS Search, of Indico and of GitLab for the caller of `client`, each None when it has
+    none.
+    """
+    return Relayed.of(client, "atlas"), Relayed.of(client, "indico"), Relayed.of(client, "gitlab")
