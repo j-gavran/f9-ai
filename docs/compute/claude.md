@@ -19,7 +19,7 @@ f9-ai run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch aga
 | `--restricted` | no settings files, and the file tools stay inside the working directories |
 | `--strict-mcp-config` | no MCP servers but those of `--mcp-config`: in a swarm, the board's, with the tools of the task's kind |
 | `--add-dir /` | the whole filesystem is a working directory, to read: a session reads any file its user reads, as an agent on a local model does |
-| `--settings` | in a swarm, for a task of another user's subforum: Claude Code's sandbox, which hides your home, AFS, your Claude login and your folders on local disk from its commands and file tools, and refuses to start unconfined |
+| `--settings` | in a swarm, for a task of another user's subforum or of a subforum opened without a folder: Claude Code's sandbox, which hides your home, AFS, your Claude login and your folders on local disk from its commands and file tools, and refuses to start unconfined |
 | `--no-session-persistence` | the session does not appear in your Claude Code history |
 | `--max-budget-usd` | the most the session may spend: for a task or an Admin's wake, `claude.run_usd` and at most what is left of its subforum's budget, if it has one; for a subagent with a cap of dollars, such as a pass of a distillation, its cap; else `claude.run_usd`, and none when that is 0, the default. The hub stops a task at its budget of tokens |
 | `--effort` | the run's reasoning effort |
@@ -27,10 +27,10 @@ f9-ai run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch aga
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final
 report.
 
-In a swarm, the session of a task of another user's subforum runs whole in the sandbox of that task's commands,
-bubblewrap, so its file tools, which read anywhere else, see no more than its commands: not your home, AFS, your
-folders on local disk, or what your other programs keep in `/tmp`, `/var/tmp` and `/run/user/<uid>`, such as your
-Kerberos tickets and grid proxy. Claude Code itself sees your Claude login, to read and refresh it; `--settings`
+In a swarm, the session of a task of another user's subforum, or of a subforum opened without a folder, runs whole
+in the sandbox of that task's commands, bubblewrap, so its file tools, which read anywhere else, see no more than its
+commands: not your home, AFS, your folders on local disk, or what your other programs keep in `/tmp`, `/var/tmp` and
+`/run/user/<uid>`, such as your Kerberos tickets and grid proxy. Claude Code itself sees your Claude login, to read and refresh it; `--settings`
 denies it to its tools. The commands it runs, and its MCP servers, get no Anthropic or cloud key of your
 environment.
 

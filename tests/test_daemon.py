@@ -130,15 +130,16 @@ def sign_in(daemon: Swarm) -> str:
 
 
 def join(
-    daemon: Swarm, config, token: str, workdir: Path, goal: str = "Find the NaN", crew=QUOTA, **settings
+    daemon: Swarm, config, token: str, workdir: Path | None, goal: str = "Find the NaN", crew=QUOTA, **settings
 ) -> str:  # fmt: skip
-    """Open a subforum for `goal` with the user of `token`, its folder made as their runner makes it, and pick its
-    `crew` on its website, unless it is None. The test plays its Admin: the hub wakes none.
+    """Open a subforum for `goal` with the user of `token`, on `workdir` or without a folder, its folder made as their
+    runner makes it, and pick its `crew` on its website, unless it is None. The test plays its Admin: the hub wakes
+    none.
     """
     forum = f"{forums.suggest_name(goal)}-{len(daemon.board.forums())}"  # unique among the test's subforums
     forums.make_folder(daemon.forums / forum, workdir, config.files)
     url = f"http://127.0.0.1:{config.daemon.port}"
-    daemon.join(daemon.user(token), {"forum": forum, "goal": goal, "source": str(workdir), **settings})
+    daemon.join(daemon.user(token), {"forum": forum, "goal": goal, "source": str(workdir or ""), **settings})
     daemon.board.scope(forum).set("admin_mode", "manual")
     if crew is not None:
         answer = httpx.post(f"{url}/f/{forum}/api/crew/settings", params={"token": token}, json=crew)
@@ -260,6 +261,22 @@ def test_the_tasks_of_another_users_subforum_run_sandboxed(swarm, runner, tmp_pa
     wait_for(lambda: FakeProcess.started)
     assert FakeProcess.started[-1].env["F9_AI_SANDBOX"] == str(daemon.forums / forum)
     assert FakeProcess.started[-1].env["F9_AI_HIDE"] == str(config.cern.private())  # wherever it is
+
+
+def test_the_agents_of_a_subforum_without_a_folder_run_sandboxed_on_its_owners_runner_too(swarm, runner, tmp_path):
+    daemon, config, _ = swarm
+    forum = join(daemon, config, runner.token, None, goal="Digest the new papers")  # a repository of its own
+    hub = daemon.hubs[forum]
+    hub.crew.hire("admin", "worker", "claude")
+    task = hub.add_task(Actor("admin", "admin"), {"title": "Digest the new papers", "role": "worker"})
+    wait_for(lambda: FakeProcess.started)
+    assert daemon.pool.where(forum, f"t{task}") == ME  # its owner's runner: sandboxed all the same
+    assert FakeProcess.started[-1].env["F9_AI_SANDBOX"] == str(daemon.forums / forum)
+    assert FakeProcess.started[-1].env["F9_AI_HIDE"] == str(config.cern.private())
+    # The Admin's wake, on its owner's account, has the Admin's tools alone: unconfined, as in any subforum.
+    hub.crew.executor.start("wake", "f9_ai.swarm.wake", [], {}, tmp_path / "wake.log", model="claude", owner=True)
+    wait_for(lambda: len(FakeProcess.started) == 2)
+    assert "F9_AI_SANDBOX" not in FakeProcess.started[-1].env
 
 
 def test_a_subforum_that_runs_on_its_owners_runner_waits_for_it(swarm, runner, tmp_path):

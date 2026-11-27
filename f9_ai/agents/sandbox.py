@@ -1,4 +1,5 @@
-"""The sandbox of a task from another user's subforum, which runs as the user whose runner took it.
+"""The sandbox of a task from another user's subforum, which runs as the user whose runner took it; or from a
+subforum opened without a folder, on its owner's runner too.
 
 Its commands see the system, its work and its scratch, but none of what is that user's own: their home, AFS,
 where the private folder with the CERN key is, their Claude login wherever Claude Code keeps it

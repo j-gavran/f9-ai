@@ -10,8 +10,9 @@ It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
 - readings of what your Claude login used of its quota, while you pledge Claude: see `quota`.
 
 The processes it starts reach the daemon through it: it serves the daemon's API on 127.0.0.1 and passes each call
-on. A task from another user's subforum runs its commands in a sandbox that sees its work, not your home. It also
-brings the branches of your subforums into the checkouts they were copied from.
+on. A task from another user's subforum, or from one of yours opened without a folder, runs its commands in a
+sandbox that sees its work, not your home. It also brings the branches of your subforums into the checkouts they
+were copied from.
 
     python -m f9_ai.swarm.runner [CONFIG]        # `f9-ai runner start` runs it in the background
 """
@@ -621,7 +622,7 @@ class Runner:
 
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
-        when its subforum is another user's.
+        when its subforum is another user's, or one of yours that confines your agents too.
         """
         key = str(job["key"])
         env = {str(name): str(value) for name, value in (job.get("env") or {}).items()}
@@ -629,7 +630,7 @@ class Runner:
         scratch = self.scratch_of(key)
         scratch.mkdir(parents=True, exist_ok=True)
         env["TMPDIR"] = str(scratch)
-        if job.get("owner") != self.user:  # its subforum's folder, or the copy of a subagent: what it may write
+        if job.get("owner") != self.user or job.get("confine"):  # its subforum's folder, or a subagent's copy
             env[SANDBOX_VARIABLE] = str(job.get("sandbox") or self.forums / str(job["forum"]))
             env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
         log = Path(str(job["log"]).replace("{user}", self.user))  # a subagent's: on this machine, as its user

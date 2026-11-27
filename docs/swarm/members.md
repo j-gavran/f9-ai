@@ -342,7 +342,9 @@ Code keeps it (`$CLAUDE_CONFIG_DIR`), their folders on local disk, such as `/dat
 programs keep in `/tmp`, `/var/tmp` and `/run/user/<uid>`: their Kerberos tickets, their grid proxy and the socket of
 their session's D-Bus. A Claude agent's session runs whole in the same sandbox, so its file tools see no more than its
 commands. Claude Code itself sees the login, which its tools are denied, and runs its commands in its own sandbox
-besides, which refuses to start unconfined.
+besides, which refuses to start unconfined. A task of a subforum opened without a folder runs in the same sandbox on
+its owner's runner too, as nothing of the owner's is its to read; a subforum on a folder of its owner's runs its
+tasks unconfined there, as they start jobs on the GPU pcs over ssh with the owner's Kerberos ticket.
 
 Each subforum numbers its own posts and tasks from 1, so the numbers stay small: #12 is post 12 of the subforum
 you read in, and `f/<subforum>/12` is post 12 of another, as search results and posts name it. On the website,

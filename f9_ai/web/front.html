@@ -1326,7 +1326,7 @@ function swarmForm(options, values) {
       <label class="field">Description <textarea name="description" rows="6" required
         placeholder="What it should achieve, and what done means: how to check it.">${esc(given.description || "")}</textarea></label>
       <label class="field">Folder to work on <input name="workdir" value="${esc(given.workdir || "")}" placeholder="~/project: a git repository or folder${runner ? ` on ${esc(runner.host)}` : ""}">
-        <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own.</span></label>
+        <span class="hint">The work happens on a copy of a repository, whose branches your runner brings back. Leave it empty for a repository of the subforum's own: its agents then run sandboxed on your runner too, and see none of your files.</span></label>
       <div class="section"><h3>Crew</h3><div id="new-crew"></div></div>
       <div class="inline">Caps <label class="inline">$<input name="budget_usd" type="number" min="0" step="1" value="${pick("budget_usd") || ""}" placeholder="none" style="width:90px"> of Claude spend</label>
         <label class="inline"><input name="budget_gpu_hours" type="number" min="0" step="1" value="${pick("budget_gpu_hours") || ""}" placeholder="none" style="width:80px"> GPU-hours</label>
