@@ -16,6 +16,9 @@ from f9_ai.agents import sandbox
 from f9_ai.agents.claude import ClaudeConfig, ClaudeModel, SessionOptions, session_command
 from f9_ai.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, claude_settings, hidden
 from f9_ai.agents.tools import Tools, ToolsConfig
+from f9_ai.config import load_config
+from f9_ai.swarm.forums import NAME
+from f9_ai.swarm.runner import Runner
 
 RUNTIME = Path(f"/run/user/{os.getuid()}")  # the user's runtime folder, with the socket of their session's D-Bus
 
@@ -141,6 +144,17 @@ def test_a_claude_session_of_another_users_task_sees_no_more_than_its_commands(t
     assert "the key" not in done.stdout and "no-home" in done.stdout and "the scratch" in done.stdout
     assert "the login" in done.stdout and (login / ".credentials.json").read_text() == "refreshed\n"  # its own
     assert (forum / "work" / "made").read_text() == "made\n" and "[1] [1] [-p]" in done.stdout
+
+
+def test_the_scratch_of_a_task_of_a_long_named_subforum_holds_the_sockets_of_claude_codes_sandbox(config_file):
+    runner = Runner(load_config(config_file()), None, "")
+    assert runner.scratch_of("hunt/t12") == runner.scratch / "hunt-t12"  # named after its task
+    forum = "f" * 64  # as long as the name of a subforum may be
+    assert NAME.fullmatch(forum) and not NAME.fullmatch(f"{forum}f")
+    first, second = runner.scratch_of(f"{forum}/t1234"), runner.scratch_of(f"{forum}/t1235")
+    assert first != second and first.name.startswith("f" * 30)
+    # Claude Code's sandbox makes its sockets in TMPDIR, and the path of a socket holds 107 characters at most.
+    assert len(str(first / "claude-socks-0123456789abcdef.sock")) <= 107
 
 
 def test_without_the_variable_a_command_runs_unconfined(tmp_path, monkeypatch):

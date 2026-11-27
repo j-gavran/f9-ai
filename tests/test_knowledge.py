@@ -266,6 +266,7 @@ def test_a_web_page_such_as_a_forum_thread_keeps_its_readable_text_and_comes_aga
     again = kb.add(url.removeprefix("https://"), "worker-3")  # an address without its scheme too
     assert again["id"] == found["id"] and again["added_by"] == "worker-2"  # fetched again, the same document
     assert again["summary"].startswith("# Summary\n\nUse a cache.") and again["topics"] == ["root", "ttree", "cache"]
+    assert "summary_old" not in again  # the thread did not change: its summary is of now
     assert [json.loads(line)["action"] for line in (kb.folder / "log.jsonl").read_text().splitlines()] == [
         "add",
         "summarize",
@@ -780,6 +781,14 @@ def test_a_file_added_again_under_its_name_replaces_its_document_in_place(kb):
     text = (kb.documents_dir / first["id"] / "text.md").read_text()
     assert "The second version." in text and "The first version." not in text
     assert [row["id"] for row in kb.documents()["documents"]] == [first["id"]]
+    # Its summary is of the first version, and says so: the librarian's list names it, to summarize it again.
+    assert edited["summary_old"] and kb.documents()["documents"][0]["summary_old"]
+    assert [(entry["id"], entry["old"]) for entry in kb.todo()["unsummarized"]] == [(first["id"], True)]
+    assert kb.add("", "miham", content=note("The second version."), filename="kb-note.html")["summary_old"]
+    kb.summarize(first["id"], "How to average two ways.", "- Weights.", "librarian-2")
+    assert "summary_old" not in kb.get(first["id"]) and kb.todo()["unsummarized"] == []
+    same = kb.add("", "miham", content=note("The second version."), filename="kb-note.html")
+    assert "summary_old" not in same  # the same text: its summary is of now
     theirs = kb.add("", "jang", content=note("Another note."), filename="kb-note.html")  # another user's
     other = kb.add("", "miham", content=note("The first version."), filename="kb-other.html")  # another name
     assert len({first["id"], theirs["id"], other["id"]}) == 3
@@ -1054,13 +1063,16 @@ def test_docling_reads_the_pdfs_without_a_tex_source_after_pdftotext_and_tries_a
     assert meta["text_by"] == "pdftotext" and "The PDF text" in (base.documents_dir / slides / "text.md").read_text()
     assert "2 of the 9 pages" in json.loads((base.folder / "log.jsonl").read_text().splitlines()[-1])["reason"]
     # A new PDF is read again; one gone, or come with its TeX, is not.
+    base.summarize(before, "Jets.", "- A fit.", "librarian-1")
     base.add("2402.00003", "researcher-1")
     assert base.unread()[0] == before
+    assert "summary_old" not in base.get(before)  # the same PDF: its summary is of now, though its text waits
     web.pages[SOURCE.format(id="2402.00003")] = gzip.compress(
         b"\\documentclass{article}\\begin{document}J.\\end{document}"
     )
     base.add("2402.00003", "researcher-1")
     assert base.unread() is None
+    assert base.get(before)["summary_old"]  # its TeX says something else
     base.add("", "jang", content=base64.b64encode(b"%PDF-1.4 a poster").decode(), filename="poster.pdf")
     poster, _ = base.unread()
     base.remove(poster, "Not a paper.", "jang")

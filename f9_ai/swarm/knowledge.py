@@ -9,6 +9,7 @@ knows how they connect: what cites what, what a summary names, what is close in 
 
 import base64
 import datetime as dt
+import filecmp
 import gzip
 import hashlib
 import html
@@ -63,6 +64,9 @@ REDIRECTS = 5
 MAX_BYTES = 150_000_000  # of a document: a download, a file that a person adds, and a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
 KINDS = ("arxiv", "web", "doi", "pdf", "file")  # of the documents the base adds, by their sources
+# The index's summarized of a document whose summary is of an earlier version of it, which came again with another
+# text: 0 for none, 1 for one of now.
+OLD_SUMMARY = 2
 HAND_WRITTEN = (
     "Written in the folder by hand, not added by the knowledge base: it keeps external sources only, which "
     "knowledge_add brings; what the agents write goes on the board."
@@ -1472,7 +1476,8 @@ class Knowledge:
         self, meta: dict[str, Any], files: dict[str, bytes], who: str, forum: str, topics: list[str]
     ) -> dict[str, Any]:
         """Write document `meta` with `files` in its folder, keeping a summary and the topics it has, with `topics`
-        besides, index it, and return it.
+        besides, index it, and return it. A summary it keeps of another text than its new one, or of another PDF or
+        image, is marked as of an earlier version (summary_old), for the librarian to write anew.
         """
         doc = str(meta["id"])
         if not ID.match(doc):
@@ -1487,6 +1492,12 @@ class Knowledge:
                 _write(path, data)
             title, readable, by = self._text_of(fresh, meta, files)
             images = extract_images(fresh)
+            # The PDF or image of which the model writes the text later, pdftotext's or none until then: whether
+            # the document has it already, for its summary.
+            original = original_of(files)
+            later = self.uses_docling and docling.by_model(original)
+            had = self.documents_dir / doc / original
+            same_file = later and had.is_file() and filecmp.cmp(had, fresh / original, shallow=False)
         except BaseException:
             shutil.rmtree(fresh, ignore_errors=True)
             raise
@@ -1519,13 +1530,26 @@ class Knowledge:
             kept = folder if (folder / "summary.md").is_file() else self.documents_dir / str(twin)
             if old is not None and (kept / "summary.md").is_file() and "summary.md" not in files:
                 shutil.copy2(kept / "summary.md", fresh / "summary.md")
+                if later:
+                    same = same_file
+                else:
+                    before = folder / "text.md"
+                    same = before.is_file() and before.read_text(errors="replace") == readable[:TEXT_CHARS]
+                if kept == folder and not same:  # of what it held before: the librarian summarizes it again
+                    meta["summary_old"] = True
             now = time.time()
+            carried = (
+                "added_at",
+                "added_by",
+                "added_in",
+                "user",
+                "topics",
+                "summarized_by",
+                "summarized_at",
+                "summary_old",
+            )
             meta = {
-                **{
-                    key: old[key]
-                    for key in ("added_at", "added_by", "added_in", "user", "topics", "summarized_by", "summarized_at")
-                    if old is not None and key in old
-                },
+                **{key: old[key] for key in carried if old is not None and key in old},
                 **meta,
                 "files": sorted(name for name in files if name not in ("text.md", "summary.md")),
                 "images": images,
@@ -1553,8 +1577,7 @@ class Knowledge:
                 self._log("remove", twin, who, forum, f"The same paper as {doc}, which has its TeX.")
                 self._drop(twin)
             self._index(doc)
-            if self.uses_docling and docling.by_model(original_of(files)):
-                # The model reads its PDF or image, in the background: its text is pdftotext's or none until then.
+            if later:  # the model reads its PDF or image, in the background: its text is pdftotext's or none until then
                 self._db.execute(
                     "INSERT OR REPLACE INTO reading (doc, queued, tries) VALUES (?, ?, 0)", (doc, time.time())
                 )
@@ -1754,6 +1777,7 @@ class Knowledge:
             _write(folder / "summary.md", text)
             meta["topics"] = clean_topics([*(meta.get("topics") or []), *(topics or [])])
             meta["summarized_by"] = who
+            meta.pop("summary_old", None)
             meta["summarized_at"] = time.time()
             _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
             self._log("summarize", doc, who, forum)
@@ -1989,7 +2013,13 @@ class Knowledge:
                 [*args, limit, offset],
             ).fetchall()
         documents = [
-            {**dict(row), "topics": json.loads(row["topics"]), "summarized": bool(row["summarized"])} for row in rows
+            {
+                **dict(row),
+                "topics": json.loads(row["topics"]),
+                "summarized": bool(row["summarized"]),
+                "summary_old": row["summarized"] == OLD_SUMMARY,
+            }
+            for row in rows
         ]
         return {
             "documents": documents, "total": total, "page": page, "pages": pages, "per": per, "sort": sort,
@@ -2099,7 +2129,8 @@ class Knowledge:
                         str(meta.get("date") or ""),
                         str(meta.get("source") or ""), str(meta.get("url") or ""), str(meta.get("doi") or "").lower(),
                         float(meta.get("added_at") or time.time()), str(meta.get("added_by") or ""), line,
-                        int(bool(summary)), json.dumps(topics), head_id, _stamp(folder), user,
+                        OLD_SUMMARY if summary and meta.get("summary_old") else int(bool(summary)), json.dumps(topics),
+                        head_id, _stamp(folder), user,
                     ),
                 )  # fmt: skip
                 db.execute("COMMIT")
@@ -2552,7 +2583,8 @@ class Knowledge:
     def todo(self, topic: str = "", most: int = 20) -> dict[str, Any]:
         """Return what the knowledge base lacks, the most needed first, `most` of each: the papers that its documents
         cite and it has not, by arXiv id or DOI, with how many cite each, and the titles arXiv gives; and its documents
-        without a summary, with how many of its documents cite each. Of the documents of topic `topic` alone if given.
+        without a summary, or with one of an earlier version of them (old), with how many of its documents cite each.
+        Of the documents of topic `topic` alone if given.
         """
         most = max(1, min(int(most), 100))
         with self._lock:
@@ -2596,9 +2628,10 @@ class Knowledge:
                     "year": row["year"],
                     "date": row["date"],
                     "cited_by": len(citing.get(row["id"], ())),
+                    "old": row["summarized"] == OLD_SUMMARY,
                 }
                 for row in rows
-                if not row["summarized"] and row["id"] in mine
+                if row["summarized"] != 1 and row["id"] in mine
             ),
             key=lambda entry: (-entry["cited_by"], entry["id"]),
         )

@@ -580,8 +580,9 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_todo": (
         "What the knowledge base lacks, the most needed first: the papers that many of its documents cite and it has "
-        "not, which knowledge_add brings when the goal needs them, and its documents without a summary, the most "
-        "cited first, which knowledge_summarize keeps. Of one topic alone if given.",
+        "not, which knowledge_add brings when the goal needs them, and its documents without a summary, or with one "
+        "of an earlier version of them, the most cited first, which knowledge_summarize keeps. Of one topic alone if "
+        "given.",
         {
             "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
             "most": {"type": "integer", "description": "How many of each, 20 by default"},
@@ -1009,6 +1010,8 @@ class SourceTools(CodeTools):
         lines.append(f"folder: {found['folder']}")
         if found.get("abstract"):
             lines.append(f"\nAbstract: {found['abstract']}")
+        if found.get("summary_old"):
+            lines.append("\nIts summary is of an earlier version of it: its text.md says what it holds now.")
         lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
         lines.append(f"\n{files_line(found['files'])}")
         images = found.get("images") or []
@@ -1216,6 +1219,8 @@ class SwarmTools(SourceTools, Tools):
             year = f"{entry.get('date') or entry['year']}, " if entry.get("date") or entry["year"] else ""
             topics = f" [{', '.join(entry['topics'])}]" if entry["topics"] else ""
             summary = entry["line"] if entry["summarized"] else "no summary yet"
+            if entry.get("summary_old"):
+                summary = f"{summary} (a summary of an earlier version of it)"
             lines.append(f"  {entry['id']} ({year}{entry['kind']}) {entry['title']}{topics}: {summary}")
         return "\n".join(lines)
 
@@ -1226,10 +1231,13 @@ class SwarmTools(SourceTools, Tools):
         for entry in found["wanted"]:
             title = f" {entry['title']}" if entry["title"] else ""
             lines.append(f"  {entry['ref'].replace('arxiv:', 'arXiv:')} (cited by {entry['cited_by']}){title}")
-        lines.append(f"Documents{of} without a summary, the most cited first:")
+        lines.append(
+            f"Documents{of} without a summary, or with one of an earlier version of them, the most cited first:"
+        )
         for entry in found["unsummarized"]:
             year = f"{entry.get('date') or entry['year']}, " if entry.get("date") or entry["year"] else ""
-            lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}) {entry['title']}")
+            old = ", its summary of an earlier version" if entry.get("old") else ""
+            lines.append(f"  {entry['id']} ({year}cited by {entry['cited_by']}{old}) {entry['title']}")
         return "\n".join(lines)
 
     def _knowledge_remove(self, document: str, reason: str) -> str:

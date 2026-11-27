@@ -502,7 +502,10 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],
         "/api/knowledge/todo": {
             "wanted": [{"ref": "arxiv:2301.00002", "cited_by": 3, "title": "Bottom quarks"}],
-            "unsummarized": [{"id": "arxiv-2401.00001", "title": "Charm at the LHC", "year": "2024", "cited_by": 2}],
+            "unsummarized": [
+                {"id": "arxiv-2401.00001", "title": "Charm at the LHC", "year": "2024", "cited_by": 2},
+                {"id": "file-kb-note-1", "title": "Averaging", "year": "", "cited_by": 0, "old": True},
+            ],
         },
     }
     client = SimpleNamespace(get=lambda path, **params: answers[path])
@@ -512,8 +515,9 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     assert tools.call("knowledge_todo", '{"topic": "charm"}') == (
         "Papers that documents of topic charm cite and the base has not:\n"
         "  arXiv:2301.00002 (cited by 3) Bottom quarks\n"
-        "Documents of topic charm without a summary, the most cited first:\n"
-        "  arxiv-2401.00001 (2024, cited by 2) Charm at the LHC"
+        "Documents of topic charm without a summary, or with one of an earlier version of them, the most cited first:\n"
+        "  arxiv-2401.00001 (2024, cited by 2) Charm at the LHC\n"
+        "  file-kb-note-1 (cited by 0, its summary of an earlier version) Averaging"
     )
 
 

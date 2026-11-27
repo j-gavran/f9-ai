@@ -239,8 +239,12 @@ summarize: the librarian does.
 The `librarian` specialist keeps the base in order and up to date. Unless its task says otherwise, it summarizes
 the documents without a summary, the most cited first, rewrites the summaries that are wrong or not in the
 template, fixes vague, wrong and duplicate topics, fetches again a source that changed, such as a forum thread that
-grew, and removes duplicates and withdrawn papers. It reads a document before it changes it. A summary follows a
-template, for a reader who has not read the document:
+grew, and removes duplicates and withdrawn papers. It reads a document before it changes it.
+
+A document added again keeps its summary. When its text changed, such as that of a thread that grew or a note of
+yours that you edited, or its PDF or image did, the summary is marked as of an earlier version: the page, the lists
+and `knowledge_read` say so, and `knowledge_todo` names the document, for the librarian to write its summary anew.
+A summary follows a template, for a reader who has not read the document:
 
 - **Introduction**: the question or problem it takes on, how, and why it matters, starting with the subject itself:
   never its title, authors or speakers, event, date or links, which the page shows above the summary. Its first
