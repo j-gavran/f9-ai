@@ -192,6 +192,16 @@ def test_a_round_ends_when_its_agent_takes_work_and_tasks_leave_a_retired_agent(
     assert (board.get_task(fix)["status"], board.get_task(fix)["assignee"]) == ("open", None)  # for another worker
 
 
+def test_an_agent_retires_while_the_task_the_hub_cancelled_winds_down(swarm):
+    board = swarm.board
+    task = board.add_task("admin", "Find the NaN", role="worker", priority=1)
+    swarm.crew.start(board.get_task(task), "worker-1", "m")
+    swarm.crew.cancel(task, "hub", "The Admin woke before the briefing was done.")
+    assert board.actor("worker-1")["task"] == task  # until its process ends
+    swarm.retire(Actor("admin", "admin"), "worker-1", "It crashes on every task.")
+    assert board.actor("worker-1")["status"] == "retired" and board.get_task(task)["status"] == "cancelled"
+
+
 def test_a_swarm_keeps_its_own_commands_for_its_checks(config_file, tmp_path):
     config = load_config(config_file(swarm={"dir": str(tmp_path / "swarms"), "check_before": "pytest -q {tests}"}))
     directory = lifecycle.create(

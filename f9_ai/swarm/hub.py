@@ -92,6 +92,7 @@ WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
+LIST_DETAIL = 10000  # characters of a task's detail in the list of tasks, which the website loads at every update
 NAMED = re.compile(r"(?<![\w/])(?<!task )#(\d+)", re.IGNORECASE)  # a post named by its number, not a task
 NAMED_MOST = 8  # posts named in a post whose titles come with it
 
@@ -1493,8 +1494,10 @@ class Hub:
             raise BoardError(f"{name} is retired already.")
         if not reason.strip():
             raise BoardError("Every decision needs a reason.")
-        if found["task"] is not None:
-            self.crew.cancel(int(found["task"]), by, f"{name} retires.")
+        task = self.board.get_task(int(found["task"])) if found["task"] is not None else None
+        # Not one cancelled already, such as a briefing the Admin woke before: its agent's process winds down.
+        if task is not None and task["status"] not in ("done", "failed", "cancelled"):
+            self.crew.cancel(task["id"], by, f"{name} retires.")
         self.board.set_status(name, "retired")
         self.board.log("retire", by, name, reason)
         for item in self.board.inbox():
@@ -2247,10 +2250,14 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return dataclasses.asdict(skill)
         if parts == ["tasks"]:  # a job's with how it stands, as the hub last saw it
             now = time.time()
-            return [
-                {**task, "job": state_text(hub.jobs.record(task["id"]), now)} if task["kind"] == "job" else task
-                for task in board.tasks(query.get("status"))
-            ]
+            listed = []
+            for entry in board.tasks(query.get("status")):  # copies, each of its own
+                if len(entry["detail"] or "") > LIST_DETAIL:  # such as a briefing for the scribe: its task has it whole
+                    entry["detail"] = f"{entry['detail'][:LIST_DETAIL].rstrip()}\n\n(cut at {LIST_DETAIL} characters)"
+                if entry["kind"] == "job":
+                    entry["job"] = state_text(hub.jobs.record(entry["id"]), now)
+                listed.append(entry)
+            return listed
         if parts == ["graph"]:  # the work as a graph, which the Graph tab draws
             return hub.crew.graph().to_json()
         if parts == ["graph", "frontier"]:  # what is ready, blocked, waiting, under way and finished, by area

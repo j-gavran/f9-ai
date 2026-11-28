@@ -13,7 +13,7 @@ from f9_ai.config import load_config
 from f9_ai.swarm import lifecycle
 from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
-from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.hub import LIST_DETAIL, Hub
 
 
 def member(hub: Hub, admin: HubClient, name: str = "worker-1", rank: str = "member") -> HubClient:
@@ -89,6 +89,11 @@ def test_powers_are_checked_on_every_call(running):
         "assignee": "worker-1",
         "status": "assigned",
     }
+    briefing = "Item 1: the briefing of the Admin, whole. " * 500  # as the scribe's task holds it, 20 kB
+    long = hub.board.add_task("hub", "Brief the Admin", briefing, role="worker")
+    [listed] = [found for found in admin.get("/api/tasks") if found["id"] == long]
+    assert listed["detail"].endswith(f"(cut at {LIST_DETAIL} characters)") and len(listed["detail"]) < LIST_DETAIL + 40
+    assert admin.get(f"/api/tasks/{long}")["detail"] == briefing  # whole
 
 
 def test_blockers_and_mentions_go_to_the_inbox(running):

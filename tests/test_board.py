@@ -105,6 +105,8 @@ def test_threads_count_replies_reviews_and_citations(board):
     thread = board.threads()[-1]
     assert thread["id"] == root
     assert (thread["replies"], thread["endorsements"], thread["challenges"], thread["citations"]) == (2, 1, 1, 1)
+    assert "body" not in thread and "evidence" not in thread  # a list shows titles; its thread shows the rest
+    assert "evidence" in board.thread(root)[0]
 
 
 def test_threads_of_one_type_and_how_many_threads_have_each_type(board):
@@ -152,6 +154,22 @@ def test_search_matches_word_prefixes_in_visible_posts(board):
     assert board.search("tiny") and not board.search("absent")
     assert board.search("  ") == []
     assert board.search('quote" OR *') == []  # punctuation cannot break the query
+
+
+def test_a_search_matches_its_words_once_and_finds_each_post_by_its_key(board, monkeypatch):
+    board.post("a", "finding", "Focal loss underflows")
+    plans = []
+    rows = board._all
+
+    def explained(query, *args):
+        if "posts_fts" in query:
+            plans.append([str(row["detail"]) for row in rows(f"EXPLAIN QUERY PLAN {query}", *args)])
+        return rows(query, *args)
+
+    monkeypatch.setattr(board, "_all", explained)
+    assert [post["id"] for post in board.search("focal")] == [1]
+    # Not the words matched again for each post of the subforum: 4 s for a search of 3000 posts.
+    assert plans[0][0].startswith("SCAN f VIRTUAL TABLE") and "SEARCH p USING INTEGER PRIMARY KEY" in plans[0][1]
 
 
 def test_tasks_messages_events_and_inbox(board):
