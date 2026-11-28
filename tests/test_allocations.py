@@ -289,8 +289,12 @@ def test_the_pool_counts_the_subforums_that_share_a_model(pool):
 def test_the_agents_of_an_owner_who_added_atlas_search_run_where_there_is_room_and_read_it_on_her_runner(pool):
     pool.board.set_pledge("bob", 80.0, False)
     pool.board.set_pledge("dave", 30.0, False)
-    pool.hello("bob", "pc2", {}, None)  # the most of his week left, and no token
+    pool.hello("bob", "pc2", {}, None)  # no token
     pool.hello("dave", "pc3", {ATLAS: None}, None)
+    week = {"seven_day": {"seen": 10.0, "swarm": 10.0, "resets": time.time() + 86400}}
+    for runner in pool.runners.values():
+        if runner.user != "bob":
+            runner.swarm = {"read": time.time(), "windows": week}  # F9 AI used 10% of their weeks, none of his
     pool.hello("carol", "pc4", {ATLAS: None}, None)  # she pledges nothing: her agents run elsewhere
     assert pool.atlas_user("carol") and pool.atlas_user("dave") and not pool.atlas_user("bob")
     assert not pool.atlas_user(ME)  # no runner of its says so, as one of before the token

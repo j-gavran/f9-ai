@@ -71,8 +71,8 @@ keeps the others.
   one on it are refused, on the website and by the swarm tool, and so is an agent of `start_agent` that names it;
   one that names no model gets a model the pool runs now.
 - **A smaller budget** starts no more agents; those that run finish their tasks.
-- **Where an agent runs:** a Claude agent goes to the pledge with the most of its share of the week left, and a CERN
-  agent to a pledge whose way to CERN answers, the owner's own first.
+- **Where an agent runs:** a Claude agent goes to the pledge that F9 AI has used the least this week, so that every
+  pledge drains at the same rate, and a CERN agent to a pledge whose way to CERN answers, the owner's own first.
 - **A model of the GPU pcs** runs as many agents as its servers take while its field is empty, or with
   `MODEL=slots`: their slots, each shared by the model's `agents_per_slot`, such as two on inkling-2-mini's one. A number caps it, and 0 leaves it out: the Admins hire no agent on it and read it as unusable now,
   such as to keep every crew on one local model. Your own chat, VS Code and runs use its slots as before.

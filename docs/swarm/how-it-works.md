@@ -155,8 +155,8 @@ Every user **pledges** what their accounts give F9 AI, with `f9-ai login` or on 
 their name: [a share of the week of their Claude subscription](../compute/claude.md#your-claude-subscription), 0 for
 none, and their CERN models, or not. Their runner gives it while it runs. How many agents of each Claude and CERN
 model run at once, on all the pledges together, F9 AI's masters say in
-[its budget](../masters.md#the-agent-budget). A Claude agent goes to the pledge with the most of its share of the week
-left; F9 AI pays nothing beyond a subscription. F9 pledges the GPU pcs, so they need no pledge of yours. When you
+[its budget](../masters.md#the-agent-budget). A Claude agent goes to the pledge that F9 AI has used the least this
+week, so that every pledge drains at the same rate until it is used up; F9 AI pays nothing beyond a subscription. F9 pledges the GPU pcs, so they need no pledge of yours. When you
 pick a crew, you pick from all of it: the local models, and every Claude and CERN model that someone pledges.
 
 ### Fair shares

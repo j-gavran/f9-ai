@@ -355,7 +355,7 @@ def test_an_agent_at_the_usage_limit_keeps_its_login_off_until_the_limit_resets(
     assert runner.limit["until"] == early
 
 
-def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to_the_most_share_left(tmp_path):
+def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to_the_least_used_pledge(tmp_path):
     pool, runner = pool_of(tmp_path)
     now = time.time()
     spent = {"read": now, "windows": {"five_hour": at(100, now + 3600), "seven_day": at(20, now + 86400)}}
@@ -371,10 +371,10 @@ def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to
     assert EXTRA_VARIABLE not in runner.jobs[-1]["env"]
     pool.board.set_pledge("bob", 80.0, False)  # a second pledge of Claude, and no CERN
     bob = pool.hello("bob", "pc17", {}, None)
-    assert pool.start("a", "ann", "t2", "m", [], {}, log, "opus", False) == "bob"  # 80% of his week left, 50% of hers
+    assert pool.start("a", "ann", "t2", "m", [], {}, log, "opus", False) == "bob"  # none used: he runs no agent yet
     assert pool.start("a", "ann", "c2", "m", [], {}, log, "glm", False) == "ann"  # her CERN models alone
     bob.swarm = {"read": now, "windows": {"seven_day": {"seen": 60.0, "swarm": 40.0, "resets": now + 86400}}}
-    assert pool.start("a", "ann", "t3", "m", [], {}, log, "opus", False) == "ann"  # his 40% left, her 50%
+    assert pool.start("a", "ann", "t3", "m", [], {}, log, "opus", False) == "ann"  # 40% of his week used, none of hers
     assert pool.admits("a", "ann", "opus", None) and not pool.admits("a", "ann", "glm", None)  # 2 of 2 run on glm
     pool.set_budget({"opus": 3, "glm": 2})  # a smaller budget: what runs finishes
     assert not pool.admits("a", "ann", "opus", None) and pool.supply()["opus"]["free"] == 0
@@ -383,6 +383,24 @@ def test_the_swarm_pays_nothing_beyond_a_subscription_and_a_claude_agent_goes_to
     assert pool.start("a", "ann", "wake", "m", [], {}, log, "opus", True, own=True) == "ann"  # its own: no budget's
     pool.set_budget({"glm": 2})
     assert pool.supply()["fable"]["why"] == "the masters' budget gives it no agent"
+
+
+def test_every_pledge_drains_at_the_same_rate_whatever_its_size_or_what_is_left_of_it(tmp_path):
+    pool, ann = pool_of(tmp_path)  # 50% of her week
+    pool.board.set_pledge("bob", 10.0, False)
+    bob = pool.hello("bob", "pc17", {}, None)
+    now = time.time()
+
+    def week(used):
+        return {"read": now, "windows": {"seven_day": {"seen": used, "swarm": used, "resets": now + 86400}}}
+
+    ann.swarm, bob.swarm = week(5.0), week(2.0)  # 45% of hers left and 8% of his, but he gave less
+    log = tmp_path / "log"
+    assert pool.start("a", "ann", "t1", "m", [], {}, log, "opus", False) == "bob"
+    ann.swarm = week(2.0)  # as much of each, while the readings lag: the one that runs fewer agents now, in turn
+    found = [pool.start("a", "ann", f"t{n}", "m", [], {}, log, "opus", False) for n in range(2, 6)]
+    assert found == ["ann", "ann", "bob", "ann"]  # 3 and 2 of the 5 that run: the owner first of equals
+    assert pool.start("b", "bob", "wake", "m", [], {}, log, "opus", True, own=True) == "bob"  # his own: no pledge's
 
 
 class Ended:
