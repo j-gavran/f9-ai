@@ -32,7 +32,7 @@ from f9_ai.swarm.board import YOURS, Board, BoardError
 from f9_ai.swarm.codebase import CODE
 from f9_ai.swarm.executor import Executor
 from f9_ai.swarm.knowledge import MAX_BYTES
-from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, WEEK, attribute, blocked, clock, hold
+from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, QUOTA_SECONDS, WEEK, attribute, blocked, clock, hold
 from f9_ai.swarm.reservations import Reservation
 from f9_ai.swarm.roles import seats
 
@@ -47,6 +47,9 @@ GITLAB = "gitlab"  # the readiness of GitLab as its user, read only, for a runne
 # the name the agents' calls give, the readiness that says a runner has the token, and the service's name.
 SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico"), "gitlab": (GITLAB, "GitLab")}
 SWARM_USE = "claude_swarm_use"  # on a user's own board: what F9 AI used of their Claude week, see quota.attribute
+# A runner back this soon after its last reading, as after a restart of the daemon, counts the agents of F9 AI seen
+# since then; one back later was off, and the rise since is mostly its user's own.
+RAN_KEPT = 2 * QUOTA_SECONDS
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
@@ -375,6 +378,8 @@ class Pool:
         except ValueError:
             kept = {}
         runner.swarm = kept if isinstance(kept, dict) else {}
+        if time.time() - float(runner.swarm.get("read") or 0) < RAN_KEPT:
+            runner.claude_seen = float(runner.swarm.get("ran") or 0)  # an agent seen since its last reading, see _ran
         with self._changed:
             for old in list(self.runners.values()):
                 if old.user == user:
@@ -471,17 +476,20 @@ class Pool:
                 return None
             runner.seen = time.time()
             limits = report.get("limits") or {}
+            ran = False  # an agent that a pledge pays for, on the login: not the Admin's wake, on its owner's account
             for key, code in (report.get("exits") or {}).items():
                 process = self.processes.get(key)
                 if process is not None and process.runner == token and process.code is None:
-                    if self._claude(process.model):
-                        runner.claude_seen = time.time()  # it ran on the login until now
+                    ran = ran or (self._claude(process.model) and not process.own)  # it ran on the login until now
                     if int(code) == LIMIT_EXIT and self._claude(process.model):
                         self._hold(runner, limits.get(key))  # before its subforum hears the code, and starts another
                     self._count(process)
                     process.code = int(code)
-            if any(p.runner == token and p.code is None and self._claude(p.model) for p in self.processes.values()):
-                runner.claude_seen = time.time()  # an agent of F9 AI runs on the login
+            if ran or any(
+                p.runner == token and p.code is None and not p.own and self._claude(p.model)
+                for p in self.processes.values()
+            ):
+                self._ran(runner)
             if isinstance(report.get("quota"), dict):
                 reading = dict(report["quota"])
                 if reading.get("read") != (runner.quota or {}).get("read"):
@@ -787,6 +795,16 @@ class Pool:
             ):
                 count += 1
         return count
+
+    def _ran(self, runner: Runner) -> None:
+        """Note that an agent of F9 AI runs on the Claude login of `runner` now, under the lock: on its user's board
+        too, the first time since its last reading, so that a restart of the daemon or of the runner forgets none.
+        """
+        first = runner.claude_seen < float(runner.swarm.get("read") or 0)
+        runner.claude_seen = time.time()
+        if first:
+            runner.swarm["ran"] = runner.claude_seen
+            self.board.scope(f"{YOURS}{runner.user}").set(SWARM_USE, json.dumps(runner.swarm))
 
     def _attribute(self, runner: Runner, reading: dict[str, Any]) -> None:
         """Count what F9 AI used of the week of the Claude login of `runner` since its last reading, as `reading`,

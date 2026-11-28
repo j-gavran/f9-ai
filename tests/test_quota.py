@@ -11,8 +11,8 @@ import pytest
 from f9_ai.agents.claude import ClaudeModel, UsageLimit
 from f9_ai.cern.gateway import CernModel
 from f9_ai.swarm import quota
-from f9_ai.swarm.board import Board
-from f9_ai.swarm.pool import Pool
+from f9_ai.swarm.board import YOURS, Board
+from f9_ai.swarm.pool import SWARM_USE, Pool
 from f9_ai.swarm.quota import (
     EXTRA_VARIABLE,
     HOLD_SECONDS,
@@ -270,6 +270,31 @@ def pool_of(tmp_path, share=50.0):
     board.set_pledge("ann", share, True)
     pool.set_budget({"opus": 5, "fable": 1, "glm": 2})
     return pool, pool.hello("ann", "pc18", {}, None)
+
+
+def test_a_pledge_pays_for_the_agents_of_f9_ai_not_the_admins_wake_and_a_restart_forgets_none(tmp_path):
+    pool, runner = pool_of(tmp_path)
+    pool.poll(runner.token, {}, 0)
+    week = time.time() + 86400
+
+    def read(seven):  # now: after what the pool saw before it, and before what it sees after
+        pool.poll(runner.token, {"quota": {"read": time.time(), "windows": {"seven_day": at(seven, week)}}}, 0)
+        return pool.listing()[0]["swarm_use"]
+
+    assert read(10) == {"seven_day": 0.0}  # where the account is
+    pool.start("a", "ann", "wake", "m", [], {}, tmp_path / "log", "opus", True, own=True)  # its Admin's wake
+    assert read(12) == {"seven_day": 0.0}  # on its owner's own account: no pledge pays for it
+    pool.start("a", "ann", "t1", "m", [], {}, tmp_path / "log", "opus", False)  # an agent the pledge pays for
+    pool.poll(runner.token, {"exits": {"a/t1": 0, "a/wake": 0}}, 0)  # both end before the next reading
+    pool, runner = pool_of(tmp_path)  # and the daemon restarts, or the runner does
+    assert read(15) == {"seven_day": 3.0}  # what the agent used before it counts all the same
+    assert read(16) == {"seven_day": 3.0}  # and then no agent ran
+    kept = json.loads(pool.board.scope(f"{YOURS}ann").get(SWARM_USE))
+    # An agent ran after the last reading, then the runner was off for half an hour.
+    kept.update(read=time.time() - 3 * QUOTA_SECONDS, ran=time.time() - 2.5 * QUOTA_SECONDS)
+    pool.board.scope(f"{YOURS}ann").set(SWARM_USE, json.dumps(kept))
+    pool, runner = pool_of(tmp_path)
+    assert read(40) == {"seven_day": 3.0}  # what the account used while it was off is its user's own
 
 
 def test_a_claude_pledge_takes_no_agent_once_the_swarm_used_its_share_of_the_week(tmp_path):
