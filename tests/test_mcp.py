@@ -9,6 +9,7 @@ from f9_ai.agents.sandbox import RUN_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.swarm import branches, mcp
 from f9_ai.swarm.admin import SPECS, AdminTools
+from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.mcp import BoardServer
 from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
 
@@ -37,6 +38,25 @@ def serve(lines, tmp_path, kind="work"):
     out = io.StringIO()
     BoardServer(tools).serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
     return [json.loads(line) for line in out.getvalue().splitlines()], hub
+
+
+def test_code_grep_within_a_folder_reaches_the_daemon_with_the_folder(tmp_path, monkeypatch):
+    client = HubClient(0, "token", base="http://127.0.0.1:1")
+    asked = []
+
+    def answer(method, path, params=None, data=None, timeout=0.0):
+        asked.append((method, path, params))
+        return "org/tool, main at 1234abcd, 1 matching line:\nsrc/fit.py:2:    return 1"
+
+    monkeypatch.setattr(client, "_call", answer)
+    tools = SwarmTools(tmp_path, "none", ToolsConfig(), client, {"id": 1, "kind": "work"})
+    found = tools.call("code_grep", json.dumps({"project": "org/tool", "pattern": "return", "path": "src"}))
+    assert found.endswith("src/fit.py:2:    return 1")  # not a clash with the client's own path
+    assert asked[-1] == (
+        "GET",
+        "/api/code/grep",
+        {"repo": "org/tool", "pattern": "return", "branch": "", "path": "src"},
+    )
 
 
 def test_the_board_tools_are_served_over_mcp(tmp_path):

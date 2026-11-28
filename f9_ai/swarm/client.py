@@ -35,8 +35,8 @@ class HubClient:
             raise HubError(f"The hub of {directory.name} is not running.") from e
         return cls(port, (directory / "admin.token").read_text().strip())
 
-    def get(self, path: str, **params: Any) -> Any:
-        """Return the answer to GET `path`."""
+    def get(self, path: str, /, **params: Any) -> Any:
+        """Return the answer to GET `path`, with the query `params`: one named path too, as code_grep's folder."""
         return self._call("GET", path, params=params)
 
     def post(self, path: str, data: dict[str, Any], timeout: float = TIMEOUT) -> Any:
