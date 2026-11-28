@@ -15,7 +15,7 @@ from f9_ai.cli.swarm import show_diff
 from f9_ai.compute import hosts
 from f9_ai.config import load_config
 from f9_ai.swarm import member
-from f9_ai.swarm.branches import branch_of, commit, merge, tree_of, worktree
+from f9_ai.swarm.branches import GUARDED, branch_of, commit, merge, tree_of, worktree
 from f9_ai.swarm.indico import SPECS as INDICO_SPECS
 from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.quota import EXTRA_VARIABLE
@@ -183,6 +183,26 @@ def test_a_worktree_that_is_a_plain_directory_now_is_made_again_from_its_branch(
     assert (
         git(path, "rev-parse", "--show-toplevel").strip() == str(path) and (path / "calc.py").read_text() == "x = 2\n"
     )
+
+
+def test_a_commit_leaves_out_the_empty_files_that_claude_codes_sandbox_made(team):
+    hub = team
+    repo = Path(hub.board.get("workdir"))
+    task = hub.board.get_task(add_task(hub, "Make x two"))
+    path, _ = worktree(repo, hub.directory, task, "worker-1") or (None, None)
+    for name in GUARDED:
+        (path / name).touch()  # as the sandbox makes them, to mount over
+    (path / "pkg").mkdir()
+    (path / "pkg" / ".npmrc").touch()
+    (path / "pkg" / "package.json").write_text('{"name": "pkg"}\n')  # a real one
+    (path / "pkg" / "__init__.py").touch()  # empty, and work all the same
+    assert commit(path, task, "worker-1") is not None
+    kept = git(path, "ls-tree", "-r", "--name-only", "HEAD").split()
+    assert sorted(kept) == ["calc.py", "pkg/__init__.py", "pkg/package.json"]
+    task2 = hub.board.get_task(add_task(hub, "Look only"))
+    path2, _ = worktree(repo, hub.directory, task2, "worker-2") or (None, None)
+    (path2 / ".env").touch()
+    assert commit(path2, task2, "worker-2") is None  # nothing but what the sandbox made: no work to commit
 
 
 def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
