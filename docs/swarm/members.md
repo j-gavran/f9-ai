@@ -107,7 +107,8 @@ hears of it.
    hears to plan now. A stopped agent writes its report at once, and its report tool still works for it; a
    cancelled one stops without a report.
 5. **The report.** The report ends the task: the agent closes with one reply, without tools, and the hub stops
-   a process whose task is over, so that no agent works on after its report. A worker ends with done, failed
+   a process whose task is over, so that no agent works on after its report. A task has one report: one sent
+   again, such as after a call that timed out but went in, gets the post of the first. A worker ends with done, failed
    or blocked. Done posts its conclusion: [the hub's check](#the-hubs-check) of its work comes first, then
    its review. Failed posts what it tried; blocked posts a blocker and puts the task back in the queue; like a
    question, a blocker no agent answered within `answer_minutes` becomes a task for a worker to do what it needs. A

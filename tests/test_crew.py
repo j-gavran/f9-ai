@@ -343,6 +343,37 @@ def finish(hub, task_id, outcome="done", **fields):
     return answer
 
 
+def test_a_report_sent_again_while_its_first_waits_on_the_board_gets_the_same_post(swarm):
+    task = add_task(swarm, "Find the NaN")
+    swarm.crew.schedule()
+    agent = Actor(swarm.board.get_task(task)["assignee"], "member")
+    data = {"task": task, "outcome": "done", "title": "Clamp p", "body": "Checked."}
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_post(actor, fields):  # as on a board that answers late: the agent's call times out, and it sends again
+        entered.set()
+        release.wait(10)
+        return swarm.post(actor, fields)
+
+    answers = []
+    first = threading.Thread(target=lambda: answers.append(swarm.crew.report(agent, data, slow_post)))
+    first.start()
+    entered.wait(10)
+    again = threading.Thread(target=lambda: answers.append(swarm.crew.report(agent, data, swarm.post)))
+    again.start()
+    time.sleep(0.2)  # the second waits for the first, past the check that the task still works
+    release.set()
+    first.join(10)
+    again.join(10)
+    [conclusion] = [post for post in swarm.board.latest_posts("conclusion", 50) if post["task"] == task]
+    assert [answer["post"] for answer in answers] == [conclusion["id"], conclusion["id"]]
+    assert swarm.crew.report(agent, data, swarm.post)["post"] == conclusion["id"]  # and once it went in
+    assert swarm.board.get_task(task)["status"] == "review"
+    other = Actor("worker-2" if agent.name == "worker-1" else "worker-1", "member")
+    with pytest.raises(Forbidden, match="is not working on task"):  # never another agent's report
+        swarm.crew.report(other, data, swarm.post)
+
+
 def test_a_conclusion_is_reviewed_by_another_family_first_then_by_any_other_agent(swarm):
     task = add_task(swarm, "Find where the loss becomes NaN")
     swarm.crew.schedule()

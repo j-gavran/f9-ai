@@ -18,7 +18,7 @@ from f9_ai.swarm.codebase import TOOLS, tool_specs
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.jobs import JOB_KINDS, PROBE_SECONDS, QUIET_MINUTES, parse_probe, probe_command, ssh_name
-from f9_ai.swarm.knowledge import TOPICS, added_by, import_said
+from f9_ai.swarm.knowledge import FEW_DOCUMENTS, FEWEST_TOPICS, TOPICS, added_by, import_said
 from f9_ai.swarm.services import Service
 
 POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
@@ -518,14 +518,16 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["document", "summary", "conclusions"],
     ),
     "knowledge_tag": (
-        "File a knowledge-base document under more topics, or with replace under these alone, such as to drop a wrong "
-        f"topic or merge two that mean the same; {TOPICS} at most.",
+        "File a knowledge-base document under more topics, take it off those of drop, or with replace file it under "
+        f"these alone; {TOPICS} at most. Merge one topic into another with topics and drop: they change nothing else "
+        "of its list, so a write of another agent since you read it stays.",
         {
             "document": {"type": "string"},
             "topics": {"type": "array", "items": {"type": "string"}, "description": "Such as charm-tagging"},
+            "drop": {"type": "array", "items": {"type": "string"}, "description": "Topics it is taken off"},
             "replace": {"type": "boolean"},
         },
-        ["document", "topics"],
+        ["document"],
     ),
     "knowledge_edit": (
         "Correct a knowledge-base document's title, authors or date that its source gave wrong or lacks, with the "
@@ -557,10 +559,11 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         [],
     ),
     "knowledge_todo": (
-        "What the knowledge base lacks, the most needed first: the papers that many of its documents cite and it has "
-        "not, which knowledge_add brings when the goal needs them, and its documents without a summary, or with one "
-        "of an earlier version of them, the most cited first, which knowledge_summarize keeps. Of one topic alone if "
-        "given.",
+        "What the knowledge base lacks, the most needed first: how many of its documents have no summary, one of an "
+        f"earlier version of them, or fewer than {FEWEST_TOPICS} topics, and how many of its topics have "
+        f"{FEW_DOCUMENTS} documents at most; the papers that many of its documents cite and it has not, which "
+        "knowledge_add brings when the goal needs them; and its documents without a summary, or with one of an "
+        "earlier version of them, the most cited first, which knowledge_summarize keeps. Of one topic alone if given.",
         {
             "topic": {"type": "string", "description": "Only the documents of this topic, such as anomaly-detection"},
             "most": {"type": "integer", "description": "How many of each, 20 by default"},
@@ -972,8 +975,12 @@ class SourceTools(CodeTools):
             "The base has no topics yet."
         )
 
-    def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
-        data = {"topics": topics, "replace": bool(replace)}
+    def _knowledge_tag(
+        self, document: str, topics: list[str] | None = None, drop: list[str] | None = None, replace: bool = False
+    ) -> str:
+        if not topics and not drop:
+            raise ToolError("Give the topics to file it under, or those to drop.")
+        data = {"topics": topics or [], "drop": drop or [], "replace": bool(replace)}
         found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
         return f"{document} has topics {', '.join(found['topics']) or 'none'}."
 
@@ -1208,7 +1215,14 @@ class SwarmTools(SourceTools, Tools):
     def _knowledge_todo(self, topic: str = "", most: int = 20) -> str:
         found = self.client.get("/api/knowledge/todo", topic=topic, most=int(most))
         of = f" of topic {topic}" if topic else ""
-        lines = [f"Papers that documents{of} cite and the base has not:"]
+        counts = found["counts"]
+        lines = [
+            f"Documents{of}: {counts['documents']}; without a summary: {counts['without_summary']}; with one of an "
+            f"earlier version of them: {counts['old_summary']}; with fewer than {FEWEST_TOPICS} topics: "
+            f"{counts['few_topics']}. Their topics: {counts['topics']}; of {FEW_DOCUMENTS} documents at most: "
+            f"{counts['small_topics']}.",
+            f"Papers that documents{of} cite and the base has not:",
+        ]
         for entry in found["wanted"]:
             title = f" {entry['title']}" if entry["title"] else ""
             lines.append(f"  {entry['ref'].replace('arxiv:', 'arXiv:')} (cited by {entry['cited_by']}){title}")

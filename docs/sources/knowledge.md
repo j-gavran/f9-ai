@@ -209,7 +209,8 @@ and gets more from:
 - **A summary**, of the librarian: the topics of what the document is about, such as its method, its physics and its
   data, those of the base where one fits, else new ones, up to ten in all.
 - **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic, and merges two that
-  mean the same into the one the base uses more.
+  mean the same into the one the base uses more. Its `drop` takes a document off a topic and leaves the rest of its
+  list as it is, so a merge never undoes a topic that another agent added since the list was read.
 - **An import from a review**: `f9-ai knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
@@ -227,7 +228,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 |---|---|
 | Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
-| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, with the summary, topics, authors and year it read in it, `knowledge_topics`, `knowledge_edit`, `knowledge_tag` and `knowledge_remove`. You remove only what you added, and what your subforums' agents added for you |
 | Masters of F9 AI | also remove any document |
@@ -269,14 +270,19 @@ A summary follows a template, for a reader who has not read the document:
 - **Main points**: the most important things it does, finds or explains, a bullet each;
 - **Conclusions**: its main message.
 
+The base writes the headings *Summary* and *Conclusions* and the line that says who wrote it. A summary sent back
+with them, such as one read and rewritten, keeps each once.
+
 It is as long as the document needs, which the librarian decides. It has to be good: the base embeds it with the
 title and the abstract, for search by meaning, the map and the documents close to each other, so it names the subject
 precisely, in the words a reader would search for. Open a subforum for it, such as *Summarize the anomaly-detection papers
 of the knowledge base that have no summary*, or *Rewrite the summaries of the graphs topic that are not in the
 template*: `knowledge_list` goes through the documents of a topic.
 
-`knowledge_todo` tells both what the base lacks: the papers its documents cite most and it has not, by arXiv id,
-with their titles, or by DOI, and its documents without a summary, the most cited first; of one topic if named.
+`knowledge_todo` tells both what the base lacks. It counts the documents without a summary, with one of an earlier
+version of them, and with fewer than 3 topics, and the topics of at most 2 documents. It names the papers its
+documents cite most and it has not, by arXiv id, with their titles, or by DOI, and its documents without a summary,
+the most cited first. All of it is of one topic if named.
 
 ## On the website
 

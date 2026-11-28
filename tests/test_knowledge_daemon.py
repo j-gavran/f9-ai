@@ -493,16 +493,25 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     tagging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_tag"]})
     one = '{"document": "arxiv-2401.00001", "topics": ["top"], "replace": true}'
     assert tagging.call("knowledge_tag", one) == "arxiv-2401.00001 has topics charm, lhc, top."  # as the base said
-    assert posted[-1] == ("/api/knowledge/documents/arxiv-2401.00001/topics", {"topics": ["top"], "replace": True})
+    sent = {"topics": ["top"], "drop": [], "replace": True}
+    assert posted[-1] == ("/api/knowledge/documents/arxiv-2401.00001/topics", sent)
+    merge = '{"document": "arxiv-2401.00001", "topics": ["top"], "drop": ["top-quark"]}'
+    tagging.call("knowledge_tag", merge)
+    sent = {"topics": ["top"], "drop": ["top-quark"], "replace": False}
+    assert posted[-1] == ("/api/knowledge/documents/arxiv-2401.00001/topics", sent)
+    assert tagging.call("knowledge_tag", '{"document": "arxiv-2401.00001"}') == (
+        "Error: Give the topics to file it under, or those to drop."
+    )
     posted.clear()  # a replace may leave as few topics as fit it
     three = '{"document": "arxiv-2401.00001", "topics": ["charm", "lhc", "top"], "replace": true}'
     assert tagging.call("knowledge_tag", three) == "arxiv-2401.00001 has topics charm, lhc, top."
-    assert posted == [
-        ("/api/knowledge/documents/arxiv-2401.00001/topics", {"topics": ["charm", "lhc", "top"], "replace": True})
-    ]
+    sent = {"topics": ["charm", "lhc", "top"], "drop": [], "replace": True}
+    assert posted == [("/api/knowledge/documents/arxiv-2401.00001/topics", sent)]
+    counts = {"documents": 2, "without_summary": 1, "old_summary": 1, "few_topics": 1, "topics": 3, "small_topics": 2}
     answers = {
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],
         "/api/knowledge/todo": {
+            "counts": counts,
             "wanted": [{"ref": "arxiv:2301.00002", "cited_by": 3, "title": "Bottom quarks"}],
             "unsummarized": [
                 {"id": "arxiv-2401.00001", "title": "Charm at the LHC", "year": "2024", "cited_by": 2},
@@ -515,6 +524,8 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     tools = SwarmTools(None, "none", ToolsConfig(), client, task)
     assert tools.call("knowledge_topics", "{}") == "charm (2), jets (1)"
     assert tools.call("knowledge_todo", '{"topic": "charm"}') == (
+        "Documents of topic charm: 2; without a summary: 1; with one of an earlier version of them: 1; with fewer than "
+        "3 topics: 1. Their topics: 3; of 2 documents at most: 2.\n"
         "Papers that documents of topic charm cite and the base has not:\n"
         "  arXiv:2301.00002 (cited by 3) Bottom quarks\n"
         "Documents of topic charm without a summary, or with one of an earlier version of them, the most cited first:\n"
@@ -684,7 +695,8 @@ def test_your_claude_code_adds_a_file_of_yours_and_corrects_a_document_as_you(co
     assert tools.call("knowledge_tag", '{"document": "file-fit-1", "topics": ["fits"]}') == (
         "file-fit-1 has topics f9-notes, fits."
     )
-    assert posted[-1] == ("/api/knowledge/documents/file-fit-1/topics", {"topics": ["fits"], "replace": False})
+    sent = {"topics": ["fits"], "drop": [], "replace": False}
+    assert posted[-1] == ("/api/knowledge/documents/file-fit-1/topics", sent)
     tools.call("knowledge_remove", '{"document": "file-fit-1", "reason": "An old copy."}')  # the daemon says whose
     assert posted[-1] == ("/api/knowledge/documents/file-fit-1/remove", {"reason": "An old copy."})
     signed_out = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)

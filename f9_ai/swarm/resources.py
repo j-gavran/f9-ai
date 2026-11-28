@@ -32,7 +32,7 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import CopyError, give_back, make_copy, patched_files, repo_root
 from f9_ai.swarm.hub import check_crew, crew_text
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
-from f9_ai.swarm.knowledge import MAX_BYTES, TOPICS, KnowledgeError, check_date, import_said
+from f9_ai.swarm.knowledge import FEWEST_TOPICS, MAX_BYTES, TOPICS, KnowledgeError, check_date, import_said
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, token_path
 from f9_ai.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_ai.swarm.services import Service
@@ -72,7 +72,6 @@ AGENTS_GUIDE = (
     "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
 # What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
-FEWEST_TOPICS = 3  # that your Claude Code gives a document it adds, TOPICS at most, so that every one is found
 YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_add": (
         "Add to the knowledge base, as you: a source, such as an arXiv id, a DOI, an INSPIRE or CDS link, the address "
