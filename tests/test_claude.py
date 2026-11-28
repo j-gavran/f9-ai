@@ -32,6 +32,7 @@ def claude(tmp_path, monkeypatch):
     command.chmod(command.stat().st_mode | stat.S_IEXEC)
     arguments = tmp_path / "arguments.json"
     monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(arguments))
+    monkeypatch.setenv("FAKE_CLAUDE_PROMPT", str(tmp_path / "prompt.txt"))  # what it read on its input
     return ClaudeConfig(command=str(command), run_usd=0.5), arguments
 
 
@@ -88,7 +89,8 @@ def test_a_session_is_recorded_like_a_local_run(claude, tmp_path):
     final = ClaudeSession(config, MODEL, "low").execute(run, store)
 
     assert final == "main is in cli.py."
-    assert json.loads(arguments.read_text())[-1] == "Where is main?"
+    assert arguments.with_name("prompt.txt").read_text() == "Where is main?"  # on its input
+    assert "Where is main?" not in json.loads(arguments.read_text())
     assert (run.status, run.turns, run.tool_calls) == ("done", 2, 1)
     roles = [message["role"] for message in run.messages]
     assert roles == ["system", "user", "assistant", "tool", "assistant"]
@@ -234,6 +236,15 @@ def test_a_session_reads_anywhere_as_a_local_agent_does_and_writes_only_in_its_o
     assert read[read.index("--add-dir") + 1] == "/"
     assert not any(name.startswith("Edit") for name in read[read.index("--allowedTools") + 1].split(","))
     assert "--add-dir" not in session_command(config, MODEL, "none", None, options, tmp_path)  # no file tools
+
+
+def test_a_task_longer_than_linux_takes_as_an_argument_goes_whole_on_the_input(claude, tmp_path):
+    config, arguments = claude
+    task = "".join(f"Item {number}: a long briefing of an Admin with many items waiting.\n" for number in range(4000))
+    assert len(task.encode()) > 131072  # Linux refuses one argument longer than 128 KiB with E2BIG
+    run = Run.new(task, "read", tmp_path, system_prompt(tmp_path, "read"))
+    assert ClaudeSession(config, MODEL, "low").execute(run, RunStore(tmp_path / "runs")) == "main is in cli.py."
+    assert arguments.with_name("prompt.txt").read_text() == task
 
 
 def test_a_session_edits_in_the_working_directory_of_its_run_not_where_its_process_stands(claude, tmp_path):

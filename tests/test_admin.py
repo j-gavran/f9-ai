@@ -16,7 +16,7 @@ from f9_ai.swarm import admin as admin_module
 from f9_ai.swarm import executor as executor_module
 from f9_ai.swarm import forums, lifecycle
 from f9_ai.swarm import wake as wake_module
-from f9_ai.swarm.admin import SPECS, WAKE, AdminTools, briefing, order_file, write_private
+from f9_ai.swarm.admin import SPECS, WAKE, WAKE_RETRY, WAKE_RETRY_MAX, AdminTools, briefing, order_file, write_private
 from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.hub import Hub
@@ -45,7 +45,7 @@ def hub(config_file, tmp_path, fake_claude):
         roles=ROLES,
         crew=CREW,
         claude={"command": str(command), "run_usd": 0.5},
-        swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_wakes_per_hour": 2},
+        swarm={"dir": str(tmp_path / "swarms"), "admin_wait_minutes": 20, "admin_max_unread": 10},
     )
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 10.0)
@@ -261,18 +261,27 @@ def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     assert hub.desk.waiting() == []  # handled at the last wake, though still open
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     assert hub.desk.due(hub.desk.waiting())  # a blocker wakes it at once
-    for _ in range(2):
+    for _ in range(20):
         hub.board.log("wake", "hub", "swarm", "The Admin wakes.")
-    assert not hub.desk.due(hub.desk.waiting())  # two wakes an hour at most
-    with hub.board._write() as db:
-        db.execute("UPDATE events SET created = ?", (time.time() - 3700,))
-    assert hub.desk.due(hub.desk.waiting())
+    assert hub.desk.due(hub.desk.waiting())  # however many wakes the hour had
     hub.board.record_usage("admin", "claude", "admin", usd=1.0)
     assert not hub.desk.due(hub.desk.waiting())  # at the cap, more money is the user's decision
     hub.board.set("admin_mode", "manual")
     hub.board.set("budget_usd", "5")
     hub.desk.tick()
     assert not hub.desk.awake  # you are the Admin
+
+
+def test_ten_items_unread_wake_the_admin_at_once_however_recent(hub):
+    task = hub.board.add_task("admin", "Find the batch", role="worker")
+    hub.board.update_task(task, status="working", assignee="worker-1")  # the swarm is at work: no hurry
+    for number in range(9):
+        hub.post(WORKER, {"type": "question", "title": f"Q{number}", "body": "@admin which loss?"})
+    assert len(hub.desk.waiting()) == 9 and not hub.desk.due(hub.desk.waiting())  # they wait, for one wake
+    hub.post(WORKER, {"type": "question", "title": "Q9", "body": "@admin which loss?"})
+    assert hub.desk.due(hub.desk.waiting())  # the tenth wakes it at once
+    hub.board.set("admin_handled", str(time.time()))
+    assert not hub.desk.due(hub.desk.waiting())  # read at its last wake, though still open: none is unread
 
 
 def test_each_model_of_the_admin_wakes_at_its_own_effort(hub, monkeypatch):
@@ -409,7 +418,8 @@ def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
     assert server["args"][-2:] == [str(hub.directory), "admin"]
     assert server["env"]["F9_AI_TOKEN"] == (hub.directory / "admin.token").read_text().strip()
     assert server["env"]["F9_AI_TOKEN"] not in arguments
-    assert arguments[-1].startswith("Your briefing:\n\n# Goal\nFind the NaN\n")
+    assert (tmp_path / "prompt.txt").read_text().startswith("Your briefing:\n\n# Goal\nFind the NaN\n")  # on its input
+    assert not any("Your briefing" in argument for argument in arguments)
     last = json.loads(hub.board.get("last_wake"))
     assert (last["model"], last["status"], last["usd"], last["final"]) == ("big", "done", 0.0042, "main is in cli.py.")
     assert float(hub.board.get("admin_handled")) == pytest.approx(last["started"])
@@ -418,7 +428,7 @@ def test_a_wake_is_a_fresh_claude_session_with_the_admins_tools(hub, tmp_path):
     assert [event["kind"] for event in hub.board.events("swarm")][:1] == ["wake"]
 
 
-def test_a_failed_wake_is_metered_and_tried_again(hub, monkeypatch):
+def test_a_failed_wake_is_metered_and_tried_again_a_minute_later_then_twice_as_late(hub, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_END", "crash")
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
@@ -426,7 +436,22 @@ def test_a_failed_wake_is_metered_and_tried_again(hub, monkeypatch):
     assert json.loads(hub.board.get("last_wake"))["status"] == "error"
     assert hub.board.get("admin_handled") == ""
     assert "not logged in" in hub.board.events("swarm")[0]["reason"]
-    assert hub.desk.due(hub.desk.waiting())  # the blocker still waits, within the quota of wakes
+    assert float(hub.board.get("wake_retry")) == pytest.approx(time.time() + WAKE_RETRY, abs=5)
+    assert not hub.desk.due(hub.desk.waiting())  # not at every round
+    hub.board.set("wake_retry", str(time.time() - 1))
+    assert hub.desk.due(hub.desk.waiting())  # the blocker still waits
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert float(hub.board.get("wake_retry")) == pytest.approx(time.time() + 2 * WAKE_RETRY, abs=5)
+    hub.board.set("wake_failures", "9")
+    hub.desk.put_off()
+    assert float(hub.board.get("wake_retry")) == pytest.approx(time.time() + WAKE_RETRY_MAX, abs=5)
+    monkeypatch.setenv("FAKE_CLAUDE_END", "success")
+    hub.board.set("wake_retry", str(time.time() - 1))
+    hub.desk.tick()
+    hub.desk.join(10)
+    assert json.loads(hub.board.get("last_wake"))["status"] == "done"
+    assert (hub.board.get("wake_failures"), hub.board.get("wake_retry")) == ("", "")  # a wake that went well
 
 
 def test_a_wake_at_the_usage_limit_of_its_login_tells_its_runner(hub, monkeypatch, tmp_path):
@@ -440,6 +465,7 @@ def test_a_wake_at_the_usage_limit_of_its_login_tells_its_runner(hub, monkeypatc
     assert "The Claude login met its usage limit" in hub.board.events("swarm")[0]["reason"]
     assert (told(tmp_path)["window"], told(tmp_path)["resets"]) == ("five_hour", 1800000000)
     assert hub.desk.due(hub.desk.waiting())  # the blocker waits for the next wake, on a pledge if need be
+    assert hub.board.get("wake_retry") == ""  # at the next round
 
 
 def test_a_wake_pays_extra_usage_up_to_what_its_pool_gave_and_its_owners_login_counts_it(hub, monkeypatch, tmp_path):
@@ -536,7 +562,7 @@ def test_a_wake_that_leaves_no_result_is_an_error_to_try_again(hub, monkeypatch)
     hub.desk.tick()
     assert hub.desk.awake and hub.board.get("last_wake") == ""
     hub.crew.executor._processes[WAKE].code = 1
-    hub.desk.tick()  # takes it in, and wakes the Admin again for the blocker, within the quota
+    hub.desk.tick()  # takes it in; the next wake for the blocker tries again a minute later
     last = json.loads(hub.board.get("last_wake"))
     assert (last["status"], last["final"]) == ("error", "its process ended with code 1 and left no result")
     assert hub.board.get("admin_handled") == ""
@@ -607,19 +633,26 @@ def test_an_admin_on_a_local_or_cern_model_wakes_in_the_agents_loop_with_its_too
     assert result["final"] == "The blocker needs data: asked the worker." and result["input_tokens"] == 900
 
 
-def test_a_wake_that_cannot_start_says_why_once_and_the_round_goes_on(hub, monkeypatch):
+def test_a_wake_that_cannot_start_says_why_once_and_tries_again_later_not_at_every_round(hub, monkeypatch):
+    tried = []
+
     def refused(*args, **kwargs):
+        tried.append(kwargs.get("owner", False))
         raise RuntimeError("No runner can take a process on claude for the swarm now.")
 
     monkeypatch.setattr(hub.crew.executor, "start", refused)
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin"})
     hub.desk.tick()
     hub.desk.tick()
+    assert tried == [True, False]  # its owner's runner, then a pledge, once: no briefing at every round
     failed = [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake-failed"]
     no_runner = "No runner can take a process on claude for the swarm now."
     assert failed == [f"The Admin cannot wake on claude now: {no_runner} Nor on a pledge: {no_runner}"]
     assert not hub.desk.awake and hub.desk._wake is None
-    assert hub.desk.wakes_last_hour() == 0  # a wake that never started takes none of the wakes of an hour
+    hub.board.set("wake_retry", str(time.time() - 1))
+    hub.desk.tick()
+    assert tried == [True, False, True, False] and len(failed) == 1  # said once
+    assert float(hub.board.get("wake_retry")) == pytest.approx(time.time() + 2 * WAKE_RETRY, abs=5)
 
 
 def test_its_owner_or_a_master_wakes_the_admin_now_whatever_waits_but_not_past_its_cap(hub):

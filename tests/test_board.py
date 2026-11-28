@@ -177,6 +177,45 @@ def test_tasks_messages_events_and_inbox(board):
     assert [entry["id"] for entry in board.inbox("admin")] == [item + 1]
 
 
+def test_the_task_list_a_round_reads_again_and_again_is_read_anew_after_any_write(board):
+    first = board.add_task("admin", "Find the NaN", role="worker")
+    assert [task["title"] for task in board.tasks()] == ["Find the NaN"]
+    listed = board.tasks()
+    listed[0]["title"] = "changed by a reader"
+    listed.append({"id": 0})
+    assert [task["title"] for task in board.tasks()] == ["Find the NaN"]  # each read is a copy of its own
+    board.update_task(first, status="working", assignee="worker-1")
+    assert board.tasks()[0]["assignee"] == "worker-1"  # the same read again, anew after the write
+    assert board.tasks("working")[0]["assignee"] == "worker-1" and board.tasks("open") == []
+    assert board.busy_times().keys() == {"worker-1"}
+    board.update_task(first, calls=["read_file({})"] * 5)
+    assert "calls" not in board.tasks()[0] and board.get_task(first)["calls"] == ["read_file({})"] * 5
+    with board._write() as db:  # any write, as a test or a migration makes it
+        db.execute("UPDATE tasks SET title = 'Find the batch' WHERE id = ? AND forum = ?", (first, board.forum))
+    assert [task["title"] for task in board.tasks()] == ["Find the batch"]
+    assert [actor["name"] for actor in board.actors()] == []
+    board.add_actor("worker-2", "member", role="worker")
+    assert [actor["name"] for actor in board.actors()] == ["worker-2"]
+    other = board.scope("other")  # another subforum, on the same connection and its kept reads
+    other.add_task("admin", "Elsewhere", role="worker")
+    assert [task["title"] for task in other.tasks()] == ["Elsewhere"]
+    assert [task["title"] for task in board.tasks()] == ["Find the batch"]
+
+
+def test_the_dashboard_finds_each_input_and_result_by_its_key_not_among_every_task_and_post(board, monkeypatch):
+    plans = []
+    one = board._one
+
+    def explained(query, *args):
+        plans.append(" | ".join(str(row["detail"]) for row in board._all(f"EXPLAIN QUERY PLAN {query}", *args)))
+        return one(query, *args)
+
+    monkeypatch.setattr(board, "_one", explained)
+    board.teamwork()
+    assert "SEARCH d USING INDEX sqlite_autoindex_tasks_1 (forum=? AND id=?)" in plans[3]  # 4 s for 2200 tasks
+    assert "SEARCH a EXISTS USING INDEX sqlite_autoindex_posts_1 (forum=? AND id=?)" in plans[2]
+
+
 def test_a_board_made_before_a_column_gets_it_when_it_opens(tmp_path):
     path = tmp_path / "swarm.db"
     Board(path).close()

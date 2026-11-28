@@ -1,12 +1,12 @@
 """Stand-in for `claude -p --output-format stream-json`: prints a scripted session as stream events.
 
-It writes its arguments to $FAKE_CLAUDE_ARGS, and $FAKE_CLAUDE_END picks the ending: success (default),
-error (a failed result), crash (no result, an error on stderr and exit code 1), limit (the login's usage limit met,
-as Claude Code tells it: a rejected rate_limit_event, then a result that says so), limit-text (the result alone),
-limit-crash (no result, the limit on stderr), rejected-done (a rejected rate_limit_event, and a session that ends
-well all the same), overage (the subscription spent after the first turn: its second goes on on extra usage, as
-Claude Code tells it), overage-reset (and the subscription back after it, for a third turn) or key (on a key of
-Anthropic's API, as its first event says: every token paid).
+It writes its arguments to $FAKE_CLAUDE_ARGS and the prompt of its input to $FAKE_CLAUDE_PROMPT, if set, and
+$FAKE_CLAUDE_END picks the ending: success (default), error (a failed result), crash (no result, an error on stderr
+and exit code 1), limit (the login's usage limit met, as Claude Code tells it: a rejected rate_limit_event, then a
+result that says so), limit-text (the result alone), limit-crash (no result, the limit on stderr), rejected-done (a
+rejected rate_limit_event, and a session that ends well all the same), overage (the subscription spent after the
+first turn: its second goes on on extra usage, as Claude Code tells it), overage-reset (and the subscription back
+after it, for a third turn) or key (on a key of Anthropic's API, as its first event says: every token paid).
 """
 
 import json
@@ -22,6 +22,16 @@ def emit(event):
 if __name__ == "__main__":
     with open(os.environ["FAKE_CLAUDE_ARGS"], "w") as f:
         json.dump(sys.argv[1:], f)
+    # The prompt on its input, as F9 AI gives it, which it writes to $FAKE_CLAUDE_PROMPT; none ends it as Claude Code.
+    prompt = sys.stdin.read()
+    if not prompt.strip():
+        sys.stderr.write(
+            "Error: Input must be provided either through stdin or as a prompt argument when using --print\n"
+        )
+        sys.exit(1)
+    if os.environ.get("FAKE_CLAUDE_PROMPT"):
+        with open(os.environ["FAKE_CLAUDE_PROMPT"], "w") as f:
+            f.write(prompt)
     end = os.environ.get("FAKE_CLAUDE_END", "success")
     if "--json-schema" in sys.argv:
         # A single-shot call: one result, with the answer of $FAKE_CLAUDE_OUTPUT as its structured output.
