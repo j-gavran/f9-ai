@@ -70,6 +70,12 @@ KINDS = ("arxiv", "web", "doi", "pdf", "file")  # of the documents the base adds
 # The index's summarized of a document whose summary is of an earlier version of it, which came again with another
 # text: 0 for none, 1 for one of now.
 OLD_SUMMARY = 2
+# What the base writes around a summary itself, which an agent that rewrote one it read sends back: its heading, the
+# section of its conclusions, which knowledge_summarize takes on their own, and the line that says by whom.
+SUMMARY_HEADING = re.compile(r"\A\s*#\s+Summary\s*$", re.MULTILINE | re.IGNORECASE)
+CONCLUSIONS_HEADING = re.compile(r"^##\s+Conclusions?\s*$", re.MULTILINE | re.IGNORECASE)
+NEXT_HEADING = re.compile(r"^##?\s", re.MULTILINE)
+BY_LINE = re.compile(r"^_By .+, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\._\s*$", re.MULTILINE)
 HAND_WRITTEN = (
     "Written in the folder by hand, not added by the knowledge base: it keeps external sources only, which "
     "knowledge_add brings; what the agents write goes on the board."
@@ -107,6 +113,8 @@ RECORDS_KEPT = 5000  # arXiv records kept from searches and prefetches for the a
 SEARCH_SECONDS = 3600.0  # an arXiv search asked again within this takes its last answer
 SEARCHES_KEPT = 500  # arXiv searches kept for that, the newest
 TOPICS = 10  # of a document, at most, and as few as fit it, none at the least
+FEWEST_TOPICS = 3  # of a document that is well found: what your Claude Code gives one it adds, and todo counts
+FEW_DOCUMENTS = 2  # of a topic, at most, that todo counts as small: one that may merge into a broader topic
 TOPIC_CHARS = 64  # of a topic, cut after a whole word
 WALL_CHARS = 3000  # of text, at most, of a page that checks whether a person asks: a document's page has more
 EMPTY_CHARS = 100  # of text, at least, of a page of a document: one with less is filled by JavaScript, or empty
@@ -1795,14 +1803,15 @@ class Knowledge:
         """Keep the summary and the conclusions that `who` wrote of document `doc`, and file it under `topics` too,
         besides those it has: TOPICS in all at most.
         """
-        if not summary.strip() or not conclusions.strip():
+        summary, conclusions = own_words(summary), own_words(conclusions, conclusions=True)
+        if not summary or not conclusions:
             raise KnowledgeError("Give both a summary and the conclusions.")
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
             stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime())
             where = f" in {forum}" if forum else ""
-            text = f"# Summary\n\n{summary.strip()}\n\n## Conclusions\n\n{conclusions.strip()}\n\n_By {who}{where}, {stamp}._\n"
+            text = f"# Summary\n\n{summary}\n\n## Conclusions\n\n{conclusions}\n\n_By {who}{where}, {stamp}._\n"
             _write(folder / "summary.md", text)
             meta["topics"] = clean_topics([*(meta.get("topics") or []), *(topics or [])])
             meta["summarized_by"] = who
@@ -1814,14 +1823,25 @@ class Knowledge:
             self._write_index()
             return self.get(doc)
 
-    def tag(self, doc: str, topics: list[str], who: str, forum: str = "", replace: bool = False) -> list[str]:
-        """File document `doc` under `topics` too, besides those it has, or under those alone if `replace`, and return
-        its topics. Its passages stay as they are, and so do their vectors.
+    def tag(
+        self,
+        doc: str,
+        topics: list[str],
+        who: str,
+        forum: str = "",
+        replace: bool = False,
+        drop: list[str] | None = None,
+    ) -> list[str]:
+        """File document `doc` under `topics` too, besides those it has, or under those alone if `replace`, and under
+        none of `drop`; return its topics. A merge of one topic into another changes nothing else of a list that
+        another writer may have changed since it was read. Its passages stay as they are, and so do their vectors.
         """
+        gone = {topic_name(str(topic)) for topic in drop or []}
         with self._lock:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
-            merged = clean_topics([*([] if replace else meta.get("topics") or []), *topics])
+            given = [*([] if replace else meta.get("topics") or []), *topics]
+            merged = clean_topics([topic for topic in given if topic_name(str(topic)) not in gone])
             if merged != meta.get("topics", []):
                 meta["topics"] = merged
                 _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
@@ -2669,7 +2689,21 @@ class Knowledge:
             ),
             key=lambda entry: (-entry["cited_by"], entry["id"]),
         )
-        return {"wanted": wanted, "unsummarized": unsummarized[:most], "topic": topic}
+        counts = {"documents": 0, "without_summary": 0, "old_summary": 0, "few_topics": 0}
+        uses: dict[str, int] = {}  # by topic, its documents
+        for row in rows:
+            if row["id"] not in mine:
+                continue
+            names = json.loads(row["topics"])
+            counts["documents"] += 1
+            counts["without_summary"] += int(row["summarized"] == 0)
+            counts["old_summary"] += int(row["summarized"] == OLD_SUMMARY)
+            counts["few_topics"] += int(len(names) < FEWEST_TOPICS)
+            for name in names:
+                uses[name] = uses.get(name, 0) + 1
+        counts["topics"] = len(uses)
+        counts["small_topics"] = sum(1 for used in uses.values() if used <= FEW_DOCUMENTS)
+        return {"wanted": wanted, "unsummarized": unsummarized[:most], "topic": topic, "counts": counts}
 
     def arxiv_search(self, query: str, most: int = 10) -> list[dict[str, Any]]:
         """Return up to `most` papers of arXiv that match `query`, in arXiv's query language, the most relevant first:
@@ -3015,6 +3049,21 @@ def added_by(document: dict[str, Any]) -> str:
     if user and agent and agent != user:
         return f"{user} ({agent}{where})"
     return f"{user or agent or '?'}{where}"
+
+
+def own_words(text: str, conclusions: bool = False) -> str:
+    """Return `text`, a summary as an agent wrote it, or with `conclusions` its conclusions, without what the base
+    writes around them itself: the heading of the summary, the section of its conclusions, which come on their own,
+    or their heading, and the line that says by whom. An agent that rewrote a summary it read would double them.
+    """
+    text = BY_LINE.sub("", SUMMARY_HEADING.sub("", text))
+    found = CONCLUSIONS_HEADING.search(text)
+    if found is not None and conclusions:
+        text = text[: found.start()] + text[found.end() :]
+    elif found is not None:
+        after = NEXT_HEADING.search(text, found.end())
+        text = text[: found.start()] + (text[after.start() :] if after is not None else "")
+    return text.strip()
 
 
 def clean_topics(topics: Any) -> list[str]:

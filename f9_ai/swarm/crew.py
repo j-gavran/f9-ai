@@ -6,6 +6,7 @@ Plain code, no model: assignment by priority, budgets, loops and stalls are all 
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -288,6 +289,9 @@ class Crew:
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         self._findings_checked = 0.0  # when the hub last looked for findings that work came to build on
         self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
+        # A lock per task for its report: one sent again while its first waits, such as on a slow board, gets its post.
+        self._reports = threading.Lock()
+        self._reporting: dict[int, threading.Lock] = {}
         (directory / "logs").mkdir(exist_ok=True)
         taken = {name: self.skill_of(name, skill) for name, skill in self.taken_skills().items()}
         if taken:  # the skills of the library that this subforum took; a new dict, which no other config shares
@@ -3021,11 +3025,25 @@ class Crew:
         )
 
     def report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any = None) -> dict[str, Any]:
-        """Finish an agent's task with its report, and return the post that holds it.
+        """Finish an agent's task with its report, and return the post that holds it: that of its first report, when
+        the agent reports again, as after a call that timed out but went in.
 
         `post` is the hub's posting function, so a report goes through the same checks as any post, and `settle`
         its function that decides conclusions, for the deputy's acceptances.
         """
+        number = int(data.get("task") or 0)
+        with self._reports:
+            lock = self._reporting.setdefault(number, threading.Lock())
+        with lock:
+            task = self.board.get_task(number)
+            if task is not None and task["assignee"] == actor.name and task["status"] != "working" and task["result"]:
+                first = self.board.get_post(int(task["result"]))
+                if first is not None and first["author"] == actor.name:
+                    return {"post": first["id"], "status": task["status"]}
+            return self._report(actor, data, post, settle)
+
+    def _report(self, actor: Actor, data: dict[str, Any], post: Any, settle: Any) -> dict[str, Any]:
+        """Finish an agent's task with its report, once, and return the post that holds it."""
         task = self.own_task(actor, data.get("task"))
         if task["kind"] in TITLED_KINDS and not data.get("fallback"):
             self.plain_title(actor.name, task["id"], str(data.get("title", "")))

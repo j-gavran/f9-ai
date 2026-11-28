@@ -491,10 +491,59 @@ def test_the_todo_says_what_the_base_lacks_and_what_waits_for_a_summary(kb, web)
     kb.summarize(other, "Bottom.", "- B.", "researcher-1", topics=["b-quarks", "lhc", "hadrons"])
     assert [entry["id"] for entry in kb.todo()["unsummarized"]] == [paper]
     assert kb.todo(topic="charm")["wanted"] == [{"ref": "doi:10.1000/xyz.1", "cited_by": 1, "title": ""}]
-    assert kb.todo(topic="bottom") == {"wanted": [], "unsummarized": [], "topic": "bottom"}  # of the topic alone
+    none = {"documents": 0, "without_summary": 0, "old_summary": 0, "few_topics": 0, "topics": 0, "small_topics": 0}
+    assert kb.todo(topic="bottom") == {"wanted": [], "unsummarized": [], "topic": "bottom", "counts": none}
     kb.remove(other, "A test.", "jang")
     del web.pages[f"{API}?id_list=2301.00002&max_results=1"]  # arXiv does not answer: the ids, without titles
     assert kb.todo()["wanted"][0] == {"ref": "arxiv:2301.00002", "cited_by": 1, "title": ""}
+
+
+def test_the_todo_counts_what_the_base_lacks(kb):
+    def note(name: str, text: str) -> dict:
+        content = base64.b64encode(f"<html><title>{name}</title><p>{text}</p></html>".encode()).decode()
+        return kb.add("", "miham", content=content, filename=f"{name}.html", topics=["notes"])
+
+    first, second, third = note("a", "One."), note("b", "Two."), note("c", "Three.")
+    kb.summarize(first["id"], "A.", "- A.", "librarian-1", topics=["averaging", "weights"])
+    kb.summarize(second["id"], "B.", "- B.", "librarian-1", topics=["averaging"])
+    note("b", "Two, edited.")  # its summary is of an earlier version now
+    counts = kb.todo()["counts"]
+    assert counts == {
+        "documents": 3, "without_summary": 1, "old_summary": 1, "few_topics": 2, "topics": 3, "small_topics": 2,
+    }  # fmt: skip
+    assert [entry["id"] for entry in kb.todo()["unsummarized"]] == sorted([second["id"], third["id"]])
+    assert kb.todo(topic="weights")["counts"]["documents"] == 1  # of the topic alone
+
+
+def test_a_merge_drops_one_topic_and_keeps_what_another_writer_added_since(kb):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["zz-to-4l", "lhc"])["id"]
+    kb.tag(paper, ["higgs"], "librarian-1")  # another writer, after the merger read [zz-to-4l, lhc]
+    assert kb.tag(paper, ["zz-production"], "librarian-2", drop=["ZZ to 4l"]) == ["lhc", "higgs", "zz-production"]
+    assert kb.tag(paper, [], "librarian-2", drop=["lhc", "absent"]) == ["higgs", "zz-production"]
+    assert kb.tag(paper, ["lhc"], "librarian-2", drop=["lhc"]) == ["higgs", "zz-production"]  # off, as drop says
+    lines = len((kb.folder / "log.jsonl").read_text().splitlines())
+    assert kb.tag(paper, [], "librarian-2", drop=["absent"]) == ["higgs", "zz-production"]
+    assert len((kb.folder / "log.jsonl").read_text().splitlines()) == lines  # nothing changed: nothing logged
+    kb.tag(paper, [f"topic {number}" for number in range(10)], "jang", replace=True)  # full
+    found = kb.tag(paper, ["kept"], "librarian-2", drop=["topic 3"])
+    assert len(found) == 10 and "kept" in found and "topic-3" not in found  # dropped before the new one counts
+
+
+def test_a_summary_sent_back_with_what_the_base_writes_around_it_has_each_once(kb):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["charm"])["id"]
+    kb.summarize(paper, "## Introduction\n\nCharm.\n\n## Main points\n\n- Jets.", "- 1.2 times the SM.", "librarian-1")
+    written = (kb.documents_dir / paper / "summary.md").read_text()
+    kb.summarize(paper, written, "## Conclusions\n\n- 1.3 times the SM.", "librarian-2")  # the whole file, read back
+    text = (kb.documents_dir / paper / "summary.md").read_text()
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    assert headings == ["# Summary", "## Introduction", "## Main points", "## Conclusions"]
+    assert "1.3 times the SM." in text and "1.2 times" not in text and text.count("_By ") == 1
+    inside = "## Introduction\n\nCharm.\n\n## Conclusions\n\n- Old.\n\n## Main points\n\n- Jets."
+    kb.summarize(paper, inside, "- New.", "librarian-3")  # a section after its conclusions stays
+    text = (kb.documents_dir / paper / "summary.md").read_text()
+    assert "- Jets." in text and "- Old." not in text and text.count("## Conclusions") == 1
+    with pytest.raises(KnowledgeError, match="Give both a summary and the conclusions"):
+        kb.summarize(paper, "# Summary\n\n## Conclusions\n\n- Only these.", "- These.", "librarian-3")
 
 
 def test_topics_are_short_lowercase_words_cut_after_a_whole_word():

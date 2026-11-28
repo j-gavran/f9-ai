@@ -1670,8 +1670,8 @@ class Swarm:
                 )  # fmt: skip
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "topics":
                 allow("knowledge_tag")
-                topics = listed(data.get("topics"))
-                return {"topics": base.tag(parts[1], topics, who, forum, replace=bool(data.get("replace")))}
+                topics, drop = listed(data.get("topics")), listed(data.get("drop"))
+                return {"topics": base.tag(parts[1], topics, who, forum, bool(data.get("replace")), drop)}
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "edit":
                 allow("knowledge_edit")
                 changes = {key: value for key, value in data.items() if key != "reason"}
