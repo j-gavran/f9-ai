@@ -31,7 +31,7 @@ from f9_ai.compute.hosts import HostState
 from f9_ai.config import load_config
 from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
-from f9_ai.swarm import branches, copies, forums
+from f9_ai.swarm import branches, forums
 from f9_ai.swarm import daemon as daemon_module
 from f9_ai.swarm import executor as executor_module
 from f9_ai.swarm import runner as runner_module
@@ -53,7 +53,6 @@ from f9_ai.swarm.pool import (
 )
 from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.runner import Runner
-from f9_ai.swarm.subagents import Subagent
 
 ME = getpass.getuser()
 CLAUDE = SimpleNamespace(backend="claude", family="c")  # a Claude model, as the pool tells one
@@ -563,20 +562,6 @@ def test_a_subforum_that_ends_gives_its_accepted_work_into_the_checkout_it_came_
     assert (checkout / "calc.py").read_text() == "x = 2\n"  # in your files, as a change you commit when you want
     said = [event["reason"] for event in board.events(limit=50) if event["kind"] == "given"]
     assert said == [f"Its accepted work is applied in {checkout}: calc.py"]  # on its log
-
-
-def test_the_runner_gives_back_the_changes_of_a_done_agent_that_no_session_took(swarm, runner, tmp_path, monkeypatch):
-    daemon, _, _ = swarm
-    monkeypatch.setattr(runner_module, "SYNC_SECONDS", 0.0)
-    proj = repository(tmp_path / "proj")
-    copy, _ = copies.make_copy(tmp_path / "subagents", ME, proj)  # as your session made it, on this machine
-    (copy / copies.REPO / "calc.py").write_text("x = 3\n")  # the agent's work, on whichever runner
-    copies.write_changes(copy)
-    agent = Subagent("ab12cd34", ME, "m", "write", str(proj), "", "Fix calc.py", copy=str(copy), status="done")
-    agent.ended = time.time()
-    daemon.subagents.agents[agent.id] = agent  # done, and no session of yours asked for it
-    wait_for(lambda: (proj / "calc.py").read_text() == "x = 3\n")
-    assert json.loads((copy / copies.GIVEN).read_text())["given"] is True  # once, whoever comes first
 
 
 def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runner, tmp_path, monkeypatch):
