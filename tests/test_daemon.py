@@ -239,6 +239,11 @@ def test_a_slow_request_is_logged_with_its_path_and_never_its_token(swarm, monke
     monkeypatch.setattr(daemon_module, "SLOW_SECONDS", 0.0)
     assert httpx.get(f"{url}/api/front", params={"token": token}).status_code == 200
     assert "GET /api/front took " in caplog.text and token not in caplog.text
+    caplog.clear()
+    hello = {"user": ME, "host": "pc", "ready": {}, "cern_ends": 0}
+    runner = httpx.post(f"{url}/runner/hello", params={"token": token}, json=hello).json()["runner"]
+    assert httpx.post(f"{url}/runner/poll", params={"token": runner}, json={"wait": 0}).status_code == 200
+    assert "/runner/poll" not in caplog.text  # a runner's poll waits for work on purpose
 
 
 def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_path):

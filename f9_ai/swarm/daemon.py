@@ -118,6 +118,7 @@ KATEX = WEB / "katex"  # KaTeX, which typesets the knowledge base's math on the 
 STATIC = {".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2"}  # the kinds of file the daemon serves
 GZIP_BYTES = 32_000  # an answer this long goes compressed, to a client that takes gzip: the knowledge base's graph
 SLOW_SECONDS = 2.0  # a request that takes longer is logged with its path: what holds up the others
+WAITING = ("/runner/poll",)  # requests that wait on purpose, for work: never logged as slow
 RUN_ON = ("any", "owner")
 BACKUP_SECONDS = 86400.0  # a copy of the board a day
 FOLDER_SECONDS = 600.0  # for a runner to make the folder of a new subforum, with the copy of its repository
@@ -2148,7 +2149,8 @@ class DaemonHandler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"{type(e).__name__}: {e}"})
         finally:
             took = time.monotonic() - start
-            if took > SLOW_SECONDS:  # its path and subforum, never its query, which may hold a token
+            # Its path and subforum, never its query, which may hold a token; not a poll, which waits on purpose.
+            if took > SLOW_SECONDS and url.path not in WAITING:
                 forum = self.headers.get(FORUM_HEADER, "")
                 logger.warning(f"{method} {url.path}{f' of {forum}' if forum else ''} took {took:.1f} s")
 
