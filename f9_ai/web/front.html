@@ -2390,8 +2390,9 @@ const KB_EDGES = {similar: "close in meaning", links: "names", cites: "cites", t
 // documents.
 const KB_PULL = {similar: 1, links: 0.6};
 // The colors of the most used topics; a document takes that of the first of its topics that has one.
+// The last five lie at least 15 apart in OKLab (x100) from all the others and from the grey of the rest.
 const KB_TOPIC_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#59a14f", "#b07aa1", "#edc948", "#76b7b2", "#ff9da7",
-  "#9c755f", "#2f8f9d"];
+  "#9c755f", "#2f8f9d", "#941fb1", "#f277fe", "#805ef9", "#b60152", "#576d07"];
 // How a document connects to another, as its panel says: the kinds of lines, and those of the other way round.
 const KB_LINKS = {...KB_EDGES, "cited by": "cited by", "named by": "named by"};
 const KB_COLUMNS = {title: "Title", kind: "Kind", date: "Date", added: "Added", user: "Added by"};  // the list sorts by them
@@ -2406,7 +2407,7 @@ const KB_PLACES = "f9-ai-kb-places-2";     // where this browser keeps the layou
 const KB_MAP_TOPICS = 120;  // topics on the map of the topics, the most used: any other is a search away
 const KB_MAP_LINKS = 2;  // lines of a topic on that map at least, to those it shares the most documents with
 const KB_NEAR = 60;  // documents around one at most, besides it
-const KB_MARKS = 12;  // topics marked on a part of the base, the most used of its documents
+const KB_MARKS = 15;  // topics marked on a part of the base, the most used of its documents, each in its color
 const KB_HITS = 30;  // documents a search shows
 const KB_TRAIL = 6;  // steps of the way to a part of the base that its address keeps, the latest
 const KB_FRESH = 60000;  // ms the page uses the graph of the base again before it asks for it anew
@@ -3327,7 +3328,7 @@ function kbLabels(ctx, palette, focus, near, dim) {
   const first = [focus, KB.byId[KB.selected], ...[...(KB.lit || [])].map((id) => KB.byId[id]), ...neighbours];
   const chosen = new Set(first);
   // Zoomed out, the biggest topics and the documents cited most; closer, more of each.
-  const topics = view.k < 0.3 ? 12 : view.k < 0.6 ? 25 : view.k < 1.2 ? 60 : Infinity;
+  const topics = view.k < 0.3 ? KB_MARKS : view.k < 0.6 ? 25 : view.k < 1.2 ? 60 : Infinity;
   const docs = view.k < 0.4 ? 12 : view.k < 0.8 ? 40 : Infinity;
   const all = KB.nodes.length <= KB_ALL_TITLES;
   const seen = new Set();
