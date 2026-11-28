@@ -61,6 +61,8 @@ AREA_AGENTS = 6  # agents that do work, from which the briefing suggests areas t
 AREA_TASKS = 10  # or tasks of work open or under way
 AREA_STRAYS = 3  # tasks of work open or under way in no subforum, while some are open, from which the briefing says so
 WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
+WAKE_RETRY = 60.0  # seconds after a wake that failed, or could not start, before the next: twice as long after
+WAKE_RETRY_MAX = 900.0  # each failure in a row, up to a quarter of an hour
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
 CODE_BASE = (
     "The swarm has a code base: git repositories the users added, such as the group's analysis code, each indexed by "
@@ -1341,23 +1343,19 @@ class AdminDesk:
         handled = float(self.board.get("admin_handled", "0"))
         return [item for item in self.board.inbox("admin") if item["created"] > handled]
 
-    def wakes_last_hour(self) -> int:
-        """Return how many wakes started in the last hour."""
-        count = 0
-        for event in self.board.events("swarm"):
-            if event["kind"] == "wake" and time.time() - event["created"] < 3600:
-                count += 1
-        return count
-
     def due(self, waiting: list[dict[str, Any]]) -> bool:
-        """Return whether `waiting` should wake the Admin now."""
+        """Return whether `waiting` should wake the Admin now: at once for `admin_max_unread` items or more, an urgent
+        one or a swarm that waits for it alone, else once the oldest waited `admin_wait_minutes`; but not before a
+        failed wake's retry, nor past the cap of dollars.
+        """
         if not waiting or self.board.get("status") not in ("running", "paused"):
             return False
-        urgent = any(item["stakes"] >= URGENT for item in waiting) or self.stalled()
+        many = len(waiting) >= self.settings.admin_max_unread
+        urgent = many or any(item["stakes"] >= URGENT for item in waiting) or self.stalled()
         oldest = min(item["created"] for item in waiting)
         if not urgent and time.time() - oldest < self.settings.admin_wait_minutes * 60:
             return False
-        if self.wakes_last_hour() >= self.settings.admin_wakes_per_hour:
+        if time.time() < float(self.board.get("wake_retry") or 0):
             return False
         # At the cap, more money is the user's decision: a wake would spend past it. A cap of 0 is none.
         cap = float(self.board.get("budget_usd", "0"))
@@ -1472,11 +1470,12 @@ class AdminDesk:
                     self.executor.start(WAKE, "f9_ai.swarm.wake", args, env, log, model=model.name)
                 except RuntimeError as e:
                     raise RuntimeError(f"{mine} Nor on a pledge: {e}") from e
-        except RuntimeError as e:  # the next round tries again
+        except RuntimeError as e:  # a later round tries again
             why = f"The Admin cannot wake on {model.name} now: {e}"
             if self.board.get("wake_blocked") != why:
                 self.board.set("wake_blocked", why)
-                self.board.log("wake-failed", "hub", "swarm", why)  # no wake: the cap of an hour counts none
+                self.board.log("wake-failed", "hub", "swarm", why)
+            self.put_off()
             return
         self.board.set("wake_blocked", "")
         self._wake = (stamp, started, own)
@@ -1517,11 +1516,24 @@ class AdminDesk:
             self.board.record_tools("admin", tool_counts(result.get("tools")), "board")
         if result.get("status") == "done":
             self.board.set("admin_handled", str(started))
+            self.board.set("wake_failures", "")
+            self.board.set("wake_retry", "")
+        elif not result.get("limited"):  # at its login's limit, the next round wakes it on a pledge, if one has room
+            self.put_off()
         last = {"run": result.get("run"), "model": model, "status": result.get("status"), "usd": result.get("usd", 0.0)}
         final = result.get("final") or result.get("error")
         self.board.set(
             "last_wake", json.dumps({**last, "started": started, "turns": result.get("turns", 0), "final": final})
         )
+
+    def put_off(self) -> None:
+        """Put off the next wake after one that failed or could not start: by WAKE_RETRY, twice as long after each
+        failure in a row, up to WAKE_RETRY_MAX. A wake that fails again and again costs no briefing at every round, nor
+        a session each time; its owner's wake starts at once all the same.
+        """
+        failures = int(self.board.get("wake_failures") or 0) + 1
+        self.board.set("wake_failures", str(failures))
+        self.board.set("wake_retry", str(time.time() + min(WAKE_RETRY * 2 ** (failures - 1), WAKE_RETRY_MAX)))
 
     def join(self, timeout: float) -> None:
         """Wait at most `timeout` seconds for a running wake to end, and take it in."""

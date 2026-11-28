@@ -178,10 +178,13 @@ def running(swarm_config, monkeypatch):
 
 @pytest.fixture
 def fake_claude(tmp_path, monkeypatch):
-    """Return a `claude` command that runs tests/fake_claude.py, which writes its arguments to the file returned too."""
+    """Return a `claude` command that runs tests/fake_claude.py, which writes its arguments to the file returned too,
+    and the prompt of its input to prompt.txt beside it.
+    """
     command = tmp_path / "claude"
     command.write_text(f'#!/bin/sh\nexec {sys.executable} {Path(__file__).with_name("fake_claude.py")} "$@"\n')
     command.chmod(command.stat().st_mode | stat.S_IEXEC)
     arguments = tmp_path / "arguments.json"
     monkeypatch.setenv("FAKE_CLAUDE_ARGS", str(arguments))
+    monkeypatch.setenv("FAKE_CLAUDE_PROMPT", str(tmp_path / "prompt.txt"))
     return command, arguments

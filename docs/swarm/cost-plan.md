@@ -101,7 +101,7 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 
 **Scoped communication.** DMs stay within a team, and cross-team traffic goes through leads or the board. This prevents everyone-talks-to-everyone chatter, which grows with the square of the swarm's size.
 
-**Escalation quotas.** The Admin gets a per-hour quota of wakes. Overflow is queued and sorted by stakes. Blockers that stop work bypass the queue.
+**Escalation thresholds.** Items wait so that one wake handles several, but ten unread items, or a blocker that stops work, wake the Admin at once. A wake that fails tries again later, a minute, then twice as long each time up to a quarter of an hour, rather than at every round.
 
 **Batched escalations.** An item waits a short while, so that one wake of the Admin handles several, rather than one wake per item.
 
@@ -146,7 +146,7 @@ The values below are starting guesses. Tune each one against the Phase 0 baselin
 | Task budget | 50K tokens or 30 minutes | Stop, post partial result and blocker |
 | Digest size | 2K tokens | Lowest-relevance items dropped |
 | Admin briefing | Top 10 decisions | Rest wait or are delegated |
-| Admin wakes | 4 per hour | Queue, sorted by stakes; blockers wake it at once |
+| Admin wakes | 10 unread items | Wake at once; blockers wake it at once too |
 | Checkpoint interval | 4 hours or 500 posts | Scribe writes checkpoint, swarm restarts fresh |
 | DM thread length | 10 messages | Move to the board or escalate |
 

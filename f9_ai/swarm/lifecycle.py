@@ -54,7 +54,7 @@ class SwarmConfig:
     attempts: int = 2  # runs of a task that end without a report, by a crash or a stall, before it fails for good
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
-    admin_wakes_per_hour: int = 4
+    admin_max_unread: int = 10  # so many items unread wake the Admin at once, however recent
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
@@ -105,7 +105,7 @@ class SwarmConfig:
         if self.stall_minutes <= 0 or self.attempts < 1 or self.max_runs < 1:
             raise ValueError("swarm.stall_minutes, swarm.attempts and swarm.max_runs must be positive.")
         self.admin_wait_minutes = float(self.admin_wait_minutes)
-        self.admin_wakes_per_hour = int(self.admin_wakes_per_hour)
+        self.admin_max_unread = int(self.admin_max_unread)
         for name in ("narrow_workers",):
             setattr(self, name, int(getattr(self, name)))
             if getattr(self, name) < 1:
@@ -140,8 +140,8 @@ class SwarmConfig:
         self.stall_hours = float(self.stall_hours)
         if self.stall_hours <= 0:
             raise ValueError("swarm.stall_hours must be positive.")
-        if self.admin_wait_minutes < 0 or self.admin_wakes_per_hour < 1:
-            raise ValueError("swarm.admin_wakes_per_hour must be positive, admin_wait_minutes not negative.")
+        if self.admin_wait_minutes < 0 or self.admin_max_unread < 1:
+            raise ValueError("swarm.admin_max_unread must be positive, admin_wait_minutes not negative.")
         self.dir = str(self.dir)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
         positive = ("notify_at", "refresh", "meter_every")

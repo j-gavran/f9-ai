@@ -440,6 +440,9 @@ class Board:
         if wal:  # one that others read, such as a backup, while it writes: on a local disk alone, never a network one
             self._db.execute("PRAGMA journal_mode=WAL")
         self._shown: dict[str, float] = {}  # when the version of each subforum last moved, shared by its scopes
+        # The rows of the reads a round repeats most, by query and arguments, with the board's count of changed rows
+        # when read: good until a write changes one. Shared by the scopes, as their connection is.
+        self._kept: dict[tuple[Any, ...], tuple[int, list[dict[str, Any]]]] = {}
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._set_aside()
@@ -460,6 +463,10 @@ class Board:
             for key in DROPPED_SETTINGS:
                 self._db.execute("DELETE FROM meta WHERE forum = ? AND key = ?", (EVERYWHERE, key))
             self._move_in()
+            # The columns of the task list: not the last calls of each task, which only its heartbeat checks, and
+            # which made more than half of the list of a big subforum, and of the time to read it.
+            named = [row[1] for row in self._db.execute("PRAGMA table_info(tasks)") if row[1] != "calls"]
+            self._task_columns = ", ".join(named)
         self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
 
     def _set_aside(self) -> None:
@@ -708,6 +715,21 @@ class Board:
         with self._lock:
             return _rows(self._db.execute(query, args).fetchall())
 
+    def _all_kept(self, query: str, *args: Any) -> list[dict[str, Any]]:
+        """Return the rows of `query` as `_all` does, from its last run with the same `args` while no row of the board
+        changed since: the round of a big subforum reads its tasks dozens of times, and each read held the lock that
+        the website's requests wait for. Each row is a copy, which the caller may change.
+        """
+        with self._lock:
+            changes = self._db.total_changes  # of every write on the connection, which every scope shares
+            kept = self._kept.get((query, *args))
+            if kept is None or kept[0] != changes:
+                for key in [key for key, (counted, _) in self._kept.items() if counted != changes]:
+                    del self._kept[key]  # out of date: what was read before the last write goes
+                kept = (changes, _rows(self._db.execute(query, args).fetchall()))
+                self._kept[(query, *args)] = kept
+            return [dict(row) for row in kept[1]]
+
     def _one(self, query: str, *args: Any) -> dict[str, Any] | None:
         with self._lock:
             return _row(self._db.execute(query, args).fetchone())
@@ -906,7 +928,7 @@ class Board:
 
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
-        return self._all(
+        return self._all_kept(
             "SELECT name, rank, role, model, effort, spec, prompt, skills, score, status, created, expires, task"
             " FROM actors"
             " WHERE forum = ? AND rank != 'viewer'"
@@ -1521,7 +1543,7 @@ class Board:
     def busy_times(self) -> dict[str, float]:
         """Return when each agent's latest task last changed, roughly when it became idle."""
         times = {}
-        for row in self._all(
+        for row in self._all_kept(
             "SELECT assignee, MAX(updated) AS updated FROM tasks WHERE forum = ? AND assignee IS NOT NULL"
             " GROUP BY assignee",
             self.forum,
@@ -1565,10 +1587,15 @@ class Board:
             )
 
     def tasks(self, status: str | None = None) -> list[dict[str, Any]]:
-        """Return the tasks, by priority then age, of one status if `status`."""
+        """Return the tasks, by priority then age, of one status if `status`; without their last calls, which
+        `get_task` gives.
+        """
+        columns = self._task_columns
         if status is None:
-            return self._all("SELECT * FROM tasks WHERE forum = ? ORDER BY priority, id", self.forum)
-        return self._all("SELECT * FROM tasks WHERE forum = ? AND status = ? ORDER BY priority, id", self.forum, status)
+            query = f"SELECT {columns} FROM tasks WHERE forum = ? ORDER BY priority, id"  # noqa: S608  our names
+            return self._all_kept(query, self.forum)
+        query = f"SELECT {columns} FROM tasks WHERE forum = ? AND status = ? ORDER BY priority, id"  # noqa: S608  our names
+        return self._all_kept(query, self.forum, status)
 
     def task_counts(self) -> dict[str, int]:
         """Return how many tasks have each status."""
@@ -2387,18 +2414,20 @@ class Board:
             " AND x.name = q.author WHERE q.forum = ? AND q.type = 'question' AND q.state = 'visible' AND x.spec != ''",
             self.forum,
         )
+        # Each result looked up by its key, not among every accepted post again for each fix.
         fixed = self._one(
             "SELECT COUNT(*) AS revised, SUM(EXISTS (SELECT 1 FROM tasks t WHERE t.forum = p.forum AND t.parent = p.task"
-            " AND t.kind = 'revise' AND t.result IN (SELECT id FROM posts WHERE forum = p.forum AND verdict = 'accepted')))"
-            " AS accepted FROM posts p"
+            " AND t.kind = 'revise' AND EXISTS (SELECT 1 FROM posts a WHERE a.forum = t.forum AND a.id = t.result"
+            " AND a.verdict = 'accepted'))) AS accepted FROM posts p"
             " WHERE p.forum = ? AND p.type = 'conclusion' AND p.verdict = 'revised'",
             self.forum,
         )
-        # A task built on others once it reported a conclusion, on a task another agent did.
+        # A task built on others once it reported a conclusion, on a task another agent did. CROSS JOIN: each input by
+        # its key, where SQLite went through every task of the subforum for each, seconds under the board's lock.
         after = self._one(
             "SELECT COUNT(*) AS n FROM tasks t JOIN posts r ON r.forum = t.forum AND r.id = t.result WHERE t.forum = ?"
-            " AND r.type = 'conclusion' AND EXISTS (SELECT 1 FROM json_each(t.after) a JOIN tasks d ON d.forum = t.forum"
-            " AND d.id = a.value WHERE d.assignee != t.assignee)",
+            " AND r.type = 'conclusion' AND EXISTS (SELECT 1 FROM json_each(t.after) a CROSS JOIN tasks d"
+            " ON d.forum = t.forum AND d.id = a.value WHERE d.assignee != t.assignee)",
             self.forum,
         )
         return {

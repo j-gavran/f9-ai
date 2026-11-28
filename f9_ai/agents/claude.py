@@ -247,20 +247,28 @@ class ClaudeSession:
         logger.debug(f"Starting {self.model.name}: {' '.join(command[:4])} ...")
         # A new session lets an interrupt stop Claude Code and whatever it runs.
         process = subprocess.Popen(
-            [*command, task],
+            command,
             cwd=run.workdir,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",  # whatever the locale, as an argument was
             start_new_session=True,
         )
         result: dict[str, Any] | None = None
         stopped: str | None = None
         paid_up = False  # it may pay no more on top of the subscription
         try:
-            if process.stdout is None:
-                raise RuntimeError("Claude Code has no output stream.")
+            if process.stdin is None or process.stdout is None:
+                raise RuntimeError("Claude Code has no input or output stream.")
+            # The task on its input, not as an argument: Linux takes none longer than 128 KiB, and a briefing or a
+            # digest grows past it. Claude Code reads it whole before it starts.
+            try:
+                process.stdin.write(task)
+                process.stdin.close()
+            except BrokenPipeError:
+                pass  # it ended before it read it: its exit code and its errors say why
             for line in process.stdout:
                 event = self._event(line)
                 if event is None:
