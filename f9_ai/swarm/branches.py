@@ -18,6 +18,13 @@ from f9_ai.swarm.board import task_ref
 
 # Caches are left out of commits, also in a repository whose .gitignore does not exclude them.
 CACHES = [":(exclude,glob)**/__pycache__/**", ":(exclude,glob)**/*.pyc", ":(exclude,glob)**/.pytest_cache/**"]
+# The files that Claude Code's sandbox guards, which it makes empty in a session's working directory, to mount over,
+# when they are missing: an agent's commit leaves them out while they are untracked and empty, as they are no work.
+GUARDED = frozenset({
+    ".env", ".env.local", ".env.development", ".env.development.local", ".env.test", ".env.test.local",
+    ".env.production", ".env.production.local", "bunfig.toml", "package.json", "package-lock.json", "yarn.lock",
+    "pnpm-lock.yaml", ".npmrc", ".yarnrc", ".yarnrc.yml", ".gitmodules",
+})  # fmt: skip
 # The swarm's own commits and merges skip the hooks of the repository, such as a pre-commit that needs a tool the
 # agents' environment lacks: the hub's check is what holds the work to the rules.
 NO_HOOKS = ("--no-verify",)
@@ -293,7 +300,7 @@ def remove_worktrees(workdir: Path, directory: Path) -> None:
         return
     for path in sorted(root.iterdir()):
         if path.name.startswith("t") and git(path, "status", "--porcelain").stdout.strip():
-            git(path, "add", "-A", "--", ".", *CACHES)
+            git(path, "add", "-A", "--", ".", *CACHES, *placeholders(path))
             git(
                 path,
                 *as_author("f9-ai"),
@@ -306,9 +313,21 @@ def remove_worktrees(workdir: Path, directory: Path) -> None:
         drop(workdir, path)
 
 
+def placeholders(path: Path) -> list[str]:
+    """Return the pathspecs that leave out of a commit the empty files that Claude Code's sandbox made in the worktree
+    at `path`: those untracked of the names of GUARDED, with nothing in them.
+    """
+    found = []
+    for name in git(path, "ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0"):
+        file = path / name
+        if name and file.name in GUARDED and file.is_file() and not file.is_symlink() and file.stat().st_size == 0:
+            found.append(f":(exclude,literal){name}")
+    return found
+
+
 def commit(path: Path, task: dict[str, Any], agent: str) -> str | None:
     """Commit what the agent changed in its worktree, and return the commit, or None when it changed nothing."""
-    added = git(path, "add", "-A", "--", ".", *CACHES)
+    added = git(path, "add", "-A", "--", ".", *CACHES, *placeholders(path))
     if added.returncode != 0:
         raise RuntimeError(f"Cannot stage the changes of task {task_ref(task['id'])}: {added.stderr.strip()[:300]}")
     if git(path, "diff", "--cached", "--quiet").returncode == 0:
