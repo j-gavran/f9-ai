@@ -691,6 +691,54 @@ def test_your_claude_code_adds_a_file_of_yours_and_corrects_a_document_as_you(co
     assert "knowledge_add" not in {schema["function"]["name"] for schema in signed_out.schemas()}
 
 
+def test_your_claude_code_adds_a_document_with_its_summary_topics_authors_and_year(base, tmp_path):
+    daemon, config, url = base
+    token = sign_in(daemon)
+    proj = tmp_path / "proj"
+    (proj / "notes").mkdir(parents=True)
+    (proj / "notes" / "fit.md").write_text("# Fit notes\n\nThe fit of the charm coupling.\n")
+    tools = AssistantTools(config, tmp_path / "config.yaml", HubClient(0, token, base=url), workdir=proj)
+    schemas = {schema["function"]["name"]: schema["function"] for schema in tools.schemas()}
+    topics = schemas["knowledge_add"]["parameters"]["properties"]["topics"]
+    assert "Always give" in schemas["knowledge_add"]["description"]
+    assert (topics["minItems"], topics["maxItems"]) == (3, 10)
+    summary = "## Introduction\n\nA fit of the charm coupling.\n\n## Main points\n\n- One fit to all the data."
+    note = {"file": "notes/fit.md", "summary": summary, "topics": ["charm-tagging", "fits", "notes"]}
+    note.update(title="Fit notes", authors=["Ana Novak"], date=2026)
+    assert tools.call("knowledge_add", json.dumps(note)) == "Error: Give both a summary and the conclusions."
+    note["conclusions"] = "It fits."
+    assert tools.call("knowledge_add", json.dumps({**note, "date": "Nov 2026"})).startswith("Error: A date is a day")
+    assert call(url, token, "GET", "/api/knowledge/documents")[1]["total"] == 0  # nothing added half done
+    said = tools.call("knowledge_add", json.dumps(note))
+    doc = said.split()[1].rstrip(":")
+    assert said == (
+        f"Kept {doc}: Fit notes, by Ana Novak, 2026, under charm-tagging, fits, notes, with your summary. Read it with "
+        "knowledge_read."
+    )
+    kept = daemon.knowledge.get(doc)
+    assert (kept["authors"], kept["year"], kept["summarized_by"]) == (["Ana Novak"], "2026", ME)
+    assert "It fits." in kept["summary"]
+    paper = {"source": "2401.00001", "summary": summary, "conclusions": "Charm couples.", "date": "1999"}
+    paper.update(topics=["charm-tagging", "lhc", "higgs"], authors=["Someone Else"])
+    said = tools.call("knowledge_add", json.dumps(paper))
+    assert said.startswith("Kept arxiv-2401.00001: Charm at the LHC, by A. Author, B. Author, 2024")
+    assert said.endswith(", with your summary. Read it with knowledge_read.")
+    again = tools.call("knowledge_add", json.dumps({**paper, "conclusions": "Another message."}))
+    assert again.endswith(", with the summary it had. Read it with knowledge_read.")
+    kept = daemon.knowledge.get("arxiv-2401.00001")
+    assert (kept["authors"], kept["year"]) == (["A. Author", "B. Author"], "2024") and "edited" not in kept
+    assert "Charm couples." in kept["summary"] and "Another message." not in kept["summary"]
+    assert "fits (1)" in tools.call("knowledge_topics", '{"match": "fit"}')
+    event = {"import": {"adding": 2, "talks": 2, "title": "Charm days", "event": "1234"}}
+    client = SimpleNamespace(post=lambda path, data, timeout=0: event)
+    talks = AssistantTools(config, tmp_path / "config.yaml", client, workdir=proj)
+    meeting = {"source": "https://indico.cern.ch/event/1234/", "summary": summary, "conclusions": "It fits."}
+    said = talks.call("knowledge_add", json.dumps(meeting))
+    assert said.startswith("Adding 2 file(s) of the 2 talks of Charm days 1234") and said.endswith(
+        "Its talks got none of the summary, authors and date given: each is a document of its own."
+    )
+
+
 def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(base, tmp_path):
     daemon, config, url = base
     token = sign_in(daemon)

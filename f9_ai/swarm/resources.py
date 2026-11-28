@@ -32,7 +32,7 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import CopyError, give_back, make_copy, patched_files, repo_root
 from f9_ai.swarm.hub import check_crew, crew_text
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
-from f9_ai.swarm.knowledge import MAX_BYTES, import_said
+from f9_ai.swarm.knowledge import MAX_BYTES, TOPICS, KnowledgeError, check_date, import_said
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, token_path
 from f9_ai.swarm.reservations import AHEAD_DAYS, COMPLAINT_MINUTES, Reservation, reserved_lines, span_text
 from f9_ai.swarm.services import Service
@@ -72,19 +72,33 @@ AGENTS_GUIDE = (
     "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
 # What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
+FEWEST_TOPICS = 3  # that your Claude Code gives a document it adds, TOPICS at most, so that every one is found
 YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_add": (
         "Add to the knowledge base, as you: a source, such as an arXiv id, a DOI, an INSPIRE or CDS link, the address "
         "of a page or a PDF, or an Indico event, every talk of it; or with file, a file of yours, which added again "
-        "under its name replaces its document. The librarian summarizes it.",
+        "under its name replaces its document. Always give with it, not the entry alone, its summary and conclusions, "
+        "its topics, and its authors and year, from what you read in it.",
         {
             "source": {"type": "string", "description": "With file: an address it links to, or the DOI it is"},
             "file": {"type": "string", "description": "Its path here, such as notes/fit.md"},
             "title": {"type": "string"},
-            "topics": {"type": "array", "items": {"type": "string"}},
+            "summary": SKILL_SPECS["knowledge_summarize"][1]["summary"],
+            "conclusions": SKILL_SPECS["knowledge_summarize"][1]["conclusions"],
+            "topics": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": FEWEST_TOPICS,
+                "maxItems": TOPICS,
+                "description": f"{FEWEST_TOPICS} to {TOPICS}: the topics of the base where they fit, as knowledge_topics "
+                "lists them; new ones of a few words only where none does",
+            },
+            "authors": SKILL_SPECS["knowledge_edit"][1]["authors"],
+            "date": {"type": "string", "description": "Its year, or its month or day, such as 2026 or 2026-11-19"},
         },
         [],
     ),
+    "knowledge_topics": SKILL_SPECS["knowledge_topics"],
     "knowledge_edit": SKILL_SPECS["knowledge_edit"],
     "knowledge_tag": SKILL_SPECS["knowledge_tag"],
     "knowledge_remove": (
@@ -95,8 +109,10 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
 }
 YOUR_KNOWLEDGE_GUIDE = (
-    "As you, knowledge_add adds a source or a file of yours to the knowledge base, knowledge_edit and knowledge_tag "
-    "correct a document's title, authors, date and topics, and knowledge_remove removes one you added."
+    "As you, knowledge_add adds a source or a file of yours to the knowledge base, always with its summary, "
+    f"conclusions, {FEWEST_TOPICS} to {TOPICS} topics, those of the base first, as knowledge_topics lists them, "
+    "authors and year; knowledge_edit and knowledge_tag correct a document's title, authors, date and topics, and "
+    "knowledge_remove removes one you added."
 )
 SWARM_GUIDE = (
     "Your subforums: with swarm you stand in for the user watching one of theirs: open it, which they confirm first, "
@@ -447,7 +463,23 @@ class AssistantTools(ResourceTools):
         found = {name: spec for name, spec in super().sources().items() if name != "arxiv_search"}
         return {**found, **YOUR_KNOWLEDGE} if found else found
 
-    def _knowledge_add(self, source: str = "", file: str = "", title: str = "", topics: list[str] | None = None) -> str:
+    def _knowledge_add(
+        self,
+        source: str = "",
+        file: str = "",
+        title: str = "",
+        summary: str = "",
+        conclusions: str = "",
+        topics: list[str] | None = None,
+        authors: list[str] | None = None,
+        date: str | int | None = None,
+    ) -> str:
+        try:  # checked before it is added, so that nothing is left half done
+            day = check_date(str(date or ""))
+        except KnowledgeError as e:
+            raise ToolError(str(e)) from e
+        if bool(summary.strip()) != bool(conclusions.strip()):
+            raise ToolError("Give both a summary and the conclusions.")
         data: dict[str, Any] = {"source": source, "title": title, "topics": topics or []}
         if file:  # of this machine, read here: the daemon reads no one's files
             path = Path(file).expanduser()
@@ -461,8 +493,31 @@ class AssistantTools(ResourceTools):
             raise ToolError("Give a source, or a file.")
         found = self.client.post("/api/knowledge/documents", data, timeout=ADD_SECONDS)
         if "import" in found:
-            return import_said(found["import"])
-        return f"Kept {found['id']}: {found.get('title', '')}. Read it with knowledge_read."
+            left = " Its talks got none of the summary, authors and date given: each is a document of its own."
+            return import_said(found["import"]) + (left if summary.strip() or authors or day else "")
+        doc = str(found["id"])
+        kept = ""
+        if summary.strip() and found.get("summary") and not found.get("summary_old"):
+            kept = ", with the summary it had"  # such as the librarian's of a paper there already
+        elif summary.strip():
+            given = {"summary": summary, "conclusions": conclusions}
+            found = self.client.post(f"/api/knowledge/documents/{doc}/summary", given)
+            kept = ", with your summary"
+        lacking: dict[str, Any] = {}  # what its source names stays: such as an arXiv paper's authors
+        if authors and not found.get("authors"):
+            lacking["authors"] = authors
+        if day and not found.get("year"):
+            lacking["date"] = day
+        if lacking:
+            found = self.client.post(
+                f"/api/knowledge/documents/{doc}/edit", {**lacking, "reason": "Given when it was added."}
+            )
+        names = list(found.get("authors") or [])
+        by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
+        when = found.get("date") or found.get("year")
+        dated = f", {when}" if when else ""
+        under = f", under {', '.join(found['topics'])}" if found.get("topics") else ""
+        return f"Kept {doc}: {found.get('title', '')}{by}{dated}{under}{kept}. Read it with knowledge_read."
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-ai mcp -C`, such
