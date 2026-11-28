@@ -1493,8 +1493,10 @@ class Hub:
             raise BoardError(f"{name} is retired already.")
         if not reason.strip():
             raise BoardError("Every decision needs a reason.")
-        if found["task"] is not None:
-            self.crew.cancel(int(found["task"]), by, f"{name} retires.")
+        task = self.board.get_task(int(found["task"])) if found["task"] is not None else None
+        # Not one cancelled already, such as a briefing the Admin woke before: its agent's process winds down.
+        if task is not None and task["status"] not in ("done", "failed", "cancelled"):
+            self.crew.cancel(task["id"], by, f"{name} retires.")
         self.board.set_status(name, "retired")
         self.board.log("retire", by, name, reason)
         for item in self.board.inbox():
