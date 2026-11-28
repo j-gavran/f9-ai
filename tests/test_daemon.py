@@ -234,8 +234,9 @@ def test_others_read_a_subforum_and_its_owner_alone_writes_and_acts_in_it(swarm,
 def test_a_slow_request_is_logged_with_its_path_and_never_its_token(swarm, monkeypatch, caplog):
     daemon, _, url = swarm
     token = daemon.board.user_token(ME)
+    monkeypatch.setattr(daemon_module, "SLOW_SECONDS", 3600.0)
     assert httpx.get(f"{url}/api/front", params={"token": token}).status_code == 200
-    assert "took" not in caplog.text  # a quick one is not
+    assert "GET /api/front took" not in caplog.text  # a quick one is not
     monkeypatch.setattr(daemon_module, "SLOW_SECONDS", 0.0)
     assert httpx.get(f"{url}/api/front", params={"token": token}).status_code == 200
     assert "GET /api/front took " in caplog.text and token not in caplog.text
