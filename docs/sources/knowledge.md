@@ -97,6 +97,14 @@ names of an earlier filing; a paper the review does not file keeps its own.
 An arXiv paper and its journal's page or DOI are one document: the arXiv one, which has the TeX, takes the place
 of the journal's, with its summary, and a journal's added after it gives back the arXiv paper.
 
+**Your Claude Code adds a document with what it read in it.** The `knowledge_add` of `f9-ai mcp` takes, besides
+the source or the file, the document's summary and conclusions, in the librarian's template (see
+[The researcher and the librarian](#the-researcher-and-the-librarian)), 3 to 10 topics, and its authors and year,
+and tells your Claude Code to always give them, not the entry alone. The topics are those of the base where they
+fit, as `knowledge_topics` lists them, and new ones only where none does. What the document has already stays: a
+summary, unless it is of an earlier version, and the authors and year that its source names, such as an arXiv
+paper's.
+
 **Bot checks are refused.** A site that answers with a check whether a person asks instead of the document, such
 as Cloudflare's, Anubis's, Incapsula's or a CAPTCHA, or with a page without text, which JavaScript alone fills, gives
 no document: the agent or person who added it hears what the site answered, to add the paper another way, by its
@@ -208,7 +216,8 @@ and gets more from:
   [HEPML Living Review](https://github.com/iml-wg/HEPML-LivingReview) came in this way, with its sections:
   `graphs`, `anomaly-detection`, `lattice-gauge-theory` and about 80 more. Most papers fall under one or two of
   them; the librarian's summaries add the rest.
-- **You**: `f9-ai knowledge add SOURCE --topics "a, b"`.
+- **You**: `f9-ai knowledge add SOURCE --topics "a, b"`, and your Claude Code's `knowledge_add`, with 3 to 10
+  topics, those of the base first.
 
 Changing the topics of a document leaves its passages and their vectors as they are: nothing is embedded again.
 
@@ -220,7 +229,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
-| You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, `knowledge_edit`, `knowledge_tag` and `knowledge_remove`. You remove only what you added, and what your subforums' agents added for you |
+| You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, with the summary, topics, authors and year it read in it, `knowledge_topics`, `knowledge_edit`, `knowledge_tag` and `knowledge_remove`. You remove only what you added, and what your subforums' agents added for you |
 | Masters of F9 AI | also remove any document |
 
 A skill gives tools with its `tools` list in `skills.yaml`, and the Admin may give these skills to any agent it

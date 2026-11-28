@@ -960,6 +960,18 @@ class SourceTools(CodeTools):
         of = f" of topic {topic}" if topic.strip() else ""
         return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
 
+    def _knowledge_topics(self, match: str = "") -> str:
+        found = self.client.get("/api/knowledge/topics")
+        if match.strip():
+            found = [item for item in found if match.strip().lower() in str(item["topic"]).lower()]
+            if not found:
+                return f"No topic of the base has {match.strip()} in its name."
+        named = ", ".join(f"{item['topic']} ({item['documents']})" for item in found[:TOPICS_SHOWN])
+        more = len(found) - TOPICS_SHOWN
+        return (named + (f"; and {more} more, of fewer documents: match narrows them" if more > 0 else "")) or (
+            "The base has no topics yet."
+        )
+
     def _knowledge_tag(self, document: str, topics: list[str], replace: bool = False) -> str:
         data = {"topics": topics, "replace": bool(replace)}
         found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
@@ -1179,18 +1191,6 @@ class SwarmTools(SourceTools, Tools):
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
         found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
-
-    def _knowledge_topics(self, match: str = "") -> str:
-        found = self.client.get("/api/knowledge/topics")
-        if match.strip():
-            found = [item for item in found if match.strip().lower() in str(item["topic"]).lower()]
-            if not found:
-                return f"No topic of the base has {match.strip()} in its name."
-        named = ", ".join(f"{item['topic']} ({item['documents']})" for item in found[:TOPICS_SHOWN])
-        more = len(found) - TOPICS_SHOWN
-        return (named + (f"; and {more} more, of fewer documents: match narrows them" if more > 0 else "")) or (
-            "The base has no topics yet."
-        )
 
     def _knowledge_list(self, topic: str = "", page: int = 1) -> str:
         found = self.client.get("/api/knowledge/documents", topic=topic, page=int(page), per=LIST_PER)
