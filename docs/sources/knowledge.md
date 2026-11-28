@@ -286,13 +286,13 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
 
 - **The map of the topics**, where the page opens: the 120 biggest topics, each a circle as big as its documents
   are many, and joined to the two it shares the most documents with, the thicker the more, so that topics close in
-  their documents lie close. A topic of the ten biggest has a color of its own; any other takes that of the big one
+  their documents lie close. A topic of the fifteen biggest has a color of its own; any other takes that of the big one
   it shares the most with, so the colors mark regions. Pointing at a topic names those it shares the most with; a
   click shows its documents.
-- **A topic**: its documents, close in meaning close together, and the twelve other topics most of them have,
+- **A topic**: its documents, close in meaning close together, and the fifteen other topics most of them have,
   marked by their names at the middle of their documents and in the legend's colors, which show the topic's parts.
   × in the legend drops a topic from the graph, its name and its color: the others keep theirs, and no other takes
-  its place. **+ Add a topic** colors any other topic of its documents in a color left free, ten at most. Your
+  its place. **+ Add a topic** colors any other topic of its documents in a color left free, fifteen at most. Your
   browser keeps your choice for every topic, search and neighbourhood.
 - **A search**, by words and by meaning: the 30 documents it finds, with the lines between them, listed beside the
   graph with the passage of each that matches. From a topic's page it searches that topic alone, and says how to
@@ -301,7 +301,7 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
   in meaning first, then those it names or that name it, then those it cites or that cite it, the most cited first.
 - **Every document**: the whole map of meaning, without titles, which a document's tooltip and panel give. The
   topics you color name their parts and color their documents, the others grey: the five biggest at first; ×
-  takes one away and **+ Color a topic** adds any, ten at most, each keeping its color. Your browser keeps your
+  takes one away and **+ Color a topic** adds any, fifteen at most, each keeping its color. Your browser keeps your
   choice.
 
 **Pick a topic** finds any topic by the words of its name as you type, the most used first; the arrows move in its

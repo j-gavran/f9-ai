@@ -731,10 +731,10 @@ def test_the_titles_of_the_knowledge_graph_show_where_they_fit_and_more_closer(t
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_a_topics_page_drops_the_topics_marked_on_it_and_adds_others_as_this_browser_chose(tmp_path):
     code = """(() => {
-      // Topics t0 to t12 on 14 to 2 of topic r's 14 documents, the most used first, and c on one of them.
-      const tags = Array.from({length: 13}, (_, i) => `t${i}`);
-      const docs = Array.from({length: 14}, (_, j) => ({id: `d${j}`, kind: "arxiv", title: `d${j}`,
-        topics: ["r", ...tags.filter((_, i) => j < 14 - i), ...(j === 0 ? ["c"] : [])]}));
+      // Topics t0 to t16 on 18 to 2 of topic r's 18 documents, the most used first, and c on one of them.
+      const tags = Array.from({length: 17}, (_, i) => `t${i}`);
+      const docs = Array.from({length: 18}, (_, j) => ({id: `d${j}`, kind: "arxiv", title: `d${j}`,
+        topics: ["r", ...tags.filter((_, i) => j < 18 - i), ...(j === 0 ? ["c"] : [])]}));
       const nodes = [...docs, ...[...tags, "c", "r"].map((tag) => ({id: `topic:${tag}`, kind: "topic", title: tag}))];
       KB.graph = {nodes, edges: []};
       KB.index = new Map(nodes.map((node, index) => [node.id, index]));
@@ -750,11 +750,11 @@ def test_a_topics_page_drops_the_topics_marked_on_it_and_adds_others_as_this_bro
     })()"""
     prelude = 'globalThis.location = {hash: "#/knowledge/topic:r"}; globalThis.refresh = () => {};'
     found = run_front(tmp_path, code, prelude)
-    tags = [f"t{i}" for i in range(13)]
-    assert found["first"] == {"slots": tags[:10], "marks": tags[:12]}  # ten colored, twelve marked, the most used
-    assert found["dropped"]["slots"] == [*tags[:3], None, *tags[4:10]]  # its place empty: no other moves up into it
-    assert found["dropped"]["marks"] == [*tags[:3], *tags[4:12]]  # nor into the marks: t12 stays out
-    assert found["added"]["slots"] == [*tags[:3], "c", *tags[4:10]]  # c, which one has, in the empty place
+    tags = [f"t{i}" for i in range(17)]
+    assert found["first"] == {"slots": tags[:15], "marks": tags[:15]}  # fifteen marked, each colored, the most used
+    assert found["dropped"]["slots"] == [*tags[:3], None, *tags[4:15]]  # its place empty: no other moves up into it
+    assert found["dropped"]["marks"] == [*tags[:3], *tags[4:15]]  # nor into the marks: t15 stays out
+    assert found["added"]["slots"] == [*tags[:3], "c", *tags[4:15]]  # c, which one has, in the empty place
     assert found["kept"] == {"dropped": ["t3"], "added": ["c"]}  # as this browser keeps it
     page = FRONT.read_text()
     assert 'data-kb-drop="${esc(topic)}" title="Drop it from the graph">&times;</button>' in page  # in the legend
@@ -960,7 +960,7 @@ def test_every_document_names_the_topics_you_color_alone_the_five_biggest_at_fir
       const chosen = kbColored();
       store[KB_COLORED] = "{";
       const broken = kbColored();
-      const many = Array.from({length: 10}, (_, i) => `t${i}`);
+      const many = Array.from({length: 15}, (_, i) => `t${i}`);
       const changes = [kbRecolored(["a", "b"], "c", true), kbRecolored(["a", "b", "c"], "b", false),
         kbRecolored(["a", null, "c"], "d", true), kbRecolored(["a", "b"], "a", true), kbRecolored(["a", null], "a", false),
         kbRecolored(many, "x", true)];
@@ -987,8 +987,8 @@ def test_every_document_names_the_topics_you_color_alone_the_five_biggest_at_fir
         ["a", "d", "c"],
         ["a", "b"],
         [],
-        [f"t{i}" for i in range(10)],
-    ]  # each keeps its color: one taken out leaves its color free, the next takes it; ten at most
+        [f"t{i}" for i in range(15)],
+    ]  # each keeps its color: one taken out leaves its color free, the next takes it; fifteen at most
     assert found["nodes"] == ["d1", "topic:g"] and found["edges"] == [[0, 1, "topic", 1]]  # the colored topic alone
     assert found["drawn"] == ["g"]  # its name, and no title, even of the document in focus
 
