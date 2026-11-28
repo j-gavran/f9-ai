@@ -1,13 +1,14 @@
 """The pool of the F9 AI daemon: the runners of the users, what each pledged, and the work handed to them.
 
-Every user pledges what their account brings, with `f9-ai login` or on the website: a share of the week of their
-Claude subscription, see `quota`, and their CERN models, on their key and tunnel; never dollars beyond the subscription.
-Their runner gives it while it runs. F9 AI's masters give its budget: how many agents at once of each Claude and
-CERN model the whole swarm runs, for everyone; an agent on Claude goes to the login of a pledge with the most of its
-share of the week left. F9 pledges the GPU pcs: any runner reaches them, and a local model is free while its
-servers have a free slot. The pool hands the processes of every subforum to the runners, as fairly as it can between
-the users: a subforum takes a slot of a model that another user waits for only while its owner holds fewer of that
-model, in all their subforums, than the other user does; between the subforums of one user, the same by subforum.
+Every user pledges what their account brings, with `f9-ai login` or on the website: a share of the week of their Claude
+subscription, see `quota`, and their CERN models, on their key and tunnel; never dollars beyond the subscription. Their
+runner gives it while it runs. F9 AI's masters give its budget: how many agents at once of each Claude and CERN model
+the whole swarm runs, for everyone; an agent on Claude goes to the login F9 AI used the least of its week, so that every
+pledge drains at the same rate, whatever its size, until it is used up. F9 pledges the GPU pcs: any runner reaches them,
+and a local model is free while its servers have a free slot. The pool hands the processes of every subforum to the
+runners, as fairly as it can between the users: a subforum takes a slot of a model that another user waits for only
+while its owner holds fewer of that model, in all their subforums, than the other user does; between the subforums of
+one user, the same by subforum.
 """
 
 import base64
@@ -765,12 +766,27 @@ class Pool:
                 count += 1
         return count
 
-    def _left(self, runner: Runner) -> float:
-        """Return what is left of the share of the week of the Claude login of `runner` that its user pledges, in
-        percent: the share, less what F9 AI itself used of the week (see quota.attribute).
+    def _used(self, runner: Runner) -> float:
+        """Return what F9 AI itself used of the week of the Claude login of `runner`, in percent of that week (see
+        quota.attribute).
         """
         week = (runner.swarm.get("windows") or {}).get(WEEK) or {}
-        return runner.quota_pct - float(week.get("swarm") or 0)
+        return float(week.get("swarm") or 0)
+
+    def _pledged_agents(self, runner: Runner) -> int:
+        """Return how many processes on a Claude model run on the pledge of `runner` now, under the lock: not those on
+        its user's own account, such as their Admin's wake.
+        """
+        count = 0
+        for process in self.processes.values():
+            if (
+                process.runner == runner.token
+                and process.code is None
+                and not process.own
+                and self._claude(process.model)
+            ):
+                count += 1
+        return count
 
     def _attribute(self, runner: Runner, reading: dict[str, Any]) -> None:
         """Count what F9 AI used of the week of the Claude login of `runner` since its last reading, as `reading`,
@@ -1092,11 +1108,11 @@ class Pool:
         model: str, owner_only: bool, own: bool = False, sandbox: str = "", confine: bool = False,
     ) -> str:  # fmt: skip
         """Hand process `key` of subforum `forum` to a runner, and return the runner's user: on a Claude model, to the
-        login of a pledge with the most of its share of the week left; else to the owner's first, then the one with the
-        most room. A process `own` runs on the owner's runner and account, such as the Admin's wake:
-        it needs the model ready there, and no pledge. On another user's runner it is sandboxed, and writes the
-        subforum's folder alone, or the folder `sandbox` when given, such as the copy of a subagent; on the owner's
-        too when `confine`.
+        login of a pledge that F9 AI used the least of its week, then to the one that runs the fewest Claude agents now,
+        so that every pledge drains at the same rate; else to the owner's first, then the one with the most room. A
+        process `own` runs on the owner's runner and account, such as the Admin's wake: it needs the model ready there,
+        and no pledge. On another user's runner it is sandboxed, and writes the subforum's folder alone, or the folder
+        `sandbox` when given, such as the copy of a subagent; on the owner's too when `confine`.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -1118,12 +1134,15 @@ class Pool:
                 else:
                     room = self._takes(runner, model) if found is not None else (1 if runner.user == owner else 0)
                 if room > 0:
-                    left = -self._left(runner) if self._claude(model) and not own else 0.0
-                    candidates.append((left, runner.user != owner, -room, runner.started, runner))
+                    # Of a Claude model: what its readings, which lag, do not show yet, the agents that run now do.
+                    shared = self._claude(model) and not own
+                    used = self._used(runner) if shared else 0.0
+                    busy = self._pledged_agents(runner) if shared else 0
+                    candidates.append((used, busy, runner.user != owner, -room, runner.started, runner))
             if not candidates:
                 why = f": {'; '.join(spent)}" if spent else ""
                 raise RuntimeError(f"No runner can take a process on {model or 'its model'} for {forum} now{why}.")
-            runner = min(candidates, key=lambda item: item[:4])[4]
+            runner = min(candidates, key=lambda item: item[:5])[5]
             if self._claude(model):
                 env = {**env, EXTRA_VARIABLE: "0"}  # nothing on top of the subscription: its session stops at a limit
             self.processes[name] = Process(forum, key, model, runner.token, runner.user, own=own, owner=owner)

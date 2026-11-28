@@ -66,8 +66,10 @@ say in [its budget](../masters.md#the-agent-budget). Your pledge gives F9 AI:
   used it too counts as F9 AI's: it stops a little early, never late. The count starts anew each week and is
   kept over a restart of the daemon. The Admin of your own subforum runs on your login until the week is all used,
   whatever the share.
-- **The most left first.** Each Claude agent goes to the pledge with the most of its share of the week left: a
-  pledge of 60% of which F9 AI used 10% before one of 30% it has not touched.
+- **The same for everyone.** Each Claude agent goes to the pledge that F9 AI has used the least this week, as a
+  share of that login's week, and of equals to the one that runs the fewest Claude agents now. So every pledge
+  drains at the same rate, whatever its size or what is left of it: pledges of 50% and 10% both give the first 10% of
+  their week, and then the 50% one goes on alone.
 - **Nothing beyond the subscription.** A limit of your subscription met, of the 5 hours, of the week or of a model's
   weekly share, the subscription is spent until it resets, and F9 AI starts no agent on your login. Claude Code
   would go on on extra usage, which Anthropic bills by the token when it is on for your account: an agent of the

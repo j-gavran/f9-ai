@@ -1212,7 +1212,7 @@ function viewPledges() {
   return `<div class="card"><h3>What F9 AI runs on</h3>
     <table><tr><th>Model</th><th>Where</th><th title="Of a Claude or CERN model, the masters' budget">Agents at once</th><th title="The users whose runner gives it now">Given by</th><th>Now</th></tr>${models}</table>
     <div class="meta" style="margin-top:6px">The masters' budget says how many agents of each Claude and CERN model F9 AI runs at once, on all pledges together${front.master ? ': <a href="#/budget">Agent budget</a>' : ""}.
-      A Claude agent goes to the pledge with the most of its share of the week left; a CERN agent to a pledge whose way to CERN answers.</div></div>
+      A Claude agent goes to the pledge F9 AI has used the least this week, so that every pledge drains at the same rate; a CERN agent to a pledge whose way to CERN answers.</div></div>
     <div class="card"><h3>Pledges and runners</h3>
     <table><tr><th>User</th><th>Claude subscription</th><th>CERN models</th><th>Runner</th></tr>${rows || '<tr><td colspan="4" class="meta">No runner runs now.</td></tr>'}</table>
     <div class="meta" style="margin-top:6px">A runner gives its user's pledge while it runs: <span class="mono">f9-ai login</span> starts yours. <a href="#/pledge">Your pledge</a>.
@@ -1976,7 +1976,7 @@ async function viewBudget() {
   });
   return `<div class="card goal"><div class="label">Master</div><h2>The agent budget</h2>
       <div class="meta">How many agents of each model F9 AI runs at once, on all pledges together, for everyone: each user pledges only a share of the week of their Claude subscription, and their CERN models or not.
-        A Claude agent goes to the pledge with the most of its share of the week left, a CERN agent to a pledge whose way to CERN answers.
+        A Claude agent goes to the pledge F9 AI has used the least this week, so that every pledge drains at the same rate; a CERN agent to a pledge whose way to CERN answers.
         A model of the GPU pcs runs as many agents as its servers take, its slots times the agents that share each, unless you give it fewer: at 0 the Admins hire none on it.</div></div>
     <form class="card form" id="budget-form">
       ${data.models.length ? `<table><tr><th>Model</th><th>On</th><th>Agents at once</th><th>Price</th><th title="The users whose runner gives it now">Given by</th><th>Now</th></tr>${data.models.map(row).join("")}</table>` : '<div class="meta">F9 AI has no Claude or CERN model.</div>'}
