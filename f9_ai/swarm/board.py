@@ -1116,7 +1116,7 @@ class Board:
         type `kind`, such as conclusion, if given, with their replies, endorsements, challenges and citations
         counted: of this subforum, or the latest active of every one if `everywhere`, where a pin is its subforum's.
         Only the `limit` threads returned are counted, and their citations in one pass. They come without their
-        bodies: a list shows their titles.
+        bodies and evidence: a list shows their titles, and the website loads it at every update.
         """
         where, args = self._threads_where(subforum, topic, everywhere)
         if kind:
@@ -1148,7 +1148,7 @@ class Board:
         """  # noqa: S608  where and pinned are built from fixed text
         threads = self._posts(query, *args, limit)
         for thread in threads:
-            del thread["body"]
+            del thread["body"], thread["evidence"]
         return threads
 
     def thread_types(
@@ -1188,8 +1188,10 @@ class Board:
         where = "" if everywhere else " AND p.forum = ?"
         if topic:
             where += f" AND {HAS_TOPIC}"
+        # CROSS JOIN: the words matched once, then each post by its key; SQLite matched them again for each post of
+        # the subforum, seconds under the board's lock for a search of a big one.
         return self._posts(
-            "SELECT p.* FROM posts_fts f JOIN posts p ON p.key = f.rowid WHERE posts_fts MATCH ?"  # noqa: S608  fixed text
+            "SELECT p.* FROM posts_fts f CROSS JOIN posts p ON p.key = f.rowid WHERE posts_fts MATCH ?"  # noqa: S608  fixed text
             f" AND p.state = 'visible' AND p.id > ?{where} ORDER BY bm25(posts_fts) LIMIT ?",
             (" OR " if any_word else " ").join(words),
             since,
