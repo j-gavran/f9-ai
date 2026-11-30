@@ -666,20 +666,21 @@ class Swarm:
 
     def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
         """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume, edit with the form `data` or
-        delete it, which its owner does, or a master deletes; or subscribe them, any user, with the address `data`
-        gives, or unsubscribe them.
+        delete it, which its owner or a master does; or subscribe them, any user, with the address `data` gives, or
+        unsubscribe them.
         """
         found: dict[str, Any]
+        master = self.is_master(user)
         if action == "edit":
             self.check_form(data)
-            found = self.schedules.edit(name, user, data)
+            found = self.schedules.edit(name, user, data, master)
         elif action == "run":
-            found = {"run": self.schedules.run_now(name, user)}
+            found = {"run": self.schedules.run_now(name, user, master)}
         elif action in ("pause", "resume"):
-            self.schedules.pause(name, user, action == "pause")
+            self.schedules.pause(name, user, action == "pause", master)
             found = {"recurring": name, action: True}
         elif action == "delete":
-            self.schedules.remove(name, user, self.is_master(user))
+            self.schedules.remove(name, user, master)
             found = {"deleted": name}
         elif action in ("subscribe", "unsubscribe"):
             self.schedules.subscribe(name, user, str(data.get("email") or "") if action == "subscribe" else None)

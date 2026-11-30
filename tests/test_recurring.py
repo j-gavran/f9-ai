@@ -226,7 +226,7 @@ def test_a_run_that_does_not_open_is_tried_again_until_it_does(board):
     assert opener.calls == 2 and (entry.last, entry.runs) == (run_name("hep-ml-papers", following), 2)
 
 
-def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
+def test_its_owner_or_a_master_runs_it_now_pauses_and_deletes_it(local, board):
     opener, running = Opener(), set()
     schedules = Schedules(board, opener, lambda forum: None, lambda: set(running))
     schedules.add(ME, FORM, set())
@@ -251,13 +251,19 @@ def test_its_owner_runs_it_now_pauses_and_deletes_it(local, board):
     assert opener.calls == 1 and schedules.listing()[0]["next"] is not None
     with pytest.raises(Forbidden):
         schedules.pause("hep-ml-papers", "bob", True)
+    schedules.pause("hep-ml-papers", "bob", True, master=True)  # a master acts on anyone's
+    assert schedules.listing()[0]["paused"]
+    schedules.pause("hep-ml-papers", "bob", False, master=True)
+    run = schedules.run_now("hep-ml-papers", "bob", master=True)
+    settle(schedules)
+    assert opener.opened[-1][0] == ME and opener.opened[-1][1]["name"] == run  # it opens as its owner
     with pytest.raises(Forbidden):
         schedules.remove("hep-ml-papers", "bob")
     schedules.remove("hep-ml-papers", "bob", master=True)
     assert schedules.entries == {} and load(board.swarm_setting("recurring")) == []
 
 
-def test_its_owner_edits_it_from_its_next_run_on(local, board):
+def test_its_owner_or_a_master_edits_it_from_its_next_run_on(local, board):
     opener = Opener()
     schedules = Schedules(board, opener, lambda forum: None, set)
     schedules.add(ME, FORM, set())
@@ -269,6 +275,8 @@ def test_its_owner_edits_it_from_its_next_run_on(local, board):
     }  # fmt: skip
     with pytest.raises(Forbidden):
         schedules.edit("hep-ml-papers", "bob", changed)
+    schedules.edit("hep-ml-papers", "bob", {**changed, "title": "By a master"}, master=True)
+    assert entry.form["title"] == "By a master" and entry.owner == ME  # its owner stays
     with pytest.raises(BoardError, match="Give the times"):
         schedules.edit("hep-ml-papers", ME, {**changed, "times": []})
     listed = schedules.edit("hep-ml-papers", ME, changed)
@@ -372,7 +380,7 @@ def test_a_background_swarm_takes_only_what_no_other_swarm_waits_for(config_file
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_swarms_tab_shows_each_user_their_own_subscription_and_its_owner_the_actions(tmp_path):
+def test_the_swarms_tab_shows_each_user_their_own_subscription_and_its_owner_and_a_master_the_actions(tmp_path):
     page = FRONT.read_text()
     card = page[page.index("function recurringCard() {") : page.index("// A time of a recurring swarm")]
     prelude = (
@@ -396,8 +404,8 @@ def test_the_swarms_tab_shows_each_user_their_own_subscription_and_its_owner_the
     assert 'data-action="subscribe"' in found["ana"] and 'type="email"' in found["ana"] and "@" not in found["ana"]
     for user in ("bob", "ana"):
         assert 'data-action="run"' not in found[user] and 'data-action="delete"' not in found[user]
-    assert all(f'data-action="{action}"' in found["owner"] for action in ("run", "pause", "delete"))
-    assert 'data-action="delete"' in found["master"] and 'data-action="run"' not in found["master"]
+    for user in ("owner", "master"):
+        assert all(f'data-action="{action}"' in found[user] for action in ("run", "pause", "delete"))
     assert "every day at 06:00 &middot; next at 99 &middot; 1 run, the last" in found["ana"]
     assert '<span class="pill">background</span>' in found["ana"] and "2 subscribers" in found["ana"]
     assert 'data-action="subscribe"' in found["other"] and "dan@example.org" not in found["other"]  # of another one
@@ -429,6 +437,35 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
         'name="seat"' in fresh and 'name="email"' in fresh and "Open the subforum" in fresh and "readonly" not in fresh
     )
     assert '<div id="repeat-times" hidden>' in fresh
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_path):
+    page = FRONT.read_text()
+    view = page[page.index("async function viewRecurring(name) {") : page.index("// The GPU pcs, as the runners'")]
+    prelude = (
+        view
+        + """
+      let mounts = [], front = {forums: []};
+      const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+      const untilText = (when) => `at ${when}`;
+      const swarmForm = (options, values) => `<form>${values.name} ${values.times.length}</form>`;
+      const api = async (path) => path === "/api/new" ? {} : {name: "hep-ml-papers", owner: "jang", title: "New HEP ML papers",
+        when: "every day at 06:00", paused: false, next: 99, runs: 0, subscribers: 0, times: [{day: "day", at: "06:00"}],
+        form: {title: "New HEP ML papers", description: "Add <every> paper."}};
+    """
+    )
+    code = """(async () => {
+      const page = async (user, master) => { front = {...front, user, master}; mounts = []; return [await viewRecurring("hep-ml-papers"), mounts.length]; };
+      return {owner: await page("jang", false), master: await page("carol", true), other: await page("ana", false)};
+    })()"""
+    found = run_front(tmp_path, code, prelude=prelude)
+    for user in ("owner", "master"):
+        assert "<form>hep-ml-papers 1</form>" in found[user][0] and found[user][1] == 1  # the form, mounted to save
+    assert "You edit it as a master: its runs still open as jang" in found["master"][0]
+    assert "as a master" not in found["owner"][0]
+    assert "<form>" not in found["other"][0] and found["other"][1] == 0
+    assert "Add &lt;every&gt; paper." in found["other"][0]  # its goal, read only
 
 
 def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_reports(swarm, runner, monkeypatch):  # noqa: F811
@@ -501,3 +538,10 @@ def test_a_recurring_swarm_from_the_website_opens_its_runs_and_mails_their_repor
     assert httpx.post(address, params={"token": token}, json={**edit, "times": []}).status_code == 400
     edited = httpx.post(address, params={"token": token}, json=edit, timeout=60)
     assert edited.status_code == 200 and edited.json()["when"] == "every Monday at 05:00"
+    daemon.settings.masters = ["carol"]  # a master edits anyone's, which stays its owner's
+    carol = daemon.board.user_token("carol")
+    crew = {**CREW, "agents": [{"role": "worker", "model": "m", "count": 2}]}
+    by_master = httpx.post(address, params={"token": carol}, json={**edit, "crew": crew}, timeout=60)
+    assert by_master.status_code == 200 and by_master.json()["owner"] == edited.json()["owner"]
+    assert daemon.schedules.entries["hep-ml-papers"].form["crew"] == crew
+    assert httpx.post(f"{url}/api/recurring/hep-ml-papers/pause", params={"token": carol}, json={}).status_code == 200
