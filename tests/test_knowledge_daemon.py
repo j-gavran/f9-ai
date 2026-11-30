@@ -125,6 +125,7 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     keeper = hub.board.token(researcher)
     assert call(url, reader, "GET", "/api/knowledge/search", q="charm")[0] == 200  # every agent reads
     assert call(url, reader, "POST", "/api/knowledge/prefetch", {"arxiv": ["2401.00001"]})[0] == 403
+    assert call(url, reader, "GET", "/api/knowledge/arxiv", q="ti:charm")[0] == 403  # its skills give no arXiv
     status, error = call(url, reader, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add."
     status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
@@ -149,6 +150,16 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     task = hub.board.add_task("admin", "Read on charm", role="worker", assignee=researcher)
     hub.board.update_task(task, status="working")
     assert call(url, keeper, "GET", f"/api/tasks/{task}")[1]["skill_tools"] == RESEARCH.tools  # for its tools
+
+
+def test_a_users_subagent_searches_arxiv_and_keeps_nothing(base, monkeypatch):
+    daemon, _, url = base
+    subagent = SimpleNamespace(user=ME, id="a1")
+    monkeypatch.setattr(daemon.subagents, "of_token", lambda token: subagent if token == "sub-1" else None)  # noqa: S105  a test's
+    status, papers = call(url, "sub-1", "GET", "/api/knowledge/arxiv", q="ti:charm")
+    assert status == 200 and [paper["id"] for paper in papers] == ["2401.00001", "2501.00009"]
+    status, error = call(url, "sub-1", "POST", "/api/knowledge/documents", {"source": "2401.00001"})
+    assert status == 403 and error["error"] == f"subagent a1 of {ME} has no skill that gives knowledge_add."
 
 
 def test_the_daemon_serves_katex_for_the_math_of_the_knowledge_base(base):
