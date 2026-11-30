@@ -47,12 +47,13 @@ tried again every 5 minutes until its next time.
 
 The **Swarms** tab lists the recurring swarms, each with its times, the next one, its runs and how many subscribe.
 Any user subscribes with their email address, and gets the final report of every run, one mail each; the address of
-the form subscribes you. Each user sees their own address alone. Its owner runs it now, pauses or resumes it, and
-deletes it, as a master may too; its runs stay on the board.
+the form subscribes you. Each user sees their own address alone. Its owner or a master runs it now, pauses or
+resumes it, and deletes it; its runs stay on the board.
 
-A click on its name opens its page: its runs, newest first, and its goal. There its owner edits it, in the form of a
-new swarm filled in: its goal, crew, caps, times or anything else but its name. The change holds from its next run
-on: a run that runs keeps its goal, and a time the change puts in the past does not run.
+A click on its name opens its page: its runs, newest first, and its goal. There its owner or a master edits it, in
+the form of a new swarm filled in: its goal, crew, caps, times or anything else but its name. The change holds from
+its next run on: a run that runs keeps its goal, and a time the change puts in the past does not run. A master's
+change leaves its owner as it was: its runs still open as its owner, in their folder, on their runner.
 
 For a daily digest, for example: the goal "Find the new machine learning papers of arXiv's hep-ex and hep-ph of the
 last day, add those for the group to the knowledge base, each with a summary, and list them in the final report",

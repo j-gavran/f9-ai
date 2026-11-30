@@ -202,7 +202,7 @@ class Schedules:
         if entry is None:
             raise NotFound(f"No recurring swarm {name}.")
         if entry.owner != user and not master:
-            raise Forbidden(f"The recurring swarm {name} is not yours: only its owner changes it.")
+            raise Forbidden(f"The recurring swarm {name} is not yours: only its owner or a master changes it.")
         return entry
 
     def add(self, owner: str, form: dict[str, Any], taken: set[str]) -> dict[str, Any]:
@@ -228,13 +228,14 @@ class Schedules:
         logger.info(f"{owner} made the recurring swarm {name}, which runs {times_text(times)}")
         return self.listed(entry, time.time())
 
-    def edit(self, name: str, user: str, form: dict[str, Any]) -> dict[str, Any]:
-        """Change what opens each run of recurring swarm `name` of `user`, and its times, to those of `form`, from its
-        next run on: a time the change puts in the past does not run. Return it as the website lists it.
+    def edit(self, name: str, user: str, form: dict[str, Any], master: bool = False) -> dict[str, Any]:
+        """Change what opens each run of recurring swarm `name` of `user`, or of anyone for a `master`, and its times,
+        to those of `form`, from its next run on: a time the change puts in the past does not run. Its owner stays.
+        Return it as the website lists it.
         """
         times = check_times(form.get("times"))
         with self._lock:
-            entry = self._entry(name, user)
+            entry = self._entry(name, user, master)
             entry.form = {key: form[key] for key in FORM_KEYS if key in form}
             entry.times = times
             entry.slot = max(entry.slot, time.time())
@@ -257,10 +258,10 @@ class Schedules:
             self._save()
         logger.info(f"{user} removed the recurring swarm {name}")
 
-    def pause(self, name: str, user: str, paused: bool) -> None:
-        """Pause recurring swarm `name` of `user`, or resume it from its next time on."""
+    def pause(self, name: str, user: str, paused: bool, master: bool = False) -> None:
+        """Pause recurring swarm `name` of `user`, or of anyone for a `master`, or resume it from its next time on."""
         with self._lock:
-            entry = self._entry(name, user)
+            entry = self._entry(name, user, master)
             entry.paused = paused
             if not paused:
                 entry.slot = max(entry.slot, time.time())  # the times it missed while paused do not run
@@ -298,12 +299,14 @@ class Schedules:
                     found[entry.name] = entry.subscribers[user]
             return found
 
-    def run_now(self, name: str, user: str) -> str:
-        """Open a run of recurring swarm `name` of `user` now, in the background, and return its name."""
+    def run_now(self, name: str, user: str, master: bool = False) -> str:
+        """Open a run of recurring swarm `name` of `user`, or of anyone for a `master`, now, in the background, as its
+        owner, and return its name.
+        """
         now = time.time()
         running = self.running()  # before the lock: the daemon's own lock is taken first, never inside this one
         with self._lock:
-            entry = self._entry(name, user)
+            entry = self._entry(name, user, master)
             if name in self._opening:
                 raise BoardError(f"A run of {name} opens already.")
             if entry.last in running:

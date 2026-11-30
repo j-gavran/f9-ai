@@ -1083,7 +1083,7 @@ function viewForums() {
 }
 
 // The recurring swarms: each opens a run at its times, a swarm of its own. Any user subscribes to one with their email
-// address, and gets the final report of every run; its owner runs it now, pauses or deletes it, and a master deletes it.
+// address, and gets the final report of every run; its owner or a master runs it now, pauses or deletes it.
 function recurringCard() {
   const items = front.recurring || [];
   if (!items.length) return "";
@@ -1109,16 +1109,15 @@ function recurringCard() {
   });
   const button = (item, action, label) => `<button type="button" data-recurring="${esc(item.name)}" data-action="${action}">${label}</button>`;
   const rows = items.map((item) => {
-    const mine = item.owner === front.user;
+    const manage = item.owner === front.user || front.master;  // its owner's actions, which a master has on anyone's
     const address = (front.subscribed || {})[item.name];
     const next = item.paused ? "paused" : item.opening ? "a run opens now" : item.next ? `next ${untilText(item.next)}` : "no time ahead";
     const last = item.last ? `, the last <a href="${forumLink(item.last)}">${esc(item.last)}</a>` : "";
     const subscription = address
       ? `<span class="meta">Its reports go to ${esc(address)}</span> ${button(item, "unsubscribe", "Unsubscribe")}`
       : `<input type="email" placeholder="your email address" autocomplete="email"> ${button(item, "subscribe", "Subscribe")}`;
-    const owned = (mine ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ` : "")
-      + (mine || front.master ? button(item, "delete", "Delete") : "");
-    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${mine ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
+    const owned = manage ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ${button(item, "delete", "Delete")}` : "";
+    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
       <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last} &middot; ${plural(item.subscribers, "subscriber")}</div>
       ${item.error ? `<div class="meta error">${esc(item.error)}</div>` : ""}
       <div class="inline">${subscription} ${owned} <span class="hint said"></span></div></div>`;
@@ -1310,8 +1309,8 @@ function suggestName(title) {
   return name && !/^[a-z]/.test(name) ? `goal-${name}` : name;
 }
 
-// The form of a swarm: a new one; or, given `values`, the recurring swarm they are of, which its owner edits, its name
-// and its Repeat kept.
+// The form of a swarm: a new one; or, given `values`, the recurring swarm they are of, which its owner or a master
+// edits, its name and its Repeat kept.
 function swarmForm(options, values) {
   const existing = Boolean(values);
   const given = values || {};
@@ -1417,8 +1416,8 @@ async function viewNew() {
     ${swarmForm(options, null)}`;
 }
 
-// A recurring swarm: its times, its next run, its runs and its goal. Its owner edits it in the form of a new swarm,
-// from its next run on.
+// A recurring swarm: its times, its next run, its runs and its goal. Its owner or a master edits it in the form of a
+// new swarm, from its next run on; its runs still open as its owner.
 async function viewRecurring(name) {
   const [found, options] = await Promise.all([api(`/api/recurring/${encodeURIComponent(name)}`), api("/api/new")]);
   const runs = front.forums.filter((forum) => forum.recurring === name).map((forum) =>
@@ -1428,7 +1427,8 @@ async function viewRecurring(name) {
     <div class="meta">${esc(found.name)} &middot; ${esc(found.owner)}'s &middot; ${esc(found.when)} &middot; ${next} &middot; ${plural(found.runs, "run")} &middot; ${plural(found.subscribers, "subscriber")}${found.background ? " &middot; in the background" : ""}</div>
     ${found.error ? `<div class="meta error">${esc(found.error)}</div>` : ""}</div>
     <div class="card"><h3>Its runs</h3>${runs || '<div class="meta">None yet.</div>'}</div>`;
-  if (found.owner !== front.user) {
+  const mine = found.owner === front.user;
+  if (!mine && !front.master) {
     return `${head}<div class="card"><h3>Its goal</h3><div class="body report-text">${esc(found.form.description || "")}</div></div>`;
   }
   const values = {...found.form, name: found.name, times: found.times};
@@ -1436,7 +1436,8 @@ async function viewRecurring(name) {
     await api(`/api/recurring/${encodeURIComponent(name)}/edit`, body);
     return `#/recurring/${encodeURIComponent(name)}`;
   }));
-  return `${head}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.</div></div>
+  const whose = mine ? "" : ` You edit it as a master: its runs still open as ${esc(found.owner)}, in their folder, on their runner.`;
+  return `${head}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.${whose}</div></div>
     ${swarmForm(options, values)}`;
 }
 
