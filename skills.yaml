@@ -537,8 +537,9 @@ swarm-architect:
     steps for each item, such as find, then fix, then check, for each range, and a node after all of them only where
     it needs every result. A wait is never only to keep an order, or to keep two tasks off the same things: give each
     task its own items instead. One big task that many wait for, such as a census before the work, holds the crew
-    idle: cut it so that its first parts come early, and let what needs only those parts start on them. Idle agents
-    behind a task under way are a cost the hub counts, and it has the plan re-formed when they wait too long.
+    idle: cut it so that its first parts come early, and let what needs only those parts start on them: the agent on
+    it hands each part to the task that waits for it with release. Idle agents behind a task under way are a cost
+    the hub counts, and it has the plan re-formed when they wait too long.
 
     Avoid decompositions that create excessive communication overhead.
 

@@ -182,7 +182,8 @@ planner leads the area and plans it at once.
 - Work waits only for the result it needs, with after. All other work starts now. Lay out pipelines, not phases: \
 a chain of steps for each item, with a node after all of them only where it needs every result. A task never waits \
 for another only to keep an order, or to keep two tasks off the same things: give each its own items instead. One \
-big task that many wait for holds the crew idle: cut it, so that the first parts come early.
+big task that many wait for holds the crew idle: cut it, so that the first parts come early; its agent hands each \
+part to the task that waits for it with release, which starts on it then.
 - Without areas, add no more tasks: the planner plans within a minute.
 - Use hold only when nothing at all can be planned before a result is accepted.
 6. Pin the rules: one guidance post of a few lines, with post and pin. Say where things are, what goes where, the \

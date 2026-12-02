@@ -247,6 +247,11 @@ keeps them in touch.
   ended, or no planner is there, the Admin gets a `held` item. A task that stops holding work up leaves what it
   cost in the log, as a `held` event, with whoever laid the waits; the subforum's total is in its report's planning
   measures and in the corpus that the prompt optimization learns from.
+- **Results flow along the graph.** A worker hands a part of its result to the tasks that wait for it with
+  `release`, as soon as it has that part, such as the list of documents of one range: a `handoff` post, with its
+  work so far. Their waits on it are met, so they start on that part at once, with it in their digest as their
+  input and its work merged into their worktree; the rest wait for the report, which still gives the whole result.
+  When the task fails later, only the tasks it handed nothing to are blocked.
 - **Tasks talk along the graph.** A task's digest names its neighbours in the work graph: the tasks it waits for
   and those that wait for it, each with its state and agent. `message` to a task by its number, such as `t12`,
   reaches the agent working on it, or that did last; a message to a task that no agent has taken yet waits for

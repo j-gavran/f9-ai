@@ -21,7 +21,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker")
+# A handoff is a part of a task's result, handed to the tasks that wait for it with release, before its report.
+MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker", "handoff")
 STAFF_TYPES = (*MEMBER_TYPES, "guidance")
 ADMIN_TYPES = (*STAFF_TYPES, "goal")
 SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
@@ -45,7 +46,7 @@ PROGRESS_SECONDS = 30.0
 PROGRESS_FIELDS = frozenset({"heartbeat", "turns", "tokens", "usd", "calls", "warned"})  # of a task, not its state
 # The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
 DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
-                  "closures")  # fmt: skip
+                  "closures", "releases")  # fmt: skip
 MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 64
 # A post that has topic `?`.
@@ -149,6 +150,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     UNIQUE (forum, id)
 );
 CREATE INDEX IF NOT EXISTS tasks_forum ON tasks(forum, status);
+CREATE TABLE IF NOT EXISTS releases (
+    forum TEXT NOT NULL DEFAULT '', task INTEGER NOT NULL, waiter INTEGER NOT NULL, post INTEGER NOT NULL,
+    created REAL NOT NULL, PRIMARY KEY (forum, task, waiter)
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, actor TEXT NOT NULL, subject TEXT NOT NULL,
     delta REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL, post INTEGER, created REAL NOT NULL
@@ -1598,6 +1603,24 @@ class Board:
                 "UPDATE tasks SET after = ?, updated = ? WHERE id = ? AND forum = ?",
                 (json.dumps(sorted(set(after))), time.time(), task_id, self.forum),
             )
+
+    def release(self, task_id: int, waiters: list[int], post: int) -> None:
+        """Record that task `task_id` handed post `post`, a part of its result, to the tasks `waiters` that wait for
+        it: their waits on it are met. A later part to the same task replaces the earlier.
+        """
+        now = time.time()
+        with self._write() as db:
+            db.executemany(
+                "INSERT OR REPLACE INTO releases (forum, task, waiter, post, created) VALUES (?, ?, ?, ?, ?)",
+                [(self.forum, task_id, waiter, post, now) for waiter in waiters],
+            )
+
+    def releases(self) -> dict[tuple[int, int], int]:
+        """Return the parts of results that tasks handed to the tasks that wait for them: the post, by the task that
+        handed it and the task it went to.
+        """
+        rows = self._all("SELECT task, waiter, post FROM releases WHERE forum = ?", self.forum)
+        return {(int(row["task"]), int(row["waiter"])): int(row["post"]) for row in rows}
 
     def tasks(self, status: str | None = None) -> list[dict[str, Any]]:
         """Return the tasks, by priority then age, of one status if `status`; without their last calls, which

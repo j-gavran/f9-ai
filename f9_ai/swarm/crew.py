@@ -15,7 +15,7 @@ from typing import Any
 from f9_ai.agents.agent import WRAP_UP
 from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS
-from f9_ai.board_graph.graph import WorkGraph, input_state, work_graph
+from f9_ai.board_graph.graph import WorkGraph, edge_state, input_state, work_graph
 from f9_ai.board_graph.reading import SHOWN, frontier_text, node_text, numbers_text, result_text
 from f9_ai.cern.gateway import CernModel, ready
 from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
@@ -2197,7 +2197,8 @@ class Crew:
             f"could take it have nothing to do: {', '.join(agents)}. The waits have cost {minutes:.0f} agent-minutes "
             "so far.\n" + "\n".join(lines) + "\nRe-form the plan so that they work, in this order:\n"
             "1. Split what is left of the tasks above into tasks for them, and tell the agent on each, with message "
-            "to its task, such as t12, which part you split off, so that it leaves that part to them.\n"
+            "to its task, such as t12, which part you split off, so that it leaves that part to them; or ask it to "
+            "release to the waiting tasks the parts of its result they need as soon as it has them.\n"
             "2. Rewire the waits that only keep an order or keep two tasks off the same things, and use nothing of "
             "the result, such as those of a part whose detail names its own items.\n"
             "3. Create work of the goal that needs nothing from the tasks above.\n"
@@ -2221,9 +2222,9 @@ class Crew:
         return [
             f"[hub] {counted(len(entry['tasks']), 'task')} wait for your task, {numbers_text(entry['tasks'])}, while "
             f"{counted(len(agents), 'agent')} that could take them have nothing to do: {', '.join(agents)}. Hand "
-            "them what you can as soon as you can: split parts of your task off for them with split_task, each with "
-            "its own items, for their role, and message a waiting task by its number, such as t12, when it can "
-            "start without the rest of your work."
+            "them what you can as soon as you can: release to a waiting task the part of your result it needs, such "
+            "as its list of items, and it starts on it; or split parts of your task off for them with split_task, "
+            "each with its own items, for their role."
         ]
 
     def coming(self) -> dict[str, int]:
@@ -2232,7 +2233,7 @@ class Crew:
         """
         found: dict[str, int] = {}
         for task in self.board.tasks("open"):
-            states = {input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = set(self.input_states(task).values())
             if "waiting" in states and "blocked" not in states:
                 found[str(task["role"])] = found.get(str(task["role"]), 0) + 1
         return found
@@ -2371,7 +2372,7 @@ class Crew:
         for task in self.board.tasks("open"):
             if task["kind"] not in ("work", "revise"):
                 continue
-            states = {earlier: input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = self.input_states(task)
             pending = [earlier for earlier, state in states.items() if state == "waiting"]
             if not pending or "blocked" in states.values():
                 return []
@@ -2388,7 +2389,7 @@ class Crew:
             role = self.role_for(task)
             if role is None:
                 continue
-            states = {input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = set(self.input_states(task).values())
             if "blocked" in states:
                 blocked += 1
             elif "waiting" in states:
@@ -2609,10 +2610,20 @@ class Crew:
         return any(self.executor.running(task_key(holder)) for holder in holders)
 
     def ready(self, task: dict[str, Any]) -> bool:
-        """Return whether every task `task` waits for reported, so that its result is there to build on, decided or
-        not, or is gone. One that failed or was cancelled blocks it: `check_blocked` has the work planned again.
+        """Return whether every task `task` waits for reported, or handed it a part of its result with release, so
+        that what it builds on is there, decided or not, or is gone. One that failed or was cancelled blocks it:
+        `check_blocked` has the work planned again.
         """
-        return all(input_state(self.board.get_task(earlier)) == "met" for earlier in task["after"])
+        return all(state == "met" for state in self.input_states(task).values())
+
+    def input_states(self, task: dict[str, Any]) -> dict[int, str]:
+        """Return how each task that `task` waits for stands for it, by number: met, waiting or blocked, see
+        `edge_state`.
+        """
+        released = set(self.board.releases()) if task["after"] else set()
+        return {
+            earlier: edge_state(self.board.get_task(earlier), int(task["id"]), released) for earlier in task["after"]
+        }
 
     def check_blocked(self) -> None:
         """Have the work that waits for a failed or cancelled task planned again, once for each such task: by the lead
@@ -2622,7 +2633,8 @@ class Crew:
         """
         if self.wrapping():
             return
-        tasks = self.graph().tasks  # built again only after a write: this runs at every round of the hub
+        graph = self.graph()  # built again only after a write: this runs at every round of the hub
+        tasks = graph.tasks
         plans = self.blocked_plans()
         blocking: dict[int, list[dict[str, Any]]] = {}  # a failed or cancelled task, and the open tasks waiting for it
         for task in tasks.values():
@@ -2630,7 +2642,7 @@ class Crew:
                 continue
             for earlier in task["after"]:
                 found = tasks.get(earlier)
-                if found is not None and input_state(found) == "blocked":
+                if found is not None and edge_state(found, task["id"], graph.released) == "blocked":
                     blocking.setdefault(earlier, []).append(task)
         changed = False
         for earlier, waiting in sorted(blocking.items()):
@@ -3767,10 +3779,19 @@ class Crew:
                 body = f"{body[:CHECKPOINT_CHARS]} ... (read the rest with board_read #{checkpoint['id']})"
             head.append(f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{body}")
         inputs: list[tuple[str, str]] = []  # the line of each task the task builds on, and its result
+        handed = board.releases() if task["after"] else {}
         for earlier in task["after"]:
             found = board.get_task(earlier)
             result = board.get_post(found["result"]) if found is not None and found["result"] else None
             if found is None:
+                continue
+            part = board.get_post(handed[(earlier, task["id"])]) if (earlier, task["id"]) in handed else None
+            if result is None and part is not None:
+                inputs.append((
+                    f"- task {task_ref(found['id'])} {found['status']}, which handed you this part of its result "
+                    f"before its report: #{part['id']} {part['title']} (by {part['author']}):",
+                    part["body"],
+                ))  # fmt: skip
                 continue
             if result is None:
                 inputs.append((f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}", ""))

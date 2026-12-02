@@ -23,6 +23,7 @@ main.wide > aside { display: none; }
 .g-scroll:active { cursor: grabbing; }
 .g-svg { display: block; overflow: visible; user-select: none; }
 .g-box { fill: var(--card); stroke: var(--muted); stroke-width: 1.2; }
+.g-halo { fill: none; stroke: var(--warn); opacity: .55; }
 .g-head { font-size: 11.5px; }
 .g-id { font-weight: 800; fill: var(--text); }
 .g-state { fill: var(--muted); }

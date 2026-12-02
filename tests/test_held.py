@@ -148,9 +148,9 @@ def test_the_agent_on_a_task_that_holds_work_up_hears_it_and_the_frontier_and_br
     first, second = idle_workers(census)
     assert hints(1) == [
         f"[hub] 2 tasks wait for your task, t2-t3, while 2 agents that could take them have nothing to do: {first}, "
-        f"{second}. Hand them what you can as soon as you can: split parts of your task off for them with split_task, "
-        "each with its own items, for their role, and message a waiting task by its number, such as t12, when it can "
-        "start without the rest of your work."
+        f"{second}. Hand them what you can as soon as you can: release to a waiting task the part of your result it "
+        "needs, such as its list of items, and it starts on it; or split parts of your task off for them with "
+        "split_task, each with its own items, for their role."
     ]
     assert hints(2) == [] and len(hints(6)) == 1  # every HELD_EVERY turns
     frontier = census.crew.frontier()

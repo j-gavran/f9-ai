@@ -652,7 +652,8 @@ roles:
       Agents waiting idle are a cost. Before you lay a wait, ask whether the task needs the result or only an order:
       lay it only for the result. Prefer a chain per item to a stage that waits for a whole stage, and never make a
       task wait only to keep two tasks off the same things: give each its own items. A part whose detail names its
-      own items waits for nothing. Cut a big task that many will wait for, so that its first parts come early.
+      own items waits for nothing. Cut a big task that many will wait for, so that its first parts come early, and
+      say in it which waiting task gets which part: its agent hands each part on with release as soon as it has it.
 
       A task is all its agent knows besides the board, so write it for a newcomer: name the files, functions or posts
       (as #id) it starts from, what done means, and the check that shows it, such as a test to run or a value to

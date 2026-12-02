@@ -32,6 +32,18 @@ def input_state(task: dict[str, Any] | None) -> str:
     return "blocked" if task["status"] in ("failed", "cancelled") else "waiting"
 
 
+def edge_state(
+    task: dict[str, Any] | None, waiter: int, released: set[tuple[int, int]] | frozenset[tuple[int, int]]
+) -> str:
+    """Return how input `task` stands for task `waiter`, which waits for it: met once it reported, or handed a part
+    of its result to `waiter` with release, as `released` has it (each pair the task that handed it and the task it
+    went to); else as `input_state` says.
+    """
+    if task is not None and (int(task["id"]), waiter) in released:
+        return "met"
+    return input_state(task)
+
+
 @dataclass
 class Piece:
     """A piece of work: its first task, the tasks that followed it in order, what it waits for and how far it is."""
@@ -54,10 +66,13 @@ class WorkGraph:
         actors: list[dict[str, Any]],
         areas: dict[str, Any],
         written_in: dict[int, int | None],
+        released: set[tuple[int, int]] | None = None,
     ) -> None:
         """Build the graph of `tasks`, `actors` and `areas`, the subforum's; `written_in` is the task each post that
-        a task follows was written in, for the posts that are no task's result, such as questions.
+        a task follows was written in, for the posts that are no task's result, such as questions; `released`, each
+        task that handed a part of its result to a task that waits for it, with that task.
         """
+        self.released = frozenset(released or set())
         self.tasks: dict[int, dict[str, Any]] = {}
         for task in sorted(tasks, key=lambda task: task["id"]):
             self.tasks[task["id"]] = task
@@ -84,7 +99,7 @@ class WorkGraph:
         for number, piece in self.pieces.items():
             states = []
             for earlier in piece.task["after"]:
-                state = input_state(self.tasks.get(earlier))
+                state = edge_state(self.tasks.get(earlier), number, self.released)
                 states.append(state)
                 before = self.piece_of.get(earlier)
                 if before is not None and before != number:
@@ -150,11 +165,15 @@ class WorkGraph:
             found: set[int] = set()
             if task["status"] != "open":
                 found.add(number)
-            elif any(input_state(self.tasks.get(earlier)) == "blocked" for earlier in task["after"]):
-                return held[number]  # blocked: so is all that waits for it
             else:
-                for earlier in task["after"]:
-                    found |= roots(earlier)
+                states = {
+                    earlier: edge_state(self.tasks.get(earlier), number, self.released) for earlier in task["after"]
+                }
+                if "blocked" in states.values():
+                    return held[number]  # blocked: so is all that waits for it
+                for earlier, state in states.items():
+                    if state == "waiting":
+                        found |= roots(earlier)
                 if not found:
                     found.add(number)  # ready: it waits for an agent
             held[number] = found
@@ -164,12 +183,13 @@ class WorkGraph:
         for number, task in self.tasks.items():
             if task["status"] != "open" or task["kind"] in HIDDEN_KINDS or task["kind"] in PLANNING_KINDS:
                 continue
-            states = {input_state(self.tasks.get(earlier)) for earlier in task["after"]}
-            if "waiting" not in states or "blocked" in states:
+            states = {earlier: edge_state(self.tasks.get(earlier), number, self.released) for earlier in task["after"]}
+            if "waiting" not in states.values() or "blocked" in states.values():
                 continue
             gates: set[int] = set()
-            for earlier in task["after"]:
-                gates |= roots(earlier)
+            for earlier, state in states.items():
+                if state == "waiting":
+                    gates |= roots(earlier)
             for gate in sorted(gates):
                 behind.setdefault(gate, []).append(number)
         return behind
@@ -201,10 +221,16 @@ class WorkGraph:
         """Return the pieces of work of area `name`, by id."""
         return [self.pieces[number] for number in sorted(self.pieces) if self.pieces[number].task["subforum"] == name]
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self, held: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
         """Return the graph for the website: its areas in order, across areas first; its pieces of work by id, a job
-        with how it stands as the hub last saw it; and its agents, each with the piece it works on.
+        with how it stands as the hub last saw it, and how many agents with nothing to do the work that waits for it
+        holds up, of `held` as `Crew.held` keeps it; and its agents, each with the piece it works on.
         """
+        holding: dict[int, int] = {}  # by piece, the idle agents its tasks hold up
+        for gate, entry in (held or {}).items():
+            owner = self.piece_of.get(gate)
+            if owner is not None:
+                holding[owner] = max(holding.get(owner, 0), len(entry["agents"]))
         seen = time.time()  # for how long a job has run
         areas = []
         for name in self.area_names():
@@ -225,6 +251,7 @@ class WorkGraph:
                 "post": task["result"] or task["post"], "ended": piece.ended, "stages": stages,
                 "waits": [{"on": number, "state": state} for number, state in sorted(piece.waits.items())],
                 "split": piece.split, "job": state_line(task["job"], seen) if task["kind"] == "job" and task.get("job") else None,
+                "held": holding.get(number, 0),
             })  # fmt: skip
         doing = self.doing()
         agents = []
@@ -258,4 +285,4 @@ def work_graph(board: Board, areas: dict[str, Any]) -> WorkGraph:
         if task["kind"] in FOLLOWING_KINDS and post is not None and post not in written and post not in written_in:
             found = board.get_post(post)
             written_in[post] = found["task"] if found is not None else None
-    return WorkGraph(tasks, board.actors(), areas, written_in)
+    return WorkGraph(tasks, board.actors(), areas, written_in, set(board.releases()))

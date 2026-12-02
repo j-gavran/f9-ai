@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any
 
-from f9_ai.board_graph.graph import PLANNING_KINDS, Piece, WorkGraph
+from f9_ai.board_graph.graph import PLANNING_KINDS, Piece, WorkGraph, edge_state
 from f9_ai.swarm.board import Board, BoardError, counted, task_ref
 from f9_ai.swarm.jobs import state_line, state_text
 
@@ -105,6 +105,15 @@ HELD_HEAD = (
 )
 
 
+def inputs_state(graph: WorkGraph, number: int, waiter: int) -> str:
+    """Return how task `number` of `graph` stands for task `waiter`, which waits for it, see `edge_state`; "met" for a
+    task the graph does not have.
+    """
+    if number not in graph.tasks:
+        return "met"
+    return edge_state(graph.tasks[number], waiter, graph.released)
+
+
 def task_line(task: dict[str, Any]) -> str:
     """Return a task as the frontier names it: its number, role and title."""
     role = f" [{task['role']}]" if task["role"] else ""
@@ -128,12 +137,12 @@ def area_frontier(graph: WorkGraph, name: str, loose: list[str], now: float, sho
         if piece.phase == "ready":
             ready.append(piece)
         elif piece.phase == "blocked":
-            lost = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"] if number in graph.tasks
-                    and graph.tasks[number]["status"] in ("failed", "cancelled")]  # fmt: skip
+            lost = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"]
+                    if inputs_state(graph, number, task["id"]) == "blocked"]  # fmt: skip
             blocked.append(f"- {task_line(task)}: after {', '.join(lost)}")
         elif piece.phase == "waiting":
-            on = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"] if number in graph.tasks
-                  and graph.tasks[number]["status"] in ("open", "assigned", "working")]  # fmt: skip
+            on = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"]
+                  if inputs_state(graph, number, task["id"]) == "waiting"]  # fmt: skip
             waiting.append(f"- {task_line(task)}: waits for {', '.join(on)}")
         elif task["kind"] == "job" and task["status"] == "working":
             going.append(f"- {task_line(task)}: a job the hub watches, {state_line(task.get('job') or {}, now)}")
@@ -224,7 +233,7 @@ def briefing_lines(graph: WorkGraph, held: dict[int, dict[str, Any]] | None = No
         for piece in pieces:
             if piece.phase == "blocked":
                 lost = ", ".join(f"t{number} {graph.tasks[number]['status']}" for number in piece.task["after"]
-                                 if number in graph.tasks and graph.tasks[number]["status"] in ("failed", "cancelled"))  # fmt: skip
+                                 if inputs_state(graph, number, piece.task["id"]) == "blocked")  # fmt: skip
                 lines.append(f"  Blocked: {task_line(piece.task)}, after {lost}.")
     return lines
 
@@ -295,6 +304,8 @@ def node_text(
                 lines.append(f"- t{number}, gone")
                 continue
             said = f"{task_line(before)} ({before['status']})"
+            if (number, root["id"]) in graph.released and before["status"] not in ("review", "done"):
+                said += ", which handed it a part of its result"
             result = board.get_post(before["result"]) if before["result"] else None
             if result is not None:
                 verdict = f", {result['verdict']}" if result["verdict"] else ""
