@@ -8,6 +8,7 @@ agents get theirs when they start.
 """
 
 import dataclasses
+import getpass
 import hashlib
 import json
 import logging
@@ -2099,7 +2100,8 @@ class Hub:
         for host in self.hosts:
             state = host.probe()
             for name, server in host.servers.items():
-                if state.error is None and state.servers.get(name) is not None and state.servers[name].supervised:
+                found = state.servers.get(name)
+                if state.error is None and found is not None and found.supervisor == getpass.getuser():  # yours
                     logger.info(f"Stopping {name} on {host.name}: {server.stop()}")
         archive = self.config.state_dir / "swarms"
         self.write_report()  # every swarm leaves its report, signed off or not

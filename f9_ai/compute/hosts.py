@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import shlex
+import stat
 import subprocess
 import time
 from collections import Counter
@@ -22,6 +23,9 @@ from f9_ai.log import logger
 
 REMOTE_SCRIPT = Path(remote.__file__).read_bytes()  # sent to the hosts over ssh
 SSH_TIMEOUT = 30.0  # seconds for one ssh command
+KEEP_SSH_SECONDS = 1800  # an ssh connection to a pc stays open this long after its last command, for the next
+# The sockets of those connections: on local disk, as AFS keeps none; `kept_connection` checks that it is yours alone.
+CONTROL_DIR = "/tmp/f9-ai-ssh-{user}"  # noqa: S108
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
 YIELD_IDLE = 120.0  # seconds idle before a server stops on another model's only pc, when its own model has others
 KINDS = ("chat", "embedding", "document")
@@ -304,8 +308,9 @@ class ServerState:
     model: str | None = None  # the id the server reports, an alias or the model file
     connections: int = 0  # clients connected to the server
     clients: list[str] = field(default_factory=list)  # the user behind each connection
-    supervised: bool = False  # started by your f9-ai, so it stops when idle
-    server_pid: int | None = None
+    supervised: bool = False  # a supervisor of F9 AI runs it, whoever started it, so it stops when idle
+    supervisor: str | None = None  # the user whose supervisor that is
+    server_pid: int | None = None  # of your own supervisor's server
     missing: list[str] = field(default_factory=list)  # server files that do not exist on the host
     slots: list[SlotState] | None = None  # None when the server is down or has no /slots endpoint
     log: list[str] = field(default_factory=list)  # end of your server log, from `Host.probe(with_log=True)`
@@ -330,6 +335,7 @@ class ServerState:
             connections=data["connections"],
             clients=data["clients"],
             supervised=data["supervised"],
+            supervisor=data["supervisor"],
             server_pid=data["server_pid"],
             missing=data["missing"],
             slots=slots,
@@ -357,7 +363,9 @@ class ServerState:
 
     @property
     def owner(self) -> str:
-        """Return who manages the server: your f9-ai, which stops it when idle, or not."""
+        """Return who manages the server: your f9-ai or another user's, which stops it when idle, or none of yours."""
+        if self.supervisor not in (None, getpass.getuser()):
+            return f"managed by {self.supervisor}"
         return "managed by you" if self.supervised else "not managed by you"
 
     def serves(self, model: LocalModel) -> bool:
@@ -451,8 +459,8 @@ class HostState:
         return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
 
     def loading(self, model: LocalModel, coming: Collection[str] = ()) -> str | None:
-        """Return the other model whose server loads on this GPU, or is about to: one your f9-ai started that does
-        not answer yet, or one of `coming`, the models runs of yours were placed on here. Its memory is not all
+        """Return the other model whose server loads on this GPU, or is about to: one F9 AI started that does not
+        answer yet, or one of `coming`, the models runs of yours were placed on here. Its memory is not all
         taken yet, so the free memory does not tell whether `model` fits next to it. None when there is none.
         """
         for name, server in self.servers.items():
@@ -544,7 +552,7 @@ class HostState:
             if server.healthy:
                 status = f"up, {server.owner}, {server.in_use} of {server.capacity} slot(s) in use"
             elif server.supervised:
-                status = "starting, managed by you"
+                status = f"starting, {server.owner}"
             else:
                 status = "stopped"
             lines.append(f"{model.name:<14} {status}")
@@ -617,10 +625,10 @@ class Host:
         return remote.encode({"remote_dir": self.remote_dir, "programs": programs, "servers": settings})
 
     def ssh(self, command: str, stdin: bytes = b"") -> str:
-        """Run `command` on the host and return its output."""
+        """Run `command` on the host and return its output, over your connection to it, kept open."""
         try:
             result = subprocess.run(
-                ["ssh", *self.ssh_options, self.config.ssh, command],
+                ["ssh", *self.ssh_options, *kept_connection(), self.config.ssh, command],
                 input=stdin,
                 capture_output=True,
                 timeout=SSH_TIMEOUT,
@@ -827,6 +835,25 @@ def host_report(hosts: list[Host], states: list[HostState]) -> list[dict[str, An
         }
         report.append({**entry, "servers": servers})
     return report
+
+
+def kept_connection() -> list[str]:
+    """Return the ssh options that send a command to a pc over your one connection to it, opened by the first and kept
+    open KEEP_SSH_SECONDS after the last: a probe or a start then logs in on the pc no more. No options when the folder
+    of its socket is not yours alone, where a socket of another user could take the commands: each logs in then.
+    """
+    folder = Path(CONTROL_DIR.format(user=getpass.getuser()))
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        found = folder.lstat()
+    except OSError:
+        return []
+    if found.st_uid != os.getuid() or stat.S_IMODE(found.st_mode) != 0o700:
+        return []  # another user's, or open to others; a link too, whose own mode is 0777
+    return [
+        "-o", "ControlMaster=auto", "-o", f"ControlPath={folder}/%C", "-o", f"ControlPersist={KEEP_SSH_SECONDS}",
+        "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+    ]  # fmt: skip
 
 
 def probe_all(hosts: list[Host]) -> list[HostState]:

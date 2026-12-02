@@ -15,8 +15,9 @@ tools run here, on local files               binary and models read from /ceph
 
 1. **Probe.** `f9-ai` probes the pcs that serve the run's model, all at once, over ssh. It sends
    `remote.py` on stdin, so nothing is installed on the pcs. The probe reports, for every model server of
-   the pc, whether it answers, which model it serves, how many clients are connected and what each slot
-   is doing; and for the GPU, the memory in use, the load, the power and every process with its user.
+   the pc, whether it answers, which model it serves, whose supervisor runs it, how many clients are connected
+   and what each slot is doing; and for the GPU, the memory in use, the load, the power and every process with
+   its user.
 2. **Rank.** An idle server comes first, then a server with a free slot next to someone else's request,
    then one that is starting, then a GPU with room for a new server, then a server whose slots are all taken but
    where a run may take turns on one with another run (`agents_per_slot`), and last a server that holds as many
@@ -38,6 +39,14 @@ tools run here, on local files               binary and models read from /ceph
 
 ## Servers and GPUs
 
+- **One login per pc.** Your ssh commands to a pc, its probes and the starts of its servers, go over one
+  connection, which the first opens and which stays open 30 minutes after the last: they log in on the pc once,
+  not at every command. Its socket is in `/tmp/f9-ai-ssh-$USER`, a folder of yours alone; in a folder that another
+  user made, or that others may open, each command logs in on its own. The tunnels to the servers have their own.
+- **One probe a minute in a swarm.** The daemon asks one runner to probe every pc, for every user: the first to
+  poll once the latest probe is a minute old, and that reaches the pcs. It asks another when that one brings no
+  probe within 90 seconds, or leaves. A probe sees the servers of every user, those that still load too, so one
+  is enough.
 - **One server per model and pc.** Every model has its own port, so all users share one server per
   model and pc. A pc can serve several models, side by side when its GPU has room for them. In the shipped
   config, a pc with a 24 GB GPU has several models that each take most of it, so it serves one at a time, and

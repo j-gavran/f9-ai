@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from f9_ai.compute import hosts
-from f9_ai.compute.hosts import HostState
+from f9_ai.compute.hosts import HostState, ServerState
 from f9_ai.config import load_config
 from f9_ai.swarm import lifecycle
 from f9_ai.swarm.board import BoardError
@@ -155,8 +155,17 @@ def test_the_website_needs_a_token(running):
     assert httpx.get(f"{admin.base}/elsewhere", params={"token": viewer}, timeout=5).status_code == 404
 
 
-def test_stopping_archives_the_board(running, tmp_path):
+def test_stopping_archives_the_board_and_stops_its_own_servers_alone(running, tmp_path, monkeypatch):
     hub, admin, directory = running
+    seen = HostState(
+        servers={
+            "m": ServerState(supervised=True, supervisor=getpass.getuser()),
+            "small": ServerState(supervised=True, supervisor="bob"),
+        }
+    )  # its server of m on each pc, and bob's of small, which a probe sees too
+    stopped = []
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: seen)
+    monkeypatch.setattr(hosts.Server, "stop", lambda server: stopped.append((server.host.name, server.name)) or "")
     admin.post("/api/stop", {"reason": "done"})
     deadline = time.monotonic() + 10
     while (directory / "hub.json").exists() and time.monotonic() < deadline:
@@ -164,6 +173,7 @@ def test_stopping_archives_the_board(running, tmp_path):
     assert not (directory / "hub.json").exists()
     archive = hub.config.state_dir / "swarms" / f"{directory.name}.db"
     assert archive.is_file()
+    assert stopped == [("a", "m"), ("b", "m")]  # bob's server stays for its own runs
 
 
 def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_file, tmp_path, monkeypatch):
