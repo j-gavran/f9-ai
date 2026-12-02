@@ -273,8 +273,8 @@ def test_a_working_agent_hears_that_agents_of_its_role_are_idle(staffed):
 
     assert hints(1) == []  # it reads its task first
     assert hints(3) == [
-        "[hub] 2 agents of your role have nothing to do: hand parts of your task to others with split_task, each "
-        "small with one goal, and go on with your own part."
+        "[hub] 2 agents that could take a part of your task (worker) have nothing to do: hand parts of your task to "
+        "them with split_task, each small with one goal and for their role, and go on with your own part."
     ]
     assert hints(4) == [] and hints(12) == []
     assert len(hints(13)) == 1  # again after SPLIT_EVERY turns

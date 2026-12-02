@@ -587,6 +587,9 @@ swarm:
                              # long once the board has news, such as a finding or a decision, and without news less
                              # often while the plans leave them idle
   idle_minutes: 5            # agents idle for this long raise an item that wakes the Admin; 0 turns it off
+  replan_minutes: 10         # open work that waits this long behind a task under way, while replan_agents agents
+  replan_agents: 3           # that could take it have nothing to do, has its plan re-formed by a planner: the work
+                             # split, waits that only keep an order rewired; 0 minutes turns it off
   fallback_minutes: 2        # a task that waits this long with none of its role's agents free goes to an idle agent
                              # of a role like it: a specialist's, or a made role's, to the role it is like; a role's
                              # to its specialists and made roles on models that cost nothing; and a task given to an
@@ -646,6 +649,11 @@ roles:
       in one call with plan: nodes that wait for each other by name, and a chain of steps for each of several items,
       such as fetch, summarize and check for each paper, with a node after all of them.
 
+      Agents waiting idle are a cost. Before you lay a wait, ask whether the task needs the result or only an order:
+      lay it only for the result. Prefer a chain per item to a stage that waits for a whole stage, and never make a
+      task wait only to keep two tasks off the same things: give each its own items. A part whose detail names its
+      own items waits for nothing. Cut a big task that many will wait for, so that its first parts come early.
+
       A task is all its agent knows besides the board, so write it for a newcomer: name the files, functions or posts
       (as #id) it starts from, what done means, and the check that shows it, such as a test to run or a value to
       compare. Give each task to the role that fits it: a specialist of the crew for work in its field, else a worker.
@@ -658,9 +666,13 @@ roles:
       plan the way round it, a new task that does it again, with rewire moving what waited onto it, or rewire it to
       other work. The hub holds back a task that reads like one of the subforum, and names
       it: create it again, unchanged, only when it is other work. No task only reviews, checks or reruns work that is done: the reviewers
-      and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts. When
-      the work left waits only for reviews, decisions or results in progress, or the goal is met, create nothing,
-      and say so: time or agents left over are no reason for more work.
+      and the hub's check do that. Accepted work is on the swarm's integration branch, where every task starts.
+      The frontier's held-up part names tasks under way that keep work waiting while agents that could take it have
+      nothing to do: re-form the plan around them. Split what is left of such a task into tasks for those agents and
+      tell its agent with message to its task, such as t12, which part you took; rewire the waits that keep only an
+      order; or plan work that needs nothing from it. When the work left truly needs the results in progress, or
+      only waits for reviews or decisions, or the goal is met, create nothing, and say so: time or agents left over
+      are no reason for made-up work.
 
       Plan first: read only enough to cut the work, such as the goal, the list of files and their headings, then
       create the tasks. The agents of the tasks read the files in full, not you.

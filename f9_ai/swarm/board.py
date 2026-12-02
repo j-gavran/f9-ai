@@ -260,7 +260,8 @@ def planning_text(planning: dict[str, int]) -> str:
         f"{planning['plans']} planning tasks, {planning['empty']} of which created no task; {planning['created']} "
         f"tasks created in them{each}; {planning['held']} held back as reading like a task of the subforum; "
         f"{planning['by_admin']} tasks created by the Admin and {planning['by_planners']} by the planners; "
-        f"{planning['on_failed_input']} tasks started on a failed input."
+        f"{planning['on_failed_input']} tasks started on a failed input; agents that could have worked waited "
+        f"{planning['held_minutes']} agent-minutes for tasks under way, against {planning['worked_minutes']} of work."
     )
 
 
@@ -802,6 +803,16 @@ class Board:
     def set(self, key: str, value: str) -> None:
         """Change the setting `key`."""
         with self._write() as db:
+            db.execute(
+                "INSERT INTO meta (forum, key, value) VALUES (?, ?, ?) ON CONFLICT(forum, key) DO UPDATE SET value = ?",
+                (self.forum, key, value, value),
+            )
+
+    def keep(self, key: str, value: str) -> None:
+        """Change the setting `key`, one that the website does not show, such as the hub's own counts: it counts no
+        new version, which would have the website and the work graph read the board again.
+        """
+        with self._write(visible=False) as db:
             db.execute(
                 "INSERT INTO meta (forum, key, value) VALUES (?, ?, ?) ON CONFLICT(forum, key) DO UPDATE SET value = ?",
                 (self.forum, key, value, value),
@@ -2386,6 +2397,11 @@ class Board:
             ):
                 late += 1
         planners = {str(task["assignee"]) for task in planning if task["assignee"]}
+        worked = 0.0  # agent-minutes of work: of the tasks that do it, from their start to their report or now
+        for task in tasks:
+            if task["kind"] in ("work", "revise", "answer") and task["started"]:
+                end = time.time() if task["status"] in ("assigned", "working") else float(task["updated"])
+                worked += max(0.0, end - float(task["started"])) / 60
         return {
             "plans": len(over),
             "empty": sum(1 for count in created if count == 0),
@@ -2395,6 +2411,8 @@ class Board:
             "by_admin": sum(1 for task in tasks if task["created_by"] == "admin"),
             "by_planners": sum(1 for task in tasks if task["created_by"] in planners),
             "on_failed_input": late,
+            "held_minutes": round(float(self.get("held_minutes") or 0)),
+            "worked_minutes": round(worked),
         }
 
     def teamwork(self) -> dict[str, int]:

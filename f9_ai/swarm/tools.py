@@ -265,10 +265,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "lead": {},  # filled below: a planner that leads a subforum creates tasks as for the goal, in its subforum
     "work": {
         "split_task": (
-            "Hand a part of your task to another agent, as a new small task: one goal, and a check that says when "
-            "it is done. Split when your task is bigger than a small step, and do one part yourself. role is the "
+            "Hand a part of your task to another agent, as a new small task: one goal, its own items, and a check "
+            "that says when it is done. Split when your task is bigger than a small step, or when agents idle that "
+            "could take a part, and do one part yourself; then leave the parts you split off to them. role is the "
             "role that does it, by default yours. after lists the tasks whose results it builds on, by number or "
-            "by the name you gave one you split off before.",
+            "by the name you gave one you split off before: never your own task when the part needs nothing of "
+            "its result, as it would wait for your report.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
@@ -378,8 +380,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["type", "title"],
     ),
     "message": (
-        "Send a direct message to another agent, or to admin: to coordinate with an agent whose task touches yours, "
-        "or to ask it what it knows. It hears it between its turns, or in its next task. A message to you waits "
+        "Send a direct message to another agent, to admin, or to a task by its number, such as t12: to coordinate "
+        "with an agent whose task touches yours, such as one that waits for yours or that yours waits for, or to ask "
+        "it what it knows. It hears it between its turns, or in its next task; a task no agent has taken yet gets it "
+        "when one does. A message to you waits "
         "for your answer, and you report only once you answered: send it with reply_to, the id of the message. An "
         "answer needs no answer, so to ask something back, send a new message. Whatever others can use belongs on "
         "the board. The Admins, leads and deputies of the subforums write to each other as name@subforum, such as "

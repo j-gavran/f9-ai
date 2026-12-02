@@ -95,6 +95,7 @@ DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
 LIST_DETAIL = 10000  # characters of a task's detail in the list of tasks, which the website loads at every update
 NAMED = re.compile(r"(?<![\w/])(?<!task )#(\d+)", re.IGNORECASE)  # a post named by its number, not a task
+TASK_TO = re.compile(r"(?:t|task\s*)(\d+)", re.IGNORECASE)  # a message to a task, by its number
 NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
@@ -444,6 +445,10 @@ class Hub:
             "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
             "seat": self.desk.mode() == "manual",  # its owner's Claude Code plays the Admin: the hub wakes none
             "hold": self.hold(),  # the tasks the Admin holds new work for, and why
+            # The tasks that hold work up while agents that could take it have nothing to do, and the agent-minutes
+            # the waits cost the subforum so far.
+            "held": [{"task": gate, **entry} for gate, entry in sorted(self.crew.held().items())],
+            "held_minutes": round(self.crew.held_minutes(), 2),
             "round": int(board.get("round") or 0),  # the board's last round of votes
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "subforums": self.crew.subforums(),
@@ -684,6 +689,9 @@ class Hub:
         """
         self.powers.check(actor, "message")
         recipient = str(data.get("to", ""))
+        number = TASK_TO.fullmatch(recipient.strip())
+        if number is not None and self.board.actor(recipient) is None:
+            return self.message_task(actor, int(number.group(1)), data)
         if "@" in recipient:
             return self.message_across(actor, recipient, str(data.get("body", "")))
         if recipient != "all" and recipient != "admin" and self.board.actor(recipient) is None:
@@ -717,6 +725,19 @@ class Hub:
                 if item["kind"] == "message" and item["agent"] == recipient:
                     self.board.resolve(item["id"], f"answered in message #{sent}")
         return sent
+
+    def message_task(self, actor: Actor, number: int, data: dict[str, Any]) -> int:
+        """Send a message from `actor` to task `number` and return its id: to the agent that works on it, or that did
+        last. One to a task that no agent works on yet waits in the digest of whoever takes it, and needs no answer.
+        """
+        task = self.board.get_task(number)
+        if task is None:
+            raise BoardError(f"There is no task {task_ref(number)}.")
+        if task["assignee"] and task["status"] != "open":
+            if task["assignee"] == actor.name:
+                raise BoardError(f"Task {task_ref(number)} is your own.")
+            return self.message(actor, {**data, "to": task["assignee"]})
+        return self.board.message(actor.name, task_ref(number), str(data.get("body", "")), "notice")
 
     def guest_name(self, user: str) -> str:
         """Return the name of user `user` on this board as a guest, who talks to its Admin from outside the website:
@@ -2058,6 +2079,7 @@ class Hub:
         self.staff()
         self.crew.check_subforums()
         self.crew.check_blocked()
+        self.crew.check_held()
         self.crew.check_questions()
         self.crew.check_findings()
         self.crew.check_replies()

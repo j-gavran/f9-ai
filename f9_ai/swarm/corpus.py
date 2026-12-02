@@ -177,6 +177,7 @@ def export(
             "budget_gpu_hours": float(scoped.get("budget_gpu_hours") or 0),
             "time_limit_minutes": float(scoped.get("time_limit_minutes") or 0), "usd": forum["usd"],
             "gpu_hours": forum["gpu_hours"], "tasks": forum["tasks"], "prompts": scoped.get("prompts") or "config",
+            "held_minutes": float(scoped.get("held_minutes") or 0),
             "final_report": f"transcripts/{name}/report.md" if report.is_file() else None,
         }))  # fmt: skip
         if report.is_file():
@@ -276,7 +277,8 @@ not post 12 of subforum b. Times are seconds since 1970.
   settings (the Admin's models and effort, and the agents or the quota of models it hires on); its caps
   (`budget_usd`, `budget_gpu_hours`, `time_limit_minutes`); what it spent (`usd`, `gpu_hours`); its tasks by state;
   `status` (running, paused, stopped, closed); `prompts`, the version of the prompts it ran with; `final_report`, the
-  path of its final report in this corpus.
+  path of its final report in this corpus; `held_minutes`, the agent-minutes that agents that could have worked
+  waited for tasks under way: what its plans cost in waiting.
 - `tasks.jsonl`: each task: `title` and `detail`, as its planner or the Admin wrote it; `kind` (work, revise: a fix
   of a challenged result, review, decide, lead, rollup, answer, check, and the staff's own); `role`, the role or
   specialist it was for; `model` and `assignee`, of its last attempt; `attempts` and `failures`; `status` (done,
@@ -292,7 +294,9 @@ not post 12 of subforum b. Times are seconds since 1970.
 - `wakes.jsonl`: each wake of an Admin: its `briefing`, as it read it, cut at {BRIEFING_CHARS} characters; the
   `tools` it called, by name, with how often; what it said at the `final`; its model, turns, spend and time.
 - `events.jsonl`: the moderation log: hires and retirements, decisions, merges, checks, the reputation events, the
-  masters' actions, each with its reason.
+  masters' actions, each with its reason. A `held` event is a task that held work up while agents that could take it
+  had nothing to do, with the agent-minutes it cost and who laid the waits; a `replan` event, the plan re-formed
+  around it.
 - `transcripts/<subforum>/<run>.md`: every run, by the `run` of its task, and the Admins' wakes: the task, every
   turn with its tool calls, and their outputs cut at {OUTPUT_CHARS} characters. `report.md` there is the final report.
 - `prompts/`: the prompts F9 AI runs with now, version `{version}` (`config` for those of the config):

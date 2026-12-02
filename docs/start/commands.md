@@ -202,7 +202,7 @@ opened last, or `--swarm NAME` any other. `talk` messages its Admin, when its ow
 | Command | What it does |
 |---|---|
 | `f9-ai board` | your link to F9 AI's website, which signs you in, and the ssh command that reaches it from another machine |
-| `f9-ai status` | the goal, the spend against the caps, the tasks, what waits for the Admin, its last wake, and whether its Admin takes messages from outside |
+| `f9-ai status` | the goal, the spend against the caps, the tasks, what the waits for tasks under way cost and which tasks hold work up now, what waits for the Admin, its last wake, and whether its Admin takes messages from outside |
 | `f9-ai tasks` | lists the tasks, with the tasks each waits for |
 | `f9-ai agents` | lists the roles and specialists the Admin may hire, the skills it may give, the models it may hire agents on with their slots and prices, and the agents with what each works on |
 | `f9-ai roles [QUERY]` | searches the role library, the specialists and the roles the Admins of every subforum made, by meaning and by words; without a query, the most hired roles |

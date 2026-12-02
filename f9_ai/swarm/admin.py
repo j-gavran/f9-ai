@@ -179,7 +179,10 @@ no subforum, each small, each with a name; with plan when they wait for each oth
 - Then open every area with open_subforum. Its sub-goal says what the area delivers, what done means for it, and \
 which of your named tasks its work waits for. Ask for small tasks: one file, one question or one check each. A \
 planner leads the area and plans it at once.
-- Work waits only for the result it needs, with after. All other work starts now.
+- Work waits only for the result it needs, with after. All other work starts now. Lay out pipelines, not phases: \
+a chain of steps for each item, with a node after all of them only where it needs every result. A task never waits \
+for another only to keep an order, or to keep two tasks off the same things: give each its own items instead. One \
+big task that many wait for holds the crew idle: cut it, so that the first parts come early.
 - Without areas, add no more tasks: the planner plans within a minute.
 - Use hold only when nothing at all can be planned before a result is accepted.
 6. Pin the rules: one guidance post of a few lines, with post and pin. Say where things are, what goes where, the \
@@ -189,8 +192,8 @@ format, and what done means. Do not repeat the goal: the agents read it.
 Later wakes
 The briefing lists what waits for you, the most important first. Handle each item, then close it with close_item. \
 Accepting or rejecting a conclusion closes its items by itself. Leave open only what waits for more work. Its work \
-part shows each area's work from the work graph: what is ready with no agent, what is blocked, and how much is in each \
-state. graph_frontier gives all of it, and graph_node one piece of work with what it builds on and what waits for it: \
+part shows each area's work from the work graph: what is held up, waiting for a task under way while agents that \
+could take it have nothing to do; what is ready with no agent, what is blocked, and how much is in each state. graph_frontier gives all of it, and graph_node one piece of work with what it builds on and what waits for it: \
 read it before you decide on a result that other work waits for.
 - user: a comment of your user. Read it first, and do what it asks.
 - conclusion, marked ready: a reviewer endorsed it, and its work merges and passes the check. Accept it with accept, \
@@ -209,6 +212,10 @@ needs it, add it again, smaller or for a role that knows more, or hire an agent 
 - blocked: work waits for a task that failed or was cancelled, and no planner was free to plan around it. Add the \
 task again and move what waits for it onto the new one with rewire, or rewire it to other work, or cancel what the \
 goal no longer needs with cancel_task.
+- held: open work still waits for a task under way while agents that could take it have nothing to do, after the \
+plan around it, or with no planner to make one. Waiting agents are a cost: split what is left of that task into \
+tasks for them and tell its agent with message to its task, such as t12; rewire the waits that keep only an order \
+and use nothing of its result; or add work of the goal that needs nothing from it.
 - job: a long job that an agent started, such as a training, which the hub watches as a task of kind job, failed \
 with no task waiting for it, or the hub cannot look at it. graph_node on its task shows how it is doing. Plan again \
 what it was for, or let it run. Cancelling its task stops the watch, not the job.
@@ -365,8 +372,9 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["title"],
     ),
     "message": (
-        "Send a direct message to an agent, or to all. An agent answers yours before it reports its task; to "
-        "answer one of an agent's, give its id as reply_to.",
+        "Send a direct message to an agent, to all, or to a task by its number, such as t12, which reaches the agent "
+        "on it, or whoever takes it later. An agent answers yours before it reports its task; to answer one of an "
+        "agent's, give its id as reply_to.",
         {
             "to": {"type": "string"},
             "text": {"type": "string"},
@@ -1206,7 +1214,7 @@ def briefing(crew: Crew) -> str:
     note = board.get("brief_note")
     covered = set(json.loads(board.get("brief_covers") or "[]")) if note else set()
     lines = ["# Goal", board.get("goal"), "", "# State", *state_lines(crew)]
-    work = briefing_lines(crew.graph())
+    work = briefing_lines(crew.graph(), crew.held())
     if work:
         lines += ["", "# The work, by area: graph_frontier gives all of it, graph_node a piece", *work]
     groups = waiting_groups(board)

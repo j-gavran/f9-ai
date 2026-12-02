@@ -533,6 +533,13 @@ swarm-architect:
 
     Identify what can run in parallel, and what must wait for another result.
 
+    Design pipelines, not phases. A step waits for the part of a result it needs, not for a whole stage: a chain of
+    steps for each item, such as find, then fix, then check, for each range, and a node after all of them only where
+    it needs every result. A wait is never only to keep an order, or to keep two tasks off the same things: give each
+    task its own items instead. One big task that many wait for, such as a census before the work, holds the crew
+    idle: cut it so that its first parts come early, and let what needs only those parts start on them. Idle agents
+    behind a task under way are a cost the hub counts, and it has the plan re-formed when they wait too long.
+
     Avoid decompositions that create excessive communication overhead.
 
     Output:
@@ -796,6 +803,8 @@ swarm-architect:
     RESOURCE EFFICIENCY:
     - Does every role have work of its own?
     - Can tasks be executed in parallel?
+    - Does any task wait for more than the part of a result it needs, or for a whole stage?
+    - Does one task hold up most of the crew?
     - Are there unnecessary coordination layers?
     - Are tool requirements realistic?
     - Does every model of the quota have agents?

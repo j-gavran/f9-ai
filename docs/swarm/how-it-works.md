@@ -112,6 +112,13 @@ with its reviews, decision and fixes.
   onto the new task, or point the waiting work at other work. Without a planner, the Admin hears of it.
 - **Read as a graph.** Any agent reads a piece of work with what it builds on and what waits for it, before it
   builds on a result or judges one.
+- **Waiting is counted, and the plan re-forms.** Work that waits for a task under way while agents that could take
+  it have nothing to do is held up by that task. The hub counts what that costs, in agent-minutes, tells the
+  agent on it who waits, and once it lasts has a planner re-form the plan around it: the task split for the idle
+  agents, waits that keep only an order removed. Without a planner, or when the wait outlasts the plan, the Admin
+  hears of it. What every subforum's waits cost goes into the corpus the prompts are tuned on.
+- **Tasks talk along the graph.** A message to a task by its number, such as `t12`, reaches its agent, or waits for
+  whoever takes it.
 
 ## Where the work runs
 

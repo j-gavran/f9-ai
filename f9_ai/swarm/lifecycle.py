@@ -69,6 +69,10 @@ class SwarmConfig:
     round_voters: int = 3  # agents a round gives a post to, at most, its votes counted; 0: every idle agent
     dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
     idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
+    # Open work that waits this long behind a task under way, while at least replan_agents agents that could take it
+    # have nothing to do, has its plan re-formed by a planner; 0 minutes turns it off.
+    replan_minutes: float = 10.0
+    replan_agents: int = 3
     fallback_minutes: float = 10.0  # a task waiting this long for its role goes to one like it, see Crew.fallbacks
     backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
     check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
@@ -133,6 +137,12 @@ class SwarmConfig:
                 )
         self.dispatch_minutes = float(self.dispatch_minutes)
         self.idle_minutes = float(self.idle_minutes)
+        self.replan_minutes = float(self.replan_minutes)
+        self.replan_agents = int(self.replan_agents)
+        if self.replan_minutes < 0 or self.replan_agents < 1:
+            raise ValueError(
+                "swarm.replan_minutes must be 0, which turns it off, or more, and replan_agents at least 1."
+            )
         if self.dispatch_minutes <= 0 or self.idle_minutes < 0:
             raise ValueError(
                 "swarm.dispatch_minutes must be positive, and idle_minutes 0, which turns it off, or more."

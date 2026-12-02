@@ -6,6 +6,10 @@ what the agents are told. The board is its source of truth: the hub's check of e
 decision contested. Work that holds up passes its check and is accepted at the first attempt, never challenged and
 never fixed later; the prompts are tuned toward it, not toward work that merely gets accepted.
 
+Plans are judged too, by what their waits cost: the agent-minutes that agents that could have worked waited for a
+task under way. Each such wait is in the log with who laid it, and each subforum's total with its record, so the
+planners' and the Admin's prompts can be tuned toward plans that keep the crew at work.
+
 Every result also keeps its evidence, as its agent said it and its process measured it: the test that fails before
 the change and passes after, what was not verified, the files its branch changed, and the commands it ran with
 their exit codes and output. Every task and post keeps the version of the prompts its subforum ran with.
@@ -17,11 +21,11 @@ The prompt optimization learns from the whole board, exported as a corpus of fil
 | File | What it holds |
 |---|---|
 | `README.md` | what every file and field means, how the labels were made, the known gaps |
-| `subforums.jsonl` | each subforum: its goal, check, crew, caps, spend, how it ended, its final report |
+| `subforums.jsonl` | each subforum: its goal, check, crew, caps, spend, how it ended, its final report, and what its waits cost in agent-minutes |
 | `tasks.jsonl` | each task: its text, kind, role, model and agent, attempts, spend and state; its last result with the reviews, the decision and the hub's check |
 | `posts.jsonl` | each post: its kind, author with role and model, task, thread, cites, votes, evidence and text |
 | `wakes.jsonl` | each wake of an Admin: its briefing, the tools it called, what it said at the end |
-| `events.jsonl` | the moderation log: hires, retirements, decisions, merges, the masters' actions |
+| `events.jsonl` | the moderation log: hires, retirements, decisions, merges, the masters' actions, the waits that held work up and the re-plans around them |
 | `transcripts/<subforum>/<run>.md` | every run of an agent, and the Admins' wakes, with tool outputs cut at 4000 characters |
 | `prompts/` | the prompts F9 AI runs with now, and their version |
 

@@ -133,6 +133,47 @@ class WorkGraph:
         else:
             piece.phase = piece.state = "ready"
 
+    def gates(self) -> dict[int, list[int]]:
+        """Return the tasks that hold open work up, by number, each with the open tasks behind it: a task under way,
+        or open and ready with no agent yet, that an open task waits for, at once or through open tasks that wait in
+        turn. Work that waits for a task that failed or was cancelled is blocked, which no gate holds.
+        """
+        held: dict[int, set[int]] = {}  # an input, and the gates at the root of its waits
+
+        def roots(number: int) -> set[int]:
+            if number in held:
+                return held[number]
+            held[number] = set()  # no task waits in a circle; this ends one all the same
+            task = self.tasks.get(number)
+            if task is None or input_state(task) != "waiting":
+                return held[number]
+            found: set[int] = set()
+            if task["status"] != "open":
+                found.add(number)
+            elif any(input_state(self.tasks.get(earlier)) == "blocked" for earlier in task["after"]):
+                return held[number]  # blocked: so is all that waits for it
+            else:
+                for earlier in task["after"]:
+                    found |= roots(earlier)
+                if not found:
+                    found.add(number)  # ready: it waits for an agent
+            held[number] = found
+            return found
+
+        behind: dict[int, list[int]] = {}
+        for number, task in self.tasks.items():
+            if task["status"] != "open" or task["kind"] in HIDDEN_KINDS or task["kind"] in PLANNING_KINDS:
+                continue
+            states = {input_state(self.tasks.get(earlier)) for earlier in task["after"]}
+            if "waiting" not in states or "blocked" in states:
+                continue
+            gates: set[int] = set()
+            for earlier in task["after"]:
+                gates |= roots(earlier)
+            for gate in sorted(gates):
+                behind.setdefault(gate, []).append(number)
+        return behind
+
     def doing(self) -> dict[str, dict[str, Any]]:
         """Return the task each agent works on now, by its name."""
         found = {}

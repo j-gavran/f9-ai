@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from f9_ai.board_graph.graph import PLANNING_KINDS, Piece, WorkGraph
-from f9_ai.swarm.board import Board, BoardError, task_ref
+from f9_ai.swarm.board import Board, BoardError, counted, task_ref
 from f9_ai.swarm.jobs import state_line, state_text
 
 SHOWN = 12  # pieces of each kind an area's frontier names, besides how many there are
@@ -63,6 +63,46 @@ def counts_text(pieces: list[Piece]) -> str:
 def capped(lines: list[str], shown: int) -> list[str]:
     """Return the first `shown` of `lines`, and how many more there are."""
     return lines[:shown] + ([f"- and {len(lines) - shown} more"] if len(lines) > shown else [])
+
+
+def numbers_text(numbers: list[int]) -> str:
+    """Return tasks by number as the texts name them, a run of consecutive numbers by its ends: t8-t14, t20."""
+    runs: list[list[int]] = []
+    for number in sorted(set(numbers)):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ", ".join(f"t{first}" if first == last else f"t{first}-t{last}" for first, last in runs)
+
+
+def held_lines(graph: WorkGraph, held: dict[int, dict[str, Any]], now: float) -> list[str]:
+    """Return a line for each task that holds open work up while agents that could take that work have nothing to
+    do, those that hold the most agents first: the tasks behind it, the agents, since when, and the agent-minutes it
+    cost so far. `held` is by task, as `Crew.held` keeps it.
+    """
+    lines = []
+    for gate, entry in sorted(held.items(), key=lambda item: (-len(item[1]["agents"]), item[0])):
+        task = graph.tasks.get(gate)
+        if task is None:
+            continue
+        if task["status"] == "open":
+            state = "ready, with no agent yet"
+        else:
+            state = f"{task['status']}, {task['assignee'] or 'no agent'}"
+        minutes = round((now - float(entry["since"])) / 60)
+        lines.append(
+            f"- {task_line(task)} ({state}) holds up {numbers_text(entry['tasks'])}, while "
+            f"{counted(len(entry['agents']), 'agent')} that could take them have nothing to do "
+            f"({', '.join(entry['agents'])}), for {minutes} min: {float(entry['minutes']):.0f} agent-minutes so far."
+        )
+    return lines
+
+
+HELD_HEAD = (
+    "Held up: open work waits for these tasks while agents that could take it have nothing to do. Split what is left "
+    "of such a task into tasks for them, or rewire the waits that keep only an order and use nothing of its result:"
+)
 
 
 def task_line(task: dict[str, Any]) -> str:
@@ -141,23 +181,36 @@ def area_frontier(graph: WorkGraph, name: str, loose: list[str], now: float, sho
 
 
 def frontier_text(
-    graph: WorkGraph, names: list[str], loose: dict[str, list[str]], now: float, shown: int = SHOWN
+    graph: WorkGraph,
+    names: list[str],
+    loose: dict[str, list[str]],
+    now: float,
+    shown: int = SHOWN,
+    held: dict[int, dict[str, Any]] | None = None,
 ) -> str:
-    """Return the frontier of the work of areas `names`, at time `now`: of each, how much work is in each state, and
-    the pieces ready to start, blocked, waiting, under way, in review, the latest finished, and the loose ends, with
-    `loose` the findings no task took up, by area. At most `shown` pieces of each kind are named.
+    """Return the frontier of the work of areas `names`, at time `now`: first the tasks that hold work up while agents
+    that could take it have nothing to do, `held` as `Crew.held` keeps them; then of each area, how much work is in
+    each state, and the pieces ready to start, blocked, waiting, under way, in review, the latest finished, and the
+    loose ends, with `loose` the findings no task took up, by area. At most `shown` pieces of each kind are named.
     """
     parts = []
+    stuck = held_lines(graph, held or {}, now)
+    if stuck:
+        parts.append("\n".join([HELD_HEAD, *capped(stuck, shown)]))
     for name in names:
         parts.append("\n".join(area_frontier(graph, name, loose.get(name, []), now, shown)))
     return "\n\n".join(parts) or "No work yet."
 
 
-def briefing_lines(graph: WorkGraph, shown: int = 5) -> list[str]:
-    """Return the short frontier of the Admin's briefing: for each area, how much work is in each state, the work
+def briefing_lines(graph: WorkGraph, held: dict[int, dict[str, Any]] | None = None, shown: int = 5) -> list[str]:
+    """Return the short frontier of the Admin's briefing: the tasks that hold work up while agents that could take it
+    have nothing to do, `held` as `Crew.held` keeps them; then for each area, how much work is in each state, the work
     ready with no agent yet and the work blocked, with what it waited for.
     """
     lines = []
+    stuck = held_lines(graph, held or {}, time.time())
+    if stuck:
+        lines += [HELD_HEAD, *capped(stuck, shown)]
     for name in graph.area_names():
         pieces = graph.of_area(name)
         area = graph.areas.get(name) or {}
@@ -176,10 +229,17 @@ def briefing_lines(graph: WorkGraph, shown: int = 5) -> list[str]:
     return lines
 
 
-def node_text(graph: WorkGraph, board: Board, task: int | None = None, post: int | None = None) -> str:
+def node_text(
+    graph: WorkGraph,
+    board: Board,
+    task: int | None = None,
+    post: int | None = None,
+    held: dict[int, dict[str, Any]] | None = None,
+) -> str:
     """Return the piece of work that task `task` or post `post` belongs to, with everything it connects to: its tasks
-    in order, its result, what it waits for with their results, what waits for it, what it was split off and split
-    off it, the posts it cites and that cite it, the planning task that made it and its area's roll-up.
+    in order, its result, what it waits for with their results, what waits for it, and of `held`, as `Crew.held`
+    keeps it, what its tasks hold up while agents have nothing to do; what it was split off and split off it, the
+    posts it cites and that cite it, the planning task that made it and its area's roll-up.
     """
     if post is not None:
         found = board.get_post(post)
@@ -247,6 +307,8 @@ def node_text(graph: WorkGraph, board: Board, task: int | None = None, post: int
         lines.append(
             "Waiting for it: " + "; ".join(f"{task_line(other.task)} ({other.phase})" for other in after) + "."
         )
+    holding = {gate: entry for gate, entry in (held or {}).items() if graph.piece_of.get(gate) == root["id"]}
+    lines += held_lines(graph, holding, time.time())
     split = [other for other in graph.pieces.values() if other.split == root["id"]]
     if split:
         lines.append("Split off it: " + "; ".join(f"{task_line(other.task)} ({other.phase})" for other in split) + ".")
