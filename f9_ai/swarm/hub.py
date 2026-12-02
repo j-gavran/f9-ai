@@ -945,16 +945,28 @@ class Hub:
     def release(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Hand a part of the result of the task `actor` works on to open tasks that wait for it, `to`, by number, or
         all of them: post it as a handoff, with the work so far, and meet their waits on the task, so that they start
-        on it now. Return the post and the tasks it went to.
+        on it now. Only to tasks that wait for nothing else: one that waits for other tasks too, such as a count
+        after all of them, needs their whole results, and a part starts nothing there. Return the post and the tasks
+        it went to.
         """
         task = self.crew.own_task(actor, data.get("task"))
         if task["kind"] != "work":
             raise BoardError("Only a task of work hands parts of its result on.")
         waiting = {other["id"]: other for other in self.board.tasks("open") if task["id"] in other["after"]}
+        others: dict[int, list[int]] = {}  # of each, the other tasks it still waits for
+        for number, other in waiting.items():
+            states = self.crew.input_states(other)
+            others[number] = [earlier for earlier, state in states.items() if state != "met" and earlier != task["id"]]
         to = data.get("to")
         values = to if isinstance(to, list) else [to]
         if [str(value).strip().lower() for value in values] == ["all"]:
-            chosen = sorted(waiting)
+            chosen = sorted(number for number in waiting if not others[number])
+            if waiting and not chosen:
+                raise BoardError(
+                    f"The tasks that wait for {task_ref(task['id'])}, {numbers_text(sorted(waiting))}, wait for "
+                    "other tasks too: they need their whole results, and a part of yours starts none of them. Report "
+                    "your whole result instead."
+                )
         else:
             chosen = []
             for value in values:
@@ -962,13 +974,20 @@ class Hub:
                 if number is None:
                     raise BoardError(f"{value!r} is no task: name the tasks that wait for yours as t12, or all.")
                 chosen.append(number)
-            others = [number for number in chosen if number not in waiting]
-            if others:
+            strangers = [number for number in chosen if number not in waiting]
+            if strangers:
                 waits = f": {numbers_text(sorted(waiting))} do" if waiting else ", and none does"
                 raise BoardError(
-                    f"{numbers_text(others)} {'is' if len(others) == 1 else 'are'} no open task that waits for "
+                    f"{numbers_text(strangers)} {'is' if len(strangers) == 1 else 'are'} no open task that waits for "
                     f"{task_ref(task['id'])}{waits}."
                 )
+            for number in chosen:
+                if others[number]:
+                    raise BoardError(
+                        f"{task_ref(number)} waits for {numbers_text(others[number])} too: it needs their whole "
+                        "results, and a part of yours starts nothing there. Release goes to a task that waits for "
+                        "nothing but yours."
+                    )
         if not chosen:
             raise BoardError(f"No open task waits for {task_ref(task['id'])}.")
         if not str(data.get("title") or "").strip() or not str(data.get("body") or "").strip():

@@ -77,24 +77,31 @@ def numbers_text(numbers: list[int]) -> str:
 
 
 def held_lines(graph: WorkGraph, held: dict[int, dict[str, Any]], now: float) -> list[str]:
-    """Return a line for each task that holds open work up while agents that could take that work have nothing to
-    do, those that hold the most agents first: the tasks behind it, the agents, since when, and the agent-minutes it
-    cost so far. `held` is by task, as `Crew.held` keeps it.
+    """Return a line for each group of tasks that hold the same open work up while the same agents that could take
+    that work have nothing to do, those that hold the most agents first: the tasks behind them, the agents, since
+    when, and the agent-minutes they cost so far. `held` is by task, as `Crew.held` keeps it.
     """
+    groups: dict[tuple[tuple[int, ...], tuple[str, ...]], list[int]] = {}
+    for gate, entry in held.items():
+        if gate in graph.tasks:
+            groups.setdefault((tuple(entry["tasks"]), tuple(entry["agents"])), []).append(gate)
     lines = []
-    for gate, entry in sorted(held.items(), key=lambda item: (-len(item[1]["agents"]), item[0])):
-        task = graph.tasks.get(gate)
-        if task is None:
-            continue
-        if task["status"] == "open":
-            state = "ready, with no agent yet"
+    for (tasks, agents), gates in sorted(groups.items(), key=lambda item: (-len(item[0][1]), min(item[1]))):
+        since = min(float(held[gate]["since"]) for gate in gates)
+        cost = max(float(held[gate]["minutes"]) for gate in gates)  # they hold the same agents up
+        if len(gates) == 1:
+            task = graph.tasks[gates[0]]
+            if task["status"] == "open":
+                state = "ready, with no agent yet"
+            else:
+                state = f"{task['status']}, {task['assignee'] or 'no agent'}"
+            who = f"{task_line(task)} ({state}) holds up"
         else:
-            state = f"{task['status']}, {task['assignee'] or 'no agent'}"
-        minutes = round((now - float(entry["since"])) / 60)
+            who = f"{numbers_text(gates)} hold up"
         lines.append(
-            f"- {task_line(task)} ({state}) holds up {numbers_text(entry['tasks'])}, while "
-            f"{counted(len(entry['agents']), 'agent')} that could take them have nothing to do "
-            f"({', '.join(entry['agents'])}), for {minutes} min: {float(entry['minutes']):.0f} agent-minutes so far."
+            f"- {who} {numbers_text(list(tasks))}, while {counted(len(agents), 'agent')} that could take them "
+            f"{'has' if len(agents) == 1 else 'have'} nothing to do ({', '.join(agents)}), for "
+            f"{round((now - since) / 60)} min: {cost:.0f} agent-minutes so far."
         )
     return lines
 

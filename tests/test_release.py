@@ -91,3 +91,16 @@ def test_finishing_the_task_still_reports_the_whole_result(census):
 def test_a_worker_has_release_and_may_use_it_when_its_report_is_due():
     assert "release" in board_tools("work") and "release" not in board_tools("review")
     assert "release" in TOOL_STAFF["work"]
+
+
+def test_a_part_goes_only_to_a_task_that_waits_for_nothing_else(census):
+    agent = census_agent(census)
+    other = add_task(census, "Count the topics")
+    final = census.add_task(ADMIN, {"title": "End census", "role": "worker", "after": [1, other]})
+    part = {"task": 1, "title": "Range 1", "body": "The ids."}
+    with pytest.raises(BoardError, match=f"t{final} waits for t{other} too: it needs their whole results"):
+        census.release(agent, {**part, "to": [f"t{final}"]})
+    assert census.release(agent, {**part, "to": ["all"]})["to"] == [2, 3]  # all: those that wait for it alone
+    census.crew.schedule()  # the ranges start; the end census still waits for the count
+    with pytest.raises(BoardError, match="wait for other tasks too: they need their whole results"):
+        census.release(agent, {**part, "to": ["all"]})

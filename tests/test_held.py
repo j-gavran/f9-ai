@@ -44,7 +44,7 @@ def idle_workers(hub):
 
 
 def test_a_task_under_way_holds_up_the_work_that_waits_for_it_while_agents_that_could_take_it_idle(census):
-    assert census.crew.held_up() == {1: {"tasks": [2, 3], "agents": idle_workers(census)}}
+    assert census.crew.held_up() == {1: {"tasks": [2, 3], "alone": [2, 3], "agents": idle_workers(census)}}
     first, second = idle_workers(census)
     round_task = census.board.add_task("hub", "Round 1", role="worker", kind="discuss", assignee=second)
     census.board.update_task(round_task, status="working")
@@ -147,8 +147,8 @@ def test_the_agent_on_a_task_that_holds_work_up_hears_it_and_the_frontier_and_br
 
     first, second = idle_workers(census)
     assert hints(1) == [
-        f"[hub] 2 tasks wait for your task, t2-t3, while 2 agents that could take them have nothing to do: {first}, "
-        f"{second}. Hand them what you can as soon as you can: release to a waiting task the part of your result it "
+        f"[hub] 2 tasks wait for your task alone, t2-t3, while 2 agents that could take them have nothing to do: "
+        f"{first}, {second}. Hand them what you can as soon as you can: release to each the part of your result it "
         "needs, such as its list of items, and it starts on it; or split parts of your task off for them with "
         "split_task, each with its own items, for their role."
     ]
@@ -184,3 +184,20 @@ def test_a_message_to_a_task_reaches_its_agent_or_waits_for_whoever_takes_it(cen
     assert f"Your task in the work graph: it waits for t1 (review, {worker.name}). Message any of them" in digest
     assert "these wait for it" not in digest
     assert f"these wait for it: t2 (working, {taker.name}); t3 (" in census.crew.neighbours(census.board.get_task(1))
+
+
+def test_work_that_waits_for_several_tasks_is_held_up_by_each_and_named_once_for_them(census):
+    other = add_task(census, "Count the topics")
+    final = census.add_task(ADMIN, {"title": "End census", "role": "worker", "after": [1, other]})
+    census.crew.schedule()  # one idle worker takes the count
+    census.crew.check_held()
+    held = census.crew.held()
+    assert held[1]["tasks"] == [2, 3, final] and held[1]["alone"] == [2, 3]
+    agent = Actor(census.board.get_task(other)["assignee"], "member")
+    news = census.crew.heartbeat(agent, {"task": other, "turns": 1})["messages"]
+    assert not [line for line in news if "wait for your task" in line]  # a part of its result starts nothing
+    census.board.update_task(2, status="cancelled")  # the ranges gone, both hold up the end census alone
+    census.board.update_task(3, status="cancelled")
+    census.crew.check_held()
+    lines = [line for line in census.crew.frontier().splitlines() if "holds up" in line or "hold up" in line]
+    assert len(lines) == 1 and lines[0].startswith(f"- t1, t{other} hold up t{final}, while 1 agent that could take")
