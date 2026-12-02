@@ -250,7 +250,7 @@ def test_a_node_reads_a_piece_with_its_inputs_what_waits_for_it_its_splits_citat
 def test_planners_and_the_deputy_read_the_frontier_and_every_agent_reads_a_node():
     for kind in ("work", "review", "answer", "dispatch", "lead", "decide", "summary"):
         assert "graph_node" in board_tools(kind)
-    assert {kind for kind in STAFF if "graph_frontier" in board_tools(kind)} == {"dispatch", "lead", "decide"}
+    assert {kind for kind in STAFF if "graph_frontier" in board_tools(kind)} == {"dispatch", "lead", "decide", "tend"}
     assert {"graph_node", "graph_frontier"} <= set(ADMIN_SPECS)
 
 

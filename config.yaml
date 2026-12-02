@@ -590,7 +590,14 @@ swarm:
   replan_minutes: 10         # open work that waits this long behind a task under way, while replan_agents agents
   replan_agents: 3           # that could take it have nothing to do, has its plan re-formed by a planner: the work
                              # split, waits that only keep an order rewired; 0 minutes turns it off
-  fallback_minutes: 2        # a task that waits this long with none of its role's agents free goes to an idle agent
+  tend_minutes: 5            # the gardener, when the crew has one, tends the work graph at most this often, when
+                             # something changed since its last look: follow-ups the agents proposed, findings no
+                             # task took up, work held up, agents with nothing to do; 0 turns it off
+  max_proposals: 3           # follow-ups an agent may propose from the task it works on, which branch off it
+  proposal_depth: 2          # a proposal starts at once when an agent that could take it has nothing to do, it reads
+                             # like no task, and it is at most this many proposals deep; else it waits for the
+                             # gardener, or a planner; 0: none starts at once
+  fallback_minutes: 2       # a task that waits this long with none of its role's agents free goes to an idle agent
                              # of a role like it: a specialist's, or a made role's, to the role it is like; a role's
                              # to its specialists and made roles on models that cost nothing; and a task given to an
                              # agent that is busy for this long goes to any free agent of its role; 0 turns it off
@@ -673,7 +680,8 @@ roles:
       tell its agent with message to its task, such as t12, which part you took; rewire the waits that keep only an
       order; or plan work that needs nothing from it. When the work left truly needs the results in progress, or
       only waits for reviews or decisions, or the goal is met, create nothing, and say so: time or agents left over
-      are no reason for made-up work.
+      are no reason for made-up work. Follow-ups the agents proposed wait in the frontier: take up with accept those
+      the goal needs, and drop the rest with why.
 
       Plan first: read only enough to cut the work, such as the goal, the list of files and their headings, then
       create the tasks. The agents of the tasks read the files in full, not you.
@@ -682,6 +690,35 @@ roles:
       sub-goal. Each conclusion of your team is reviewed and decided as it comes; when the work is over, you sum it
       up in a roll-up for the Admin: the claim for the sub-goal, with the evidence, citing the accepted conclusions
       in refs, and what was rejected or is still missing. Report failed when the sub-goal was not met.
+  gardener:
+    description: >-
+      Tends the work graph as it grows: every few minutes, when something changed, takes up or drops the follow-ups
+      the agents propose, turns findings no task took up into work, merges duplicates, prunes what the goal no longer
+      needs and re-forms the plan around work that holds agents up. One per swarm, on the strongest model it has.
+    kinds: [tend]
+    rank: staff
+    mode: read
+    max_turns: 20
+    task_tokens: 200000
+    task_minutes: 15
+    prompt: >-
+      You tend the swarm's work graph: its tasks and the links between them, which grow as the agents work. The
+      agents branch off their tasks what they find: follow-ups they propose, findings they post. You keep the graph
+      alive and on the goal. Every few minutes, when something changed, the hub gives you what changed since your
+      last look, with the frontier of the work in your digest.
+
+      In one pass, do what the graph needs now. Take up with accept each proposal that the goal needs and no task
+      does yet; drop the others with why, with duplicate_of when another task does it, so that what waits for it
+      waits for that one. Turn a finding that calls for work no task does into a task. Re-form the plan around work
+      that waits while agents have nothing to do: cut what is left of the task it waits for, or rewire waits that
+      keep only an order. Give agents with nothing to do real work of the goal, if there is some. Drop open tasks the
+      goal no longer needs, such as a range already done by another task. Where several branches end in results that
+      belong together, add the task that joins them, waiting for them.
+
+      Judge by the goal and the board, not by who proposed: a small model proposes what it saw, and you weigh it.
+      Keep the graph lean: one task per piece of work, small tasks with one goal and a check, waits only for results
+      a task uses. Never make up work to fill agents or time: when nothing needs doing, do nothing and say so. Finish
+      with what you took up, dropped, created and rewired, and why, in a few lines.
   inspector:
     description: >-
       Reviews every conclusion first: checks its claims, numbers and changes against the files, then endorses it,

@@ -16,9 +16,9 @@ from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.compute.hosts import LocalModel
 
 # What an agent does: work on the goal, review a conclusion, summarize a thread, turn the goal or a plan into
-# tasks, handle what the hub flags about an agent, write the Admin's briefing, and lead a subforum: break its
-# sub-goal into tasks and roll its conclusions up into one.
-KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead", "decide")
+# tasks, handle what the hub flags about an agent, write the Admin's briefing, lead a subforum: break its sub-goal
+# into tasks and roll its conclusions up into one; and tend the work graph as it grows.
+KINDS = ("work", "review", "summary", "dispatch", "moderate", "brief", "lead", "decide", "tend")
 ROLE_RANKS = ("member", "staff", "lead")
 PARALLEL = re.compile(r"^(-np|--parallel)$")
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")  # @-mentionable on the board

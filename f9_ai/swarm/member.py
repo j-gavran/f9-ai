@@ -152,7 +152,9 @@ it missed. Answer the questions you can. Helping counts as much as your own resu
 you, answer in its thread. When you are blocked, post a blocker and another agent helps; tag @admin in it only for \
 what the Admin alone gives, such as a decision or access.
 5. Never wait inside your task for others: do another part meanwhile, or report blocked with what you need.
-6. When your task is bigger than a small step and you have split_task, hand parts to others and do one yourself.
+6. When your task is bigger than a small step and you have split_task, hand parts to others and do one yourself. \
+When you find work the goal needs that is not your task, propose it with propose as soon as you find it, rather than \
+doing it or only posting it.
 7. Your working directory starts from the accepted work. The work of others in progress is on the branches their \
 posts name: read it with `git show BRANCH:PATH` and `git diff HEAD...BRANCH`, never judge it by your directory, and \
 merge a branch into yours to build on it. Change files only in your working directory: never another checkout, \

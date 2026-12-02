@@ -215,7 +215,8 @@ def test_the_costs_count_what_each_planning_task_created_and_what_started_on_a_f
     board.update_task(earlier, status="failed")  # failed after the caption started: it did not start on a failure
     assert board.planning() == {
         "plans": 2, "empty": 1, "created": 2, "most": 2, "held": 2, "by_admin": 1, "by_planners": 2,
-        "on_failed_input": 1, "held_minutes": 0, "worked_minutes": 0,
+        "on_failed_input": 1, "held_minutes": 0, "worked_minutes": 0, "proposals": 0, "started": 0, "accepted": 0,
+        "dropped": 0,
     }  # fmt: skip
     assert made and board.dashboard()["planning"] == board.planning()
 

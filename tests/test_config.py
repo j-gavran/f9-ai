@@ -47,10 +47,10 @@ def test_repo_config_loads():
     assert set(firsts) == {"pc04", "pc13", "pc14", "pc16", "pc18"}
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     assert not any("maya" in name for name in config.models)  # Project Maya is no longer supported
-    assert list(config.roles) == ["planner", "inspector", "deputy", "scribe", "worker"]
+    assert list(config.roles) == ["planner", "gardener", "inspector", "deputy", "scribe", "worker"]
     kinds = {name: role.kinds for name, role in config.roles.items()}
     assert kinds == {
-        "planner": ["dispatch", "lead"], "inspector": ["review"], "deputy": ["decide", "moderate"],
+        "planner": ["dispatch", "lead"], "gardener": ["tend"], "inspector": ["review"], "deputy": ["decide", "moderate"],
         "scribe": ["summary", "brief"], "worker": ["work"],
     }  # fmt: skip
     assert all(role.description for role in config.roles.values())  # each role's profile says what it does

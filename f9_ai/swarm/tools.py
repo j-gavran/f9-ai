@@ -195,6 +195,12 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"body": {"type": "string"}},
         ["body"],
     ),
+    "tend": (
+        "Finish with what you did: the proposals you took up and dropped, the tasks you created, dropped and rewired, "
+        "and why, in a few lines; or that nothing needed doing.",
+        {"body": {"type": "string"}},
+        ["body"],
+    ),
     "report": (
         "Finish with the final report, its whole text in body, as your task says.",
         {"body": {"type": "string"}},
@@ -220,6 +226,7 @@ REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 TITLES = {
     "summary": "Summary", "dispatch": "Dispatched", "moderate": "Moderated", "brief": "Briefing",
     "report": "Final report", "checkpoint": "Checkpoint", "lead": "Planned", "discuss": "Discussed", "reply": "Answered",
+    "tend": "Tended",
 }  # fmt: skip
 # The tools of the staff, by the kind of their task. The hub checks the powers behind each.
 STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
@@ -710,13 +717,54 @@ LEADERBOARD: tuple[str, dict[str, Any], list[str]] = (
 )
 SEE_REPUTATION = {"moderate", "decide"}  # the kinds of task of the roles that read the leaderboard: the deputy
 SPECS["graph_node"] = GRAPH_NODE  # every agent's: what a piece of work builds on and what builds on it
-STAFF["dispatch"].update({"plan": PLAN, "rewire": REWIRE, "graph_frontier": GRAPH_FRONTIER})
+# A follow-up an agent finds as it works: work that is not its task, which branches off it.
+PROPOSE: tuple[str, dict[str, Any], list[str]] = (
+    "Propose follow-up work you found that is not your task, as soon as you find it: a task that branches off yours, "
+    "which an agent with nothing to do takes at once, or the gardener takes up. Such as a broken file, a duplicate, "
+    "a stub or a bug outside your part. Not a part of your own task, which you split off with split_task, and not "
+    "what you do yourself. The detail says what you found, with the post, file or id, and what done means.",
+    {
+        "title": {"type": "string", "description": "The work, at most 100 characters"},
+        "detail": {"type": "string", "description": "What you found, and what done means"},
+        "role": {"type": "string", "description": "The role that does it, by default yours"},
+        "after": {
+            "type": "array",
+            "items": {"type": ["integer", "string"]},
+            "description": "The tasks whose results it needs, as t12, such as yours; none when it can start now",
+        },
+    },
+    ["title", "detail"],
+)
+ACCEPT: tuple[str, dict[str, Any], list[str]] = (
+    "Take up a follow-up an agent proposed, as t12: it is a task of the plan then, and starts as any task. Its "
+    "proposer hears of it.",
+    {"task": {"type": "string"}, "note": {"type": "string", "description": "Why, or what to mind, in a line"}},
+    ["task"],
+)
+DROP: tuple[str, dict[str, Any], list[str]] = (
+    "Drop a follow-up an agent proposed, or an open task that has not started and the goal no longer needs, as t12, "
+    "with why. With duplicate_of, the task that does its work, what waited for it waits for that one.",
+    {
+        "task": {"type": "string"},
+        "reason": {"type": "string"},
+        "duplicate_of": {"type": "string", "description": "The task that does its work, as t12"},
+    },
+    ["task", "reason"],
+)
+STAFF["dispatch"].update(
+    {"plan": PLAN, "rewire": REWIRE, "graph_frontier": GRAPH_FRONTIER, "accept": ACCEPT, "drop": DROP}
+)
 STAFF["lead"] = {
     "create_task": STAFF["dispatch"]["create_task"],
     "plan": PLAN,
     "rewire": REWIRE,
     "graph_frontier": GRAPH_FRONTIER,
+    "accept": ACCEPT,
+    "drop": DROP,
 }
+STAFF["tend"] = dict(STAFF["lead"])  # the gardener: the planners' tools, as it tends the graph of every area
+for kind in ("work", "revise", "answer"):
+    STAFF.setdefault(kind, {})["propose"] = PROPOSE
 # The deputy calls the rounds on the board, as the Admin does: in its decisions, its moderation and its answers.
 ROUND: tuple[str, dict[str, Any], list[str]] = (
     "Call the next round on the board: each idle agent that works or reviews votes on the posts of others that are "
@@ -1175,7 +1223,8 @@ class SwarmTools(SourceTools, Tools):
         messages, which come first.
         """
         return name in (
-            "report", "create_task", "plan", "rewire", "split_task", "release", "message", "watch_job", "end_job",
+            "report", "create_task", "plan", "rewire", "split_task", "release", "propose", "accept", "drop", "message",
+            "watch_job", "end_job",
         )  # fmt: skip
 
     def schemas(self) -> list[dict[str, Any]]:
@@ -1509,6 +1558,30 @@ class SwarmTools(SourceTools, Tools):
             "subforum": forum,
         }
         return plan_text(self.client.post("/api/plan", data))
+
+    def _propose(self, title: str, detail: str, role: str = "", after: list[int | str] | None = None) -> str:
+        data = {"task": self.task["id"], "title": title, "detail": detail, "role": role, "after": after or []}
+        found = self.client.post("/api/proposals", data)
+        twin = (
+            f" It reads like {task_ref(found['like'])}, so it waits for the gardener's look." if found["like"] else ""
+        )
+        return (
+            f"Proposed {task_ref(found['id'])}: it starts once an agent can take it or the gardener takes it up.{twin}"
+        )
+
+    def _accept(self, task: int | str, note: str = "") -> str:
+        number = task_number(task)
+        if number is None:
+            raise ToolError(f"{task} is no task: name it as t12.")
+        self.client.post(f"/api/tasks/{number}/accept", {"note": note})
+        return f"Took up {task_ref(number)}: it starts as any task."
+
+    def _drop(self, task: int | str, reason: str, duplicate_of: str = "") -> str:
+        number = task_number(task)
+        if number is None:
+            raise ToolError(f"{task} is no task: name it as t12.")
+        self.client.post(f"/api/tasks/{number}/drop", {"reason": reason, "duplicate_of": duplicate_of})
+        return f"Dropped {task_ref(number)}."
 
     def _rewire(
         self, task: int | str, reason: str, add: list[int | str] | None = None, remove: list[int | str] | None = None

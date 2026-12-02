@@ -26,7 +26,7 @@ const GRAPH_WIDE = 1400;  // px the parts of a band fill side by side, at least,
 const GRAPH_STAGES = {review: "review", opinion: "second opinion", decide: "decision", revise: "fix", answer: "answer"};
 const GRAPH_COUNTS = [["working", ["starting", "working"]], ["in review", ["in review"]], ["ready", ["ready"]],
   ["waiting", ["waiting"]], ["blocked", ["blocked"]]];  // what a band's header counts of its work going on
-const GRAPH_DOCK = [["planning", ["lead", "dispatch"]], ["on the board", ["discuss", "reply", "check", "brief", "summary"]],
+const GRAPH_DOCK = [["planning", ["lead", "dispatch", "tend"]], ["on the board", ["discuss", "reply", "check", "brief", "summary"]],
   ["idle", [null]]];  // the agents on no piece of work, by what they do
 const GRAPH_WORSE = ["met", "waiting", "blocked"];  // how an input stands, from best to worst
 let graphScale = 1;  // the zoom of the drawing, which stays through refreshes
@@ -591,7 +591,7 @@ function graphTitle(piece) {
   const said = [`t${piece.id} ${piece.title}`, `${piece.kind}${piece.role ? ` for the ${piece.role}` : ""}, ${piece.state}${piece.assignee ? `, ${piece.assignee}` : ""}`];
   if (piece.job) said.push(`the job: ${piece.job}`);
   if (piece.waits.length) said.push(`waits for ${piece.waits.map((wait) => `t${wait.on} (${wait.state})`).join(", ")}`);
-  if (piece.split !== null) said.push(`split off t${piece.split}`);
+  if (piece.split !== null) said.push(`${piece.state === "proposed" ? "proposed from" : "split off"} t${piece.split}`);
   if (piece.held) said.push(`work waits for it while ${piece.held} agent${piece.held === 1 ? "" : "s"} that could take it ${piece.held === 1 ? "has" : "have"} nothing to do`);
   for (const stage of piece.stages) said.push(`${GRAPH_STAGES[stage.kind] || stage.kind} t${stage.id}${stage.assignee ? ` by ${stage.assignee}` : ""}: ${stage.status}`);
   return esc(said.join("\n"));
@@ -811,7 +811,8 @@ async function viewGraph(how = "", area = "") {
   const box = (state) => graphSwatch(`<g class="g-node g-${state}"><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="3"/></g>`);
   const chips = [
     [box("working"), "working"], [box("in-review"), "in review"], [box("ready"), "ready to start"],
-    [box("waiting"), "waiting for its inputs"], [box("blocked"), "blocked: an input failed"], [box("done"), "done"],
+    [box("waiting"), "waiting for its inputs"], [box("blocked"), "blocked: an input failed"],
+    [box("proposed"), "proposed by an agent, not started"], [box("done"), "done"],
     [box("failed"), "failed"], [box("cancelled"), "cancelled"],
     [graphSwatch('<g class="g-node g-ghost"><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="6"/></g>'), "in another area"],
     [graphSwatch('<g class="g-node g-working"><rect class="g-halo" x="-13" y="-8" width="26" height="16" rx="5" style="stroke-width:3px"/><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="3"/></g>'), "work waits for it while agents idle"],

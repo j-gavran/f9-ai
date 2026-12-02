@@ -169,7 +169,9 @@ and a prompt that says what it is for, what it delivers and what it leaves to ot
 that most of the crew shares, is a generic worker under another name: split it. Generic workers only for work that \
 no specialist fits. Your user gave you these models to get the work done: use them all.
 Put the planners on Claude or another model that costs money, when the quota has one: their plans steer all the \
-work. A review that waits holds up everyone, so put the inspectors, the deputy and the scribe on models that are not \
+work. Hire one gardener, on the strongest model of the quota: it tends the work graph every few minutes, taking up \
+or dropping the follow-ups the agents propose, turning findings into work and re-forming the plan where agents \
+wait; with it, the hub plans no tasks for idle agents on its own. A review that waits holds up everyone, so put the inspectors, the deputy and the scribe on models that are not \
 local, when the quota has such: a local model has only a few slots. Put the inspectors on another model family than \
 the agents whose work they review, where you can. Pick the effort: low for routine work, high for hard work. Give \
 agents the skills their work needs, with skills.
@@ -214,7 +216,7 @@ needs it, add it again, smaller or for a role that knows more, or hire an agent 
 task again and move what waits for it onto the new one with rewire, or rewire it to other work, or cancel what the \
 goal no longer needs with cancel_task.
 - held: open work still waits for a task under way while agents that could take it have nothing to do, after the \
-plan around it, or with no planner to make one. Waiting agents are a cost: split what is left of that task into \
+plan around it, or with no planner to make one, or for long though the gardener tends the graph. Waiting agents are a cost: split what is left of that task into \
 tasks for them and tell its agent with message to its task, such as t12; rewire the waits that keep only an order \
 and use nothing of its result; or add work of the goal that needs nothing from it.
 - job: a long job that an agent started, such as a training, which the hub watches as a task of kind job, failed \

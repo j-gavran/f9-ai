@@ -16,7 +16,7 @@ from f9_ai.agents.agent import WRAP_UP
 from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.board_graph.graph import WorkGraph, edge_state, input_state, work_graph
-from f9_ai.board_graph.reading import SHOWN, frontier_text, node_text, numbers_text, result_text
+from f9_ai.board_graph.reading import SHOWN, frontier_text, held_lines, node_text, numbers_text, result_text
 from f9_ai.cern.gateway import CernModel, ready
 from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_ai.config import Config, check_effort
@@ -61,6 +61,7 @@ WORD = re.compile(r"[A-Za-z0-9_]{4,}")
 NEWS_RELATED = 3  # posts and tasks of others on its topic that a working agent hears of per turn
 NEWS_NEAR = 100  # the posts, and the tasks, closest in meaning to an agent's task, among which its news are
 TALKING_KINDS = ("work", "revise", "answer")  # tasks whose agent is told to share what it found as it goes
+PROPOSING_KINDS = TALKING_KINDS  # tasks whose agent proposes the follow-ups it finds, which branch off its task
 DISCUSSED_TYPES = ("finding", "proposal", "question", "blocker")  # posts an idle agent votes on and answers
 ROUND_POSTS = 5  # posts in one round on the board
 ROUND_LINE = re.compile(r"^- #(\d+) \[", re.MULTILINE)  # a post that a round hands out, in its task's detail
@@ -77,6 +78,7 @@ OUTCOMES = {
     "review": ("endorse", "challenge", "flag"),
     "summary": ("done",),
     "dispatch": ("done",),
+    "tend": ("done",),  # the gardener tended the work graph
     "moderate": ("done",),
     "brief": ("done",),
     "opinion": ("endorse", "challenge", "flag"),  # a second opinion on a disputed conclusion
@@ -110,15 +112,22 @@ SPLIT_EVERY = 10  # turns between those reminders
 NEIGHBOURS = 10  # tasks of each side a digest names next to the task
 NOTES = 50  # the latest messages to a task, of those it reads in its digest
 NOTE_CHARS = 600  # of each
+TEND_CHECK_SECONDS = 30.0  # how often the hub looks whether something new calls for the gardener, once it may tend
+TEND_SHOWN = 15  # proposals, findings and held-up tasks each that the gardener reads at a look, besides how many more
+TEND_DETAIL = 300  # characters of the detail of a proposal, there
+TEND_ENDED = 5  # pieces finished since its last look that it reads, besides how many there are
+GARDENER_WINDOWS = (
+    3  # replan_minutes that work stays held up, though a gardener tends the graph, before the Admin hears
+)
 HELD_EVERY = 5  # turns between the reminders that work waits for an agent's task while agents could take it
 HELD_STEP = 30.0  # seconds that one round of the hub counts of a wait at most: a pause or a restart is none
 HELD_SAVE = 60.0  # seconds between the saves of what the waits cost, besides those when a wait starts or ends
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
-PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
+PLANNING_KINDS = ("dispatch", "lead", "tend")  # tasks that are done by creating tasks
 # The tasks that leave the goal open while they wait, run or are in review: the work, its plans and roll-ups, the
 # reviews and decisions of its results, and the jobs the hub watches. Rounds, answers to messages, checks of findings
 # and the scribe's texts do not.
-DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "rollup", "review", "opinion", "decide", "job")
+DONE_KINDS = ("work", "revise", "answer", "lead", "dispatch", "tend", "rollup", "review", "opinion", "decide", "job")
 LEFT_STATES = ("open", "assigned", "working", "review")
 PLANNED_KINDS = ("work", "revise", "dispatch", "lead")  # the tasks a planner must not create again
 # Why an endorsed conclusion waits, rather than go to the Admin: its work was checked against an older integration
@@ -327,6 +336,7 @@ class Crew:
         self._held_minutes = -1.0  # the subforum's agent-minutes held up so far; below 0 until loaded
         self._held_at = 0.0
         self._held_saved = 0.0
+        self._tend_checked = 0.0  # when the hub last looked whether something new calls for the gardener
         # A lock per task for its report: one sent again while its first waits, such as on a slow board, gets its post.
         self._reports = threading.Lock()
         self._reporting: dict[int, threading.Lock] = {}
@@ -1854,9 +1864,10 @@ class Crew:
                 return True
         return False
 
-    def loose_findings(self, subforum: str | None = None) -> list[str]:
+    def loose_findings(self, subforum: str | None = None, since: float = 0.0) -> list[str]:
         """Return the findings on the board, newest first, as lines, that no task names in its title or detail and
-        no post cites: the work they may call for is not planned yet. Those of `subforum` alone, when given.
+        no post cites: the work they may call for is not planned yet. Those of `subforum` alone, when given, and
+        those posted after `since` alone.
         """
         named = " ".join(f"{task['title']} {task['detail']}" for task in self.board.tasks())
         posts = self.board.latest_posts(limit=LOOSE_SCAN)
@@ -1865,7 +1876,7 @@ class Crew:
         for post in posts:
             if post["type"] != "finding" or post["state"] != "visible" or post["id"] in cited:
                 continue
-            if subforum is not None and post["subforum"] != subforum:
+            if (subforum is not None and post["subforum"] != subforum) or post["created"] <= since:
                 continue
             if re.search(rf"#{post['id']}(?!\d)", named):
                 continue
@@ -1931,13 +1942,7 @@ class Crew:
         waits for it, which asks more. The narrow phase runs few tasks on purpose. From the wrap-up share of the
         time limit nothing is planned, and no item raised: no new part of the work starts, and the Admin wraps up.
         """
-        coming = self.coming()  # their work is laid out, and waits for results on their way: they get it then
-        idle = []
-        for actor in self.unoccupied():
-            if coming.get(str(actor["role"]), 0) > 0:
-                coming[str(actor["role"])] -= 1
-            else:
-                idle.append(actor)
+        idle = self.idle_agents()
         now = time.time()
         if not idle or self.board.get("phase") == "narrow":
             self.board.set("idle_since", "")
@@ -1992,7 +1997,7 @@ class Crew:
             self.board.set("last_dispatch", str(now))
             self.board.set("plan_mark", str(self.news_mark()))
             self.board.set("idle_plans", str(plans + 1))
-        elif due:
+        elif due and self.role_of_kind("tend") is None:  # a gardener gives idle agents work as it tends the graph
             planned = self.dispatch(
                 "Plan tasks for the idle agents",
                 f"These agents have nothing to do: {names}. Plan a small task for each, for its role, toward the "
@@ -2145,7 +2150,26 @@ class Crew:
             if now - float(entry["since"]) >= window and len(entry["agents"]) >= self.settings.replan_agents
         ]  # fmt: skip
         changed = False
+        gardener = self.role_of_kind("tend") is not None  # it re-forms the plan as it tends the graph
         for group in held_groups(due, kept):
+            if gardener:
+                held = max(now - float(kept[gate]["since"]) for gate in group)
+                if held < GARDENER_WINDOWS * window or all(kept[gate]["told"] for gate in group):
+                    continue
+                for gate in group:
+                    kept[gate]["told"] = True
+                changed = True
+                behind = sorted({int(number) for gate in group for number in kept[gate]["tasks"]})
+                agents = sorted({str(name) for gate in group for name in kept[gate]["agents"]})
+                self.board.raise_item(
+                    "admin", "held",
+                    f"{numbers_text(group)} still hold up {numbers_text(behind)}, though the gardener tends the graph, "
+                    f"while {counted(len(agents), 'agent')} that could take that work have nothing to do: "
+                    f"{', '.join(agents)}."[: self.settings.title_chars * 3]
+                    + " Split what is left of them into tasks, rewire the waits that keep only an order, or add work "
+                    "that needs nothing from them.",
+                )  # fmt: skip
+                continue
             plans = [self.board.get_task(int(kept[gate]["plan"])) for gate in group if kept[gate]["plan"]]
             if any(plan is not None and plan["status"] in ("open", "assigned", "working") for plan in plans):
                 continue  # the plan is on its way
@@ -2236,6 +2260,176 @@ class Crew:
             "it needs, such as its list of items, and it starts on it; or split parts of your task off for them with "
             "split_task, each with its own items, for their role."
         ]
+
+    def proposal(self, task_id: int) -> dict[str, Any] | None:
+        """Return what the hub keeps of follow-up `task_id`, which an agent proposed: who (`by`), from which task
+        (`from`), the task it reads like (`like`, 0 for none) and its `state`: proposed, started at once, accepted or
+        dropped. None for a task that no agent proposed.
+        """
+        kept = self.board.get(f"proposal:{task_id}")
+        return json.loads(kept) if kept else None
+
+    def mark_proposal(self, task_id: int, **fields: Any) -> None:
+        """Keep `fields` of follow-up `task_id`, which an agent proposed, see `proposal`."""
+        self.board.keep(f"proposal:{task_id}", json.dumps({**(self.proposal(task_id) or {}), **fields}))
+
+    def proposal_depth(self, task: dict[str, Any]) -> int:
+        """Return how many proposals deep `task` is: 0 for a task no agent proposed, 1 for one proposed from such a
+        task, 2 for one proposed from that one, and so on.
+        """
+        depth, seen = 0, set()
+        found: dict[str, Any] | None = task
+        while found is not None and found["id"] not in seen and self.proposal(int(found["id"])) is not None:
+            seen.add(found["id"])
+            depth += 1
+            found = self.board.get_task(int(found["parent"])) if found["parent"] else None
+        return depth
+
+    def check_proposals(self) -> None:
+        """Start at once the follow-ups the agents proposed that an agent with nothing to do can take now, of its role
+        or of one it falls back to, the oldest first, one agent each: those that read like no task of the subforum,
+        wait for nothing still to come, and are at most `proposal_depth` proposals deep. The rest wait for the
+        gardener, or a planner. None while the subforum wraps up, when no new part of the work starts.
+        """
+        if self.board.get("status") != "running" or self.wrapping() or not self.settings.proposal_depth:
+            return
+        proposals = self.board.tasks("proposed")
+        if not proposals:
+            return
+        spare = self.spare()
+        taken: set[str] = set()
+        for task in sorted(proposals, key=lambda found: found["id"]):
+            role = self.role_for(task)
+            kept = self.proposal(int(task["id"])) or {}
+            if role is None or kept.get("like") or not self.ready(task):
+                continue
+            if self.proposal_depth(task) > self.settings.proposal_depth:
+                continue
+            able = {role, *self.fallbacks(role)}
+            agent = None
+            for actor in spare:
+                if actor["role"] in able and actor["name"] not in taken:
+                    agent = actor
+                    break
+            if agent is None:
+                continue
+            taken.add(str(agent["name"]))
+            self.board.update_task(task["id"], status="open")
+            self.mark_proposal(int(task["id"]), state="started")
+            self.board.log(
+                "propose", "hub", task_ref(task["id"]),
+                f"{task['created_by']} proposed it from {task_ref(task['parent'])}; it starts at once, as "
+                f"{agent['name']} ({agent['role']}) has nothing to do.",
+            )  # fmt: skip
+
+    def check_tend(self) -> None:
+        """Have the gardener, when the crew has one, tend the work graph: at most every `tend_minutes`, when something
+        changed since its last look that may call for it, see `tend_text`; one tend at a time, and none while the
+        subforum wraps up, when no new part of the work starts.
+        """
+        if not self.settings.tend_minutes or self.board.get("status") != "running" or self.wrapping():
+            return
+        role = self.role_of_kind("tend")
+        if role is None or self.in_flight("tend"):
+            return
+        now = time.time()
+        last = float(self.board.get("tend_at") or 0)
+        if now - last < self.settings.tend_minutes * 60 or now - self._tend_checked < TEND_CHECK_SECONDS:
+            return
+        self._tend_checked = now  # what changed is counted every TEND_CHECK_SECONDS, not at every round of the hub
+        seen = json.loads(self.board.get("tend_seen") or "{}")
+        found = self.tend_text(last, seen)
+        if found is None:
+            return
+        text, looked = found
+        self.board.set("tend_at", str(now))
+        self.board.set("tend_seen", json.dumps(looked))
+        self.board.add_task("hub", "Tend the work graph", text, role=role, priority=1, kind="tend")
+
+    def tend_text(self, since: float, seen: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+        """Return what the gardener reads to tend the work graph, and what it then has seen, or None when nothing new
+        calls for it since its last look, at `since`, after which it had `seen` these: the follow-ups the agents
+        proposed that are not started; news on the board, such as a finding no task took up; work that waits for a
+        task under way while agents that could take it have nothing to do; and those agents.
+        """
+        proposals = sorted(self.board.tasks("proposed"), key=lambda task: task["id"])
+        held = {gate: entry for gate, entry in self.held().items() if entry["agents"]}
+        idle = self.idle_agents()
+        mark = self.news_mark()
+        numbers = [int(task["id"]) for task in proposals]
+        names = sorted(str(actor["name"]) for actor in idle)
+        looked: dict[str, Any] = {"proposals": numbers, "held": sorted(held), "idle": names, "mark": mark}
+        new = (
+            set(numbers) - set(seen.get("proposals") or [])
+            or set(held) - set(seen.get("held") or [])
+            or set(names) - set(seen.get("idle") or [])
+            or mark > int(seen.get("mark") or 0)
+        )
+        if not new:
+            return None
+        graph = self.graph()
+        when = f", at {time.strftime('%H:%M', time.localtime(since))}" if since else ""
+        parts = [
+            f"Tend the work graph: what changed since your last look{when}. Your digest has the frontier of all the "
+            "work, and graph_node gives a piece of it with what it builds on and what waits for it."
+        ]
+        if proposals:
+            lines = []
+            for task in proposals[:TEND_SHOWN]:
+                kept = self.proposal(int(task["id"])) or {}
+                parent = graph.tasks.get(int(task["parent"])) if task["parent"] else None
+                origin = f", from {task_ref(parent['id'])} {parent['title']}" if parent is not None else ""
+                like = graph.tasks.get(int(kept.get("like") or 0))
+                twin = f"; it reads like {task_ref(like['id'])} [{like['status']}] {like['title']}" if like else ""
+                lines.append(
+                    f"- {task_ref(task['id'])} [{task['role']}] {task['title']} (by {task['created_by']}{origin}{twin}): "
+                    f"{clipped(task['detail'], TEND_DETAIL)}"
+                )
+            more = f"\n- and {len(proposals) - TEND_SHOWN} more" if len(proposals) > TEND_SHOWN else ""
+            parts.append(
+                "Proposed by the agents, not started: take up with accept those the goal needs and no task does yet; "
+                "drop the rest with why, and with duplicate_of when another task does it.\n" + "\n".join(lines) + more
+            )
+        loose = self.loose_findings(since=since)
+        if loose:
+            parts.append(
+                "Findings since your last look that no task took up: create the work one calls for, where the goal "
+                "needs it.\n" + "\n".join(loose[:TEND_SHOWN])
+            )
+        stuck = held_lines(graph, held, time.time())
+        if stuck:
+            parts.append(
+                "Held up: work waits for these tasks while agents that could take it have nothing to do. Cut what is "
+                "left of such a task into tasks for them, or rewire the waits that keep only an order.\n"
+                + "\n".join(stuck[:TEND_SHOWN])
+            )
+        if idle:
+            who = ", ".join(f"{actor['name']} ({actor['role']})" for actor in idle)
+            parts.append(f"Agents with nothing to do and no work coming: {who}. Give them real work of the goal, if "
+                         "there is some; never made-up work.")  # fmt: skip
+        ended = [piece for piece in graph.pieces.values() if piece.phase == "finished" and (piece.ended or 0) > since]
+        if ended:
+            latest = sorted(ended, key=lambda piece: -(piece.ended or 0))[:TEND_ENDED]
+            lines = [f"- {task_ref(piece.task['id'])} {piece.task['title']}: {piece.state}" for piece in latest]
+            parts.append(f"Finished since your last look: {len(ended)}, the latest:\n" + "\n".join(lines))
+        parts.append(
+            "Do what the graph needs now, in one pass, and finish with what you took up, dropped, created and "
+            "rewired, and why. When nothing needs doing, do nothing and say so."
+        )
+        return "\n\n".join(parts), looked
+
+    def idle_agents(self) -> list[dict[str, Any]]:
+        """Return the agents that do work and have nothing to take, less as many of each role as its open work that
+        waits for results on their way: they get that work then.
+        """
+        coming = self.coming()
+        idle = []
+        for actor in self.unoccupied():
+            if coming.get(str(actor["role"]), 0) > 0:
+                coming[str(actor["role"])] -= 1
+            else:
+                idle.append(actor)
+        return idle
 
     def coming(self) -> dict[str, int]:
         """Return how many open tasks of each role wait for tasks under way, and for no task that failed: the agents of
@@ -2930,7 +3124,7 @@ class Crew:
                 f"[hub] You have used {tokens} of your {budget['tokens']} tokens. Finish the step you are on, post "
                 "what you found, and report: the task stops when they are spent."
             )
-        if task["kind"] in PLANNING_KINDS and turns >= PLAN_AFTER and (turns - PLAN_AFTER) % PLAN_EVERY == 0:
+        if task["kind"] in ("dispatch", "lead") and turns >= PLAN_AFTER and (turns - PLAN_AFTER) % PLAN_EVERY == 0:
             made = [found for found in self.board.tasks() if found["created_by"] == actor.name]
             if not any(found["created"] >= (task["started"] or 0) for found in made):
                 news.append(
@@ -3717,7 +3911,7 @@ class Crew:
             for name, forum in self.subforums().items()
             if forum["state"] == "open"
         ]
-        if forums and task["kind"] == "dispatch":
+        if forums and task["kind"] in ("dispatch", "tend"):
             sections.append(
                 "The open subforums, one per area of the goal: put each task in the one of its area with "
                 "subforum, so that its lead rolls its conclusion up with the others of the area.\n" + "\n".join(forums)

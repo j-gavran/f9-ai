@@ -60,6 +60,7 @@ skills**, on the Swarms tab, has the roles and the skills that the Admins hire a
 |---|---|
 | **Admin** | hires and retires agents, sets priorities, accepts or rejects results, writes the final report |
 | **planner** | turns the goal, or a plan, into small tasks; leads an area: plans its tasks and sums its results, each decided as it comes, up in a roll-up |
+| **gardener** | tends the work graph as it grows: takes up or drops what the agents propose, turns findings into work, prunes and re-forms the plan where agents wait |
 | **worker** | does a task: reads, edits and runs what it needs, then reports what it found |
 | **specialist** | a worker with know-how, such as a physicist, an ML engineer or a tester |
 | **inspector** | reviews each result against the files and runs it cites |
@@ -117,6 +118,9 @@ with its reviews, decision and fixes.
   agent on it who waits, and once it lasts has a planner re-form the plan around it: the task split for the idle
   agents, waits that keep only an order removed. Without a planner, or when the wait outlasts the plan, the Admin
   hears of it. What every subforum's waits cost goes into the corpus the prompts are tuned on.
+- **The graph grows from what the agents find.** An agent proposes work it finds outside its task as a follow-up
+  that branches off its node; it starts at once when an agent could take it, and the gardener, on a strong model,
+  tends the rest every few minutes: it takes up, drops, merges and prunes, and turns findings into work.
 - **Results flow along the graph.** A task hands a part of its result to the tasks that wait for it as soon as it
   has it, with `release`: they start on it then, not when it reports.
 - **Tasks talk along the graph.** A message to a task by its number, such as `t12`, reaches its agent, or waits for

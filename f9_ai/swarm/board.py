@@ -30,7 +30,9 @@ VOTED_TYPES = ("finding", "question", "proposal", "blocker", "action")  # a conc
 LONG = 8  # a final report or a checkpoint may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
 REVIEWS = ("endorse", "challenge", "flag")
-TASK_STATES = ("open", "assigned", "working", "review", "done", "failed", "cancelled")
+# A proposed task is a follow-up an agent proposed, which starts once an idle agent could take it, or the gardener or a
+# planner takes it up: it is open then.
+TASK_STATES = ("proposed", "open", "assigned", "working", "review", "done", "failed", "cancelled")
 # An @-mention: the name of an agent, or admin, after an @ that no word or @ comes right before, so that an email
 # address is none.
 MENTION = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})")
@@ -266,7 +268,9 @@ def planning_text(planning: dict[str, int]) -> str:
         f"tasks created in them{each}; {planning['held']} held back as reading like a task of the subforum; "
         f"{planning['by_admin']} tasks created by the Admin and {planning['by_planners']} by the planners; "
         f"{planning['on_failed_input']} tasks started on a failed input; agents that could have worked waited "
-        f"{planning['held_minutes']} agent-minutes for tasks under way, against {planning['worked_minutes']} of work."
+        f"{planning['held_minutes']} agent-minutes for tasks under way, against {planning['worked_minutes']} of work; "
+        f"{planning['proposals']} follow-ups proposed by the agents, {planning['started']} started at once, "
+        f"{planning['accepted']} taken up and {planning['dropped']} dropped."
     )
 
 
@@ -1527,10 +1531,12 @@ class Board:
         after: list[int] | None = None,
         closes: list[str] | None = None,
         tools: list[str] | None = None,
+        proposed: bool = False,
     ) -> int:
         """Add a task and return its id in this subforum, which numbers its tasks from 1. A review or summary task is
         about `post`; a task waits for the tasks of `after` to be over, and starts with their results; `closes` are the
-        labels of the review comments it closes; `tools` those that its agent needs and not every agent has.
+        labels of the review comments it closes; `tools` those that its agent needs and not every agent has. A
+        `proposed` task starts only once it is taken up.
         """
         title = " ".join(title.split())
         if not title:
@@ -1541,7 +1547,7 @@ class Board:
             if self.get_task(earlier) is None:
                 raise BoardError(f"There is no task {task_ref(earlier)} to wait for.")
         now = time.time()
-        status = "assigned" if assignee else "open"
+        status = "proposed" if proposed else "assigned" if assignee else "open"
         with self._write() as db:
             task_id = int(
                 db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM tasks WHERE forum = ?", (self.forum,)).fetchone()[0]
@@ -2391,7 +2397,7 @@ class Board:
         hub never starts.
         """
         tasks = self.tasks()
-        planning = [task for task in tasks if task["kind"] in ("dispatch", "lead")]
+        planning = [task for task in tasks if task["kind"] in ("dispatch", "lead")]  # a tend has its proposals
         over = [
             task for task in planning
             if task["status"] in ("done", "failed", "cancelled") and task["assignee"] and task["started"]
@@ -2420,6 +2426,12 @@ class Board:
             ):
                 late += 1
         planners = {str(task["assignee"]) for task in planning if task["assignee"]}
+        proposals = {"proposals": 0, "started": 0, "accepted": 0, "dropped": 0}  # the follow-ups the agents proposed
+        for row in self._all("SELECT value FROM meta WHERE forum = ? AND key LIKE 'proposal:%'", self.forum):
+            state = str(json.loads(row["value"]).get("state") or "")
+            proposals["proposals"] += 1
+            if state in ("started", "accepted", "dropped"):
+                proposals[state] += 1
         worked = 0.0  # agent-minutes of work: of the tasks that do it, from their start to their report or now
         for task in tasks:
             if task["kind"] in ("work", "revise", "answer") and task["started"]:
@@ -2436,6 +2448,7 @@ class Board:
             "on_failed_input": late,
             "held_minutes": round(float(self.get("held_minutes") or 0)),
             "worked_minutes": round(worked),
+            **proposals,
         }
 
     def teamwork(self) -> dict[str, int]:

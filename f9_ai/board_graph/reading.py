@@ -56,7 +56,7 @@ def counts_text(pieces: list[Piece]) -> str:
     for piece in pieces:
         state = COUNTED.get(piece.state, piece.phase)
         counts[state] = counts.get(state, 0) + 1
-    order = ("working", "in review", "ready", "waiting", "blocked", "finished")
+    order = ("working", "in review", "ready", "waiting", "blocked", "proposed", "finished")
     return ", ".join(f"{counts[state]} {state}" for state in order if counts.get(state)) or "no work yet"
 
 
@@ -138,10 +138,12 @@ def area_frontier(graph: WorkGraph, name: str, loose: list[str], now: float, sho
     waited: set[int] = set()  # the pieces that work waits for
     for other in graph.pieces.values():
         waited.update(other.waits)
-    ready, blocked, waiting, going, review, finished, failed = [], [], [], [], [], [], []
+    ready, blocked, waiting, going, review, finished, failed, proposed = [], [], [], [], [], [], [], []
     for piece in pieces:
         task = piece.task
-        if piece.phase == "ready":
+        if piece.phase == "proposed":
+            proposed.append(f"- {task_line(task)}: by {task['created_by']}, from t{task['parent']}")
+        elif piece.phase == "ready":
             ready.append(piece)
         elif piece.phase == "blocked":
             lost = [f"t{number} {graph.tasks[number]['status']}" for number in task["after"]
@@ -171,6 +173,11 @@ def area_frontier(graph: WorkGraph, name: str, loose: list[str], now: float, sho
         lines += [
             "Ready to start, with no agent yet:",
             *capped([f"- {task_line(piece.task)}" for piece in first], shown),
+        ]
+    if proposed:
+        lines += [
+            "Proposed by the agents, not started: take each up with accept, or drop it:",
+            *capped(proposed, shown),
         ]
     if blocked:
         lines += ["Blocked: a task it waits for failed or was cancelled:", *capped(blocked, shown)]

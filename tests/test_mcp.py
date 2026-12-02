@@ -117,6 +117,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
         "graph_node",
         "split_task",
         "release",
+        "propose",
         "watch_job",
         "end_job",
         "report",
