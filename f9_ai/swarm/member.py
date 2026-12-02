@@ -287,14 +287,21 @@ def workplace(
 
 
 def build_on(client: HubClient, checkout: Path, directory: Path, task: dict[str, Any], path: Path, agent: str) -> str:
-    """Merge the work of the tasks `task` waits for into its new worktree at `path`, and return a note on it."""
+    """Merge the work of the tasks `task` waits for into its new worktree at `path`, and return a note on it: of
+    those that reported, their branch; of those under way that handed it a part of their result, the work they had
+    then.
+    """
     merged_in = []
     conflicts = []
     for earlier in task["after"]:
         found = client.get(f"/api/tasks/{earlier}")
-        if input_state(found) != "met":
-            continue  # it failed or was cancelled since: its work is nothing to build on
-        other = branch_of(checkout, directory, found)
+        handed = (found.get("released_to") or {}).get(str(task["id"]))  # "" when the part held no work
+        if input_state(found) == "met":
+            other = branch_of(checkout, directory, found)
+        elif handed:
+            other = handed  # the commit of its work when it handed the part on
+        else:
+            continue  # it failed or was cancelled since, or handed no work: nothing to build on
         if other is None:
             continue
         if merge(path, other, f"Build on task {task_ref(earlier)}", author=agent) is None:

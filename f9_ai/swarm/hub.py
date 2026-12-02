@@ -32,6 +32,7 @@ from f9_ai.agents.runs import RunStore
 from f9_ai.agents.transcript import RUN_ID, run_events
 from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.board_graph.planning import plan_nodes
+from f9_ai.board_graph.reading import numbers_text
 from f9_ai.compute.embed import embed, embedding_model
 from f9_ai.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
 from f9_ai.config import Config, check_effort, config_path, load_config, parse_crew
@@ -95,6 +96,8 @@ DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
 LIST_DETAIL = 10000  # characters of a task's detail in the list of tasks, which the website loads at every update
 NAMED = re.compile(r"(?<![\w/])(?<!task )#(\d+)", re.IGNORECASE)  # a post named by its number, not a task
+TASK_TO = re.compile(r"(?:t|task\s*)(\d+)", re.IGNORECASE)  # a message to a task, by its number
+WORK_SO_FAR = re.compile(r"^Work so far: commit ([0-9a-f]+) on branch", re.MULTILINE)  # in a post
 NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
@@ -444,6 +447,10 @@ class Hub:
             "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
             "seat": self.desk.mode() == "manual",  # its owner's Claude Code plays the Admin: the hub wakes none
             "hold": self.hold(),  # the tasks the Admin holds new work for, and why
+            # The tasks that hold work up while agents that could take it have nothing to do, and the agent-minutes
+            # the waits cost the subforum so far.
+            "held": [{"task": gate, **entry} for gate, entry in sorted(self.crew.held().items())],
+            "held_minutes": round(self.crew.held_minutes(), 2),
             "round": int(board.get("round") or 0),  # the board's last round of votes
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "subforums": self.crew.subforums(),
@@ -684,6 +691,9 @@ class Hub:
         """
         self.powers.check(actor, "message")
         recipient = str(data.get("to", ""))
+        number = TASK_TO.fullmatch(recipient.strip())
+        if number is not None and self.board.actor(recipient) is None:
+            return self.message_task(actor, int(number.group(1)), data)
         if "@" in recipient:
             return self.message_across(actor, recipient, str(data.get("body", "")))
         if recipient != "all" and recipient != "admin" and self.board.actor(recipient) is None:
@@ -717,6 +727,19 @@ class Hub:
                 if item["kind"] == "message" and item["agent"] == recipient:
                     self.board.resolve(item["id"], f"answered in message #{sent}")
         return sent
+
+    def message_task(self, actor: Actor, number: int, data: dict[str, Any]) -> int:
+        """Send a message from `actor` to task `number` and return its id: to the agent that works on it, or that did
+        last. One to a task that no agent works on yet waits in the digest of whoever takes it, and needs no answer.
+        """
+        task = self.board.get_task(number)
+        if task is None:
+            raise BoardError(f"There is no task {task_ref(number)}.")
+        if task["assignee"] and task["status"] != "open":
+            if task["assignee"] == actor.name:
+                raise BoardError(f"Task {task_ref(number)} is your own.")
+            return self.message(actor, {**data, "to": task["assignee"]})
+        return self.board.message(actor.name, task_ref(number), str(data.get("body", "")), "notice")
 
     def guest_name(self, user: str) -> str:
         """Return the name of user `user` on this board as a guest, who talks to its Admin from outside the website:
@@ -918,6 +941,58 @@ class Hub:
             raise BoardError("End a job from a task of the work that you work on.")
         outcome, why = str(data.get("outcome") or ""), str(data.get("why") or "")
         return {"post": self.jobs.end_by(actor.name, number, outcome, why)}
+
+    def release(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Hand a part of the result of the task `actor` works on to open tasks that wait for it, `to`, by number, or
+        all of them: post it as a handoff, with the work so far, and meet their waits on the task, so that they start
+        on it now. Return the post and the tasks it went to.
+        """
+        task = self.crew.own_task(actor, data.get("task"))
+        if task["kind"] != "work":
+            raise BoardError("Only a task of work hands parts of its result on.")
+        waiting = {other["id"]: other for other in self.board.tasks("open") if task["id"] in other["after"]}
+        to = data.get("to")
+        values = to if isinstance(to, list) else [to]
+        if [str(value).strip().lower() for value in values] == ["all"]:
+            chosen = sorted(waiting)
+        else:
+            chosen = []
+            for value in values:
+                number = task_number(value)
+                if number is None:
+                    raise BoardError(f"{value!r} is no task: name the tasks that wait for yours as t12, or all.")
+                chosen.append(number)
+            others = [number for number in chosen if number not in waiting]
+            if others:
+                waits = f": {numbers_text(sorted(waiting))} do" if waiting else ", and none does"
+                raise BoardError(
+                    f"{numbers_text(others)} {'is' if len(others) == 1 else 'are'} no open task that waits for "
+                    f"{task_ref(task['id'])}{waits}."
+                )
+        if not chosen:
+            raise BoardError(f"No open task waits for {task_ref(task['id'])}.")
+        if not str(data.get("title") or "").strip() or not str(data.get("body") or "").strip():
+            raise BoardError("A part handed on needs a title and a body: what it is, for an agent that starts on it.")
+        post = self.post(actor, {
+            "type": "handoff", "title": data["title"], "body": data["body"], "task": task["id"],
+            "subforum": task["subforum"],
+        })  # fmt: skip
+        self.board.release(task["id"], chosen, post)
+        self.board.log("release", actor.name, task_ref(task["id"]), f"#{post} handed to {numbers_text(chosen)}.")
+        return {"post": post, "to": chosen}
+
+    def released_to(self, task_id: int) -> dict[int, str]:
+        """Return the tasks that task `task_id` handed a part of its result to, each with the commit of the work it
+        handed, "" for none.
+        """
+        found = {}
+        for (task, waiter), post in self.board.releases().items():
+            if task != task_id:
+                continue
+            body = (self.board.get_post(post) or {}).get("body") or ""
+            commit = WORK_SO_FAR.search(body)
+            found[waiter] = commit.group(1) if commit else ""
+        return found
 
     def rewire(self, actor: Actor, task_id: int, data: dict[str, Any]) -> list[int]:
         """Change what task `task_id` waits for, for `actor`, a planner or the Admin: add the tasks of `data["add"]`, by
@@ -2058,6 +2133,7 @@ class Hub:
         self.staff()
         self.crew.check_subforums()
         self.crew.check_blocked()
+        self.crew.check_held()
         self.crew.check_questions()
         self.crew.check_findings()
         self.crew.check_replies()
@@ -2261,7 +2337,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 listed.append(entry)
             return listed
         if parts == ["graph"]:  # the work as a graph, which the Graph tab draws
-            return hub.crew.graph().to_json()
+            return hub.crew.graph().to_json(hub.crew.held())
         if parts == ["graph", "frontier"]:  # what is ready, blocked, waiting, under way and finished, by area
             return {"text": hub.crew.frontier(query.get("area"))}
         if parts == ["graph", "node"]:  # a piece of work with everything it connects to
@@ -2273,6 +2349,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             task = board.get_task(_int(parts[1], "task"))
             if task is None:
                 raise NotFound(f"No task {parts[1]}.")
+            task["released_to"] = hub.released_to(task["id"])  # the parts it handed on, with their commits
             worker = board.actor(task["assignee"]) if task["assignee"] else None
             if worker is None or not worker["spec"]:
                 return task
@@ -2386,6 +2463,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"id": hub.add_task(actor, data)}
         if parts == ["plan"]:  # tasks that wait for each other, laid out in one call
             return hub.plan(actor, data)
+        if parts == ["releases"]:  # a part of a task's result, handed to the tasks that wait for it
+            return hub.release(actor, data)
         if parts == ["jobs"]:  # a long job an agent started, for the hub to watch
             return hub.watch_job(actor, data)
         if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "end":  # a job an agent ends, as it says

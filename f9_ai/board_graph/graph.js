@@ -592,6 +592,7 @@ function graphTitle(piece) {
   if (piece.job) said.push(`the job: ${piece.job}`);
   if (piece.waits.length) said.push(`waits for ${piece.waits.map((wait) => `t${wait.on} (${wait.state})`).join(", ")}`);
   if (piece.split !== null) said.push(`split off t${piece.split}`);
+  if (piece.held) said.push(`work waits for it while ${piece.held} agent${piece.held === 1 ? "" : "s"} that could take it ${piece.held === 1 ? "has" : "have"} nothing to do`);
   for (const stage of piece.stages) said.push(`${GRAPH_STAGES[stage.kind] || stage.kind} t${stage.id}${stage.assignee ? ` by ${stage.assignee}` : ""}: ${stage.status}`);
   return esc(said.join("\n"));
 }
@@ -621,8 +622,11 @@ function graphBox(node, working) {
     const wide = Math.min(16, (node.w - 16 - 3 * (piece.stages.length - 1)) / piece.stages.length);
     return `<rect class="g-stage g-a-${esc(stage.status)}" x="${(left + 8 + at * (wide + 3)).toFixed(1)}" y="${(top + node.h - 7).toFixed(1)}" width="${wide.toFixed(1)}" height="3" rx="1.5"/>`;
   }).join("");
+  const halo = piece.held  // work waits for it while agents have nothing to do: the wider, the more agents
+    ? `<rect class="g-halo" x="${(left - 4).toFixed(1)}" y="${(top - 4).toFixed(1)}" width="${node.w + 8}" height="${node.h + 8}" rx="10" style="stroke-width:${Math.min(8, 2 + piece.held)}px"/>`
+    : "";
   return `<a class="g-node g-${esc(state)}${piece.phase === "finished" ? " g-finished" : ""}" href="${href}" data-key="${esc(node.key)}"><title>${graphTitle(piece)}</title>`
-    + `<rect class="g-box" x="${left.toFixed(1)}" y="${top.toFixed(1)}" width="${node.w}" height="${node.h}" rx="7"/>`
+    + `${halo}<rect class="g-box" x="${left.toFixed(1)}" y="${top.toFixed(1)}" width="${node.w}" height="${node.h}" rx="7"/>`
     + `<text class="g-head" x="${(left + 8).toFixed(1)}" y="${(top + 15).toFixed(1)}"><tspan class="g-id">${esc(name)}</tspan><tspan class="g-state">${esc(head.slice(name.length))}</tspan></text>`
     + `${lines}${bar}${badges}</a>`;
 }
@@ -810,6 +814,7 @@ async function viewGraph(how = "", area = "") {
     [box("waiting"), "waiting for its inputs"], [box("blocked"), "blocked: an input failed"], [box("done"), "done"],
     [box("failed"), "failed"], [box("cancelled"), "cancelled"],
     [graphSwatch('<g class="g-node g-ghost"><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="6"/></g>'), "in another area"],
+    [graphSwatch('<g class="g-node g-working"><rect class="g-halo" x="-13" y="-8" width="26" height="16" rx="5" style="stroke-width:3px"/><rect class="g-box" x="-11" y="-6" width="22" height="12" rx="3"/></g>'), "work waits for it while agents idle"],
     [graphSwatch('<path class="g-edge g-wait g-holds" d="M-12,0 H9" marker-end="url(#g-arrow)"/>'), "waits for: bold while it runs"],
     [graphSwatch('<path class="g-edge g-wait g-lost" d="M-12,0 H9" marker-end="url(#g-arrow-lost)"/>'), "it failed"],
     [graphSwatch('<path class="g-edge g-split" d="M-12,0 H10"/>'), "split off"],

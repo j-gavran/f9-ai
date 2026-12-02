@@ -75,6 +75,27 @@ def test_a_piece_is_ready_once_its_inputs_reported_waiting_while_one_runs_and_bl
     assert [input_state(None), input_state(task(9, status="open"))] == ["met", "waiting"]
 
 
+def test_a_gate_is_the_task_under_way_or_ready_at_the_root_of_the_waits_of_open_work():
+    tasks = [
+        task(1, status="working", assignee="census-1"),  # the census: everything waits for it
+        task(2, status="open"),  # ready, with no agent yet
+        task(3, status="failed"),
+        task(4, status="review", result=40),
+        task(10, after=[1]),
+        task(11, after=[1, 4]),  # #4 reported: only #1 holds it
+        task(20, after=[10, 11]),  # through #10 and #11, both waiting for #1
+        task(21, after=[2]),
+        task(22, after=[1, 3]),  # blocked: no gate holds it
+        task(23, after=[4]),  # ready
+        task(24, after=[10, 2]),
+        task(25, after=[22]),  # behind blocked work: blocked too, whatever else #22 waits for
+        task(30, kind="discuss", status="open", after=[1]),  # a round is no work
+    ]
+    graph = WorkGraph(tasks, [], {}, {})
+    assert graph.gates() == {1: [10, 11, 20, 24], 2: [21, 24]}
+    assert WorkGraph([task(1, status="done"), task(2, after=[1])], [], {}, {}).gates() == {}
+
+
 def test_the_website_gets_the_areas_in_order_the_pieces_and_what_each_agent_works_on():
     tasks = [
         task(1, kind="dispatch", status="working", assignee="planner-1", subforum=""),

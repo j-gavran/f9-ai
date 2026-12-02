@@ -15,8 +15,8 @@ from typing import Any
 from f9_ai.agents.agent import WRAP_UP
 from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS
-from f9_ai.board_graph.graph import WorkGraph, input_state, work_graph
-from f9_ai.board_graph.reading import SHOWN, frontier_text, node_text, result_text
+from f9_ai.board_graph.graph import WorkGraph, edge_state, input_state, work_graph
+from f9_ai.board_graph.reading import SHOWN, frontier_text, node_text, numbers_text, result_text
 from f9_ai.cern.gateway import CernModel, ready
 from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_ai.config import Config, check_effort
@@ -107,6 +107,12 @@ NEWS_TYPES = ("finding", "conclusion", "decision", "question", "blocker", "propo
 PLAN_GRACE = 60.0  # seconds agents are idle before their tasks are planned: the Admin's setup comes first
 SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
 SPLIT_EVERY = 10  # turns between those reminders
+NEIGHBOURS = 10  # tasks of each side a digest names next to the task
+NOTES = 50  # the latest messages to a task, of those it reads in its digest
+NOTE_CHARS = 600  # of each
+HELD_EVERY = 5  # turns between the reminders that work waits for an agent's task while agents could take it
+HELD_STEP = 30.0  # seconds that one round of the hub counts of a wait at most: a pause or a restart is none
+HELD_SAVE = 60.0  # seconds between the saves of what the waits cost, besides those when a wait starts or ends
 LOW_BUDGET = 0.8  # the share of its token budget at which an agent is told to wrap up
 PLANNING_KINDS = ("dispatch", "lead")  # tasks that are done by creating tasks
 # The tasks that leave the goal open while they wait, run or are in review: the work, its plans and roll-ups, the
@@ -260,6 +266,32 @@ def capacity_of(model: LocalModel, report: list[dict[str, Any]], out: dict[str, 
     return total
 
 
+def neighbour_text(task: dict[str, Any]) -> str:
+    """Return a task as a digest names it next to another: its number, state and agent."""
+    who = f", {task['assignee']}" if task["assignee"] and task["status"] != "open" else ""
+    return f"{task_ref(task['id'])} ({task['status']}{who})"
+
+
+def capped_list(items: list[str], shown: int) -> list[str]:
+    """Return the first `shown` of `items`, and how many more there are."""
+    return items[:shown] + ([f"and {len(items) - shown} more"] if len(items) > shown else [])
+
+
+def held_groups(gates: list[int], kept: dict[int, dict[str, Any]]) -> list[list[int]]:
+    """Return `gates` in groups that hold the same work up, one of the tasks behind them or more, as `kept` has them."""
+    groups: list[tuple[set[int], set[int]]] = []  # the gates of a group, and the tasks behind them
+    for gate in sorted(gates):
+        tasks = {int(number) for number in kept[gate]["tasks"]}
+        joined = [group for group in groups if group[1] & tasks]
+        merged = ({gate}, set(tasks))
+        for group in joined:
+            merged[0].update(group[0])
+            merged[1].update(group[1])
+            groups.remove(group)
+        groups.append(merged)
+    return sorted(sorted(group[0]) for group in groups)
+
+
 class Crew:
     """Assign tasks to agents, run each task in its own process, and answer the agents between turns."""
 
@@ -289,6 +321,12 @@ class Crew:
         self._round_checked = 0.0  # when the hub last counted the new posts for a round of its own
         self._findings_checked = 0.0  # when the hub last looked for findings that work came to build on
         self._graph: tuple[int, WorkGraph] | None = None  # the work graph, and the board's version it is of
+        # The tasks that hold work up while agents that could take it have nothing to do, as `check_held` counts
+        # them, and when it last counted and saved them: loaded from the board at the first use.
+        self._held: dict[int, dict[str, Any]] | None = None
+        self._held_minutes = -1.0  # the subforum's agent-minutes held up so far; below 0 until loaded
+        self._held_at = 0.0
+        self._held_saved = 0.0
         # A lock per task for its report: one sent again while its first waits, such as on a slow board, gets its post.
         self._reports = threading.Lock()
         self._reporting: dict[int, threading.Lock] = {}
@@ -1265,11 +1303,11 @@ class Crew:
                 raise BoardError(f"There is no area {area}: name one of {', '.join(n or 'across' for n in names)}.")
             names = [name]
         loose = {name: self.loose_findings(name) for name in names}
-        return frontier_text(graph, names, loose, time.time(), shown)
+        return frontier_text(graph, names, loose, time.time(), shown, self.held())
 
     def node(self, task: int | None = None, post: int | None = None) -> str:
         """Return the piece of work of task `task` or post `post`, with everything it connects to."""
-        return node_text(self.graph(), self.board, task, post)
+        return node_text(self.graph(), self.board, task, post, self.held())
 
     def idle_leads(self) -> list[str]:
         """Return the open subforums whose lead may plan more for idle agents now: the lead is active and has no
@@ -1739,11 +1777,6 @@ class Crew:
         """Return the idle agents that do work and have nothing to take: their model could start a task now, and
         no ready open task waits for them, of their role or of one that falls back to theirs.
         """
-        ready: dict[str, int] = {}
-        for task in self.board.tasks("open"):
-            role = self.role_for(task)
-            if role is not None and self.ready(task) and task["kind"] != "check":  # a check is no work to plan around
-                ready[role] = ready.get(role, 0) + 1
         found = []
         for actor in self.agents():
             base = self.base(str(actor["role"]))
@@ -1753,7 +1786,34 @@ class Crew:
                 continue
             found.append(actor)
         names = {actor["name"] for actor in found}
-        taking = self.share(ready, lambda actor: actor["name"] in names)[1]  # they take one at a next round
+        taking = self.share(self.ready_roles(), lambda actor: actor["name"] in names)[1]  # they take one next round
+        return [actor for actor in found if actor["name"] not in taking]
+
+    def ready_roles(self) -> dict[str, int]:
+        """Return how many open tasks of each role are ready to start: all they wait for reported."""
+        ready: dict[str, int] = {}
+        for task in self.board.tasks("open"):
+            role = self.role_for(task)
+            if role is not None and self.ready(task) and task["kind"] != "check":  # a check is no work to plan around
+                ready[role] = ready.get(role, 0) + 1
+        return ready
+
+    def spare(self) -> list[dict[str, Any]]:
+        """Return the agents that do work and have nothing to do: idle, or on a round of the board or answers to
+        messages, which give way to any task; less those that take a ready task at the next round.
+        """
+        found = []
+        for actor in self.agents():
+            base = self.base(str(actor["role"]))
+            if base is None or "work" not in base.kinds or actor["status"] != "active":
+                continue
+            if actor["task"] is not None:
+                task = self.board.get_task(int(actor["task"]))
+                if task is None or task["kind"] not in ("discuss", "reply"):
+                    continue
+            found.append(actor)
+        names = {actor["name"] for actor in found}
+        taking = self.share(self.ready_roles(), lambda actor: actor["name"] in names)[1]
         return [actor for actor in found if actor["name"] not in taking]
 
     def share(self, ready: dict[str, int], can: Callable[[dict[str, Any]], bool]) -> tuple[dict[str, int], set[str]]:
@@ -1966,13 +2026,214 @@ class Crew:
                 )  # fmt: skip
                 self.board.set("idle_since", str(now))  # the next item after as long again
 
+    def held_up(self) -> dict[int, dict[str, Any]]:
+        """Return the tasks that hold open work up while agents that could take it have nothing to do, by number:
+        each with the open tasks behind it (`tasks`) and the names of those agents (`agents`), at most one for each
+        of those tasks. An agent could take a task of its role, or one whose role falls back to its own (`fallbacks`).
+        """
+        graph = self.graph()
+        behind = graph.gates()
+        if not behind:
+            return {}
+        spare = self.spare()
+        found: dict[int, dict[str, Any]] = {}
+        for gate, numbers in behind.items():
+            wanted: dict[str, int] = {}
+            for number in numbers:
+                role = self.role_for(graph.tasks[number])
+                if role is not None:
+                    wanted[role] = wanted.get(role, 0) + 1
+            agents: list[str] = []
+            for role, count in wanted.items():
+                able = {role, *self.fallbacks(role)}
+                for actor in spare:
+                    if count and actor["role"] in able and actor["name"] not in agents:
+                        agents.append(str(actor["name"]))
+                        count -= 1
+            if agents:
+                found[gate] = {"tasks": numbers, "agents": agents}
+        return found
+
+    def held(self) -> dict[int, dict[str, Any]]:
+        """Return the tasks that hold work up while agents that could take it have nothing to do, as `check_held`
+        last counted them, by number: each with the tasks behind it (`tasks`), those agents (`agents`), since when
+        (`since`), the agent-minutes it cost so far (`minutes`), and the re-plan around it (`plan`, `planned`).
+        """
+        if self._held is None:
+            kept = json.loads(self.board.get("held") or "{}")
+            self._held = {int(gate): entry for gate, entry in kept.items()}
+            self._held_minutes = float(self.board.get("held_minutes") or 0)
+        return self._held
+
+    def held_minutes(self) -> float:
+        """Return the agent-minutes that agents that could have worked waited for tasks under way, so far."""
+        self.held()
+        return self._held_minutes
+
+    def check_held(self) -> None:
+        """Count what the waits of the open work cost, and have a plan that holds agents idle re-formed.
+
+        For each task that holds open work up while agents that could take it have nothing to do, see `held_up`,
+        the hub counts the agent-minutes, and the whole subforum's, in which each agent counts once. Once a task held
+        at least `replan_agents` of them for `replan_minutes`, the lead of the work's area, else a planner, re-forms
+        the plan around it and the tasks that hold the same work up: once. When they still hold it up
+        `replan_minutes` after that plan ended, the Admin hears of it. A task that stops holding work up leaves its
+        count in the log. Nothing is counted while the subforum does not run, and nothing planned while it wraps up.
+        """
+        now = time.time()
+        if self.board.get("status") != "running":
+            self._held_at = 0.0
+            return
+        kept = dict(self.held())  # a new one, swapped in at the end: the website and the agents read the old one
+        step = min(now - self._held_at, HELD_STEP) if self._held_at else 0.0
+        self._held_at = now
+        current = self.held_up()
+        changed = False
+        idle: set[str] = set()
+        for gate, found in current.items():
+            entry = kept.get(gate)
+            if entry is None:
+                entry = kept[gate] = {"since": now, "minutes": 0.0, "plan": 0, "planned": 0.0, "told": False}
+                changed = True
+            entry["minutes"] = float(entry["minutes"]) + len(found["agents"]) * step / 60
+            entry.update(tasks=found["tasks"], agents=found["agents"])
+            idle.update(found["agents"])
+        for gate in [gate for gate in kept if gate not in current]:
+            entry = kept.pop(gate)
+            changed = True
+            if float(entry["minutes"]) >= 1:
+                self.log_held(gate, entry)
+        self._held_minutes += len(idle) * step / 60
+        if self.settings.replan_minutes and not self.wrapping():
+            changed = self.replan_held(kept, now) or changed
+        self._held = kept
+        if changed or now - self._held_saved >= HELD_SAVE:
+            self.board.keep("held", json.dumps({str(gate): entry for gate, entry in kept.items()}))
+            self.board.keep("held_minutes", f"{self._held_minutes:.2f}")
+            self._held_saved = now
+
+    def log_held(self, gate: int, entry: dict[str, Any]) -> None:
+        """Log what task `gate` cost while it held work up, with whoever laid the waits on it, for the corpus."""
+        laid: dict[str, int] = {}
+        for number in entry.get("tasks") or []:
+            task = self.board.get_task(int(number))
+            if task is not None:
+                laid[str(task["created_by"])] = laid.get(str(task["created_by"]), 0) + 1
+        found = self.board.get_task(gate)
+        who = ", ".join(f"{name} ({count})" for name, count in sorted(laid.items()))
+        self.board.log(
+            "held", "hub", str(found["assignee"] or "hub") if found is not None else "hub",
+            f"Task {task_ref(gate)} held up {numbers_text(entry.get('tasks') or [])} while agents that could take "
+            f"them had nothing to do: {float(entry['minutes']):.0f} agent-minutes. The waits were laid by {who or 'none'}.",
+        )  # fmt: skip
+
+    def replan_held(self, kept: dict[int, dict[str, Any]], now: float) -> bool:
+        """Have the plan re-formed around the tasks of `kept` that held work up long enough, see `check_held`, and
+        tell the Admin of those still holding it up after their plan; return whether `kept` changed. The tasks that
+        hold the same work up are planned around together.
+        """
+        window = self.settings.replan_minutes * 60
+        due = [
+            gate for gate, entry in kept.items()
+            if now - float(entry["since"]) >= window and len(entry["agents"]) >= self.settings.replan_agents
+        ]  # fmt: skip
+        changed = False
+        for group in held_groups(due, kept):
+            plans = [self.board.get_task(int(kept[gate]["plan"])) for gate in group if kept[gate]["plan"]]
+            if any(plan is not None and plan["status"] in ("open", "assigned", "working") for plan in plans):
+                continue  # the plan is on its way
+            names = numbers_text(group)
+            behind = sorted({int(number) for gate in group for number in kept[gate]["tasks"]})
+            agents = sorted({str(name) for gate in group for name in kept[gate]["agents"]})
+            minutes = max(float(kept[gate]["minutes"]) for gate in group)  # they hold the same agents up
+            if plans or any(kept[gate]["planned"] for gate in group):
+                ended = max([float(plan["updated"]) for plan in plans if plan is not None], default=0.0)
+                if now - ended < window or all(kept[gate]["told"] for gate in group):
+                    continue
+                for gate in group:
+                    kept[gate]["told"] = True
+                changed = True
+                self.board.raise_item(
+                    "admin", "held",
+                    f"{names} still hold up {numbers_text(behind)} after the plan around them, while "
+                    f"{counted(len(agents), 'agent')} that could take that work have nothing to do: "
+                    f"{', '.join(agents)}; {minutes:.0f} agent-minutes so far."[: self.settings.title_chars * 3]
+                    + " Split what is left of them into tasks, rewire the waits that keep only an order, or add work "
+                    "that needs nothing from them.",
+                )  # fmt: skip
+                continue
+            areas = set()
+            for number in behind:
+                found = self.board.get_task(number)
+                if found is not None:
+                    areas.add(str(found["subforum"]))
+            why = self.replan_text(group, behind, agents, minutes)
+            title = f"Re-plan around {names}: {len(behind)} tasks wait while {len(agents)} agents idle"
+            planned = self.plan_subforum(areas.pop(), why) if len(areas) == 1 and "" not in areas else None
+            if planned is None:
+                planned = self.dispatch(title[: self.settings.title_chars], why)
+            for gate in group:
+                kept[gate].update(plan=planned or 0, planned=now, told=planned is None)
+            changed = True
+            if planned is None:
+                self.board.raise_item("admin", "held", why[: self.settings.title_chars * 4])
+            else:
+                self.board.log("replan", "hub", "swarm", f"{title}: task {task_ref(planned)} re-forms the plan.")
+        return changed
+
+    def replan_text(self, group: list[int], behind: list[int], agents: list[str], minutes: float) -> str:
+        """Return what a planner reads to re-form the plan around the tasks `group`, which hold up the tasks `behind`
+        while `agents` that could take them have nothing to do, at a cost of `minutes` agent-minutes so far.
+        """
+        lines = []
+        for gate in group:
+            task = self.board.get_task(gate)
+            if task is None:
+                continue
+            who = task["assignee"] if task["assignee"] and task["status"] != "open" else "no agent yet"
+            lines.append(f"- {task_ref(gate)} {task['title']} ({task['status']}, {who})")
+        return (
+            f"Open work waits for the tasks below, {numbers_text(behind)}, while {counted(len(agents), 'agent')} that "
+            f"could take it have nothing to do: {', '.join(agents)}. The waits have cost {minutes:.0f} agent-minutes "
+            "so far.\n" + "\n".join(lines) + "\nRe-form the plan so that they work, in this order:\n"
+            "1. Split what is left of the tasks above into tasks for them, and tell the agent on each, with message "
+            "to its task, such as t12, which part you split off, so that it leaves that part to them; or ask it to "
+            "release to the waiting tasks the parts of its result they need as soon as it has them.\n"
+            "2. Rewire the waits that only keep an order or keep two tasks off the same things, and use nothing of "
+            "the result, such as those of a part whose detail names its own items.\n"
+            "3. Create work of the goal that needs nothing from the tasks above.\n"
+            "graph_node of each shows what it does and what waits for it. Never make up work to fill idle agents: "
+            "when the work truly needs the whole result, plan nothing, and say why."
+        )
+
+    def held_hint(self, task: dict[str, Any], turns: int) -> list[str]:
+        """Return the news for the agent of `task` that work waits for its task while agents that could take that
+        work have nothing to do: at its first turn after that began, then every HELD_EVERY turns while it lasts.
+        """
+        entry = self.held().get(int(task["id"]))
+        if entry is None:
+            return []
+        key = f"held_told:{task['id']}"
+        told = self.board.get(key)
+        if told and 0 <= turns - int(told) < HELD_EVERY:
+            return []
+        self.board.keep(key, str(turns))
+        agents = entry["agents"]
+        return [
+            f"[hub] {counted(len(entry['tasks']), 'task')} wait for your task, {numbers_text(entry['tasks'])}, while "
+            f"{counted(len(agents), 'agent')} that could take them have nothing to do: {', '.join(agents)}. Hand "
+            "them what you can as soon as you can: release to a waiting task the part of your result it needs, such "
+            "as its list of items, and it starts on it; or split parts of your task off for them with split_task, "
+            "each with its own items, for their role."
+        ]
+
     def coming(self) -> dict[str, int]:
         """Return how many open tasks of each role wait for tasks under way, and for no task that failed: the agents of
         the role get them as the results come, so no plan is made for as many of them meanwhile.
         """
         found: dict[str, int] = {}
         for task in self.board.tasks("open"):
-            states = {input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = set(self.input_states(task).values())
             if "waiting" in states and "blocked" not in states:
                 found[str(task["role"])] = found.get(str(task["role"]), 0) + 1
         return found
@@ -2111,7 +2372,7 @@ class Crew:
         for task in self.board.tasks("open"):
             if task["kind"] not in ("work", "revise"):
                 continue
-            states = {earlier: input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = self.input_states(task)
             pending = [earlier for earlier, state in states.items() if state == "waiting"]
             if not pending or "blocked" in states.values():
                 return []
@@ -2128,7 +2389,7 @@ class Crew:
             role = self.role_for(task)
             if role is None:
                 continue
-            states = {input_state(self.board.get_task(earlier)) for earlier in task["after"]}
+            states = set(self.input_states(task).values())
             if "blocked" in states:
                 blocked += 1
             elif "waiting" in states:
@@ -2349,10 +2610,20 @@ class Crew:
         return any(self.executor.running(task_key(holder)) for holder in holders)
 
     def ready(self, task: dict[str, Any]) -> bool:
-        """Return whether every task `task` waits for reported, so that its result is there to build on, decided or
-        not, or is gone. One that failed or was cancelled blocks it: `check_blocked` has the work planned again.
+        """Return whether every task `task` waits for reported, or handed it a part of its result with release, so
+        that what it builds on is there, decided or not, or is gone. One that failed or was cancelled blocks it:
+        `check_blocked` has the work planned again.
         """
-        return all(input_state(self.board.get_task(earlier)) == "met" for earlier in task["after"])
+        return all(state == "met" for state in self.input_states(task).values())
+
+    def input_states(self, task: dict[str, Any]) -> dict[int, str]:
+        """Return how each task that `task` waits for stands for it, by number: met, waiting or blocked, see
+        `edge_state`.
+        """
+        released = set(self.board.releases()) if task["after"] else set()
+        return {
+            earlier: edge_state(self.board.get_task(earlier), int(task["id"]), released) for earlier in task["after"]
+        }
 
     def check_blocked(self) -> None:
         """Have the work that waits for a failed or cancelled task planned again, once for each such task: by the lead
@@ -2362,7 +2633,8 @@ class Crew:
         """
         if self.wrapping():
             return
-        tasks = self.graph().tasks  # built again only after a write: this runs at every round of the hub
+        graph = self.graph()  # built again only after a write: this runs at every round of the hub
+        tasks = graph.tasks
         plans = self.blocked_plans()
         blocking: dict[int, list[dict[str, Any]]] = {}  # a failed or cancelled task, and the open tasks waiting for it
         for task in tasks.values():
@@ -2370,7 +2642,7 @@ class Crew:
                 continue
             for earlier in task["after"]:
                 found = tasks.get(earlier)
-                if found is not None and input_state(found) == "blocked":
+                if found is not None and edge_state(found, task["id"], graph.released) == "blocked":
                     blocking.setdefault(earlier, []).append(task)
         changed = False
         for earlier, waiting in sorted(blocking.items()):
@@ -2639,6 +2911,8 @@ class Crew:
                 )
         if task["kind"] == "work" and self.settings.max_splits:
             news.extend(self.split_hint(actor.name, task, turns))
+        if task["kind"] in ("work", "revise"):
+            news.extend(self.held_hint(task, turns))
         minutes = (time.time() - (task["started"] or time.time())) / 60
         budget = self.budget(actor.name, task["kind"])
         if before < budget["tokens"] * LOW_BUDGET <= tokens < budget["tokens"]:
@@ -2707,12 +2981,14 @@ class Crew:
         self._last[key] = counts
 
     def split_hint(self, name: str, task: dict[str, Any], turns: int) -> list[str]:
-        """Return the news that agents of the role of `task` have nothing to do, so that agent `name` hands them
-        parts of its task: from turn SPLIT_AFTER, at most every SPLIT_EVERY turns, while the task may be split.
+        """Return the news that agents that could take a part of `task` have nothing to do, so that agent `name`
+        hands them parts of it: agents of its role or of one it falls back to (`fallbacks`), idle or on a round of the
+        board. From turn SPLIT_AFTER, at most every SPLIT_EVERY turns, while the task may be split.
         """
         if turns < SPLIT_AFTER:
             return []
-        peers = [actor for actor in self.unoccupied() if actor["role"] == task["role"] and actor["name"] != name]
+        able = {str(task["role"]), *self.fallbacks(str(task["role"]))}
+        peers = [actor for actor in self.spare() if actor["role"] in able and actor["name"] != name]
         if not peers:
             return []
         splits = 0
@@ -2724,10 +3000,11 @@ class Crew:
         if splits >= self.settings.max_splits or (told and 0 <= turns - int(told) < SPLIT_EVERY):
             return []
         self.board.set(key, str(turns))
-        who = "1 agent of your role has" if len(peers) == 1 else f"{len(peers)} agents of your role have"
+        roles = sorted({str(actor["role"]) for actor in peers})
+        who = f"{counted(len(peers), 'agent')} that could take a part of your task ({', '.join(roles)})"
         return [
-            f"[hub] {who} nothing to do: hand parts of your task to others with split_task, each small with one "
-            "goal, and go on with your own part."
+            f"[hub] {who} {'has' if len(peers) == 1 else 'have'} nothing to do: hand parts of your task to them "
+            "with split_task, each small with one goal and for their role, and go on with your own part."
         ]
 
     def news(self, name: str, task: dict[str, Any]) -> list[str]:
@@ -3421,7 +3698,8 @@ class Crew:
         area = task["subforum"] if task["kind"] == "lead" else None
         sections = [
             "The frontier of the work, from the work graph: never create again what it shows ready, waiting, under way "
-            "or finished; plan what is missing, what the loose ends call for, and the way round what is blocked. "
+            "or finished; plan what is missing, what the loose ends call for, the way round what is blocked, and "
+            "around what holds work up while agents have nothing to do. "
             f"graph_frontier gives it all, and graph_node a piece of work in full.\n{self.frontier(area, DIGEST_SHOWN)}"
         ]
         forums = [
@@ -3480,6 +3758,20 @@ class Crew:
                 "Messages that wait for your answer: answer each with message, to its sender, with reply_to its "
                 "id, before you report.\n" + "\n".join(waiting_lines(waiting))
             )
+        name = task_ref(task["id"])
+        notes = [message for message in board.messages(name, limit=NOTES) if message["recipient"] == name]
+        if notes:
+            head.append(
+                "Messages to your task before you took it; answer one that asks something with message, to its "
+                "sender:\n"
+                + "\n".join(
+                    f"- #{note['id']} from {note['sender']}: {clipped(note['body'], NOTE_CHARS)}"
+                    for note in reversed(notes)
+                )
+            )
+        around = self.neighbours(task)
+        if around:
+            head.append(around)
         checkpoint = board.get_post(int(board.get("checkpoint_post") or 0))
         if checkpoint is not None:
             body = checkpoint["body"].strip()
@@ -3487,10 +3779,19 @@ class Crew:
                 body = f"{body[:CHECKPOINT_CHARS]} ... (read the rest with board_read #{checkpoint['id']})"
             head.append(f"The checkpoint #{checkpoint['id']} the swarm continues from:\n{body}")
         inputs: list[tuple[str, str]] = []  # the line of each task the task builds on, and its result
+        handed = board.releases() if task["after"] else {}
         for earlier in task["after"]:
             found = board.get_task(earlier)
             result = board.get_post(found["result"]) if found is not None and found["result"] else None
             if found is None:
+                continue
+            part = board.get_post(handed[(earlier, task["id"])]) if (earlier, task["id"]) in handed else None
+            if result is None and part is not None:
+                inputs.append((
+                    f"- task {task_ref(found['id'])} {found['status']}, which handed you this part of its result "
+                    f"before its report: #{part['id']} {part['title']} (by {part['author']}):",
+                    part["body"],
+                ))  # fmt: skip
                 continue
             if result is None:
                 inputs.append((f"- task {task_ref(found['id'])} {found['status']}, no result: {found['title']}", ""))
@@ -3541,6 +3842,32 @@ class Crew:
         cut = "\n[digest cut short]"
         kept = "\n\n".join(sections)[: max(0, DIGEST_CHARS - len(crew) - len(cut) - 2)]
         return f"{kept}{cut}\n\n{crew}" if crew else kept[: DIGEST_CHARS - len(cut)] + cut
+
+    def neighbours(self, task: dict[str, Any]) -> str:
+        """Return the part of a digest on the tasks next to `task` in the work graph, those it waits for and those
+        that wait for it, each with its state and agent: whom a message to a task by its number reaches. "" for none.
+        """
+        graph = self.graph()
+        inputs = []
+        for earlier in task["after"]:
+            found = graph.tasks.get(earlier)
+            if found is not None:
+                inputs.append(neighbour_text(found))
+        waiting = []
+        for other in graph.tasks.values():
+            if task["id"] in other["after"] and other["status"] not in ("done", "failed", "cancelled"):
+                waiting.append(neighbour_text(other))
+        parts = []
+        if inputs:
+            parts.append("it waits for " + "; ".join(capped_list(inputs, NEIGHBOURS)))
+        if waiting:
+            parts.append("these wait for it: " + "; ".join(capped_list(waiting, NEIGHBOURS)))
+        if not parts:
+            return ""
+        return (
+            f"Your task in the work graph: {', and '.join(parts)}. Message any of them by its number, such as t12, "
+            "to coordinate: whoever works on it hears it, or whoever takes it later."
+        )
 
     def crew_section(self) -> str:
         """Return the section of a digest on the crew, by role, the agent's own included: who is who, and what the

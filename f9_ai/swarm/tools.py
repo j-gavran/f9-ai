@@ -21,7 +21,8 @@ from f9_ai.swarm.jobs import JOB_KINDS, PROBE_SECONDS, QUIET_MINUTES, parse_prob
 from f9_ai.swarm.knowledge import FEW_DOCUMENTS, FEWEST_TOPICS, TOPICS, added_by, import_said
 from f9_ai.swarm.services import Service
 
-POST_TYPES = [kind for kind in MEMBER_TYPES if kind != "conclusion"]  # a conclusion is a task's report
+# A conclusion is a task's report, and a handoff a part of it that release hands on.
+POST_TYPES = [kind for kind in MEMBER_TYPES if kind not in ("conclusion", "handoff")]
 MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
 ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
@@ -265,10 +266,12 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
     "lead": {},  # filled below: a planner that leads a subforum creates tasks as for the goal, in its subforum
     "work": {
         "split_task": (
-            "Hand a part of your task to another agent, as a new small task: one goal, and a check that says when "
-            "it is done. Split when your task is bigger than a small step, and do one part yourself. role is the "
+            "Hand a part of your task to another agent, as a new small task: one goal, its own items, and a check "
+            "that says when it is done. Split when your task is bigger than a small step, or when agents idle that "
+            "could take a part, and do one part yourself; then leave the parts you split off to them. role is the "
             "role that does it, by default yours. after lists the tasks whose results it builds on, by number or "
-            "by the name you gave one you split off before.",
+            "by the name you gave one you split off before: never your own task when the part needs nothing of "
+            "its result, as it would wait for your report.",
             {
                 "title": {"type": "string", "description": "At most 100 characters"},
                 "detail": {"type": "string", "description": "What done means and how to check it"},
@@ -297,6 +300,24 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
                 },
             },
             ["title", "detail"],
+        ),
+        "release": (
+            "Hand a part of your task's result to the tasks that wait for it, as soon as you have that part, so that "
+            "they start on it now rather than when you report: such as the list of documents of one range, or one "
+            'module of several done. to names them by number, such as ["t12"], or ["all"]; the title says '
+            "the part in plain words, and the body gives it whole, for an agent that knows nothing of your task. Your "
+            "work so far goes with it, merged into theirs. Then go on with the rest: your report still gives the "
+            "whole result.",
+            {
+                "to": {
+                    "type": "array",
+                    "items": {"type": ["integer", "string"]},
+                    "description": "The open tasks that wait for yours, by number, as t12, or all",
+                },
+                "title": {"type": "string", "description": "At most 100 characters"},
+                "body": {"type": "string"},
+            },
+            ["to", "title", "body"],
         ),
     },
     "moderate": {
@@ -378,8 +399,10 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["type", "title"],
     ),
     "message": (
-        "Send a direct message to another agent, or to admin: to coordinate with an agent whose task touches yours, "
-        "or to ask it what it knows. It hears it between its turns, or in its next task. A message to you waits "
+        "Send a direct message to another agent, to admin, or to a task by its number, such as t12: to coordinate "
+        "with an agent whose task touches yours, such as one that waits for yours or that yours waits for, or to ask "
+        "it what it knows. It hears it between its turns, or in its next task; a task no agent has taken yet gets it "
+        "when one does. A message to you waits "
         "for your answer, and you report only once you answered: send it with reply_to, the id of the message. An "
         "answer needs no answer, so to ask something back, send a new message. Whatever others can use belongs on "
         "the board. The Admins, leads and deputies of the subforums write to each other as name@subforum, such as "
@@ -1122,9 +1145,12 @@ class SwarmTools(SourceTools, Tools):
 
     def at_end(self, name: str) -> bool:
         """Return whether tool `name` may run when the final report is due: the report, the tasks a planner
-        creates or a worker splits off, which are what it delivers, and the answers to messages, which come first.
+        creates or a worker splits off and the parts it hands on, which are what it delivers, and the answers to
+        messages, which come first.
         """
-        return name in ("report", "create_task", "plan", "rewire", "split_task", "message", "watch_job", "end_job")
+        return name in (
+            "report", "create_task", "plan", "rewire", "split_task", "release", "message", "watch_job", "end_job",
+        )  # fmt: skip
 
     def schemas(self) -> list[dict[str, Any]]:
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
@@ -1286,6 +1312,18 @@ class SwarmTools(SourceTools, Tools):
             "topics": topics or [],
         }
         return f"Posted #{self.client.post('/api/posts', data)['id']}."
+
+    def _release(self, to: list[int | str], title: str, body: str) -> str:
+        if self.before_post is not None:
+            line = self.before_post()
+            if line:
+                body = f"{body}\n\n{line}".strip()
+        data = {"task": self.task["id"], "to": to, "title": title, "body": body}
+        answer = self.client.post("/api/releases", data)
+        return (
+            f"Handed #{answer['post']} to {', '.join(task_ref(number) for number in answer['to'])}: they start on it "
+            "now. Go on with the rest of your task."
+        )
 
     def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
         sent = self.client.post("/api/messages", {"to": to, "body": text, "reply_to": reply_to})["id"]

@@ -162,6 +162,13 @@ def status(config: Config, directory: Path) -> int:
     if not state["finding_checks"]:
         _print("checks   none of findings: the reviewers judge the conclusions")
     _print(f"tasks    {tasks}")
+    waited = f"{state['held_minutes']:.0f} agent-minutes so far behind tasks under way"
+    for entry in state["held"]:
+        waited += (
+            f"; {task_ref(entry['task'])} holds up {len(entry['tasks'])} tasks while {len(entry['agents'])} agents "
+            f"that could take them have nothing to do, for {round((time.time() - entry['since']) / 60)} min"
+        )
+    _print(f"waiting  {waited}")
     _print(f"agents   {state['agents']}")
     _print(f"inbox    {state['inbox']} item(s) wait for the Admin")
     talk = "any user of F9 AI may message its Admin" if state["external"] else "none from outside its website"

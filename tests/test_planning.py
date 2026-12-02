@@ -215,7 +215,7 @@ def test_the_costs_count_what_each_planning_task_created_and_what_started_on_a_f
     board.update_task(earlier, status="failed")  # failed after the caption started: it did not start on a failure
     assert board.planning() == {
         "plans": 2, "empty": 1, "created": 2, "most": 2, "held": 2, "by_admin": 1, "by_planners": 2,
-        "on_failed_input": 1,
+        "on_failed_input": 1, "held_minutes": 0, "worked_minutes": 0,
     }  # fmt: skip
     assert made and board.dashboard()["planning"] == board.planning()
 
@@ -239,5 +239,19 @@ def test_a_task_starts_without_the_work_of_an_input_that_failed_since(tmp_path, 
     merged = []
     monkeypatch.setattr(member, "branch_of", lambda checkout, directory, task: f"t{task['id']}")
     monkeypatch.setattr(member, "merge", lambda path, branch, message, author: merged.append(branch))
-    note = member.build_on(client, tmp_path, tmp_path, {"after": [1, 2, 3]}, tmp_path, "worker-1")
+    note = member.build_on(client, tmp_path, tmp_path, {"id": 9, "after": [1, 2, 3]}, tmp_path, "worker-1")
     assert merged == ["t1", "t3"] and note == "Your working directory has the work of task t1, t3 merged in."
+
+
+def test_a_task_starts_with_the_work_that_an_input_under_way_handed_it(tmp_path, monkeypatch):
+    tasks = {
+        1: {"id": 1, "status": "working", "released_to": {"9": "abc123", "10": "def456"}},
+        2: {"id": 2, "status": "working", "released_to": {"9": ""}},  # a part that held no work
+        3: {"id": 3, "status": "working"},  # a hub before releases says nothing of them
+    }
+    client = SimpleNamespace(get=lambda path: tasks[int(path.rsplit("/", 1)[1])])
+    merged = []
+    monkeypatch.setattr(member, "branch_of", lambda checkout, directory, task: f"t{task['id']}")
+    monkeypatch.setattr(member, "merge", lambda path, branch, message, author: merged.append(branch))
+    note = member.build_on(client, tmp_path, tmp_path, {"id": 9, "after": [1, 2, 3]}, tmp_path, "worker-1")
+    assert merged == ["abc123"] and note == "Your working directory has the work of task t1 merged in."

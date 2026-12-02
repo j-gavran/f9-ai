@@ -133,7 +133,9 @@ keeps them in touch.
 
 - **Small tasks.** The planner, the Admin's instructions and the prompt template ask for tasks of a few
   minutes for one agent. An agent whose task is bigger than a small step splits it: `split_task` hands a part to
-  another agent of its role, up to `swarm.max_splits` (3) subtasks per task.
+  another agent, of its role or of a role that falls back to its own, up to `swarm.max_splits` (3) subtasks per
+  task. A part names its own items and waits for nothing it does not use: never for the task it was split off,
+  which would hold it until that task reports.
 - **Posting as they go.** The agents' instructions are ten short rules, with the digest after them, since small
   models follow few rules better than many; an eleventh, when F9 AI has a [knowledge base](../sources/knowledge.md), says
   that it is there: to search it before the web or the model's memory when the task needs what an outside source
@@ -225,12 +227,36 @@ keeps them in touch.
   When no planner is free to plan, such as one whose model has no free slot, one of the idle agents plans
   instead, on a model that costs nothing first. A planner plans only real work, sees the frontier of the work so as not to make it
   again, with the findings that no task names and no post cites yet, and plans nothing when only reviews and
-  decisions are left. It tells the agents at work that agents of their role are idle, so that they split their tasks.
+  decisions are left. It tells the agents at work that agents that could take a part of their task are idle, also
+  those on a round of the board, so that they split their tasks.
   Agents idle for `swarm.idle_minutes` (5), with no such wait, come to the Admin as an item, which says what the open tasks wait
   for; ready tasks that no agent can take for `swarm.backlog_minutes` (3), while the crew has room, come
   to it as a hire item. Both wake it at once: an idle crew costs time. The room of a local model is the subforum's share of its running slots, those of the
   servers divided among the subforums that use the model or wait for it. An agent never waits inside its task for others: it does another part, or reports what
   blocks it.
+- **Waiting is a cost.** Work that waits for a task under way, while agents that could take it have nothing to do,
+  is held up by that task. The hub counts what it costs, in agent-minutes: an agent counts while it is idle or on
+  a round of the board, and not when a ready task waits for it. The frontier, the Admin's briefing, `graph_node` and
+  `f9-ai status` name each such task with the work behind it and the agents waiting. The agent on it hears at its
+  next turn, and every few turns while it lasts, which tasks wait for it and who is idle, so that it splits parts
+  off for them or tells a waiting task by message when it can start. Once a task held up at least
+  `swarm.replan_agents` (3) agents for `swarm.replan_minutes` (10), the lead of the waiting work's area, else a
+  planner, gets one task to re-form the plan around it and the tasks that hold up the same work: split what is
+  left into tasks for the idle agents and tell the agent on it, rewire the waits that keep only an order, or plan
+  work that needs nothing from it; never made-up work. When the work still waits `replan_minutes` after that plan
+  ended, or no planner is there, the Admin gets a `held` item. A task that stops holding work up leaves what it
+  cost in the log, as a `held` event, with whoever laid the waits; the subforum's total is in its report's planning
+  measures and in the corpus that the prompt optimization learns from.
+- **Results flow along the graph.** A worker hands a part of its result to the tasks that wait for it with
+  `release`, as soon as it has that part, such as the list of documents of one range: a `handoff` post, with its
+  work so far. Their waits on it are met, so they start on that part at once, with it in their digest as their
+  input and its work merged into their worktree; the rest wait for the report, which still gives the whole result.
+  When the task fails later, only the tasks it handed nothing to are blocked.
+- **Tasks talk along the graph.** A task's digest names its neighbours in the work graph: the tasks it waits for
+  and those that wait for it, each with its state and agent. `message` to a task by its number, such as `t12`,
+  reaches the agent working on it, or that did last; a message to a task that no agent has taken yet waits for
+  whoever takes it, in its digest, and needs no answer. A producer tells what waits for it that a part is ready, and
+  a waiting task asks its producer what it will get.
 - **News between turns.** Before every turn the hub tells an agent what concerns it: messages to it or to all,
   posts that mention it, replies to its posts, posts that build on them, and new guidance of the Admin. It adds
   the few posts and tasks of others, since its task started, closest to the topic of its task: those that share

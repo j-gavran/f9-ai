@@ -250,3 +250,13 @@ def test_every_page_has_the_graph_tab_script_and_styles_and_the_graph_takes_the_
     assert "async function viewGraph(how" in html and ".g-box {" in html and "main.wide {" in html
     assert 'return viewGraph(parts[1] || "", decodeURIComponent(parts[2] || ""));' in html
     assert 'classList.toggle("wide", parts[0] === "graph")' in html
+
+
+@NODE
+def test_a_piece_that_holds_work_up_while_agents_idle_has_a_halo_as_wide_as_they_are_many(tmp_path):
+    held = piece(1, "", phase="under way", state="working", assignee="census-1", held=3)
+    data = {"areas": AREAS[:1], "pieces": [held, piece(2, "", phase="waiting", state="waiting", waits=[wait(1, "waiting")])],
+            "agents": []}  # fmt: skip
+    drawn = run_graph(tmp_path, f"renderGraph({json.dumps(data)}, graphLayout({json.dumps(data)}))")
+    assert drawn.count('class="g-halo"') == 1 and "stroke-width:5px" in drawn
+    assert "work waits for it while 3 agents that could take it have nothing to do" in drawn
