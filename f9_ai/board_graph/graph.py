@@ -15,7 +15,7 @@ from f9_ai.swarm.board import Board
 from f9_ai.swarm.jobs import state_line
 
 HIDDEN_KINDS = ("discuss", "reply", "check", "brief", "summary")  # rounds, answers to messages, checks, the scribe's
-PLANNING_KINDS = ("lead", "dispatch")  # a planner's tasks: they make pieces of work, and are none
+PLANNING_KINDS = ("lead", "dispatch", "tend")  # a planner's and the gardener's tasks: they make pieces of work
 FOLLOWING_KINDS = ("review", "opinion", "decide", "answer")  # follow the task that wrote the post they are about
 CLOSED = ("done", "failed", "cancelled")
 LIVE = ("assigned", "working")  # an agent works on it
@@ -52,7 +52,7 @@ class Piece:
     stages: list[dict[str, Any]] = field(default_factory=list)
     waits: dict[int, str] = field(default_factory=dict)  # the pieces its inputs belong to, each met, waiting or blocked
     split: int | None = None  # the piece it was split off
-    phase: str = ""  # under way, ready, waiting, blocked or finished
+    phase: str = ""  # proposed, under way, ready, waiting, blocked or finished
     state: str = ""  # under way: starting, working or in review; finished: done, failed or cancelled; else its phase
     ended: float | None = None  # when it finished
 
@@ -136,7 +136,9 @@ class WorkGraph:
     def _settle(self, piece: Piece, states: list[str]) -> None:
         """Set the phase and state of `piece`, from its tasks and the states of its inputs, `states`."""
         task = piece.task
-        if task["status"] in CLOSED and all(stage["status"] in CLOSED for stage in piece.stages):
+        if task["status"] == "proposed":
+            piece.phase = piece.state = "proposed"  # an agent proposed it: it starts once taken up
+        elif task["status"] in CLOSED and all(stage["status"] in CLOSED for stage in piece.stages):
             piece.phase, piece.state = "finished", task["status"]
             piece.ended = max(stage["updated"] for stage in [task, *piece.stages])
         elif task["status"] != "open":

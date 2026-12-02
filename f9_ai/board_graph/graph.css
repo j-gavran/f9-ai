@@ -36,6 +36,8 @@ main.wide > aside { display: none; }
 .g-ready .g-state { fill: var(--text); }
 .g-waiting .g-box { stroke: var(--muted); stroke-dasharray: 4 3; }
 .g-blocked .g-box { stroke: var(--bad); stroke-width: 1.6; stroke-dasharray: 4 3; }
+.g-proposed .g-box { stroke: var(--muted); stroke-dasharray: 2 2; fill: none; }
+.g-proposed { opacity: .7; }
 .g-blocked .g-state { fill: var(--bad); font-weight: 700; }
 .g-done .g-box { stroke: var(--ok); }
 .g-done .g-state { fill: var(--ok); }

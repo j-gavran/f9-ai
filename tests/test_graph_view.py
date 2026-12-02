@@ -260,3 +260,12 @@ def test_a_piece_that_holds_work_up_while_agents_idle_has_a_halo_as_wide_as_they
     drawn = run_graph(tmp_path, f"renderGraph({json.dumps(data)}, graphLayout({json.dumps(data)}))")
     assert drawn.count('class="g-halo"') == 1 and "stroke-width:5px" in drawn
     assert "work waits for it while 3 agents that could take it have nothing to do" in drawn
+
+
+@NODE
+def test_a_follow_up_an_agent_proposed_hangs_off_its_task_as_a_faint_box_until_taken_up(tmp_path):
+    pieces = [piece(1, "", phase="under way", state="working", assignee="worker-1"),
+              piece(2, "", phase="proposed", state="proposed", split=1)]  # fmt: skip
+    data = {"areas": AREAS[:1], "pieces": pieces, "agents": []}
+    drawn = run_graph(tmp_path, f"renderGraph({json.dumps(data)}, graphLayout({json.dumps(data)}))")
+    assert 'class="g-node g-proposed"' in drawn and "proposed from t1" in drawn

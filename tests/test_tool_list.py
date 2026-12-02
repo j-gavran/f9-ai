@@ -105,7 +105,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     report = next(entry for entry in board if entry["name"] == "report")
     first = whole[whole.index("{") : whole.index("\n}\n") + 2]
     assert json.loads(first) == report and report["_meta"] == {"anthropic/alwaysLoad": True}
-    assert whole.count("report, for Server swarm") == 16  # each kind's, rollup's the same as work's
+    assert whole.count("report, for Server swarm") == 17  # each kind's, rollup's the same as work's
     monkeypatch.setattr(tool_list, "atlas_tools", lambda config: FAKE_ATLAS)  # its own server, and f9-ai mcp's too
     assert cli.main(["list-all-mcp-tools", "--config", str(path)]) == 0
     out = capsys.readouterr().out

@@ -73,6 +73,10 @@ class SwarmConfig:
     # have nothing to do, has its plan re-formed by a planner; 0 minutes turns it off.
     replan_minutes: float = 10.0
     replan_agents: int = 3
+    # The gardener tends the work graph at most this often, when something changed since its last look; 0: never.
+    tend_minutes: float = 5.0
+    max_proposals: int = 3  # follow-ups an agent may propose from the task it works on
+    proposal_depth: int = 2  # proposals deep, of proposals, that one may start at once with no gardener's look
     fallback_minutes: float = 10.0  # a task waiting this long for its role goes to one like it, see Crew.fallbacks
     backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
     check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
@@ -139,6 +143,13 @@ class SwarmConfig:
         self.idle_minutes = float(self.idle_minutes)
         self.replan_minutes = float(self.replan_minutes)
         self.replan_agents = int(self.replan_agents)
+        self.tend_minutes = float(self.tend_minutes)
+        self.max_proposals = int(self.max_proposals)
+        self.proposal_depth = int(self.proposal_depth)
+        if self.tend_minutes < 0 or self.max_proposals < 0 or self.proposal_depth < 0:
+            raise ValueError(
+                "swarm.tend_minutes, max_proposals and proposal_depth must be 0, which turns them off, or more."
+            )
         if self.replan_minutes < 0 or self.replan_agents < 1:
             raise ValueError(
                 "swarm.replan_minutes must be 0, which turns it off, or more, and replan_agents at least 1."

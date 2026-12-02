@@ -158,6 +158,7 @@ a.danger { color: var(--bad); }
 .check { margin-top: 4px; } .check.ok { color: var(--ok); } .check.bad { color: var(--bad); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); flex: none; }
 .s-working, .s-assigned { background: var(--accent); } .s-open { background: var(--line); border: 1px solid var(--muted); }
+.s-proposed { background: transparent; border: 1px dashed var(--muted); }
 .s-review { background: var(--orange); } .s-done { background: var(--ok); } .s-failed { background: var(--bad); } .s-cancelled { background: var(--muted); }
 .section { margin-bottom: 14px; }
 .section > h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }

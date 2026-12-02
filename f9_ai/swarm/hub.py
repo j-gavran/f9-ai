@@ -67,7 +67,7 @@ from f9_ai.swarm.branches import (
 )
 from f9_ai.swarm.checks import Checker, before_of, check_text, command_of, current_base, facts, work_of
 from f9_ai.swarm.closures import labels_of, register, status, table
-from f9_ai.swarm.crew import PLANNING_KINDS, TASK_TOOLS, Crew, efforts_of
+from f9_ai.swarm.crew import PLANNING_KINDS, PROPOSING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_ai.swarm.executor import Executor
 from f9_ai.swarm.indico import IndicoError, indico_tools
 from f9_ai.swarm.jobs import JOB_KINDS, Jobs, state_text
@@ -1000,6 +1000,122 @@ class Hub:
         self.board.log("release", actor.name, task_ref(task["id"]), f"#{post} handed to {numbers_text(chosen)}.")
         return {"post": post, "to": chosen}
 
+    def propose(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Add a follow-up that agent `actor` found in the task it works on, `data["task"]`, and proposes: work that is
+        not its task, which branches off it, as a task that starts once an agent that could take it has nothing to do,
+        or the gardener or a planner takes it up; up to `max_proposals` from a task. Return the task, and the task of
+        the subforum it reads like, which holds it for a look, 0 for none.
+        """
+        task = self.crew.own_task(actor, data.get("task"))
+        if task["kind"] not in PROPOSING_KINDS:
+            raise BoardError(f"A task of {task['kind']} proposes no work: the work does.")
+        made = [
+            other for other in self.board.tasks() if other["parent"] == task["id"] and other["created_by"] == actor.name
+        ]
+        if (
+            len([other for other in made if self.crew.proposal(int(other["id"])) is not None])
+            >= self.settings.max_proposals
+        ):
+            raise BoardError(
+                f"Your task proposed {self.settings.max_proposals} follow-ups, as many as it may: post a finding for "
+                "the rest, which the gardener reads."
+            )
+        title, detail = str(data.get("title") or "").strip(), str(data.get("detail") or "").strip()
+        if not title or not detail:
+            raise BoardError("A follow-up needs a title and a detail: what you found, and what done means.")
+        role = str(data.get("role") or task["role"])
+        if self.crew.base(role) is None and role not in self.crew.made_roles():
+            raise BoardError(f"There is no role {role}: name one of the crew, such as {task['role']}.")
+        after = self.after_of(actor, {"after": data.get("after") or [], "parent": task["id"]})
+        number = self.board.add_task(
+            actor.name, title, detail=detail, role=role, priority=int(task["priority"]), parent=task["id"],
+            subforum=str(task["subforum"]), after=after, proposed=True,
+        )  # fmt: skip
+        like, similarity = 0, 0.0
+        vectors = self.embed([f"{title}\n\n{detail}"])
+        if vectors:
+            for ref, close in self.board.nearest("task", vectors[0], DUPLICATES):
+                if close < self.settings.duplicate_similarity:
+                    break
+                other = self.board.get_task(ref)
+                if other is None or other["id"] == number or other["kind"] not in ("work", "revise"):
+                    continue
+                if other["status"] not in ("cancelled", "failed"):
+                    like, similarity = int(other["id"]), round(float(close), 2)
+                    break
+            model = embedding_model(self.config.models)
+            made_task = self.board.get_task(number) or {}
+            if model is not None and made_task:  # by its key, which numbers the tasks of every subforum
+                self.board.store_vectors("task", [(made_task["key"], self.board.forum, vectors[0])], model.name)
+        self.crew.mark_proposal(number, by=actor.name, state="proposed", like=like, similarity=similarity)
+        twin = f"; it reads like {task_ref(like)} ({similarity:.2f}), and waits for a look" if like else ""
+        self.board.log("propose", actor.name, task_ref(number), f"Proposed from {task_ref(task['id'])}: {title}{twin}.")
+        return {"id": number, "like": like}
+
+    def take_up(self, actor: Actor, task_id: int, data: dict[str, Any]) -> int:
+        """Take up follow-up `task_id`, which an agent proposed, for `actor`, the gardener, a planner or the Admin: it
+        is open then, and starts as any task. Its proposer hears of it. Return the task.
+        """
+        self.powers.check(actor, "create_task")
+        if actor.rank == "member":
+            raise Forbidden("The gardener, the planners and the Admin take proposals up.")
+        task = self.board.get_task(task_id)
+        if task is None or task["status"] != "proposed":
+            said = task["status"] if task is not None else "not there"
+            raise BoardError(f"Task {task_ref(task_id)} is {said}: only a proposed task is taken up.")
+        self.board.update_task(task_id, status="open")
+        self.crew.mark_proposal(task_id, state="accepted", by_look=actor.name)
+        note = str(data.get("note") or "").strip()
+        self.board.log("accept_proposal", actor.name, task_ref(task_id), note or f"Took up {task['title']}.")
+        if self.board.actor(str(task["created_by"])) is not None:
+            said = f" {note}" if note else ""
+            self.board.message(
+                actor.name, str(task["created_by"]), f"Your proposal {task_ref(task_id)} is taken up.{said}", "notice"
+            )
+        return task_id
+
+    def drop_task(self, actor: Actor, task_id: int, data: dict[str, Any]) -> int:
+        """Drop task `task_id`, for `actor`, the gardener, a planner or the Admin, with `data["reason"]`: a follow-up an
+        agent proposed, or an open task the goal no longer needs; it is cancelled. With `data["duplicate_of"]`, the task
+        that does its work, what waited for it waits for that one. Its proposer hears of it. Return the task.
+        """
+        self.powers.check(actor, "create_task")
+        if actor.rank == "member":
+            raise Forbidden("The gardener, the planners and the Admin drop tasks.")
+        task = self.board.get_task(task_id)
+        if task is None or task["status"] not in ("proposed", "open"):
+            said = task["status"] if task is not None else "not there"
+            raise BoardError(
+                f"Task {task_ref(task_id)} is {said}: only a proposed or open task that has not started is dropped."
+            )
+        reason = str(data.get("reason") or "").strip()
+        if not reason:
+            raise BoardError("Say why you drop it.")
+        twin = None
+        if data.get("duplicate_of") not in (None, "", 0):
+            number = task_number(data["duplicate_of"])
+            twin = self.board.get_task(number) if number is not None else None
+            if twin is None or twin["id"] == task_id:
+                raise BoardError(f"{data['duplicate_of']} is no other task: name the one that does its work, as t12.")
+        self.board.update_task(task_id, status="cancelled")
+        if self.crew.proposal(task_id) is not None:
+            self.crew.mark_proposal(task_id, state="dropped", by_look=actor.name)
+        moved = []
+        if twin is not None:
+            for other in self.board.tasks():
+                if task_id in other["after"] and other["status"] in ("proposed", "open"):
+                    self.board.set_after(other["id"], sorted((set(other["after"]) - {task_id}) | {twin["id"]}))
+                    moved.append(int(other["id"]))
+        instead = f" It repeats {task_ref(twin['id'])}" if twin is not None else ""
+        follows = f"; {numbers_text(moved)} wait for it instead" if moved else ""
+        self.board.log("drop", actor.name, task_ref(task_id), f"{reason}{instead}{follows}.")
+        creator = self.board.actor(str(task["created_by"]))
+        if creator is not None and creator["rank"] == "member":
+            self.board.message(
+                actor.name, str(task["created_by"]), f"Your proposal {task_ref(task_id)} is dropped: {reason}", "notice"
+            )
+        return task_id
+
     def released_to(self, task_id: int) -> dict[int, str]:
         """Return the tasks that task `task_id` handed a part of its result to, each with the commit of the work it
         handed, "" for none.
@@ -1024,7 +1140,7 @@ class Hub:
         task = self.board.get_task(task_id)
         if task is None:
             raise BoardError(f"There is no task {task_ref(task_id)}.")
-        if task["status"] != "open":
+        if task["status"] not in ("open", "proposed"):
             raise BoardError(
                 f"Task {task_ref(task_id)} is {task['status']}: only a task that has not started is rewired."
             )
@@ -2153,6 +2269,8 @@ class Hub:
         self.crew.check_subforums()
         self.crew.check_blocked()
         self.crew.check_held()
+        self.crew.check_proposals()
+        self.crew.check_tend()
         self.crew.check_questions()
         self.crew.check_findings()
         self.crew.check_replies()
@@ -2484,6 +2602,12 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return hub.plan(actor, data)
         if parts == ["releases"]:  # a part of a task's result, handed to the tasks that wait for it
             return hub.release(actor, data)
+        if parts == ["proposals"]:  # a follow-up an agent found, which branches off its task
+            return hub.propose(actor, data)
+        if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "accept":  # a proposal taken up
+            return {"id": hub.take_up(actor, _int(parts[1], "task"), data)}
+        if len(parts) == 3 and parts[0] == "tasks" and parts[2] == "drop":  # a proposal, or an open task, dropped
+            return {"id": hub.drop_task(actor, _int(parts[1], "task"), data)}
         if parts == ["jobs"]:  # a long job an agent started, for the hub to watch
             return hub.watch_job(actor, data)
         if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "end":  # a job an agent ends, as it says

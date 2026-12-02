@@ -540,7 +540,7 @@ async function viewRun(id) {
 // The tasks, by what they are: the work and its reviews, the staff's tasks, the rounds on the board, or all.
 const TASK_TABS = {
   work: ["Work and reviews", ["work", "revise", "answer", "rollup", "job", "review", "opinion", "decide"]],
-  staff: ["Staff", ["dispatch", "lead", "moderate", "brief", "summary", "report", "checkpoint"]],
+  staff: ["Staff", ["dispatch", "lead", "tend", "moderate", "brief", "summary", "report", "checkpoint"]],
   rounds: ["Rounds, checks and answers", ["discuss", "reply", "check"]],
   all: ["All", null],
 };
@@ -572,7 +572,7 @@ function taskRow(task) {
     esc(task.status),
     task.turns ? `${task.turns} turns, ${task.tokens} tokens${task.usd ? `, $${task.usd.toFixed(3)}` : ""}` : "",
     (task.after || []).length ? `waits for ${task.after.map((id) => `t${id}`).join(", ")}` : "",
-    task.parent ? `split from t${task.parent}` : "",
+    task.parent ? `${task.status === "proposed" ? "proposed from" : "split from"} t${task.parent}` : "",
     task.subforum ? `<a href="#/f/${encodeURIComponent(task.subforum)}">f/${esc(task.subforum)}</a>` : "",
     task.result ? `result <a href="#/p/${task.result}">#${task.result}</a>` : "",
   ].filter(Boolean).join(" &middot; ");
@@ -608,6 +608,7 @@ async function viewTasks(tab, focus = 0) {
   const sections = [
     section("Working", ["assigned", "working"], byPriority),
     section("Open", ["open"], byPriority),
+    section("Proposed by the agents, not started", ["proposed"], byPriority),
     section("In review", ["review"], byPriority),
   ].join("");
   const done = closed.length ? `<details class="section" ${kept("closed")}><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
