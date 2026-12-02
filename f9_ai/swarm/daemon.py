@@ -1791,13 +1791,14 @@ class Swarm:
 
     def knowledge_caller(self, token: str) -> tuple[str, str, set[str] | None]:
         """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: an
-        agent those its skills give, the Admin of a subforum and a user every one (None).
+        agent those its skills give, a user's subagent arXiv's search, the Admin of a subforum and a user every one
+        (None).
         """
         found = self.board.find_actor(token)
         if found is None:
             agent = self.subagents.of_token(token)
-            if agent is not None:  # a user's subagent: it reads, as the agents of a board do, and writes nothing
-                return f"subagent {agent.id} of {agent.user}", "", set()
+            if agent is not None:  # a user's subagent: it reads and searches arXiv, and writes nothing
+                return f"subagent {agent.id} of {agent.user}", "", {"arxiv_search"}
             return self.user(token), "", None
         forum, actor = found
         if actor["rank"] == "admin":

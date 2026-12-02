@@ -1186,7 +1186,7 @@ def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, 
     listed = httpx.get(f"{url}/api/subagents", headers=you).json()
     assert [found["id"] for found in listed] == [agent["id"]]
     secret = daemon.subagents.agents[agent["id"]].token
-    assert daemon.knowledge_caller(secret) == (f"subagent {agent['id']} of {ME}", "", set())  # it reads, writes nothing
+    assert daemon.knowledge_caller(secret) == (f"subagent {agent['id']} of {ME}", "", {"arxiv_search"})  # keeps none
     own = {"Authorization": f"Bearer {secret}"}  # the subagent's, not yours
     assert httpx.post(f"{url}/api/subagents/report", json={"status": "done", "final": "Read."}, headers=own).json() == {
         "taken": True
