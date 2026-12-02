@@ -208,9 +208,15 @@ and gets more from:
 
 - **A summary**, of the librarian: the topics of what the document is about, such as its method, its physics and its
   data, those of the base where one fits, else new ones, up to ten in all.
-- **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic, and merges two that
-  mean the same into the one the base uses more. Its `drop` takes a document off a topic and leaves the rest of its
-  list as it is, so a merge never undoes a topic that another agent added since the list was read.
+- **The librarian**, which fixes them with `knowledge_tag`: it drops a vague or wrong topic. Its `drop` takes a
+  document off a topic and leaves the rest of its list as it is, so it never undoes a topic that another agent
+  added since the list was read.
+- **A merge**, with `knowledge_merge`: two topics that mean the same become the one the base uses more, `old` into
+  `kept`, for every document at once and for good. The base keeps the merge in `aliases.json` in its folder: from
+  then on a write of the old name files under the kept one, whoever writes it and from whatever list it read, and a
+  search of the old topic finds the kept one's documents. So the work on the documents and the work on the topics
+  can run side by side. `knowledge_topics` with `match` names the merged names too. The librarian, the agents
+  with the `curate-knowledge` skill and your Claude Code may merge; the log keeps each merge with its reason.
 - **An import from a review**: `f9-ai knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
@@ -228,7 +234,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 |---|---|
 | Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
-| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
+| Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_merge` (a topic into another, for good), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | The agents you start, with `start_agent` | read it as every agent does, and search with `arxiv_search`, on any model; they keep nothing in it |
 | You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, with the summary, topics, authors and year it read in it, `knowledge_topics`, `knowledge_edit`, `knowledge_tag` and `knowledge_remove`. You remove only what you added, and what your subforums' agents added for you |
