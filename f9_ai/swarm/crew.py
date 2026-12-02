@@ -2028,8 +2028,9 @@ class Crew:
 
     def held_up(self) -> dict[int, dict[str, Any]]:
         """Return the tasks that hold open work up while agents that could take it have nothing to do, by number:
-        each with the open tasks behind it (`tasks`) and the names of those agents (`agents`), at most one for each
-        of those tasks. An agent could take a task of its role, or one whose role falls back to its own (`fallbacks`).
+        each with the open tasks behind it (`tasks`), those of them that wait for nothing else, which a part of its
+        result handed on starts (`alone`), and the names of those agents (`agents`), at most one for each of those
+        tasks. An agent could take a task of its role, or one whose role falls back to its own (`fallbacks`).
         """
         graph = self.graph()
         behind = graph.gates()
@@ -2050,8 +2051,14 @@ class Crew:
                     if count and actor["role"] in able and actor["name"] not in agents:
                         agents.append(str(actor["name"]))
                         count -= 1
-            if agents:
-                found[gate] = {"tasks": numbers, "agents": agents}
+            if not agents:
+                continue
+            alone = []
+            for number in numbers:
+                states = self.input_states(graph.tasks[number])
+                if [earlier for earlier, state in states.items() if state != "met"] == [gate]:
+                    alone.append(number)
+            found[gate] = {"tasks": numbers, "alone": alone, "agents": agents}
         return found
 
     def held(self) -> dict[int, dict[str, Any]]:
@@ -2096,7 +2103,7 @@ class Crew:
                 entry = kept[gate] = {"since": now, "minutes": 0.0, "plan": 0, "planned": 0.0, "told": False}
                 changed = True
             entry["minutes"] = float(entry["minutes"]) + len(found["agents"]) * step / 60
-            entry.update(tasks=found["tasks"], agents=found["agents"])
+            entry.update(tasks=found["tasks"], alone=found["alone"], agents=found["agents"])
             idle.update(found["agents"])
         for gate in [gate for gate in kept if gate not in current]:
             entry = kept.pop(gate)
@@ -2207,24 +2214,27 @@ class Crew:
         )
 
     def held_hint(self, task: dict[str, Any], turns: int) -> list[str]:
-        """Return the news for the agent of `task` that work waits for its task while agents that could take that
-        work have nothing to do: at its first turn after that began, then every HELD_EVERY turns while it lasts.
+        """Return the news for the agent of `task` that work waits for its task alone while agents that could take
+        that work have nothing to do: at its first turn after that began, then every HELD_EVERY turns while it lasts.
+        Work that waits for other tasks too, such as a count after all of them, it does not hear of: a part of its
+        result starts nothing there.
         """
         entry = self.held().get(int(task["id"]))
-        if entry is None:
+        if entry is None or not entry.get("alone"):
             return []
         key = f"held_told:{task['id']}"
         told = self.board.get(key)
         if told and 0 <= turns - int(told) < HELD_EVERY:
             return []
         self.board.keep(key, str(turns))
-        agents = entry["agents"]
+        agents, alone = entry["agents"], entry["alone"]
         return [
-            f"[hub] {counted(len(entry['tasks']), 'task')} wait for your task, {numbers_text(entry['tasks'])}, while "
-            f"{counted(len(agents), 'agent')} that could take them have nothing to do: {', '.join(agents)}. Hand "
-            "them what you can as soon as you can: release to a waiting task the part of your result it needs, such "
-            "as its list of items, and it starts on it; or split parts of your task off for them with split_task, "
-            "each with its own items, for their role."
+            f"[hub] {counted(len(alone), 'task')} {'waits' if len(alone) == 1 else 'wait'} for your task alone, "
+            f"{numbers_text(alone)}, while {counted(len(agents), 'agent')} that could take "
+            f"{'it' if len(alone) == 1 else 'them'} {'has' if len(agents) == 1 else 'have'} nothing to do: "
+            f"{', '.join(agents)}. Hand them what you can as soon as you can: release to each the part of your result "
+            "it needs, such as its list of items, and it starts on it; or split parts of your task off for them with "
+            "split_task, each with its own items, for their role."
         ]
 
     def coming(self) -> dict[str, int]:

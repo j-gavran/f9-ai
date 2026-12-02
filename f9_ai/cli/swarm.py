@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from f9_ai.board_graph.reading import numbers_text
 from f9_ai.config import Config, load_config
 from f9_ai.swarm import forums, lifecycle
 from f9_ai.swarm.admin import manual_of, roles_text, skills_text
-from f9_ai.swarm.board import task_number, task_ref, teamwork_text
+from f9_ai.swarm.board import counted, task_number, task_ref, teamwork_text
 from f9_ai.swarm.branches import diff_of
 from f9_ai.swarm.checks import checks_lines
 from f9_ai.swarm.client import HubClient, HubError
@@ -163,10 +164,15 @@ def status(config: Config, directory: Path) -> int:
         _print("checks   none of findings: the reviewers judge the conclusions")
     _print(f"tasks    {tasks}")
     waited = f"{state['held_minutes']:.0f} agent-minutes so far behind tasks under way"
+    groups: dict[tuple[tuple[int, ...], tuple[str, ...]], list[dict[str, Any]]] = {}  # the same work, held up
     for entry in state["held"]:
+        groups.setdefault((tuple(entry["tasks"]), tuple(entry["agents"])), []).append(entry)
+    for (behind, agents), entries in groups.items():
+        since = min(float(entry["since"]) for entry in entries)
         waited += (
-            f"; {task_ref(entry['task'])} holds up {len(entry['tasks'])} tasks while {len(entry['agents'])} agents "
-            f"that could take them have nothing to do, for {round((time.time() - entry['since']) / 60)} min"
+            f"; {numbers_text([entry['task'] for entry in entries])} hold{'s' if len(entries) == 1 else ''} up "
+            f"{numbers_text(list(behind))} while {counted(len(agents), 'agent')} that could take them "
+            f"{'has' if len(agents) == 1 else 'have'} nothing to do, for {round((time.time() - since) / 60)} min"
         )
     _print(f"waiting  {waited}")
     _print(f"agents   {state['agents']}")

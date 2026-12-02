@@ -304,10 +304,11 @@ STAFF: dict[str, dict[str, tuple[str, dict[str, Any], list[str]]]] = {
         "release": (
             "Hand a part of your task's result to the tasks that wait for it, as soon as you have that part, so that "
             "they start on it now rather than when you report: such as the list of documents of one range, or one "
-            'module of several done. to names them by number, such as ["t12"], or ["all"]; the title says '
-            "the part in plain words, and the body gives it whole, for an agent that knows nothing of your task. Your "
-            "work so far goes with it, merged into theirs. Then go on with the rest: your report still gives the "
-            "whole result.",
+            "module of several done. Only a part a task can start on, and only to a task that waits for nothing but "
+            "yours: never to one that needs your whole result, such as a count or a report after all the work. "
+            'to names them by number, such as ["t12"], or ["all"]; the title says the part in plain words, and the '
+            "body gives it whole, for an agent that knows nothing of your task. Your work so far goes with it, merged "
+            "into theirs. Then go on with the rest: your report still gives the whole result.",
             {
                 "to": {
                     "type": "array",

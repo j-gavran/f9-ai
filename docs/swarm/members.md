@@ -237,7 +237,8 @@ keeps them in touch.
 - **Waiting is a cost.** Work that waits for a task under way, while agents that could take it have nothing to do,
   is held up by that task. The hub counts what it costs, in agent-minutes: an agent counts while it is idle or on
   a round of the board, and not when a ready task waits for it. The frontier, the Admin's briefing, `graph_node` and
-  `f9-ai status` name each such task with the work behind it and the agents waiting. The agent on it hears at its
+  `f9-ai status` name each such task with the work behind it and the agents waiting, on one line for the tasks
+  that hold up the same work. The agent on it hears at its
   next turn, and every few turns while it lasts, which tasks wait for it and who is idle, so that it splits parts
   off for them or tells a waiting task by message when it can start. Once a task held up at least
   `swarm.replan_agents` (3) agents for `swarm.replan_minutes` (10), the lead of the waiting work's area, else a
@@ -251,7 +252,9 @@ keeps them in touch.
   `release`, as soon as it has that part, such as the list of documents of one range: a `handoff` post, with its
   work so far. Their waits on it are met, so they start on that part at once, with it in their digest as their
   input and its work merged into their worktree; the rest wait for the report, which still gives the whole result.
-  When the task fails later, only the tasks it handed nothing to are blocked.
+  A part goes only to a task that waits for nothing else: one that waits for other tasks too, such as a count after
+  all the work, needs their whole results, so the hub refuses it, and tells an agent only of the tasks that wait
+  for its task alone. When the task fails later, only the tasks it handed nothing to are blocked.
 - **Tasks talk along the graph.** A task's digest names its neighbours in the work graph: the tasks it waits for
   and those that wait for it, each with its state and agent. `message` to a task by its number, such as `t12`,
   reaches the agent working on it, or that did last; a message to a task that no agent has taken yet waits for
