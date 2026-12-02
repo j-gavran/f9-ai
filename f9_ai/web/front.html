@@ -2424,7 +2424,7 @@ const KB_MAP_CHARGE = -200;  // the push of a topic on the map: its circles are 
 const KB_MAP_REST = 60;  // the length that a line between two topics pulls toward
 const KB_MAP_CENTER = 0.15;  // the pull of the map's middle, which holds the topics that share little near the rest
 const KB_MAP_GAP = 4;  // the room between two circles of the map at least
-const KB = {graph: null, nodes: [], docs: [], edges: [], pulling: [], members: new Map(), colors: new Map(), byId: {},
+const KB = {graph: null, aliases: {}, nodes: [], docs: [], edges: [], pulling: [], members: new Map(), colors: new Map(), byId: {},
   view: {x: 0, y: 0, k: 1}, alpha: 1, hover: null, selected: "", lit: null, hits: null, shown: {...KB_SHOWN}, frame: 0,
   drawing: 0, canvas: null, order: [], topics: [], list: {sort: "date", order: "", page: 1, topic: ""},
   scope: {kind: "all", topic: "", query: "", id: "", open: "", trail: ["all"]}, places: new Map(), index: new Map(),
@@ -2478,8 +2478,13 @@ async function viewKnowledge(parts) {
   const scope = kbScopeOf(parts);
   try {
     if (!KB.graph || Date.now() - KB.fetched > KB_FRESH) {
-      const [graph, topics] = await Promise.all([kbApi("/api/knowledge/graph"), kbApi("/api/knowledge/topics")]);
-      Object.assign(KB, {graph, topics, fetched: Date.now(), index: new Map(graph.nodes.map((node, index) => [node.id, index]))});
+      const [graph, topics, aliases] = await Promise.all([kbApi("/api/knowledge/graph"), kbApi("/api/knowledge/topics"), kbApi("/api/knowledge/aliases")]);
+      Object.assign(KB, {graph, topics, aliases, fetched: Date.now(), index: new Map(graph.nodes.map((node, index) => [node.id, index]))});
+    }
+    const kept = scope.topic && KB.aliases[scope.topic];  // a topic merged into another: its page is the kept one's
+    if (kept) {
+      location.replace(kbHashOf(scope.trail.map((part) => (part === `topic:${scope.topic}` ? `topic:${kept}` : part)), scope.open));
+      return "";
     }
     KB.hits = scope.kind === "search"
       ? {query: scope.query, topic: scope.topic, hits: await kbApi("/api/knowledge/search", {q: scope.query, k: KB_HITS, topic: scope.topic})}

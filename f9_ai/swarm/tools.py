@@ -519,8 +519,8 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     ),
     "knowledge_tag": (
         "File a knowledge-base document under more topics, take it off those of drop, or with replace file it under "
-        f"these alone; {TOPICS} at most. Merge one topic into another with topics and drop: they change nothing else "
-        "of its list, so a write of another agent since you read it stays.",
+        f"these alone; {TOPICS} at most. topics and drop change nothing else of its list, so a write of another agent "
+        "since you read it stays. To merge a whole topic into another, use knowledge_merge.",
         {
             "document": {"type": "string"},
             "topics": {"type": "array", "items": {"type": "string"}, "description": "Such as charm-tagging"},
@@ -541,10 +541,22 @@ SKILL_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["document", "reason"],
     ),
+    "knowledge_merge": (
+        "Merge a topic of the knowledge base into another, for good: every document of old is filed under kept "
+        "instead, and from then on every write of old too, so that a topic list read before cannot bring it back. "
+        "Merge a near twin into the one the base uses more, or a topic of one or two documents into the closest "
+        "broader one; say why.",
+        {
+            "old": {"type": "string", "description": "The topic that goes, such as zz-to-4l"},
+            "kept": {"type": "string", "description": "The topic it goes into, such as zz-production"},
+            "reason": {"type": "string", "description": "Why the two are one topic"},
+        },
+        ["old", "kept", "reason"],
+    ),
     "knowledge_topics": (
         "List the topics of the knowledge base, the most used first, with how many documents each has: file what you "
         "summarize under these where one fits, rather than new ones. match lists those whose name has its words, "
-        "such as jet.",
+        "such as jet, and the topics merged into others that have them.",
         {"match": {"type": "string", "description": "Words of a topic's name: only the topics that have them"}},
         [],
     ),
@@ -965,14 +977,27 @@ class SourceTools(CodeTools):
 
     def _knowledge_topics(self, match: str = "") -> str:
         found = self.client.get("/api/knowledge/topics")
+        merged = ""
         if match.strip():
-            found = [item for item in found if match.strip().lower() in str(item["topic"]).lower()]
+            words = match.strip().lower()
+            found = [item for item in found if words in str(item["topic"]).lower()]
+            aliases = self.client.get("/api/knowledge/aliases")
+            gone = [f"{old} -> {kept}" for old, kept in sorted(aliases.items()) if words in old or words in kept]
+            if gone:
+                merged = f"\nMerged into others, so filed under the kept one: {', '.join(gone[:TOPICS_SHOWN])}."
             if not found:
-                return f"No topic of the base has {match.strip()} in its name."
+                return f"No topic of the base has {match.strip()} in its name.{merged}"
         named = ", ".join(f"{item['topic']} ({item['documents']})" for item in found[:TOPICS_SHOWN])
         more = len(found) - TOPICS_SHOWN
-        return (named + (f"; and {more} more, of fewer documents: match narrows them" if more > 0 else "")) or (
-            "The base has no topics yet."
+        listed = named + (f"; and {more} more, of fewer documents: match narrows them" if more > 0 else "")
+        return (listed or "The base has no topics yet.") + merged
+
+    def _knowledge_merge(self, old: str, kept: str, reason: str) -> str:
+        found = self.client.post("/api/knowledge/topics/merge", {"old": old, "kept": kept, "reason": reason})
+        short = f" These have fewer than 3 topics now: {', '.join(found['short'])}." if found["short"] else ""
+        return (
+            f"{found['old']} is merged into {found['kept']}: {len(found['moved'])} document(s) moved, and every write "
+            f"of {found['old']} files under {found['kept']} from now on.{short}"
         )
 
     def _knowledge_tag(

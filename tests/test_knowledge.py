@@ -529,6 +529,40 @@ def test_a_merge_drops_one_topic_and_keeps_what_another_writer_added_since(kb):
     assert len(found) == 10 and "kept" in found and "topic-3" not in found  # dropped before the new one counts
 
 
+def test_a_topic_merged_into_another_stays_merged_whatever_a_writer_read_before(kb, tmp_path):
+    paper = kb.add("2401.00001v2", "researcher-1", topics=["zz-to-4l", "lhc", "higgs"])["id"]
+    read = ["zz-to-4l", "lhc", "higgs"]  # a librarian read its list before the merge
+    found = kb.merge_topic("ZZ to 4l", "zz-production", "curator-1", "run-2", "One process under two names.")
+    assert found == {"old": "zz-to-4l", "kept": "zz-production", "moved": [paper], "short": []}
+    assert kb.get(paper)["topics"] == ["lhc", "higgs", "zz-production"]
+    assert kb.tag(paper, [*read, "jets"], "librarian-1", replace=True) == ["zz-production", "lhc", "higgs", "jets"]
+    kb.summarize(paper, "## Introduction\n\nZZ.\n\n## Main points\n\n- 4l.", "- Seen.", "librarian-1",
+                 topics=["zz-to-4l"])  # fmt: skip
+    assert "zz-to-4l" not in kb.get(paper)["topics"]
+    assert kb.search("", topic="zz-to-4l") == kb.search("", topic="zz-production")  # the old name finds the kept one
+    kb.merge_topic("zz-production", "diboson", "curator-1", "", "ZZ is one of the dibosons.")
+    assert kb.aliases() == {"zz-to-4l": "diboson", "zz-production": "diboson"}  # the first merge follows the second
+    with pytest.raises(KnowledgeError, match="zz-to-4l was merged into diboson already"):
+        kb.merge_topic("zz-to-4l", "lhc", "curator-1", "", "Again.")
+    with pytest.raises(KnowledgeError, match="diboson and diboson are one topic already"):
+        kb.merge_topic("diboson", "zz-production", "curator-1", "", "A circle.")
+    with pytest.raises(KnowledgeError, match="Say why"):
+        kb.merge_topic("lhc", "collider", "curator-1", "", " ")
+    assert kb.merge_topic("higgs", "lhc", "curator-1", "", "Too few documents of its own.")["short"] == []
+    assert kb.get(paper)["topics"] == ["lhc", "jets", "diboson"]  # it had both: 3 left
+    assert kb.merge_topic("jets", "lhc", "curator-1", "", "Too broad apart.")["short"] == [paper]  # 2 left
+    again = Knowledge(tmp_path / "knowledge_base", tmp_path / "again.db", kb.fetch)  # the index built anew
+    try:
+        assert again.aliases()["higgs"] == "lhc"
+    finally:
+        again.close()
+    merges = [json.loads(line) for line in (kb.folder / "log.jsonl").read_text().splitlines()]
+    assert next(line["changes"]["topic"] for line in merges if line["action"] == "merge") == [
+        "zz-to-4l",
+        "zz-production",
+    ]
+
+
 def test_a_summary_sent_back_with_what_the_base_writes_around_it_has_each_once(kb):
     paper = kb.add("2401.00001v2", "researcher-1", topics=["charm"])["id"]
     kb.summarize(paper, "## Introduction\n\nCharm.\n\n## Main points\n\n- Jets.", "- 1.2 times the SM.", "librarian-1")

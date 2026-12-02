@@ -1631,6 +1631,8 @@ class Swarm:
                 )  # fmt: skip
             if parts == ["topics"]:
                 return base.topics()
+            if parts == ["aliases"]:  # the topics merged into others: old -> kept
+                return base.aliases()
             if parts == ["todo"]:
                 return base.todo(query.get("topic", ""), int(query.get("most", 20)))
             if parts == ["graph"]:
@@ -1673,6 +1675,11 @@ class Swarm:
                 allow("knowledge_tag")
                 topics, drop = listed(data.get("topics")), listed(data.get("drop"))
                 return {"topics": base.tag(parts[1], topics, who, forum, bool(data.get("replace")), drop)}
+            if parts == ["topics", "merge"]:
+                allow("knowledge_merge")
+                return base.merge_topic(
+                    str(data.get("old", "")), str(data.get("kept", "")), who, forum, str(data.get("reason", ""))
+                )
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "edit":
                 allow("knowledge_edit")
                 changes = {key: value for key, value in data.items() if key != "reason"}

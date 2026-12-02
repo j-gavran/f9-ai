@@ -201,8 +201,9 @@ def test_knowledge_topics_names_the_most_used_and_narrows_them_by_words(tmp_path
     topics = [{"topic": f"topic-{n}", "documents": 5000 - n} for n in range(2000)] + [
         {"topic": "Jet tagging", "documents": 1}
     ]
+    answers = {"/api/knowledge/topics": topics, "/api/knowledge/aliases": {}}
     tools = SwarmTools(
-        tmp_path, "none", ToolsConfig(), SimpleNamespace(get=lambda path, **params: topics), {"kind": "work"}
+        tmp_path, "none", ToolsConfig(), SimpleNamespace(get=lambda path, **params: answers[path]), {"kind": "work"}
     )
     said = tools._knowledge_topics()
     assert said.startswith("topic-0 (5000), topic-1 (4999), ") and "topic-599 (" in said and "topic-600 (" not in said

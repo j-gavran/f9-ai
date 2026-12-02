@@ -274,8 +274,8 @@ find-sources:
 curate-knowledge:
   description: Keep the knowledge base in order and up to date, with summaries in a short template and clear topics.
   agents: [librarian]
-  tools: [knowledge_summarize, knowledge_tag, knowledge_edit, knowledge_add, knowledge_remove, knowledge_topics,
-          knowledge_list, knowledge_todo]
+  tools: [knowledge_summarize, knowledge_tag, knowledge_merge, knowledge_edit, knowledge_add, knowledge_remove,
+          knowledge_topics, knowledge_list, knowledge_todo]
   instructions: |
     knowledge_todo lists the documents without a summary, the most cited first, and the papers the base's documents
     cite most and it lacks. It lists too a document whose summary is of an earlier version of it, which came again
@@ -316,8 +316,10 @@ curate-knowledge:
     A document has up to 10 topics on what it is about, as many as fit it, such as its method, its physics and its
     data: those of knowledge_topics where one fits, else new ones of a few words, never a vague one such as software or
     estimation.
-    knowledge_tag fixes them: with replace, give the topics it keeps and the new ones, to drop a vague or wrong
-    topic, or to merge two topics that mean the same into the one the base uses more.
+    knowledge_tag fixes them: add with topics and take off with drop, which leave the rest of a list as it is, to
+    drop a vague or wrong topic. knowledge_merge merges two topics that mean the same into the one the base uses
+    more, for every document at once and for good: a later write of the old name files under the kept one, so no
+    list read before brings it back, and work on the documents and on the topics can run side by side.
     knowledge_edit corrects a title, authors or a year that the source gave wrong, such as a file's name for a title,
     or a site's name around it: give what the document itself says, and where you read it as the reason.
     knowledge_add of a source the base has fetches it again, such as a forum thread that grew; of a paper that

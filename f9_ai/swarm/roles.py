@@ -166,6 +166,7 @@ SKILL_TOOLS = (
     "knowledge_add",
     "knowledge_summarize",
     "knowledge_tag",
+    "knowledge_merge",
     "knowledge_edit",
     "knowledge_remove",
     "knowledge_topics",

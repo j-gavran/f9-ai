@@ -518,6 +518,26 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     assert tagging.call("knowledge_tag", three) == "arxiv-2401.00001 has topics charm, lhc, top."
     sent = {"topics": ["charm", "lhc", "top"], "drop": [], "replace": True}
     assert posted == [("/api/knowledge/documents/arxiv-2401.00001/topics", sent)]
+    asked = {"old": "charm", "kept": "charm-physics", "reason": "One subject."}
+    status, merged = call(url, token, "POST", "/api/knowledge/topics/merge", asked)
+    assert status == 200 and (merged["old"], merged["kept"], merged["moved"]) == (
+        "charm",
+        "charm-physics",
+        ["arxiv-2401.00001"],
+    )
+    assert call(url, token, "GET", "/api/knowledge/aliases") == (200, {"charm": "charm-physics"})
+    topics = SwarmTools(None, "none", ToolsConfig(), reader, {"kind": "work", "skill_tools": ["knowledge_topics"]})
+    assert topics.call("knowledge_topics", '{"match": "charm"}') == (
+        "charm-physics (1)\nMerged into others, so filed under the kept one: charm -> charm-physics."
+    )
+    merging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_merge"]})
+    keeper.post = lambda path, data: posted.append((path, data)) or {**merged, "moved": ["a", "b"], "short": ["b"]}
+    assert merging.call("knowledge_merge", '{"old": "jet", "kept": "jets", "reason": "Plural."}') == (
+        "charm is merged into charm-physics: 2 document(s) moved, and every write of charm files under charm-physics "
+        "from now on. These have fewer than 3 topics now: b."
+    )
+    assert posted[-1] == ("/api/knowledge/topics/merge", {"old": "jet", "kept": "jets", "reason": "Plural."})
+    assert "knowledge_merge" in set(curate.tools)
     counts = {"documents": 2, "without_summary": 1, "old_summary": 1, "few_topics": 1, "topics": 3, "small_topics": 2}
     answers = {
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],

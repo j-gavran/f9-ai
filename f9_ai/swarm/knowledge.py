@@ -113,6 +113,7 @@ RECORDS_KEPT = 5000  # arXiv records kept from searches and prefetches for the a
 SEARCH_SECONDS = 3600.0  # an arXiv search asked again within this takes its last answer
 SEARCHES_KEPT = 500  # arXiv searches kept for that, the newest
 TOPICS = 10  # of a document, at most, and as few as fit it, none at the least
+ALIASES = "aliases.json"  # in the folder: the topics merged into others, old -> kept, which no index rebuilds
 FEWEST_TOPICS = 3  # of a document that is well found: what your Claude Code gives one it adds, and todo counts
 FEW_DOCUMENTS = 2  # of a topic, at most, that todo counts as small: one that may merge into a broader topic
 TOPIC_CHARS = 64  # of a topic, cut after a whole word
@@ -956,6 +957,9 @@ class Knowledge:
         self.folder = _folder(folder)
         self.documents_dir = _folder(folder / "documents")
         self.trash = _folder(folder / ".trash")
+        aliases = self.folder / ALIASES
+        # Each topic merged into another, by its old name: a write of the old name files under the kept one.
+        self._aliases: dict[str, str] = json.loads(aliases.read_text()) if aliases.is_file() else {}
         self.fetch = fetcher or (lambda url, headers: fetch(url, headers))
         # A file of CDS, fetched through a runner's tunnel to CERN, whose network CDS lets in without its bot check.
         self.through_cern = through_cern
@@ -1599,7 +1603,7 @@ class Knowledge:
             if user:
                 meta["user"] = user
             meta["updated_at"] = now
-            merged = clean_topics([*(meta.get("topics") or []), *topics])
+            merged = self.kept_topics([*(meta.get("topics") or []), *topics])
             if merged:
                 meta["topics"] = merged
             _write(fresh / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
@@ -1813,7 +1817,7 @@ class Knowledge:
             where = f" in {forum}" if forum else ""
             text = f"# Summary\n\n{summary}\n\n## Conclusions\n\n{conclusions}\n\n_By {who}{where}, {stamp}._\n"
             _write(folder / "summary.md", text)
-            meta["topics"] = clean_topics([*(meta.get("topics") or []), *(topics or [])])
+            meta["topics"] = self.kept_topics([*(meta.get("topics") or []), *(topics or [])])
             meta["summarized_by"] = who
             meta.pop("summary_old", None)
             meta["summarized_at"] = time.time()
@@ -1841,7 +1845,7 @@ class Knowledge:
             folder = self._folder_of(doc)
             meta = self._meta(doc) or {}
             given = [*([] if replace else meta.get("topics") or []), *topics]
-            merged = clean_topics([topic for topic in given if topic_name(str(topic)) not in gone])
+            merged = self.kept_topics([topic for topic in given if topic_name(str(topic)) not in gone])
             if merged != meta.get("topics", []):
                 meta["topics"] = merged
                 _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
@@ -2088,6 +2092,49 @@ class Knowledge:
                 " GROUP BY t.value ORDER BY documents DESC, topic"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def aliases(self) -> dict[str, str]:
+        """Return the topics merged into others, each old name with the topic it was merged into."""
+        with self._lock:
+            return dict(self._aliases)
+
+    def kept_topics(self, topics: Any) -> list[str]:
+        """Return `topics` as `clean_topics` makes them, each topic merged into another as the one it was merged into."""
+        names = []
+        for topic in topics if isinstance(topics, list) else []:
+            name = topic_name(str(topic))
+            names.append(self._aliases.get(name, name))
+        return clean_topics(names)
+
+    def merge_topic(self, old: str, kept: str, who: str, forum: str, reason: str) -> dict[str, Any]:
+        """Merge topic `old` into topic `kept`, for `reason`: file every document of `old` under `kept` instead, and
+        from now on every write of `old` too, so that no list read before brings it back. Return the two names, the
+        documents moved, and those of them left with fewer than FEWEST_TOPICS topics.
+        """
+        if not reason.strip():
+            raise KnowledgeError("Say why the two topics are one.")
+        old, kept = topic_name(old), topic_name(kept)
+        if not old or not kept:
+            raise KnowledgeError("Name the topic to merge and the topic it goes into.")
+        with self._lock:
+            if old in self._aliases:
+                raise KnowledgeError(f"{old} was merged into {self._aliases[old]} already.")
+            kept = self._aliases.get(kept, kept)
+            if old == kept:
+                raise KnowledgeError(f"{old} and {kept} are one topic already.")
+            moved = self._of_topic(old)
+            short = []
+            for doc in moved:
+                if len(self.tag(doc, [kept], who, forum, drop=[old])) < FEWEST_TOPICS:
+                    short.append(doc)
+            for name, target in self._aliases.items():
+                if target == old:
+                    self._aliases[name] = kept  # merged into it before: now into the topic it went into
+            self._aliases[old] = kept
+            _write(self.folder / ALIASES, json.dumps(self._aliases, indent=1, sort_keys=True))
+            self._log("merge", "", who, forum, reason, {"topic": [old, kept]})
+            self.version += 1
+        return {"old": old, "kept": kept, "moved": moved, "short": short}
 
     # The index: kept from the folder, which it follows.
 
@@ -2578,7 +2625,7 @@ class Knowledge:
 
     def _of_topic(self, topic: str) -> list[str]:
         """Return the ids of the documents of topic `topic`, however it is written."""
-        names = clean_topics([topic])
+        names = self.kept_topics([topic])
         if not names:
             return []
         rows = self._db.execute("SELECT d.id FROM documents d, json_each(d.topics) t WHERE t.value = ?", (names[0],))

@@ -100,6 +100,7 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_topics": SKILL_SPECS["knowledge_topics"],
     "knowledge_edit": SKILL_SPECS["knowledge_edit"],
     "knowledge_tag": SKILL_SPECS["knowledge_tag"],
+    "knowledge_merge": SKILL_SPECS["knowledge_merge"],
     "knowledge_remove": (
         "Remove a document you added from the knowledge base, with the reason: it goes to the trash, where it can be "
         "taken back.",
@@ -110,8 +111,8 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 YOUR_KNOWLEDGE_GUIDE = (
     "As you, knowledge_add adds a source or a file of yours to the knowledge base, always with its summary, "
     f"conclusions, {FEWEST_TOPICS} to {TOPICS} topics, those of the base first, as knowledge_topics lists them, "
-    "authors and year; knowledge_edit and knowledge_tag correct a document's title, authors, date and topics, and "
-    "knowledge_remove removes one you added."
+    "authors and year; knowledge_edit and knowledge_tag correct a document's title, authors, date and topics, "
+    "knowledge_merge merges one topic into another for good, and knowledge_remove removes one you added."
 )
 SWARM_GUIDE = (
     "Your subforums: with swarm you stand in for the user watching one of theirs: open it, which they confirm first, "
