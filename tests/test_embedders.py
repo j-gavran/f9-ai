@@ -18,7 +18,7 @@ from f9_ai.compute import embed as embed_module
 from f9_ai.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
 from f9_ai.config import load_config
 from f9_ai.swarm.board import Board
-from f9_ai.swarm.pool import LOCAL, PROBE_SECONDS, Pool, state_to_json
+from f9_ai.swarm.pool import LOCAL, PROBE_EVERY, PROBE_SECONDS, PROBE_WAIT, Pool, state_to_json
 
 
 @pytest.fixture
@@ -146,6 +146,33 @@ def test_the_probes_of_every_runner_make_one_in_which_an_older_runner_hides_no_s
         pool.poll(runner.token, {"processes": [], "probe": [probe([model])], "hosts": ["pc12"]}, 0)
     [state] = pool.states([host])
     assert set(pool.probes) == {"jang", "kristofs"} and set(state.servers) == {"qwen3.8-27b-dynamic-v31", "qwen3.8-27b"}
+    board.close()
+
+
+def test_one_runner_at_a_time_probes_the_pcs_for_every_user(tmp_path):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    runners = [pool.hello(user, "pc", {}, None) for user in ("jang", "miham", "andrazt")]
+    ticketless = pool.hello("kristofs", "pc", {LOCAL: "no Kerberos ticket to reach the GPU pcs: run kinit"}, None)
+
+    def asked(runner, report=None):
+        return pool.poll(runner.token, report or {}, 0)["probe"]
+
+    assert not asked(ticketless)  # it reaches no pc
+    assert [asked(runner) for runner in runners] == [True, False, False]  # one probe a round, not one of each runner
+    assert not asked(runners[0])  # asked already: its probe comes with a later poll
+    old = probe(["m"])
+    del old["servers"]["m"]["supervisor"]  # of a runner of an older version
+    assert not asked(runners[0], {"probe": [old], "hosts": ["pc12"]})  # the next is due PROBE_EVERY from now
+    assert not any(asked(runner) for runner in runners)
+    assert pool.states([SimpleNamespace(name="pc12")])[0].servers["m"].supervisor is None
+    pool.probe = (time.time() - PROBE_EVERY - 1, *pool.probe[1:])
+    assert [asked(runner) for runner in reversed(runners)] == [True, False, False]  # any runner: the first to poll
+    when, token = pool._asked
+    pool._asked = (when - PROBE_WAIT - 1, token)  # the runner asked brought none in time: another is asked
+    assert [asked(runner) for runner in runners] == [True, False, False]
+    pool.bye(runners[0].token)  # the runner asked leaves: another is asked at once
+    assert asked(runners[1]) and not asked(runners[2])
     board.close()
 
 

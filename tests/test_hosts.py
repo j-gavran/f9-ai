@@ -2,6 +2,7 @@ import getpass
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -90,6 +91,12 @@ def state(used: int = 15, servers: dict | None = None, processes: list | None = 
             "m up (managed by you), 1 of 1 slot(s) in use",
         ),
         (state(servers={"m": ServerState(supervised=True)}), STARTING, "m starting"),
+        (
+            state(servers={"m": ServerState(healthy=True, supervised=True, supervisor="bob")}),
+            IDLE,
+            "m up (managed by bob), 0 of 1 slot(s) in use",
+        ),
+        (state(servers={"m": ServerState(supervised=True, supervisor="bob")}), STARTING, "m starting"),  # bob's loads
         (state(used=15), STARTABLE, "servers stopped, GPU free (15/24564 MiB used)"),
         # Memory no job of others holds, such as a desktop's: only a model that needs the whole GPU cannot start.
         (
@@ -306,6 +313,14 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
             found = json.loads(probe.stdout)
             mine = found["servers"]["m"]
             assert (mine["supervised"], mine["server_pid"], mine["connections"]) == (True, server_pid, 1)
+            assert mine["supervisor"] == getpass.getuser() and remote.supervisors()[port] == getpass.getuser()
+            # Another user's probe reads no state file of this supervisor, and sees it all the same.
+            theirs = remote.encode({**settings, "remote_dir": str(tmp_path / "theirs")})
+            seen = json.loads(
+                subprocess.run([sys.executable, script, "probe", theirs], capture_output=True, timeout=30).stdout
+            )
+            other = seen["servers"]["m"]
+            assert (other["supervised"], other["supervisor"], other["server_pid"]) == (True, getpass.getuser(), None)
             assert mine["missing"] == ["/nonexistent/model.gguf"]
             assert mine["model"] is None  # the fake server has no /v1/models
             assert isinstance(found["logged_in"], list)
@@ -375,6 +390,32 @@ def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
     log = (tmp_path / "remote" / f"server-{port}.log").read_text()
     assert "The server is ready" in log
     assert "Stopped the server: idle for" in log
+
+
+def test_your_ssh_commands_to_a_pc_go_over_one_connection_kept_in_a_folder_of_yours_alone(
+    config_file, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(hosts, "CONTROL_DIR", str(tmp_path / "ssh-{user}"))
+    sent = []
+
+    def run(argv, **kwargs):
+        sent.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b"done", b"")
+
+    monkeypatch.setattr(hosts.subprocess, "run", run)
+    host = load_config(config_file()).make_hosts()[0]
+    assert host.ssh("true") == "done"
+    folder = tmp_path / f"ssh-{getpass.getuser()}"
+    assert sent[0][-2:] == [host.config.ssh, "true"] and stat.S_IMODE(folder.stat().st_mode) == 0o700
+    options = " ".join(sent[0])
+    assert f"-o ControlMaster=auto -o ControlPath={folder}/%C -o ControlPersist={hosts.KEEP_SSH_SECONDS}" in options
+    folder.chmod(0o755)  # open to others: a socket of another user there could take the commands
+    assert hosts.kept_connection() == []
+    folder.rmdir()
+    folder.symlink_to(tmp_path)  # not a folder, but a link, such as one another user made in /tmp
+    assert hosts.kept_connection() == []
+    host.ssh("true")
+    assert "ControlMaster=auto" not in sent[-1]  # it logs in, as before
 
 
 def test_details_report_the_servers_gpu_users_and_verdicts():

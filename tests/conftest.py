@@ -108,6 +108,12 @@ def no_claude_login(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
 
 
 @pytest.fixture(autouse=True)
+def own_ssh_connections(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the ssh connections that a test's commands would open off yours: their sockets in a folder of its own."""
+    monkeypatch.setattr("f9_ai.compute.hosts.CONTROL_DIR", str(tmp_path_factory.mktemp("ssh") / "{user}"))
+
+
+@pytest.fixture(autouse=True)
 def no_hub_left(tmp_path: Path) -> Iterator[None]:
     """Stop the hub processes a test started and left running, such as when a check the test relies on is broken:
     one would run on, idle, long after the tests.

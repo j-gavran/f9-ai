@@ -301,10 +301,37 @@ def read_state(settings: dict[str, Any], server: dict[str, Any]) -> dict[str, An
     return state
 
 
-def probe_server(settings: dict[str, Any], server: dict[str, Any], tables: str) -> dict[str, Any]:
-    """Return the state of one model server."""
+def supervisors() -> dict[int, str]:
+    """Return the user whose supervisor runs the server on each port, whoever started it, from the processes: so that
+    one user's probe sees the servers of every user, those that still load too. A process this user may not read, as
+    on a pc that hides the processes of others, is left out.
+    """
+    found: dict[int, str] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = (entry / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        except OSError:
+            continue  # it ended, or is hidden
+        # python3 /tmp/f9-ai-USER/remote.py supervise PAYLOAD, as Server.start runs it; not the screen around it
+        if len(argv) != 4 or argv[2] != b"supervise" or not argv[1].endswith(b"/remote.py"):
+            continue
+        try:
+            port = int(decode(argv[3].decode())["servers"][0]["port"])
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue
+        found[port] = _owner(int(entry.name))
+    return found
+
+
+def probe_server(
+    settings: dict[str, Any], server: dict[str, Any], tables: str, managed: dict[int, str]
+) -> dict[str, Any]:
+    """Return the state of one model server, whose supervisor, if any, `managed` names by its port."""
     port = int(server["port"])
     state = read_state(settings, server)
+    supervisor = managed.get(port) or (_user(os.getuid()) if state is not None else None)
     missing = []
     for path in server["paths"]:
         if path.startswith("/") and not os.path.exists(path):
@@ -317,8 +344,9 @@ def probe_server(settings: dict[str, Any], server: dict[str, Any], tables: str) 
         "clients": client_users(tables, port),
         "slots": slots(port) if is_healthy else None,
         "metrics": metrics(port) if is_healthy else None,
-        "supervised": state is not None,
-        "server_pid": state["server_pid"] if state else None,
+        "supervised": supervisor is not None,  # by anyone's supervisor
+        "supervisor": supervisor,
+        "server_pid": state["server_pid"] if state else None,  # of this user's own
         "missing": missing,
     }
 
@@ -327,9 +355,10 @@ def probe(settings: dict[str, Any]) -> dict[str, Any]:
     """Return the state of this host and of its model servers."""
     tables = _tcp_tables()  # read before the health checks open connections of their own
     gpus, processes, gpu_error = gpu_state(settings["programs"])
+    managed = supervisors()
     servers = {}
     for server in settings["servers"]:
-        servers[server["name"]] = probe_server(settings, server, tables)
+        servers[server["name"]] = probe_server(settings, server, tables, managed)
     return {
         "hostname": socket.gethostname(),
         "gpus": gpus,

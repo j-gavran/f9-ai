@@ -33,7 +33,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 
 | Key | Default | Meaning |
 |---|---|---|
-| `options` | `[-o, BatchMode=yes, -o, GSSAPIAuthentication=yes, -o, ConnectTimeout=10]` | options of every ssh call |
+| `options` | `[-o, BatchMode=yes, -o, GSSAPIAuthentication=yes, -o, ConnectTimeout=10]` | options of every ssh call; a command to a GPU pc adds those that send it over your [one connection](../compute/how-it-works.md#servers-and-gpus) to the pc, kept open |
 
 ## `models`
 

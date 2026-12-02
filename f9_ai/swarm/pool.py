@@ -62,6 +62,8 @@ NO_EXTRA = "F9 AI pays nothing beyond a subscription"  # why a spent login takes
 NO_BUDGET = "the masters' budget gives it no agent"  # why no runner takes one on a Claude or CERN model, until they do
 GPU_OWNER = "F9"  # who pledges the GPU pcs to every subforum: they are the department's
 PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this long, while no later probe knows it
+PROBE_EVERY = 60.0  # seconds between two probes of the GPU pcs, each by one runner, for every user
+PROBE_WAIT = 90.0  # how long the runner asked for a probe has to bring it, before another is asked
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
 ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
@@ -229,6 +231,7 @@ class Pool:
         self.probe: tuple[float, list[dict[str, Any]], list[str]] = (0.0, [], [])  # when, states, host names
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
         self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
+        self._asked: tuple[float, str] = (0.0, "")  # when a runner was last asked to probe the pcs, and which
         self.speeds = Speeds()  # how fast each server worked, from the counters the probes read
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
@@ -516,6 +519,7 @@ class Pool:
             if report.get("probe") is not None:
                 self.probe = (time.time(), list(report["probe"]), list(report.get("hosts") or []))
                 self.probes[runner.user] = self.probe
+                self._asked = (0.0, "")  # the next falls due PROBE_EVERY from now
                 for name, seen in zip(self.probe[2], self.probe[1], strict=False):
                     for server, found in (seen.get("servers") or {}).items():
                         if found.get("metrics"):
@@ -533,13 +537,27 @@ class Pool:
                 started = self.processes.get(entry["key"]) if entry["kind"] == "start" else None
                 if started is not None:
                     started.delivered = True
-            stale = time.time() - self.probe[0] > 60
             restart = runner.restart and not jobs and self.runners.get(token) is runner and self._idle(runner)
             if (runner.stop or restart) and self.runners.get(token) is runner:
                 self._drop(runner)  # a master disconnected it, or restarts it: it hears so now, and stops
-            answer = {"jobs": jobs, "probe": stale, "stop": runner.stop, "why": runner.why, "restart": restart}
+            probe = self._asks_probe(runner)
+            answer = {"jobs": jobs, "probe": probe, "stop": runner.stop, "why": runner.why, "restart": restart}
             answer["quota"] = runner.quota_pct > 0  # it reads its user's Claude quota while they pledge Claude
             return {**answer, "out": self._out()}  # the pcs its servers leave out now
+
+    def _asks_probe(self, runner: Runner) -> bool:
+        """Return whether `runner` probes the GPU pcs now, under the lock: one runner at a time, once the latest probe
+        is PROBE_EVERY old, so that each pc sees one probe a round, not one of every runner; another runner when the
+        one asked brought none within PROBE_WAIT, or left.
+        """
+        now = time.time()
+        when, asked = self._asked
+        if now - self.probe[0] <= PROBE_EVERY or (now - when <= PROBE_WAIT and asked in self.runners):
+            return False
+        if runner.stop or self.runners.get(runner.token) is not runner or runner.ready.get(LOCAL):
+            return False  # it stops, or does not reach the pcs, such as without a Kerberos ticket
+        self._asked = (now, runner.token)
+        return True
 
     def _hold(self, runner: Runner, told: Any) -> None:
         """Know the subscription of the Claude login of `runner` spent until the limit that one of its agents met,
