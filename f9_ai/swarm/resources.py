@@ -487,6 +487,7 @@ class AssistantTools(ResourceTools):
     """
 
     upfront: tuple[str, ...] = (*ResourceTools.upfront, "hire_agent")
+    paths = True  # your Claude Code, or VS Code, reads the base's files where they are, on a pc that has ceph
     intro = (
         "F9 AI: the group's shared sources, models and agents, for its papers and documents, its code, ATLAS's internal "
         "sources, and agents on its GPU models."

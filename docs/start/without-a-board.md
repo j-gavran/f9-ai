@@ -118,7 +118,7 @@ has the tools of server `f9-ai`:
 
 | Tool | What it does |
 |---|---|
-| `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
+| `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage. Each hit and document names the path of its whole text, its `text.md` on ceph, which Claude Code reads or greps there at once |
 | `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../sources/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../sources/atlas.md) |
 | `models` | F9 AI's models: where each runs, what it costs, and as the daemon says, how many of its agents the masters allow at once, are online (through whose runners, for Claude and CERN), run and are free now, or why none runs on it, such as the masters' budget; and the efforts it takes; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
@@ -131,6 +131,14 @@ has the tools of server `f9-ai`:
 | `swarm` | plays the Admin of one of your subforums from your Claude Code, in place of its headless Admin, which the hub then wakes no more; see [Play its Admin from Claude Code](../swarm/running.md#play-its-admin-from-claude-code) |
 
 An agent of `hire_agent` runs as `f9-ai run` does, on the runner the pool picked; its transcript stays there.
+
+Claude Code asks before it reads a file outside your project, such as a text of the knowledge base. To let it read
+and grep the base without asking, in every project, add this rule to `permissions.allow` in `~/.claude/settings.json`;
+a Read rule covers Grep too:
+
+```json
+{"permissions": {"allow": ["Read(//ceph/grid/home/atlas/jang/local_llm/knowledge_base/**)"]}}
+```
 
 Claude Code shows Claude only the server's instructions and its tools' names when a session starts, and loads a
 tool's description and parameters when Claude searches for it. The instructions of `f9-ai` say what each part is

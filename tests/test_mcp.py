@@ -193,6 +193,7 @@ def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
 
     hub = Hub()
     tools = mcp.tools_of(directory, ["4", str(path), branch], hub)
+    assert tools.paths and mcp.sources_of(hub).paths  # a Claude session reads the base's texts where they are
     tools.call("report", json.dumps({"outcome": "done", "title": "x is two", "body": "Set it."}))
     body = hub.posted[-1][1]["body"]
     assert body.startswith("Set it.\n\nChanges: commit ") and f"on branch {branch}" in body

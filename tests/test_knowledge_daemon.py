@@ -29,11 +29,11 @@ from f9_ai.swarm.indico import SPECS as INDICO_SPECS
 from f9_ai.swarm.knowledge import Knowledge, Page
 from f9_ai.swarm.link import DaemonLink
 from f9_ai.swarm.powers import Actor
-from f9_ai.swarm.resources import YOUR_KNOWLEDGE_GUIDE, AssistantTools
+from f9_ai.swarm.resources import YOUR_KNOWLEDGE_GUIDE, AssistantTools, ResourceTools
 from f9_ai.swarm.roles import Skill
 from f9_ai.swarm.runner import Runner
 from f9_ai.swarm.services import Relayed
-from f9_ai.swarm.tools import SKILL_SPECS, SwarmTools, board_tools
+from f9_ai.swarm.tools import KNOWLEDGE_GUIDE, SKILL_SPECS, TEXTS_HINT, SwarmTools, board_tools
 
 RESEARCH = Skill(
     "research", "Keep the knowledge base.", "Search it first.", tools=["arxiv_search", "knowledge_add",
@@ -86,9 +86,12 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert [row["id"] for row in rows] == [page["id"], found["id"]]
     status, hits = call(url, token, "GET", "/api/knowledge/search", q="TTree slow")
     assert status == 200 and hits[0]["id"] == page["id"]  # by words: no runner embeds the query here
+    whole = daemon.knowledge.documents_dir / page["id"] / "text.md"
+    assert whole.is_file() and hits[0]["path"] == str(whole)  # its whole text, for a client that reads it there
     assert call(url, token, "GET", "/api/knowledge/search", q="TTree slow", topic="nowhere") == (200, [])
     status, passages = call(url, token, "GET", f"/api/knowledge/documents/{page['id']}/find", q="SetCacheSize")
     assert status == 200 and "«SetCacheSize»" in passages[0]["snippet"] and passages[0]["offset"] is not None
+    assert passages[0]["path"] == str(whole)
     status, error = call(url, token, "GET", f"/api/knowledge/documents/{page['id']}/find", q=" ")
     assert status == 400 and error["error"].startswith("Say what to find")
     status, graph = call(url, token, "GET", "/api/knowledge/graph")
@@ -430,6 +433,41 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
         "Nothing in the knowledge base of topic graphs matches."
     )
+
+
+def test_a_claude_session_reads_a_documents_whole_text_where_it_is():
+    text = "/base/documents/arxiv-1/text.md"
+    hits = [{"id": "arxiv-1", "year": "2024", "kind": "arxiv", "title": "Jets", "topics": [], "passage": "jets",
+             "path": text},
+            {"id": "web-2", "year": "", "kind": "web", "title": "Notes", "topics": [], "passage": "notes", "path": ""}]  # fmt: skip
+    passages = [{"section": "Results", "snippet": "x", "text": "Tagged.", "offset": 120, "score": 0.03, "path": text}]
+    files = [{"path": "summary.md", "bytes": 900}, {"path": "text.md", "bytes": 120000}]
+    document = {"id": "arxiv-1", "kind": "arxiv", "title": "Jets", "user": "bob", "summary": "In short.",
+                "folder": "/base/documents/arxiv-1", "files": files, "images": [], "links": []}  # fmt: skip
+
+    def get(path, **params):
+        if path.endswith("/find"):
+            return passages
+        return document if path.startswith("/api/knowledge/documents/") else hits
+
+    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {"kind": "work"})
+    read = '{"document": "arxiv-1"}'
+    assert "/base/" not in tools.call("knowledge_search", '{"query": "jets"}')  # a local agent's tools reach no further
+    assert "read or grep" not in tools.call("knowledge_read", read)  # than its folder: it reads in pages
+    tools.paths = True  # as the board's server of a Claude session has it
+    assert tools.call("knowledge_search", '{"query": "jets"}') == (
+        f"arxiv-1 2024 [arxiv] Jets: jets\n  {text}\nweb-2 [web] Notes: notes\n{TEXTS_HINT}"
+    )
+    assert tools.call("knowledge_read", '{"document": "arxiv-1", "find": "tagging"}').endswith(
+        f"Read on from a passage in {text}, where grep finds its words, or with knowledge_read, file text.md and its "
+        "offset."
+    )
+    shown = tools.call("knowledge_read", read)
+    assert f"Its whole text is {text}, 120000 bytes: read or grep it there, at once." in shown
+    files.pop()  # no text yet, such as a PDF that Docling has not read
+    assert "Read or grep its files in its folder, /base/documents/arxiv-1." in tools.call("knowledge_read", read)
+    assert AssistantTools.paths and not ResourceTools.paths  # your Claude Code reads them there, as f9-ai run cannot
+    assert "Read and grep its text.md whole at the path they give" in KNOWLEDGE_GUIDE  # told at a session's start
 
 
 def test_the_import_files_the_papers_under_the_topics_of_a_review(capsys):

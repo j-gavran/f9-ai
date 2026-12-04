@@ -58,6 +58,9 @@ your private folder, `~/.config/f9-ai-private/`, and serve only your own work.
   *read_api* alone. F9 AI then reads merge requests, issues and pipelines as you, and changes nothing.
   [More](docs/sources/gitlab.md)
 - **Your repositories in the code base**: `f9-ai code add URL`. [More](docs/sources/code-base.md)
+- **The knowledge base's texts, read without asking**: Claude Code asks before it reads outside your project. Add
+  `"Read(//ceph/grid/home/atlas/jang/local_llm/knowledge_base/**)"` to `permissions.allow` in
+  `~/.claude/settings.json`, and it reads them whole there. [More](docs/start/without-a-board.md)
 
 ## Documentation
 
