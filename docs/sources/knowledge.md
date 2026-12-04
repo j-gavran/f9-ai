@@ -236,7 +236,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_merge` (a topic into another, for good), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
-| The agents you start, with `start_agent` | read it as every agent does, and search with `arxiv_search`, on any model; they keep nothing in it |
+| The agents you hire, with `hire_agent` | read it as every agent does, and search with `arxiv_search`, on any model; they keep nothing in it |
 | You | everything, with `f9-ai knowledge` and the website's **Knowledge base** page, and with your own Claude Code's `f9-ai mcp`: `knowledge_add`, also of a file of yours, with the summary, topics, authors and year it read in it, `knowledge_topics`, `knowledge_edit`, `knowledge_tag` and `knowledge_remove`. You remove only what you added, and what your subforums' agents added for you |
 | Masters of F9 AI | also remove any document |
 

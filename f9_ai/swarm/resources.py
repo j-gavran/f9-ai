@@ -17,11 +17,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from f9_ai.agents.claude import ClaudeModel
+from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig, truncate
 from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern.gateway import CernModel, ready
-from f9_ai.compute.hosts import LocalModel
+from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
 from f9_ai.config import Config
 from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.log import logger
@@ -67,9 +67,14 @@ ATLAS_GUIDE = (
     "hit before you cite it; aos_aggregate counts."
 )
 AGENTS_GUIDE = (
-    "Agents on F9 AI's models: models lists them, the GPU pcs' first, which are free; start_agent starts one on a task "
-    "in the background, agent_status waits for agents and gives their reports, stop_agent stops one; an agent's "
-    "changes come into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
+    "Agents of the F9 group: hire_agent hires one for a task, local, CERN or Claude from the pledge, as the masters' "
+    "agent budget allows, and fire_agent fires one. models lists them: of each, how many the masters allow at once, "
+    "how many are online, run and are free now, and its efforts. Before you hire, ask the user how many agents of "
+    "which kinds they want, at which effort, one of the model's or auto, and show them those numbers: they decide, "
+    "and you give each its task as you hire it; with auto, you pick the effort each task needs. A local agent is free and runs on the GPU pcs, but needs a minute or two to start "
+    "when no server of its model runs; a CERN one is free when the CERN AI Gateway answers, which it may not; a "
+    "Claude one comes from the pledges of the group. agent_status waits for their reports; an agent's changes come "
+    "into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
 # What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
 YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
@@ -275,11 +280,17 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {},
         [],
     ),
-    "start_agent": (
-        "Start an agent on a task in the background and return its id: on a model of F9 AI, local by default, with "
-        "its mode's tools and the shared sources. With files it works on a copy of workdir, and its changes come into "
-        "that folder once it is done, as a patch for you if they no longer apply. It sees only the task and the files "
-        "it reads: give one goal, the files, what done means and how to check it; check what it reports.",
+    "hire_agent": (
+        "Hire an agent of the F9 group for a task, in the background, and return its id: local, CERN or Claude from "
+        "the pledge, on a model the masters' agent budget allows, local by default, with its mode's tools and the "
+        "shared sources. Ask the user first how many agents of which kinds to hire, with what models shows of each: "
+        "how many the masters allow, are online and are free now, and at which effort, or auto: then you pick the "
+        "effort each task needs. A local "
+        "agent needs a minute or two to start when no server of its model runs; a CERN one may be unavailable. With "
+        "files it works on a copy of workdir, and its changes come into that folder once it is done, as a patch for "
+        "you if they no longer apply. It sees only the task and the files it reads: give one goal, the files, what "
+        "done means and how to check it; check what it reports. Its hire ends with its report: hire again for more "
+        "work.",
         {
             "task": {"type": "string"},
             "model": {"type": "string", "description": "From models; empty for the default local one"},
@@ -292,7 +303,11 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "string",
                 "description": "Full path of the folder it copies: the workspace's by default",
             },
-            "effort": {"type": "string", "description": "Such as low or high; empty for the model's"},
+            "effort": {
+                "type": "string",
+                "description": "One of the model's efforts, as models lists them: the user's, or yours when they "
+                "chose auto; empty for the model's own",
+            },
         },
         ["task"],
     ),
@@ -303,7 +318,11 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"ids": {"type": "array", "items": {"type": "string"}}, "wait": {"type": "number"}},
         [],
     ),
-    "stop_agent": ("Stop an agent you started; its transcript stays.", {"id": {"type": "string"}}, ["id"]),
+    "fire_agent": (
+        "Fire an agent you hired whose work is no longer needed: it stops at once, and its transcript stays.",
+        {"id": {"type": "string"}},
+        ["id"],
+    ),
     "reserve_pc": (
         f"Keep F9 AI off a GPU pc for the user: for {COMPLAINT_MINUTES:g} minutes from now by default, as `f9-ai "
         f"complain` does, or longer, up to a week, or from a later time, up to {AHEAD_DAYS} days ahead. F9 AI's servers "
@@ -424,7 +443,7 @@ class AssistantTools(ResourceTools):
     the Admin of a subforum of yours.
     """
 
-    upfront: tuple[str, ...] = (*ResourceTools.upfront, "start_agent")
+    upfront: tuple[str, ...] = (*ResourceTools.upfront, "hire_agent")
     intro = (
         "F9 AI: the group's shared sources, models and agents, for its papers and documents, its code, ATLAS's internal "
         "sources, and agents on its GPU models."
@@ -697,7 +716,7 @@ class AssistantTools(ResourceTools):
             supply = None
         return models_text(self.swarm, supply)
 
-    def _start_agent(self, task: str, model: str = "", mode: str = "read", workdir: str = "", effort: str = "") -> str:
+    def _hire_agent(self, task: str, model: str = "", mode: str = "read", workdir: str = "", effort: str = "") -> str:
         if self.client is None:
             raise ToolError("Log in first, with f9-ai login: your agents come from F9 AI's pledge.")
         if mode not in MODE_TOOLS:
@@ -708,7 +727,7 @@ class AssistantTools(ResourceTools):
         except (HubError, CopyError) as e:
             raise ToolError(str(e)) from e
         place = f"on a copy of {folder}" if folder else "with no files"
-        return f"Started agent {agent['id']} on {agent['model']}, mode {mode}, {place}: {agent['status']}. agent_status shows it."
+        return f"Hired agent {agent['id']} on {agent['model']}, mode {mode}, {place}: {agent['status']}. agent_status shows it."
 
     def _agent_status(self, ids: list[str] | None = None, wait: float = 0) -> str:
         if self.client is None:
@@ -727,22 +746,20 @@ class AssistantTools(ResourceTools):
         if not wanted:
             newest = sorted(agents, key=lambda agent: -float(agent.get("created") or 0))
             lines = [summary(agent) for agent in newest]
-            return (
-                "\n".join([*lines, "agent_status with ids gives their reports."]) if lines else "You started no agent."
-            )
+            return "\n".join([*lines, "agent_status with ids gives their reports."]) if lines else "You hired no agent."
         missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
         lines = [describe(agent, fetch_patch(self.swarm, agent), given.get(agent["id"])) for agent in agents]
         lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
-        return "\n\n".join(lines) or "You started no agent."
+        return "\n\n".join(lines) or "You hired no agent."
 
-    def _stop_agent(self, id: str) -> str:  # noqa: A002  the name the model sees
+    def _fire_agent(self, id: str) -> str:  # noqa: A002  the name the model sees
         if self.client is None:
             raise ToolError("Log in first, with f9-ai login.")
         try:
             agent = self.client.post(f"/api/subagents/{id}/stop", {})
         except HubError as e:
             raise ToolError(str(e)) from e
-        return f"Agent {id} is {agent['status']}: its transcript stays where it ran."
+        return f"Agent {id} is fired, {agent['status']}: its transcript stays where it ran."
 
     def _reserve_pc(self, pc: str, minutes: float = COMPLAINT_MINUTES, start: str = "", end: str = "") -> str:
         if self.client is None:
@@ -864,6 +881,37 @@ def describe(agent: dict[str, Any], patch: Path | None = None, given: tuple[bool
     return f"{text}\n{final}" if final else text
 
 
+def agents_text(have: dict[str, Any]) -> str:
+    """Return how many agents of a model run at once, as the daemon's supply `have` says: what the masters allow,
+    how many are online, through whose runners for a model of the pledges, how many run and how many are free now.
+    """
+    if "hosts" in have:  # a local model: as many as its pcs take, or the masters' cap
+        cap = "the masters allow" if have.get("budget") is not None else "its pcs take"
+        pcs = len(have["hosts"])
+        online = f"online on {pcs} pc{'s' if pcs != 1 else ''}" if have.get("online") else "no runner reaches its pcs"
+        return f"{cap} {have['agents']} at once, {online}, {have['running']} running, {have['free']} free now"
+    givers = have.get("givers") or []
+    through = f" through the runners of {', '.join(givers)}" if givers else ""
+    return (
+        f"the masters allow {have['agents']} at once, {have['online']} online{through}, {have['running']} running, "
+        f"{have['free']} free now"
+    )
+
+
+def efforts_text(model: Any) -> str:
+    """Return the efforts `model` takes, lowest first, and its own, as the list of models shows them."""
+    if isinstance(model, ClaudeModel):
+        levels: tuple[str, ...] | list[str] = EFFORTS
+    elif isinstance(model, CernModel):
+        levels = model.efforts
+    else:
+        levels = LOCAL_EFFORTS if model.effort is not None else ()  # a template that reads one, else none
+    if not levels:
+        return "no effort levels"
+    own = f", {model.effort} by default" if model.effort else ""
+    return f"efforts {', '.join(levels)}{own}"
+
+
 def models_text(config: Config, supply: dict[str, Any] | None = None) -> str:
     """Return the models of F9 AI, a line each: where each runs, what it costs, and, as the daemon's `supply` says,
     how many of its agents are free now, or why none runs on it, such as the masters' budget giving it none.
@@ -873,21 +921,22 @@ def models_text(config: Config, supply: dict[str, Any] | None = None) -> str:
         have = (supply or {}).get(model.name) or {}
         state = f"unusable now: {have['why']}" if have.get("why") else ""
         if not state and "free" in have:
-            state = f"{have['free']} of its {have['agents']} agents free now"
+            state = agents_text(have)
         if isinstance(model, LocalModel) and model.kind == "chat":
             hosts = ", ".join(model.hosts)
             where = state or f"starts on a free GPU of {hosts}"
-            lines.append(f"- {model.name} (local, free, family {model.family}): {where}")
+            lines.append(f"- {model.name} (local, free, family {model.family}, {efforts_text(model)}): {where}")
         elif isinstance(model, CernModel):
             why = ready(config.cern, model) if supply is None else None  # your own key, without the daemon's word
             state = state or (f"unusable now: {why}" if why else "")
             lines.append(
-                f"- {model.name} (CERN AI Gateway, free, family {model.family}{f', {state}' if state else ''})"
+                f"- {model.name} (CERN AI Gateway, free, family {model.family}, {efforts_text(model)}"
+                f"{f'; {state}' if state else ''})"
             )
         elif isinstance(model, ClaudeModel):
             lines.append(
-                f"- {model.name} (Claude, ${model.input_usd:g} and ${model.output_usd:g} per million tokens in and out"
-                f"{f', {state}' if state else ''})"
+                f"- {model.name} (Claude from the pledges, ${model.input_usd:g} and ${model.output_usd:g} per million "
+                f"tokens in and out, {efforts_text(model)}{f'; {state}' if state else ''})"
             )
     agents = ", ".join(config.agent.models) or "none"
     return "\n".join(

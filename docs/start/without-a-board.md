@@ -18,7 +18,7 @@ share of yours, beside your subforums, under the masters' allocations.
     - **A Claude model:** on your own Claude login. A Claude login serves Claude Code alone, so no pledge answers
       your session's requests. Without a login, `f9-ai run` runs its agent on a pledge, as below; the chat
       offers the local and CERN models, and its agents on Claude come from the pledges.
-- **Its agents**, those it starts with `start_agent`, and a run on Claude without your login, come from the whole
+- **Its agents**, those it hires with `hire_agent`, and a run on Claude without your login, come from the whole
   pledge of F9 AI, as a board's agents do. The pool places each on a runner whose pledge gives its model: a
   pledger's Claude login or CERN key, or any runner for a local model. It runs whole there, as that user, sandboxed
   on another user's runner, as a task of another user's subforum is: it writes its own copy alone.
@@ -66,7 +66,9 @@ f9-ai chat --model qwen3.8-27b --window 65536      # the tokens of one request, 
 ```
 
 It opens Claude Code's terminal, and it works as Claude Code does: the same commands, tools, permissions and
-subagents. Only the model differs:
+subagents. Only the model differs. The list holds the models F9 AI's masters turn on in the agent budget
+(`f9-ai master budget`): a local model unless the budget turns it off with 0, a CERN or Claude model only when the
+budget gives it agents. `--model` refuses one the budget turns off.
 
 - **A local or CERN model** runs behind your runner's endpoint. The chat, Claude Code's subagents and its quick
   tasks all run on it; `--small-model` gives the quick tasks, such as titles, a smaller one. Nothing goes to
@@ -102,20 +104,20 @@ has the tools of server `f9-ai`:
 | `knowledge_search`, `knowledge_read` | the group's knowledge base: search it by meaning and words, and read a document, its summary or a passage |
 | `code_list_projects`, `code_read` and the other `code_` tools | the group's [code base](../sources/code-base.md): its repositories, their files, and every tool of codebase-memory-mcp that reads their indexes, such as `code_search_graph`, `code_trace_path` and `code_get_architecture` |
 | ATLAS Search's tools | when you added your ATLAS token, see [ATLAS Search](../sources/atlas.md) |
-| `models` | F9 AI's models: where each runs, what it costs, and as the daemon says, how many of its agents are free now, or why none runs on it, such as the masters' budget; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
-| `start_agent` | an agent of F9 AI on a task, in the background: on a model of F9 AI, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Start several to work side by side |
-| `agent_status` | the agents you started, a line each; with their ids, each one waiting for its turn, running, or its report, with the patch of what it changed; it waits for them, up to 10 minutes |
-| `stop_agent` | stops one |
+| `models` | F9 AI's models: where each runs, what it costs, and as the daemon says, how many of its agents the masters allow at once, are online (through whose runners, for Claude and CERN), run and are free now, or why none runs on it, such as the masters' budget; and the efforts it takes; an agent without a model gets the first of `agent.models` the pool runs now, else a local one, and one on a model that no agent runs on is refused |
+| `hire_agent` | hires an agent of the F9 group for a task, in the background: local, CERN or Claude from the pledge, on a model the masters' agent budget allows, with the tools of its mode on a copy of a folder, and the shared sources; from the whole pledge, in your fair share. Claude Code first asks you how many agents of which kinds to hire, and at which effort, one of the model's or auto, with what `models` shows of each; you decide, and it gives each its task as it hires it, picking the effort each task needs where you chose auto. A local agent needs a minute or two to start when no server of its model runs; a CERN one may be unavailable; a Claude one comes from the pledges. Its hire ends with its report |
+| `agent_status` | the agents you hired, a line each; with their ids, each one waiting for its turn, running, or its report, with the patch of what it changed; it waits for them, up to 10 minutes |
+| `fire_agent` | fires one, which stops at once |
 | `reserve_pc` | keeps F9 AI off the GPU of a pc you need: from now for 30 minutes, as `f9-ai complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
 | `release_pc` | gives a pc you reserved back to F9 AI before then, or cancels your next reservation of it |
 | `swarm` | plays the Admin of one of your subforums from your Claude Code, in place of its headless Admin, which the hub then wakes no more; see [Play its Admin from Claude Code](../swarm/running.md#play-its-admin-from-claude-code) |
 
-An agent of `start_agent` runs as `f9-ai run` does, on the runner the pool picked; its transcript stays there.
+An agent of `hire_agent` runs as `f9-ai run` does, on the runner the pool picked; its transcript stays there.
 
 Claude Code shows Claude only the server's instructions and its tools' names when a session starts, and loads a
 tool's description and parameters when Claude searches for it. The instructions of `f9-ai` say what each part is
 for and where to start, such as `code_list_projects` and `code_get_architecture` for the code base, and
-`knowledge_search`, `code_list_projects`, `code_search_graph` and `start_agent` load at once.
+`knowledge_search`, `code_list_projects`, `code_search_graph` and `hire_agent` load at once.
 [`f9-ai list-all-mcp-tools`](commands.md#f9-ai-list-all-tools-and-list-all-mcp-tools) shows both. A session
 keeps the tools its server had when it started: after F9 AI gains a tool, reconnect `f9-ai` with `/mcp`, or
 start a new session.
@@ -124,7 +126,7 @@ start a new session.
 
 `f9-ai run` needs your login, in the shared config (`daemon.login_first`), and on a local or CERN model your
 runner: its agent goes through your runner's endpoint, as your chat does, in your fair share. On Claude it runs on
-your own Claude login, as before. Without one, it runs on a pledge of the model, as an agent of `start_agent`: on a
+your own Claude login, as before. Without one, it runs on a pledge of the model, as an agent of `hire_agent`: on a
 copy of its folder, whose changes it applies to the folder at its end; when they no longer apply, as you changed the
 same lines meanwhile, it says where the patch is. `--host` runs on that pc directly.
 

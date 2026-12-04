@@ -58,7 +58,7 @@ F9 AI without a board, see [Without a board](without-a-board.md).
 
 | Command | What it does |
 |---|---|
-| `f9-ai chat [--model M] [--small-model S] [-C DIR] [--window N] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of F9 AI, local, CERN, or Claude on your own login, picked from a list without `--model`, with F9 AI's tools; its quick tasks on S; N tokens a request, by default those of its servers that run now |
+| `f9-ai chat [--model M] [--small-model S] [-C DIR] [--window N] [-- CLAUDE OPTIONS]` | Claude Code's terminal on model M of F9 AI, local, CERN, or Claude on your own login, picked from a list without `--model`, of the models the masters' agent budget turns on, with F9 AI's tools; its quick tasks on S; N tokens a request, by default those of its servers that run now |
 | `f9-ai mcp [-C DIR]` | F9 AI's tools for your own Claude Code, as an MCP server over stdio: the knowledge base, ATLAS Search, and agents on F9 AI's models; add it with `claude mcp add --scope user f9-ai -- f9-ai mcp` |
 | `f9-ai endpoint [--json] [--vscode [PATH]] [--show-key]` | your runner's endpoint of F9 AI's local and CERN models, OpenAI's and Anthropic's APIs on 127.0.0.1; `--json` prints them for VS Code's own chat, `--vscode` writes them into its settings when it runs here; your own programs give any key, `--show-key` prints the key that another user's needs |
 

@@ -68,7 +68,7 @@ now; a master changes the numbers and saves them with a reason. Or with `f9-ai m
 keeps the others.
 
 - **0 runs no agent** of a model: the Admin reads it as unusable now and hires none on it, agents picked one by
-  one on it are refused, on the website and by the swarm tool, and so is an agent of `start_agent` that names it;
+  one on it are refused, on the website and by the swarm tool, and so is an agent of `hire_agent` that names it;
   one that names no model gets a model the pool runs now.
 - **A smaller budget** starts no more agents; those that run finish their tasks.
 - **Where an agent runs:** a Claude agent goes to the pledge that F9 AI has used the least this week, so that every

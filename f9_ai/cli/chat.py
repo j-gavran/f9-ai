@@ -31,13 +31,14 @@ LOG_IN = (
 NOTE = (
     "You run in f9-ai chat, on {model}, a model of F9 AI of the F9 group, in place of Claude. The f9-ai "
     "tools give you the group's shared sources, its knowledge base and arXiv, and ATLAS Search when the user added "
-    "it, and agents on F9 AI's other models: start several with start_agent to work side by side, wait for them "
-    "with agent_status, and check what they report. Your own subagents run on F9 AI's models too."
+    "it, and agents of the F9 group: ask the user how many of which kinds to hire, from what models shows, hire them "
+    "with hire_agent to work side by side, wait for them with agent_status, and check what they report. Your own "
+    "subagents run on F9 AI's models too."
 )
 NO_CLAUDE = (
     "Claude in the chat runs on your own Claude Code login, and this machine has none: run `claude`, then /login, or "
     "pick a local or CERN model. A Claude login serves Claude Code alone, so no pledge serves your chat; the chat's "
-    "agents on Claude do come from the pledges, as a board's do: start them with start_agent."
+    "agents on Claude do come from the pledges, as a board's do: hire them with hire_agent."
 )
 POLL_SECONDS = 5.0  # how often a run on a pledge looks at its agent
 # Claude Code's tools that no model of the endpoint runs: Anthropic's own search, on its servers.
@@ -112,10 +113,26 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
     )
 
 
-def offered(config: Config) -> list[Model]:
-    """Return the models a chat may run on: those of the endpoint, local and of CERN, then Claude's."""
+def offered(config: Config, budget: dict[str, int] | None = None) -> list[Model]:
+    """Return the models a chat may run on: those of the endpoint, local and of CERN, then Claude's; of them those the
+    masters' agent budget, `budget`, turns on, when it is known: a Claude or CERN model it gives agents, a local
+    model it does not turn off with 0.
+    """
     claude = [model for model in config.models.values() if isinstance(model, ClaudeModel)]
-    return [*chat_models(config), *claude]
+    found = []
+    for model in [*chat_models(config), *claude]:
+        count = None if budget is None else budget.get(model.name)
+        if budget is None or (count is None and isinstance(model, LocalModel)) or (count or 0) > 0:
+            found.append(model)
+    return found
+
+
+def budget_of(client: Any) -> dict[str, int] | None:
+    """Return the masters' agent budget, as the daemon gives it to `client`; None when it cannot be read."""
+    try:
+        return dict(client.get("/api/pledge")["budget"])
+    except (HubError, KeyError, TypeError):
+        return None
 
 
 def model_line(model: Model) -> str:
@@ -128,9 +145,13 @@ def model_line(model: Model) -> str:
     return f"{model.name}: Claude, on your own Claude login: costs ${model.input_usd:g}/${model.output_usd:g} per Mtok"
 
 
-def pick(config: Config) -> str:
-    """Return the model the user picks from the list, the endpoint's default by default."""
-    models = offered(config)
+def pick(config: Config, budget: dict[str, int] | None = None) -> str:
+    """Return the model the user picks from the list of those the masters' agent budget turns on, the endpoint's
+    default by default.
+    """
+    models = offered(config, budget)
+    if not models:
+        raise ValueError("The masters' agent budget turns every model off: no chat runs now.")
     first = default_model(config)
     default = models.index(first) + 1 if first in models else 1
     sys.stdout.write("Models of F9 AI:\n")
@@ -239,15 +260,20 @@ def chat_command(
 
 def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoReturn:
     """Run Claude Code's terminal on the model of `args`, or the one picked, in place of this process."""
-    if user_client(config) is None:
+    client = user_client(config)
+    if client is None:
         raise ValueError(LOG_IN)
-    name = args.model or pick(config)
+    budget = budget_of(client)
+    name = args.model or pick(config, budget)
     model = config.model(name)
+    if budget is not None and model not in offered(config, budget):
+        names = ", ".join(found.name for found in offered(config, budget)) or "none"
+        raise ValueError(f"The masters' agent budget turns {name} off: pick one of {names}.")
     small = config.model(args.small_model) if args.small_model else model
     workdir = Path(args.workdir or os.getcwd()).expanduser().resolve()
     if not workdir.is_dir():
         raise ValueError(f"The folder {workdir} does not exist.")
-    tokens, whence = (args.window, "as you set it") if args.window else served(model, user_client(config))
+    tokens, whence = (args.window, "as you set it") if args.window else served(model, client)
     argv, env = chat_command(config, config_file, model, small, workdir, args.claude_args, tokens)
     if tokens and not isinstance(model, ClaudeModel):
         sys.stderr.write(
