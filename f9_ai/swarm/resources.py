@@ -21,7 +21,8 @@ from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig, truncate
 from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern.gateway import CernModel, ready
-from f9_ai.compute.hosts import LocalModel
+from f9_ai.compute import docling
+from f9_ai.compute.hosts import HostUnavailable, LocalModel
 from f9_ai.config import Config
 from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.log import logger
@@ -76,6 +77,8 @@ AGENTS_GUIDE = (
     "Claude one comes from the pledges of the group. agent_status waits for their reports; an agent's changes come "
     "into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
+OCR_HEAD = 2000  # characters of the Markdown that ocr_pdf gives back, of the file it writes
+OCR_GUIDE = "ocr_pdf turns a PDF or an image of this machine into a Markdown file, with OCR on the GPU pcs."
 # What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
 YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_add": (
@@ -163,6 +166,21 @@ AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
 TASK_CHARS = 160  # of an agent's task in the list of agent_status
 POLL = 2.0  # seconds between looks at the agents it waits for
+
+
+def page_range(pages: str) -> tuple[int, int]:
+    """Return the first and the last page that `pages` names, such as 3-7 or 5: 1 and 0, every page, when empty."""
+    given = pages.replace(" ", "")
+    if not given:
+        return 1, 0
+    start, _, end = given.partition("-")
+    try:
+        first, last = int(start), int(end or start)
+    except ValueError:
+        first, last = 0, 0
+    if not 1 <= first <= last:
+        raise ToolError(f"pages names a page or a range of them, such as 3-7, not {pages}.")
+    return first, last
 
 
 def user_client(config: Config) -> HubClient | None:
@@ -340,6 +358,16 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"pc": {"type": "string", "description": "Such as 12 or pc12"}},
         ["pc"],
     ),
+    "ocr_pdf": (
+        "OCR a PDF or an image of this machine on the GPU pcs into a Markdown file, with its tables and formulas. "
+        f"Gives the file and its first {OCR_HEAD:,} characters.",
+        {
+            "file": {"type": "string", "description": "Its path here, such as papers/fit.pdf"},
+            "pages": {"type": "string", "description": "The pages to read, such as 3-7 or 5; empty for every page"},
+            "out": {"type": "string", "description": "The file for the Markdown; empty for the PDF's name with .md"},
+        },
+        ["file"],
+    ),
     "swarm": (
         "Stand in for the user watching a subforum of theirs: play its Admin from here, in place of the headless one, "
         "which the hub wakes no more. Actions: subforums lists theirs; open opens one, which the user confirms first, "
@@ -473,7 +501,7 @@ class AssistantTools(ResourceTools):
         subforums too.
         """
         written = f"\n\n{YOUR_KNOWLEDGE_GUIDE}" if self.client is not None else ""
-        return f"{super().instructions()}{written}\n\n{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
+        return f"{super().instructions()}{written}\n\n{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}"
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the shared sources but arXiv's search, as your Claude Code searches the web itself, and what it keeps
@@ -501,8 +529,7 @@ class AssistantTools(ResourceTools):
             raise ToolError("Give both a summary and the conclusions.")
         data: dict[str, Any] = {"source": source, "title": title, "topics": topics or []}
         if file:  # of this machine, read here: the daemon reads no one's files
-            path = Path(file).expanduser()
-            path = path if path.is_absolute() else self.folder("") / path
+            path = self.here(file)
             if not path.is_file():
                 raise ToolError(f"No file {path}.")
             if path.stat().st_size > MAX_BYTES:
@@ -537,6 +564,43 @@ class AssistantTools(ResourceTools):
         dated = f", {when}" if when else ""
         under = f", under {', '.join(found['topics'])}" if found.get("topics") else ""
         return f"Kept {doc}: {found.get('title', '')}{by}{dated}{under}{kept}. Read it with knowledge_read."
+
+    def here(self, name: str) -> Path:
+        """Return file `name` of this machine: as it is when absolute, else in the folder of `folder`."""
+        path = Path(name).expanduser()
+        return path if path.is_absolute() else self.folder("") / path
+
+    def _ocr_pdf(self, file: str, pages: str = "", out: str = "") -> str:
+        if self.client is None:
+            raise ToolError("Log in first, with f9-ai login.")
+        if not self.swarm.docling.enabled:
+            raise ToolError("F9 AI reads no PDF with OCR: docling is off in its config.")
+        path = self.here(file)
+        if not path.is_file():
+            raise ToolError(f"No file {path}.")
+        if not docling.by_model(path.name):
+            raise ToolError(f"{path.name} is no PDF or image.")
+        first, last = page_range(pages)
+        target = self.here(out) if out else path.with_suffix(".md")
+        if not out and target.exists():
+            raise ToolError(f"{target} exists: give out, the file for the Markdown.")
+        try:
+            found = dict(self.client.get("/api/out").get("out") or {})  # the pcs out of the model now
+        except HubError:
+            found = {}  # the daemon does not answer, such as while it restarts: none is known out
+        try:
+            text = docling.markdown(self.swarm, path, found, first, last)
+        except HostUnavailable as e:
+            raise ToolError(f"No GPU pc reads it now: {e}") from e
+        except Exception as e:  # Docling fails in many ways, each said to the client
+            raise ToolError(f"{type(e).__name__}: {e}") from e
+        target.write_text(f"{text}\n")
+        read = f"pages {first} to {last}" if last else "every page"
+        head = text[:OCR_HEAD]
+        more = f"\n\n[... {len(text) - len(head):,} characters more in the file]" if len(text) > len(head) else ""
+        return (
+            f"Read {read} of {path.name} with OCR into {target}: {len(text):,} characters of Markdown.\n\n{head}{more}"
+        )
 
     def folder(self, workdir: str) -> Path:
         """Return the folder an agent with files works on a copy of: `workdir`, else that of `f9-ai mcp -C`, such

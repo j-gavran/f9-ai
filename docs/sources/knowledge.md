@@ -156,7 +156,8 @@ For the PDFs and images:
   started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, shares its pages
   among the pcs that serve the model, one pc for every four pages at most, and renders each page as an image for
   the server of its pc, four at once; the pcs read their parts at once. It starts the model's server on a pc with
-  room, as for any model, next to another small model if both fit; the server stops once idle.
+  room, as for any model, next to another small model if both fit; the server stops once idle. A blank page, white
+  all over, such as the back of a title page, is left out: the model made up a page of words for one.
 - **While it cannot.** While no such runner runs, or no pc has room for the model, the file waits, and the daemon
   tries again five minutes later.
 - **When it fails.** A PDF of more than 1000 pages (`max_pages`), one with a page the model could not read, or a file
@@ -170,6 +171,9 @@ For the PDFs and images:
 
 The [`docling` section](../start/config.md#docling) of the config switches it on, and names the model and Docling's
 preset of it, which says what the model is asked of a page and how it writes.
+
+Your own Claude Code reads any PDF or image of yours the same way, with `ocr_pdf` of
+[`f9-ai mcp`](../start/without-a-board.md#f9-ai-mcp-your-own-claude-code), into a Markdown file beside it.
 
 ## Finding
 
