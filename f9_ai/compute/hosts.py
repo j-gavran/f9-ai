@@ -114,7 +114,7 @@ class ServerConfig:
                 raise ValueError(f"server.{name} must be positive, got {getattr(self, name)}.")
 
 
-LOCAL_EFFORTS = ("low", "medium", "high")  # what the chat templates of local models take
+LOCAL_EFFORTS = ("low", "medium", "high")  # what the chat templates of local models take, unless a model says others
 
 
 @dataclass
@@ -132,6 +132,8 @@ class LocalModel:
     # Sent to the chat template with every request, with {effort} filled in, such as the switch for thinking.
     template_kwargs: dict[str, Any] = field(default_factory=dict)
     effort: str | None = None  # its default reasoning effort, for a template that reads one; else None
+    # The efforts its chat template takes, lowest first, as it names them: LOCAL_EFFORTS unless it takes others.
+    efforts: list[str] = field(default_factory=lambda: list(LOCAL_EFFORTS))
     backend: str = "local"
     # Smaller contexts, each with the GPU memory it takes, for a GPU with less free than vram_mib, such as one
     # shared with a desktop or a small job: [{context: 131072, vram_mib: 22900}, ...].
@@ -182,9 +184,15 @@ class LocalModel:
             raise ValueError(f"models.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
         if self.vram_mib < 0:
             raise ValueError(f"models.{self.name}.vram_mib must not be negative.")
+        if not isinstance(self.efforts, list) or not self.efforts:
+            raise ValueError(f"models.{self.name}.efforts must be a list of the efforts its chat template takes.")
+        if not all(isinstance(effort, str) for effort in self.efforts):
+            raise ValueError(
+                f"models.{self.name}.efforts must be names: quote off and on, which YAML reads as false and true."
+            )
         self.effort = None if self.effort is None else str(self.effort)
-        if self.effort is not None and self.effort not in LOCAL_EFFORTS:
-            raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(LOCAL_EFFORTS)}.")
+        if self.effort is not None and self.effort not in self.efforts:
+            raise ValueError(f"models.{self.name}.effort '{self.effort}' is not one of {', '.join(self.efforts)}.")
         fallbacks = []
         for entry in self.fallbacks:
             if not isinstance(entry, dict) or set(entry) != {"context", "vram_mib"}:
@@ -210,15 +218,22 @@ class LocalModel:
         """Return the GPU memory its server takes at its smallest context."""
         return min([self.vram_mib, *(vram for _, vram in self.fallbacks)])
 
-    def chat_template_kwargs(self, effort: str | None) -> dict[str, Any]:
-        """Return `template_kwargs` with `{effort}` filled in, leaving out the ones that need an effort when none is set."""
-        kwargs = {}
+    def chat_template_kwargs(self, effort: str | None, think: bool = True) -> dict[str, Any]:
+        """Return `template_kwargs` with `{effort}` filled in, leaving out the ones that need an effort when none is set.
+        Without `think` the model thinks as little as it can: at its lowest effort, and with the template's switch for
+        thinking off, which a template without one ignores. A template may refuse a switch off next to a higher effort.
+        """
+        if not think and effort is not None:
+            effort = self.efforts[0]
+        kwargs: dict[str, Any] = {}
         for key, value in self.template_kwargs.items():
             if isinstance(value, str) and "{effort}" in value:
                 if effort is None:
                     continue
                 value = value.replace("{effort}", effort)
             kwargs[str(key)] = value
+        if not think:
+            kwargs["enable_thinking"] = False
         return kwargs
 
     def command(self, binary: str, cache_ram_mib: int | None = None) -> list[str]:

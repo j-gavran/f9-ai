@@ -2,6 +2,7 @@ import json
 import time
 
 import pytest
+from conftest import BASE
 from test_crew import ROLES, STAFF, add_task, finish, make_swarm
 from test_teamwork import Direct
 
@@ -477,6 +478,16 @@ def test_the_admin_hires_on_a_local_model_for_the_share_of_its_slots_its_subforu
     assert "- m (local, 6 slot(s) running now, shared with 2 other subforum(s): about 2 for this one; family f)" in (
         hub.crew.describe(roles=False)
     )
+    hub.board.close()
+
+
+def test_the_crew_tool_offers_a_local_model_at_the_efforts_its_chat_template_takes(config_file, tmp_path, monkeypatch):
+    models = {**BASE["models"], "m": {**BASE["models"]["m"], "efforts": ["off", "low", "high"], "effort": "high"}}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, models=models)
+    hub.crew.hosts_report = [
+        {"name": "a", "error": None, "servers": [{"name": "m", "healthy": True, "usable": True, "capacity": 2}]},
+    ]
+    assert "family f): effort off, low, high, else high; 1 agent(s)" in hub.crew.describe(roles=False)
     hub.board.close()
 
 

@@ -36,6 +36,7 @@ from f9_ai.swarm import copies, member, translate
 from f9_ai.swarm import endpoint as endpoint_module
 from f9_ai.swarm import pool as pool_module
 from f9_ai.swarm import quota as quota_module
+from f9_ai.swarm import resources as resources_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.board import Board, BoardError, client_name
 from f9_ai.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
@@ -420,7 +421,9 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
         def get(self, path: str, **params: Any) -> Any:
             if path == "/api/front":  # what the pool runs now, for models
                 stopped = {"agents": 0, "free": 0, "why": "the masters' budget gives it no agent"}
-                return {"supply": {"m": {"agents": 2, "free": 1, "why": None}, "glm": stopped}}
+                local = {"agents": 2, "free": 1, "running": 1, "hosts": ["a"], "online": True, "budget": None}
+                pledged = {"agents": 3, "online": 3, "givers": ["bob", "eve"], "running": 1, "free": 2, "why": None}
+                return {"supply": {"m": local, "glm": stopped, "claude": pledged}}
             assert path == "/api/subagents"
             for found in agents.values():
                 if found["status"] != "waiting":
@@ -433,17 +436,23 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
             return list(agents.values())
 
     tools = AssistantTools(config, tmp_path / "config.yaml", None, workdir=proj)
-    assert tools.call("start_agent", json.dumps({"task": "x"})).startswith("Error: Log in first, with f9-ai login")
+    assert tools.call("hire_agent", json.dumps({"task": "x"})).startswith("Error: Log in first, with f9-ai login")
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=proj)
     names = [schema["function"]["name"] for schema in tools.schemas()]
-    assert {"models", "start_agent", "agent_status", "stop_agent", "knowledge_search"} <= set(names)
+    assert {"models", "hire_agent", "agent_status", "fire_agent", "knowledge_search"} <= set(names)
     listed = tools.call("models", "{}")
-    assert "- m (local, free, family f): 1 of its 2 agents free now" in listed  # as the daemon says
-    assert "- glm (CERN AI Gateway, free, family glm, unusable now: the masters' budget gives it no agent)" in listed
-    assert "- claude (Claude, $1 and $5 per million tokens" in listed
+    assert (
+        "- m (local, free, family f, no effort levels): its pcs take 2 at once, online on 1 pc, 1 running, 1 free"
+        in listed
+    )
+    assert "- glm (CERN AI Gateway, free, family glm, no effort levels; unusable now: the masters' budget" in listed
+    assert (
+        "- claude (Claude from the pledges, $1 and $5 per million tokens in and out, efforts low, medium, high, xhigh, "
+        "max; the masters allow 3 at once, 3 online through the runners of bob, eve, 1 running, 2 free now)"
+    ) in listed
     assert "An agent without a model gets the first of m the pool runs now, else a local one." in listed
-    said = tools.call("start_agent", json.dumps({"task": "Find the charm paper.", "model": "glm", "mode": "none"}))
-    assert said == "Started agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
+    said = tools.call("hire_agent", json.dumps({"task": "Find the charm paper.", "model": "glm", "mode": "none"}))
+    assert said == "Hired agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
     assert started[0] == {
         "task": "Find the charm paper.", "model": "glm", "mode": "none", "workdir": "", "copy": "", "subdir": "",
         "effort": "", "client": "",
@@ -451,8 +460,8 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     report = tools.call("agent_status", json.dumps({"ids": ["a1", "zz"], "wait": 5}))
     assert "Agent a1 on glm, mode none, with no files, on the runner of bob: done, run r1.\narxiv-1" in report
     assert "Agent zz: no agent of yours, or over for long." in report
-    said = tools.call("start_agent", json.dumps({"task": "Fix a.py", "model": "claude", "mode": "write"}))
-    assert said.startswith(f"Started agent a2 on claude, mode write, on a copy of {proj}: waiting.")
+    said = tools.call("hire_agent", json.dumps({"task": "Fix a.py", "model": "claude", "mode": "write"}))
+    assert said.startswith(f"Hired agent a2 on claude, mode write, on a copy of {proj}: waiting.")
     copy = Path(started[1]["copy"])
     assert started[1]["workdir"] == str(proj) and copy.parent == tmp_path / "subagents" / ME  # in the shared folder
     report = tools.call("agent_status", json.dumps({"ids": ["a2"]}))
@@ -467,14 +476,15 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
         "agent_status with ids gives their reports."
     )  # without ids, a line each, the newest first, and no reports
     assert (
-        tools.call("stop_agent", json.dumps({"id": "a1"})) == "Agent a1 is stopped: its transcript stays where it ran."
+        tools.call("fire_agent", json.dumps({"id": "a1"}))
+        == "Agent a1 is fired, stopped: its transcript stays where it ran."
     )
     served = BoardServer(tools).answer({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-    assert served is not None and "start_agent" in [tool["name"] for tool in served["result"]["tools"]]
+    assert served is not None and "hire_agent" in [tool["name"] for tool in served["result"]["tools"]]
     upfront = {
         tool["name"] for tool in served["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
     }
-    assert upfront == {"knowledge_search", "code_list_projects", "code_search_graph", "start_agent"}  # at once
+    assert upfront == {"knowledge_search", "code_list_projects", "code_search_graph", "hire_agent"}  # at once
     server = BoardServer(tools)  # as `f9-ai mcp` wires it: the client that starts an agent is told
     tools.asker = lambda: client_name(server.client_name)
     hello = server.answer(
@@ -489,7 +499,7 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
     assert sources.startswith("F9 AI's shared sources:") and AGENTS_GUIDE not in sources and CODE_GUIDE in sources
     assert f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in sources  # it has arXiv's search
-    tools.call("start_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
+    tools.call("hire_agent", json.dumps({"task": "Find the bottom paper.", "model": "glm", "mode": "none"}))
     assert started[-1]["client"] == "VS Code"
 
 
@@ -716,6 +726,8 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         agents.start(ME, {**write, "copy": copy("0000000000bb"), "subdir": "../x"})
     with pytest.raises(BoardError, match="no chat model nope"):
         agents.start(ME, {"task": "x", "model": "nope", "mode": "none"})
+    with pytest.raises(BoardError, match=r"hire_agent\.effort 'huge' does not suit claude, which takes low"):
+        agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "effort": "huge"})
     research = agents.start(
         ME, {"task": "Read the charm papers.", "model": "claude", "mode": "none", "client": "VS Code"}
     )
@@ -1073,6 +1085,36 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     monkeypatch.setattr("builtins.input", lambda prompt: "9")
     with pytest.raises(ValueError, match="Pick a number from 1 to 4"):
         chat_module.pick(config)
+
+
+def test_the_models_say_which_efforts_each_takes(config):
+    local = dataclasses.replace(config.models["m"], effort="medium")
+    assert resources_module.efforts_text(local) == "efforts low, medium, high, medium by default"
+    assert resources_module.efforts_text(config.models["m"]) == "no effort levels"  # its template reads none
+    cern = dataclasses.replace(config.models["glm"], efforts=["none", "low", "high"], effort="low")
+    assert resources_module.efforts_text(cern) == "efforts none, low, high, low by default"
+
+
+def test_chat_offers_only_the_models_the_masters_agent_budget_turns_on(config, tmp_path, monkeypatch):
+    names = [model.name for model in chat_module.offered(config)]
+    assert names == ["m", "small", "glm", "claude"]  # the budget unknown: all of them
+    budget = {"small": 0, "glm": 2}  # a local model left out runs as its servers allow; Claude and CERN need agents
+    assert [model.name for model in chat_module.offered(config, budget)] == ["m", "glm"]
+    monkeypatch.setattr("builtins.input", lambda prompt: "2")
+    assert chat_module.pick(config, budget) == "glm"
+    with pytest.raises(ValueError, match="turns every model off"):
+        chat_module.pick(config, {"m": 0, "small": 0})
+
+    class Daemon:
+        def get(self, path):
+            assert path == "/api/pledge"
+            return {"budget": budget}
+
+    assert chat_module.budget_of(Daemon()) == budget
+    monkeypatch.setattr(chat_module, "user_client", lambda config: Daemon())
+    args = SimpleNamespace(model="claude", small_model=None, workdir=str(tmp_path), claude_args=[], window=None)
+    with pytest.raises(ValueError, match="The masters' agent budget turns claude off: pick one of m, glm"):
+        chat_module.chat(args, config, tmp_path / "config.yaml")
 
 
 def test_the_chat_compacts_within_the_context_of_one_request_of_a_local_model(config_file):
@@ -1457,7 +1499,7 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon())  # as VS Code starts it: no -C
     server = BoardServer(tools)
     tools.roots = server.roots
-    call = {"name": "start_agent", "arguments": {"task": "Fix a.py", "mode": "write"}}
+    call = {"name": "hire_agent", "arguments": {"task": "Fix a.py", "mode": "write"}}
     roots = {"roots": [{"uri": proj.as_uri(), "name": "proj"}]}
     lines = [
         {
@@ -1485,7 +1527,7 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
     monkeypatch.setenv("HOME", str(tmp_path))  # a server started in your home, as VS Code starts it there
     monkeypatch.chdir(tmp_path)
     plain = AssistantTools(config, tmp_path / "config.yaml", Daemon())
-    said = plain.call("start_agent", json.dumps({"task": "Read a.py", "mode": "read"}))
+    said = plain.call("hire_agent", json.dumps({"task": "Read a.py", "mode": "read"}))
     assert said.startswith(f"Error: {tmp_path} holds your home folder") and len(started) == 2  # nothing copied
 
 

@@ -22,7 +22,7 @@ from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.cern.gateway import CernModel
 from f9_ai.compute.hosts import LocalModel
-from f9_ai.config import Config
+from f9_ai.config import Config, check_effort
 from f9_ai.log import logger
 from f9_ai.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
 from f9_ai.swarm.copies import NAME, is_copy
@@ -143,6 +143,11 @@ class Subagents:
         model = self.config.models.get(name)
         if model is None or (isinstance(model, LocalModel) and model.kind != "chat"):
             raise BoardError(f"There is no chat model {name or '(none given)'} in F9 AI.")
+        effort = str(data.get("effort") or "")
+        try:
+            check_effort(effort or None, [name], self.config.models, "hire_agent")
+        except ValueError as e:
+            raise BoardError(str(e)) from e
         why = self.unusable(name, supply)
         if why in LASTING:  # it would wait for good
             raise BoardError(
@@ -167,7 +172,7 @@ class Subagents:
         except (TypeError, ValueError):
             raise BoardError(f"The cap of a subagent's dollars is a number, not {data.get('cap_usd')!r}.") from None
         agent = Subagent(
-            secrets.token_hex(4), user, name, mode, workdir, str(data.get("effort") or ""), task, copy=copy,
+            secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
             subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], cap_usd=max(0.0, cap),
         )  # fmt: skip
         with self._lock:

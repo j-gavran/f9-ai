@@ -98,4 +98,4 @@ result such as "You've hit your limit"; or the session stops itself at what it m
   without counting as a failed run. Its runner tells the daemon, which counts your subscription spent until the limit
   resets, or for half an hour when Claude Code did not say when: the task goes on on another user's pledge, or waits.
 - **The Admin's wake** fails, and the next round wakes the Admin on a pledge of its model if one has room.
-- **A subagent** of `start_agent` ends, and its report says your login met its limit.
+- **A subagent** of `hire_agent` ends, and its report says your login met its limit.

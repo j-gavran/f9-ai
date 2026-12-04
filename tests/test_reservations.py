@@ -401,10 +401,7 @@ def test_a_run_whose_server_may_not_start_again_goes_on_on_another_pc(config_fil
 
 
 def test_the_model_client_goes_on_where_it_is_placed_when_the_connection_drops(monkeypatch):
-    old, new = (
-        SimpleNamespace(root=f"http://{name}", model=SimpleNamespace(chat_template_kwargs=lambda effort: {}))
-        for name in ("old", "new")
-    )
+    old, new = (SimpleNamespace(root=f"http://{name}") for name in ("old", "new"))
     monkeypatch.setattr(model_module, "model_info", lambda root: (root, 1000 if root == "http://old" else 500))
     monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
     tries = []

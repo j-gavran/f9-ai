@@ -103,8 +103,7 @@ class ModelClient:
         self.request_timeout = request_timeout
         self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
-        # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
-        self.template_kwargs = server.model.chat_template_kwargs(effort)
+        self.effort = effort
 
     def chat(
         self,
@@ -137,9 +136,8 @@ class ModelClient:
             self._client = openai.OpenAI(
                 base_url=base_url, api_key="local", timeout=self.request_timeout, max_retries=0
             )
-        kwargs = dict(self.template_kwargs)
-        if not think:
-            kwargs["enable_thinking"] = False  # the switch of the chat templates that can think; others ignore it
+        # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
+        kwargs = self.server.model.chat_template_kwargs(self.effort, think)
         extra = {"chat_template_kwargs": kwargs} if kwargs else None
         return stream_reply(self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra)
 

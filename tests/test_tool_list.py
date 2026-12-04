@@ -91,7 +91,7 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     assert "tools   tokens  at its start\n" in out and "the Admin of a subforum on Claude" in out
     assert f"What Claude reads of it when a session starts ({len(instructions):,} characters):" in out
     assert "    | F9 AI: the group's shared sources, models and agents" in out  # its instructions, as Claude reads them
-    for name in ("knowledge_search", "code_list_projects", "code_search_graph", "start_agent"):
+    for name in ("knowledge_search", "code_list_projects", "code_search_graph", "hire_agent"):
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
     assert (
