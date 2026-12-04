@@ -514,7 +514,7 @@ hosts:
 
 # The defaults of `f9-ai run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [Qwen3.8-27B]  # tried without --model, the first with a free slot; Claude ones cost money
+  models: [Qwen4-35B-A3B]  # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run
   max_tokens: 32768          # output tokens per model turn
