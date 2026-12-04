@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -196,6 +197,25 @@ def mcp_config(config: Config, config_file: Path, workdir: Path) -> Path:
     return path
 
 
+def picker(models: Sequence[Model]) -> str:
+    """Return Claude Code's settings that make its /model list `models` alone, F9 AI's local and CERN ones, each with
+    the efforts it takes: its gateway discovery keeps no model whose name lacks claude.
+    """
+    rows = []
+    for model in models:
+        where = (
+            "on F9 AI's GPU pcs"
+            if isinstance(model, LocalModel)
+            else "on the CERN AI Gateway, which gets what you write"
+        )
+        levels: list[str] = []
+        if isinstance(model, CernModel) or (isinstance(model, LocalModel) and model.effort is not None):
+            levels = model.efforts
+        takes = f"efforts {', '.join(levels)}" if levels else "no effort levels"
+        rows.append({"model": model.name, "label": model.name, "description": f"Free, {where}; {takes}"})
+    return json.dumps({"modelPicker": {"options": rows, "replaceBuiltInOptions": True}})
+
+
 def chat_command(
     config: Config,
     config_file: Path,
@@ -204,9 +224,11 @@ def chat_command(
     workdir: Path,
     extra: list[str],
     tokens: int | None = None,
+    listed: Sequence[Model] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """Return the command line and the environment of Claude Code for a chat on `model`, its quick tasks on `small`:
-    on your own Claude login for a Claude model, else on your runner's endpoint, with `tokens` in one request.
+    on your own Claude login for a Claude model, else on your runner's endpoint, with `tokens` in one request, and
+    `listed`, every local and CERN model by default, in its /model.
     """
     command = shutil.which(config.claude.command)
     if command is None:
@@ -239,7 +261,6 @@ def chat_command(
             "ANTHROPIC_DEFAULT_SONNET_MODEL": model.name,
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": small.name,
             "CLAUDE_CODE_SUBAGENT_MODEL": model.name,
-            "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",  # its /model lists F9 AI's, from the endpoint
             "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
             # The claude.ai connectors need your claude.ai login, which the endpoint's key stands in for here: off,
@@ -255,6 +276,7 @@ def chat_command(
             if tokens is not None:
                 env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(min(REPLY_TOKENS, tokens // 4))
         argv[1:1] = ["--disallowedTools", *leave]  # before an option, which ends its list
+        argv += ["--settings", picker(chat_models(config) if listed is None else listed)]
     return [*argv, *[arg for arg in extra if arg != "--"]], env
 
 
@@ -274,7 +296,8 @@ def chat(args: argparse.Namespace, config: Config, config_file: Path) -> NoRetur
     if not workdir.is_dir():
         raise ValueError(f"The folder {workdir} does not exist.")
     tokens, whence = (args.window, "as you set it") if args.window else served(model, client)
-    argv, env = chat_command(config, config_file, model, small, workdir, args.claude_args, tokens)
+    listed = [found for found in offered(config, budget) if not isinstance(found, ClaudeModel)]
+    argv, env = chat_command(config, config_file, model, small, workdir, args.claude_args, tokens, listed)
     if tokens and not isinstance(model, ClaudeModel):
         sys.stderr.write(
             f"{model.name}: {tokens:,} tokens a request, {whence}; Claude Code compacts before that, and --window "

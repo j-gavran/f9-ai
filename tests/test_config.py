@@ -6,7 +6,7 @@ from conftest import BASE
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.compute.hosts import LocalModel
-from f9_ai.config import DEFAULT_PATH, check_effort, load_config
+from f9_ai.config import DEFAULT_PATH, check_effort, load_config, nearest_effort
 from f9_ai.swarm.crew import efforts_of
 from f9_ai.swarm.resources import efforts_text
 from f9_ai.swarm.roles import CrewFile
@@ -323,6 +323,14 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
 def test_invalid_configs_are_rejected(config_file, change, message):
     with pytest.raises(ValueError, match=message):
         load_config(config_file(**change))
+
+
+def test_claude_codes_effort_goes_to_the_nearest_effort_a_model_takes():
+    assert nearest_effort(["off", "low", "high", "xhigh"], "medium") == "high"  # the higher of two as near
+    assert nearest_effort(["off", "low", "high", "xhigh"], "max") == "xhigh"
+    assert nearest_effort(["low", "medium", "high"], "xhigh") == "high"
+    assert nearest_effort(["none", "low", "medium", "xhigh"], "high") == "xhigh"
+    assert nearest_effort(["low", "high"], "low") == "low"  # its own when it takes it
 
 
 def test_a_local_model_takes_the_efforts_its_chat_template_names(config_file):
