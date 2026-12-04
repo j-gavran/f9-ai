@@ -71,7 +71,7 @@ def test_repo_config_loads():
     assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
     assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
     assert "crew" not in config.files and "pledge" not in yaml.safe_load(DEFAULT_PATH.read_text())
-    model = config.model(config.agent.models[0])
+    model = config.model("Qwen3.8-27B")  # on the hosts' own llama.cpp, with JSON in its arguments
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
@@ -84,7 +84,7 @@ def test_repo_config_loads():
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
     qwen_model = config.models["Qwen3.8-27B"]
     assert (qwen_model.effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
-    assert config.agent.models == ["Qwen3.8-27B"] and config.agent.compact_at == 0.9
+    assert config.agent.models == ["Qwen4-35B-A3B"] and config.agent.compact_at == 0.9
     embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
     qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["Qwen3.8-27B"]
