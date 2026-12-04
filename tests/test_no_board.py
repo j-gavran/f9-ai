@@ -415,9 +415,11 @@ def test_the_hirer_sizes_an_agents_run_to_its_task(config, tmp_path):
     )
     given = {key: started[0][key] for key in ("max_turns", "max_compactions", "compact_at")}
     assert given == {"max_turns": 200, "max_compactions": 20, "compact_at": 0.8}
-    claude = {"task": "Fix a.py.", "model": "claude", "mode": "none", "max_turns": 30, "cap_usd": 2}
+    claude = {"task": "Fix a.py.", "model": "claude", "mode": "none", "max_turns": 30}
     said = tools.call("hire_agent", json.dumps(claude))
-    assert said.endswith("with no files, up to 30 turns and $2 at most: waiting. agent_status shows it.")
+    assert said.endswith("with no files, up to 30 turns: waiting. agent_status shows it.")
+    said = tools.call("hire_agent", json.dumps({**claude, "cap_usd": 2}))  # a Claude agent spends without a cap
+    assert said.startswith("Error: wrong arguments for hire_agent") and len(started) == 2
     said = tools.call("hire_agent", json.dumps({"task": "Look.", "model": "glm", "mode": "none"}))
     assert ", up to 40 turns and 3 handoff notes: waiting." in said and "max_turns" not in started[-1]  # F9 AI's own
 
@@ -859,10 +861,10 @@ def test_the_daemon_checks_the_limits_a_hirer_gives_and_hands_them_on(pool):
         agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "compact_at": 2})
     with pytest.raises(BoardError, match="The max_compactions of a subagent is a number, not 'many'"):
         agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "max_compactions": "many"})
-    sized = agents.start(ME, {"task": "Read it all.", "model": "claude", "mode": "none", "max_turns": 3, "cap_usd": 2})
-    assert sized["limits"] == {"max_turns": 3} and sized["cap_usd"] == 2
+    sized = agents.start(ME, {"task": "Read it all.", "model": "claude", "mode": "none", "max_turns": 3})
+    assert sized["limits"] == {"max_turns": 3}
     env = pool.bobs.jobs[-1]["env"]  # on bob's runner, which pledges Claude
-    assert json.loads(env[LIMITS_VARIABLE]) == {"max_turns": 3} and env["F9_AI_SUBAGENT_CAP"] == "2"
+    assert json.loads(env[LIMITS_VARIABLE]) == {"max_turns": 3} and "F9_AI_SUBAGENT_CAP" not in env
     token = agents.agents[sized["id"]].token
     told = {"prompt_tokens": 100, "cached_tokens": 0, "completion_tokens": 10, "usd": 0.5, "turns": 2, "tools": {}}
     assert agents.progress(token, told) == {"stop": None}

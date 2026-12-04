@@ -341,10 +341,6 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "Of a local or CERN agent: how full its context gets before it writes them, such as "
                 "0.9; empty for F9 AI's own",
             },
-            "cap_usd": {
-                "type": "number",
-                "description": "Of a Claude agent: the most dollars it spends; empty for none",
-            },
         },
         ["task"],
     ),
@@ -809,19 +805,13 @@ class AssistantTools(ResourceTools):
         max_turns: int | None = None,
         max_compactions: int | None = None,
         compact_at: float | None = None,
-        cap_usd: float | None = None,
     ) -> str:
         if self.client is None:
             raise ToolError("Log in first, with f9-ai login: your agents come from F9 AI's pledge.")
         if mode not in MODE_TOOLS:
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
         folder = self.folder(workdir) if mode != "none" else None
-        given = {
-            "max_turns": max_turns,
-            "max_compactions": max_compactions,
-            "compact_at": compact_at,
-            "cap_usd": cap_usd,
-        }
+        given = {"max_turns": max_turns, "max_compactions": max_compactions, "compact_at": compact_at}
         limits = {key: value for key, value in given.items() if value is not None}
         try:
             agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort, self.asker(), limits)
@@ -830,8 +820,7 @@ class AssistantTools(ResourceTools):
         place = f"on a copy of {folder}" if folder else "with no files"
         own = self.swarm.agent  # F9 AI's, where the hire gave none
         if isinstance(self.swarm.models.get(str(agent["model"])), ClaudeModel):
-            parts = [f"up to {max_turns} turns"] if max_turns else []
-            parts += [f"${cap_usd:g} at most"] if cap_usd else []
+            parts = [f"up to {max_turns} turns"] if max_turns else []  # and no cap of dollars
         else:
             turns, notes = (
                 max_turns or own.max_turns,
