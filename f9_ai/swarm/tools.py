@@ -27,6 +27,7 @@ MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
 ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
 TAGS = 3  # topics that knowledge_search shows of each document
+TEXTS_HINT = "Read or grep a document's text.md whole at its path, at once."  # after the paths of the hits
 LINKS_SHOWN = 12  # documents of each kind of connection that knowledge_read names, besides how many there are
 FILES_SHOWN = 40  # files of a document that knowledge_read names, its top ones and text files first: the rest counted
 TEXT_FILES = (".md", ".tex", ".txt", ".bib", ".json", ".py", ".yaml")  # the files of a document that an agent reads
@@ -853,7 +854,8 @@ CODE_TOOLS = ("code_list_projects", "code_read", "code_grep", "code_branches", *
 KNOWLEDGE_GUIDE = (
     "The knowledge base: the papers, PDFs, manuals, web pages and threads the F9 group keeps, most summarized. For what "
     "an outside source says, search it with knowledge_search before the web or your memory; read a document, a file "
-    "of it, or the passages that answer a question with knowledge_read."
+    "of it, or the passages that answer a question with knowledge_read, or Read and grep its text.md whole at the "
+    "path they give."
 )
 ARXIV_GUIDE = "arxiv_search searches arXiv itself."  # told only a client that has the tool
 CODE_GUIDE = (
@@ -886,6 +888,16 @@ def files_line(entries: list[dict[str, Any]]) -> str:
         rest[folder] = rest.get(folder, 0) + 1
     more = "; and " + ", ".join(f"{count} more in {folder}" for folder, count in sorted(rest.items())) if rest else ""
     return f"Files: {named}{more}"
+
+
+def text_line(found: dict[str, Any]) -> str:
+    """Return where a client that reads files by their path reads document `found` whole, as knowledge_read without a
+    file gives it: its text.md, else its folder.
+    """
+    whole = next((entry for entry in found["files"] if entry["path"] == "text.md"), None)
+    if whole is None:
+        return f"Read or grep its files in its folder, {found['folder']}."
+    return f"Its whole text is {found['folder']}/text.md, {whole['bytes']} bytes: read or grep it there, at once."
 
 
 def connections_text(links: list[dict[str, Any]]) -> str:
@@ -1000,6 +1012,7 @@ class SourceTools(CodeTools):
     indico: Service | None = None  # Indico, as the user whose work it is sees it, when they added a token
     gitlab: Service | None = None  # GitLab, read only, as the user whose work it is sees it, when they added a token
     config: ToolsConfig
+    paths = False  # whether its client reads the base's files by their path, as a Claude Code session over MCP does
 
     def _relayed(self, service: Service, name: str, arguments: str) -> str:
         """Run tool `name` of `service`, Indico or GitLab, with `arguments`, a JSON object, as the user of the token."""
@@ -1038,13 +1051,19 @@ class SourceTools(CodeTools):
         if not query.strip():
             raise ToolError("Give words to look for, or a question.")
         lines = []
+        texts = False
         for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
             when = found.get("date") or found.get("year")
             year = f" {when}" if when else ""
             tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
             where = f" ({found['section']})" if found.get("section") else ""
             lines.append(f"{found['id']}{year} [{found['kind']}] {found['title']}{tags}{where}: {found['passage']}")
+            if self.paths and found.get("path"):  # its whole text, read at once where it is
+                lines.append(f"  {found['path']}")
+                texts = True
         of = f" of topic {topic}" if topic.strip() else ""
+        if texts:
+            lines.append(TEXTS_HINT)
         return "\n".join(lines) or f"Nothing in the knowledge base{of} matches."
 
     def _knowledge_topics(self, match: str = "") -> str:
@@ -1111,7 +1130,13 @@ class SourceTools(CodeTools):
             for number, found in enumerate(passages, 1):
                 at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
                 lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
-            lines.append("\nRead on from a passage with knowledge_read, file text.md and its offset.")
+            path = passages[0].get("path") if self.paths else ""
+            lines.append(
+                f"\nRead on from a passage in {path}, where grep finds its words, or with knowledge_read, file "
+                "text.md and its offset."
+                if path
+                else "\nRead on from a passage with knowledge_read, file text.md and its offset."
+            )
             return "\n".join(lines)
         if file:
             return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
@@ -1129,6 +1154,8 @@ class SourceTools(CodeTools):
             lines.append("\nIts summary is of an earlier version of it: its text.md says what it holds now.")
         lines.append(f"\n{found['summary']}" if found.get("summary") else "\nNo summary yet.")
         lines.append(f"\n{files_line(found['files'])}")
+        if self.paths:
+            lines.append(text_line(found))
         images = found.get("images") or []
         if images:
             pages = sum(1 for name in images if name.startswith("pages/"))

@@ -328,6 +328,7 @@ def sources_of(client: Any) -> ResourceTools:
     sources = ResourceTools(Path.cwd(), "none", ToolsConfig(), client, reads)
     sources.indico = indico
     sources.gitlab = gitlab
+    sources.paths = True  # its Claude session reads the base's files where they are
     return sources
 
 
@@ -341,6 +342,7 @@ def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | Adm
     checkout = Path(client.get("/api/state")["workdir"])
     reads, indico, gitlab = relayed(client)  # as the owner of its subforum sees them, on their runner, with their token
     tools = SwarmTools(checkout, "none", ToolsConfig(), client, task, atlas=reads, indico=indico, gitlab=gitlab)
+    tools.paths = True  # its Claude session reads the base's files where they are
     if len(which) == 3:
         changes = Changes(checkout, directory, task, client.get("/api/me")["name"], Path(which[1]), which[2])
         tools.before_report = changes.for_report

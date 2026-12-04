@@ -1939,6 +1939,13 @@ class Knowledge:
             raise KnowledgeError(f"The knowledge base has no document {doc}.")
         return self.documents_dir / doc
 
+    def _text_path(self, doc: str) -> str:
+        """Return the path of the whole text of document `doc`, its text.md, which a client that reads files reads
+        there at once; "" when it has none yet.
+        """
+        path = self.documents_dir / doc / "text.md"
+        return str(path) if path.is_file() else ""
+
     def _meta(self, doc: str) -> dict[str, Any] | None:
         """Return the meta of document `doc`, or None when there is none."""
         path = self.documents_dir / doc / "meta.json"
@@ -2571,6 +2578,7 @@ class Knowledge:
                     "authors": row["authors"], "url": row["url"], "line": row["line"],
                     "topics": json.loads(row["topics"]), "score": round(scores[doc], 4),
                     "section": chunks[chunk]["section"] if part == "text" else part, "passage": passage,
+                    "path": self._text_path(doc),
                 }
             )  # fmt: skip
         return results
@@ -2617,6 +2625,7 @@ class Knowledge:
                     "section": row["section"],
                     "snippet": " ".join(marked.get(chunk, text[:320]).split()), "text": text,
                     "offset": start if start >= 0 else None, "score": round(scores[chunk], 4),
+                    "path": str(path) if whole else "",
                 }
             )  # fmt: skip
             if len(found) == max(1, k):
