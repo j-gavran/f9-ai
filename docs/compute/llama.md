@@ -110,7 +110,7 @@ mkdir -p $src/portable-b12977 && cp bin/llama-server $src/portable-b12977/
 Inkling 2 Mini needs code that upstream llama.cpp does not have yet: its looped layers, its attention and its
 DSpark draft model. Unsloth merges those pull requests into a release of its own, such as **b12651-mix-c7059d6**,
 and publishes the merged source with it; its git branch alone does not have them. So `inkling-2-mini` and
-`inkling-2-mini_long_context` run on its own build, which their `binary` in `config.yaml` names. Build it the same
+`inkling-2-mini-long-context` run on its own build, which their `binary` in `config.yaml` names. Build it the same
 way, from that source, with the web page of the server left out (`-DLLAMA_USE_PREBUILT_UI=OFF`: the build would
 fetch it, and fails on a source archive). Unpack each release into a folder of its own: the CUDA part of the build
 compiles every `.cu` file in its folders, so a release unpacked over another also builds the files it dropped.
