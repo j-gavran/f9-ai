@@ -6,7 +6,9 @@ from conftest import BASE
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.compute.hosts import LocalModel
-from f9_ai.config import DEFAULT_PATH, load_config
+from f9_ai.config import DEFAULT_PATH, check_effort, load_config
+from f9_ai.swarm.crew import efforts_of
+from f9_ai.swarm.resources import efforts_text
 from f9_ai.swarm.roles import CrewFile
 
 
@@ -18,14 +20,26 @@ def test_repo_config_loads():
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     big = [
-        "qwen3.8-27b-dynamic-v31",
+        "Qwen3.8-27B",
+        "Qwen3.8-27B_long_context",
+        "Qwen4-35B-A3B",
+        "Qwen4-35B-A3B_long_context",
         "gemma-4-31b",
         "gemma-4-26b-a4b",
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
+        "nemotron-3.5-bolt-74b-a9b_long_context",
         "inkling-2-mini",
+        "inkling-2-mini_long_context",
     ]  # one at a time
-    assert "qwen3.8-27b" not in config.models and "nanbeige4.3-33b" not in config.models  # commented out, for now
+    assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B
+    assert "nanbeige4.3-33b" not in config.models  # commented out, for now
+    for name in big:  # two options of a model: two agents at once, or one with the longest context
+        if name.endswith("_long_context"):
+            plain, long = config.models[name.removesuffix("_long_context")], config.models[name]
+            assert isinstance(plain, LocalModel) and isinstance(long, LocalModel) and plain.file == long.file
+            parallel = [model.args[model.args.index("--parallel") + 1] for model in (plain, long)]
+            assert parallel == ["2", "1"] and plain.agents_per_slot == long.agents_per_slot == 1, name
     small = ["granite-docling-258m", "qwen3-embedding-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
@@ -34,7 +48,7 @@ def test_repo_config_loads():
     assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():
-        qwen = host.servers.get("qwen3.8-27b-dynamic-v31")
+        qwen = host.servers.get("Qwen3.8-27B")
         command = qwen.settings()["command"] if qwen is not None else []
         if "--cache-ram" in command:
             caches[host.name] = command[command.index("--cache-ram") + 1]
@@ -68,12 +82,12 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-ai").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    qwen_model = config.models["qwen3.8-27b-dynamic-v31"]
+    qwen_model = config.models["Qwen3.8-27B"]
     assert (qwen_model.effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
-    assert config.agent.models == ["qwen3.8-27b-dynamic-v31"] and config.agent.compact_at == 0.9
+    assert config.agent.models == ["Qwen3.8-27B"] and config.agent.compact_at == 0.9
     embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
-    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["qwen3.8-27b-dynamic-v31"]
+    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["Qwen3.8-27B"]
     assert qwen.settings()["contexts"] == [[147456, 24300], (131072, 23700), (114688, 23150), (98304, 22600)]
     assert qwen_model.args[qwen_model.args.index("--parallel") + 1] == "2"  # two agents at once, MTP drafting for each
 
@@ -293,6 +307,13 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"models": models(claude={"id": ""})}, "family and id must be set"),
         ({"models": models(claude={"effort": "huge"})}, "models.claude.effort 'huge' is not one of low, medium"),
         ({"models": models(m={"effort": "max"})}, "models.m.effort 'max' is not one of low, medium, high"),
+        (
+            {"models": models(m={"efforts": ["low", "xhigh"], "effort": "medium"})},
+            "models.m.effort 'medium' is not one of low, xhigh",
+        ),
+        ({"models": models(m={"efforts": []})}, "models.m.efforts must be a list of the efforts its chat template"),
+        ({"models": models(m={"efforts": "high"})}, "models.m.efforts must be a list"),
+        ({"models": models(m={"efforts": [False, "low"]})}, "models.m.efforts must be names: quote off and on"),
         ({"agent": {"effort": "medium"}}, r"Unknown key\(s\) effort in agent"),
         ({"claude": {"run_usd": -1}}, "claude.run_usd must be 0, for no cap, or more"),
         ({"models": models(m={"agents_per_slot": 0})}, "models.m.agents_per_slot must be 1 or more"),
@@ -302,3 +323,17 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
 def test_invalid_configs_are_rejected(config_file, change, message):
     with pytest.raises(ValueError, match=message):
         load_config(config_file(**change))
+
+
+def test_a_local_model_takes_the_efforts_its_chat_template_names(config_file):
+    config = load_config(config_file(models=models(m={"efforts": ["off", "low", "high", "xhigh"], "effort": "high"})))
+    model = config.model("m")
+    assert isinstance(model, LocalModel) and model.efforts == ["off", "low", "high", "xhigh"]
+    check_effort("xhigh", ["m"], config.models, "hire")  # one of its own, which the default list lacks
+    with pytest.raises(ValueError, match=r"hire\.effort 'medium' does not suit m, which takes off, low, high, xhigh"):
+        check_effort("medium", ["m"], config.models, "hire")
+    assert efforts_of(model) == ["off", "low", "high", "xhigh"] and "efforts off, low, high, xhigh, high by" in (
+        efforts_text(model)
+    )
+    small = config.model("small")
+    assert isinstance(small, LocalModel) and small.efforts == ["low", "medium", "high"]  # unless it names its own

@@ -134,7 +134,7 @@ sequenceDiagram
     participant R as A user's runner
     participant A as Agent process
     participant M as Model
-    D->>R: start task 12 as worker-2 on qwen3.8-27b
+    D->>R: start task 12 as worker-2 on Qwen3.8-27B
     R->>A: starts it, as the runner's user
     A->>M: asks the model (a GPU pc, Claude or CERN)
     M-->>A: the reply, with tool calls
@@ -189,7 +189,7 @@ flowchart TD
     mine -- "no" --> takes["The subforum that asks<br/>takes the slot"]
 ```
 
-A running task is never stopped: the shares even out as tasks end, in minutes. With the 12 slots of qwen3.8-27b, for
+A running task is never stopped: the shares even out as tasks end, in minutes. With the 12 slots of Qwen3.8-27B, for
 example, while user A opens subforums 1 and 2 and user B opens 3:
 
 | | User A: 1 | User A: 2 | User B: 3 |

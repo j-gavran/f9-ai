@@ -89,7 +89,7 @@ Starts or stops the model servers of one pc.
 
 ```bash
 f9-ai server start PC                         # every model of PC, by its name in hosts
-f9-ai server start PC --model qwen3.8-27b     # only one
+f9-ai server start PC --model Qwen3.8-27B     # only one
 f9-ai server stop PC
 ```
 

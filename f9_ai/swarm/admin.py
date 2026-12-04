@@ -408,7 +408,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {
             "role": {"type": "string", "description": "A role or specialist of the crew tool, or a new role"},
             "model": {"type": "string", "description": "A model of the crew tool"},
-            "effort": {"type": "string", "description": "low, medium or high, up to max on Claude; else the model's"},
+            "effort": {"type": "string", "description": "One of the model's efforts in the crew tool; else its own"},
             "count": {"type": "integer", "description": "How many agents, named after the role (default 1)"},
             "name": {"type": "string", "description": "The name of a single agent"},
             "like": {"type": "string", "description": "For a new role: the role whose kind, tools and budgets it has"},

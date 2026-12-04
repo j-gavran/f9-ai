@@ -268,9 +268,7 @@ class EndpointClient:
         """Send `messages` and return the assembled reply, without thinking if not `think`."""
         extra: dict[str, Any] = {}
         if isinstance(self.spec, LocalModel):
-            kwargs = dict(self.spec.chat_template_kwargs(self.effort))
-            if not think:
-                kwargs["enable_thinking"] = False
+            kwargs = self.spec.chat_template_kwargs(self.effort, think)
             if kwargs:
                 extra["chat_template_kwargs"] = kwargs
         elif isinstance(self.spec, CernModel) and self.effort:

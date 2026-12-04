@@ -7,9 +7,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from f9_ai.agents import model as model_module
+from f9_ai.agents.model import Reply
 from f9_ai.compute import hosts, remote
 from f9_ai.compute.hosts import (
     BUSY,
@@ -542,6 +545,33 @@ def test_chat_template_kwargs_fill_in_the_effort():
     )
     assert model.chat_template_kwargs("medium") == {"effort": "medium", "think": True}
     assert model.chat_template_kwargs(None) == {"think": True}
+    # Without thinking: its lowest effort, and the switch off; a template may refuse the switch next to a higher one.
+    assert model.chat_template_kwargs("high", think=False) == {"effort": "low", "think": True, "enable_thinking": False}
+    assert model.chat_template_kwargs(None, think=False) == {"think": True, "enable_thinking": False}
+
+
+def test_a_request_without_thinking_goes_at_the_lowest_effort_of_the_model(monkeypatch):
+    model = LocalModel(
+        name="m",
+        family="f",
+        file="/m",
+        port=1,
+        hosts=[],
+        args=[],
+        template_kwargs={"reasoning_effort": "{effort}"},
+        efforts=["off", "low", "high"],
+        effort="high",
+    )
+    monkeypatch.setattr(model_module, "model_info", lambda root: ("m", 1000))
+    sent = []
+    monkeypatch.setattr(model_module, "stream_reply", lambda *args: sent.append(args[-1]) or Reply())
+    client = model_module.ModelClient(SimpleNamespace(root="http://pc", model=model), 100, effort="high")
+    client.chat([], [])
+    client.chat([], [], think=False)  # such as an agent's notes, before it hands its work off
+    assert sent == [
+        {"chat_template_kwargs": {"reasoning_effort": "high"}},
+        {"chat_template_kwargs": {"reasoning_effort": "off", "enable_thinking": False}},
+    ]
 
 
 def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(config_file, monkeypatch):

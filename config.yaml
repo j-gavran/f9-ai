@@ -32,8 +32,11 @@ ssh:
 # `vram_mib` is the GPU memory its server needs free to start, so two small servers can share a GPU; 0 means the
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
-# The 24 GB pcs serve qwen3.8-27b-dynamic-v31, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash,
-# nemotron-3.5-bolt-74b-a9b and inkling-2-mini (qwen3.8-27b and nanbeige4.3-33b are commented out below); of the 8 GB cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
+# The 24 GB pcs serve Qwen3.8-27B, Qwen4-35B-A3B, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash,
+# nemotron-3.5-bolt-74b-a9b and inkling-2-mini (nanbeige4.3-33b is commented out below). Qwen3.8-27B, Qwen4-35B-A3B,
+# nemotron-3.5-bolt-74b-a9b and inkling-2-mini each come twice: the plain name serves two agents at once, in two
+# slots that share the GPU, and NAME_long_context one agent with the longest context the GPU holds. Of the 8 GB
+# cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
 # (qwen3.5-9b, which pc02 and pc10 served, is commented out below): a pc serves the model a run asks for, and
 # another once that server has stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs
 # of different models starting together load on different pcs, and a pc that loads one model is not started on for
@@ -48,31 +51,7 @@ ssh:
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort the crew file fixes, or the Admin hires an agent at, wins over it, and `run --effort` over both.
 models:
-  # qwen3.8-27b, commented out 2026-11-13: qwen3.8-27b-dynamic-v31, the same model in a better quant and with MTP,
-  # serves two agents at once now, twice as fast. Uncomment the block to serve it again (docs/compute/models.md).
-  # qwen3.8-27b:
-  #   family: qwen
-  #   file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
-  #   port: 8080               # pc12 may serve it on 8080 from a server started by hand, with one slot
-  #   hosts: [pc12, pc13, pc14, pc16, pc18, pc04, pc17]
-  #   vram_mib: 24200            # measured 24.0 GB with 160k of context in two slots, and room to load: a clean 4090
-  #   fallbacks:                 # for a GPU with less free, such as one next to another user's small job
-  #     - {context: 131072, vram_mib: 22900}
-  #     - {context: 98304, vram_mib: 21800}
-  #   # Two slots of 80k each: two agents generate at once, 42 tok/s each and 82 in all against 46 for one, and
-  #   # each slot keeps its agent's transcript cached. They do not share their memory (no --kv-unified): with a
-  #   # shared pool, two long agents that did not fit together both failed, as llama.cpp fails every request
-  #   # in progress when the pool runs out. An agent hands its work off at 90% of its 80k.
-  #   # --cache-ram keeps up to 16 GiB of prompt caches in RAM, for the agents beyond the two slots.
-  #   args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}",
-  #          --jinja, -ngl, "99", -c, "163840", --parallel, "2", --cache-ram, "16384", -ub, "2048",
-  #          --cache-type-k, q8_0, --cache-type-v, q8_0,
-  #          --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
-  #          --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
-  #   template_kwargs: {reasoning_effort: "{effort}"}
-  #   effort: medium           # its reasoning effort, unless the agent or `run --effort` sets another: low,
-  #                            # medium or high. medium is much faster than high for routine tasks
-  qwen3.8-27b-dynamic-v31:
+  Qwen3.8-27B:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8089
@@ -82,15 +61,15 @@ models:
       - {context: 131072, vram_mib: 23700}   # measured 23.5 GB
       - {context: 114688, vram_mib: 23150}   # measured 22.9 GB
       - {context: 98304, vram_mib: 22600}    # measured 22.4 GB
-    # Qwen3.8-27B in Unsloth's Dynamic 3.1 quant (2026-11-11), UD-Q4_K_XL: 5-10% more accurate than its earlier
-    # quant of the same size, by Unsloth's measure, 0.3 GB smaller and 9% faster on prompts. With its MTP head as
-    # the draft, three tokens at a time, of which 50-63% are accepted: 92-106 tok/s, twice the 47 without it, on
-    # a 4090. Two slots of 72k each, as for glm-4.7-flash: two agents generate at once, 166 tok/s in all on short
-    # prompts and 116 with 32k of transcript each, against 80 to 90 when they take turns in one slot, and one
-    # alone as fast as before; an agent hands its work off at 90% of its 72k. Both slots draft. The draft needs
-    # 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to; and -ub 1024. It
-    # found all three codes hidden at 10%, 50% and 90% of 55k tokens. 160k in two slots does not fit next to the
-    # draft; two tokens drafted were 7% slower; without MTP, 160k in two slots gives 88 tok/s in all. Agents
+    # Qwen3.8-27B in Unsloth's Dynamic 3.1 quant (2026-11-11), UD-Q4_K_XL: 5-10% more accurate than its earlier quant of
+    # the same size, by Unsloth's measure, 0.3 GB smaller and 9% faster on prompts. With its MTP head as the draft,
+    # three tokens at a time, of which 50-63% are accepted: 92-106 tok/s, twice the 47 without it, on a 4090. Two slots
+    # of 72k each, as for glm-4.7-flash, where Qwen3.8-27B_long_context serves one agent with 144k: two agents generate
+    # at once, 166 tok/s in all on short prompts and 116 with 32k of transcript each, against 80 to 90 when they take
+    # turns in one slot, and one alone as fast as before; an agent hands its work off at 90% of its 72k. Both slots
+    # draft. The draft needs 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to;
+    # and -ub 1024. It found all three codes hidden at 10%, 50% and 90% of 55k tokens. 160k in two slots does not fit
+    # next to the draft; two tokens drafted were 7% slower; without MTP, 160k in two slots gives 88 tok/s in all. Agents
     # beyond the slots take turns, their transcripts kept in RAM (--cache-ram).
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "147456", --parallel, "2", --cache-ram, "16384", -ub, "1024",
@@ -101,6 +80,89 @@ models:
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium
+  Qwen3.8-27B_long_context:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/Qwen3.8-27B-UD-Q4_K_XL.gguf
+    port: 8092
+    hosts: [pc16, pc13, pc18, pc14, pc04, pc17, pc12]   # as Qwen3.8-27B's
+    vram_mib: 24000            # measured 23.6 GB, 23.7 GB at most with 135k of its 144k read, MTP's draft with it
+    fallbacks:                 # as Qwen3.8-27B's, which needs as much for the same context in two slots
+      - {context: 131072, vram_mib: 23700}
+      - {context: 114688, vram_mib: 23150}
+      - {context: 98304, vram_mib: 22600}
+    # Qwen3.8-27B for one agent with the whole 144k of a server, as Qwen3.8-27B's serves two at once with 72k each;
+    # its entry tells the model, the draft and the caches. 115 tok/s at the start of a task, 97 with 30k of
+    # transcript, 67 at 135k; filled to 135k, read at 1,900 tok/s, it found the three codes hidden at 10%, 50% and
+    # 90% of it. 160k does not fit next to the draft, in one slot as in two.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "147456", --parallel, "1", --cache-ram, "16384", -ub, "1024",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-mtp, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "512",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/MTP/mtp-Qwen3.8-27B-Q4_0.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0",
+           --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
+    template_kwargs: {reasoning_effort: "{effort}"}
+    effort: medium
+  Qwen4-35B-A3B:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    port: 8094
+    hosts: [pc04, pc14, pc13, pc18, pc16, pc17, pc12]
+    vram_mib: 24200            # measured 23.6 GB with 96k in each of its two slots, 23.7 GB at most
+    ram_mib: 20480             # RAM free on the pc to start: its engram and buffers, 12 GB, and 8 GiB of --cache-ram
+    fallbacks:
+      - {context: 163840, vram_mib: 23550}   # measured 23.1 GB at most
+      - {context: 131072, vram_mib: 22950}   # measured 22.5 GB at most
+    # Qwen4-35B-A3B for two agents at once: two slots of 96k, as Qwen4-35B-A3B_long_context's server serves one agent
+    # with 192k (its entry tells the model, the build, the engram and the caches). One alone generates as fast as
+    # there, 197 tok/s, 170 with 30k of transcript; two at once 241 in all, 233 with 30k each. Without the draft, 151
+    # alone and 191 for two at once with 30k each.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b12977/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "196608", --parallel, "2", --cache-ram, "8192", -ub, "512", --fit, "off",
+           -ot, per_layer_token_embd=CPU, --load-mode, "none", --lazy-mode, "off",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-mtp, --spec-draft-n-max, "2", -ctkd, q8_0, -ctvd, q4_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: ["off", low, high, xhigh]   # its chat template's; quoted, as YAML reads a bare off as false
+    effort: high             # its chat template's own default; off turns its thinking off
+  Qwen4-35B-A3B_long_context:
+    family: qwen
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    port: 8096
+    hosts: [pc04, pc14, pc13, pc18, pc16, pc17, pc12]   # as Qwen4-35B-A3B's
+    vram_mib: 24300            # measured 23.7 GB, 23.8 GB at most with 180k of its 192k read
+    ram_mib: 20480             # as Qwen4-35B-A3B's
+    fallbacks:
+      - {context: 163840, vram_mib: 23650}   # measured 23.2 GB at most
+      - {context: 131072, vram_mib: 23000}   # measured 22.5 GB at most
+    # Qwen4-35B-A3B (2026-12), Unsloth's UD-IQ4_XS, which Unsloth suggests for a 24 GB GPU: a mixture of 256 experts,
+    # 8 and a shared one active per token, 3B of its 35B parameters; Gated DeltaNet in 30 of its 40 layers, with a state
+    # of fixed size, and attention in the others; an MTP head, which drafts; and an engram, a table of 160M rows that it
+    # looks up by its last few tokens, 10.7 GiB of the 30 GiB, the file's second part. The engram stays in RAM: -ot
+    # keeps it on the CPU, and --load-mode none --lazy-mode off read it whole from ceph at the start, where llama.cpp
+    # would map the file and read the rows it needs from ceph as it goes. A server holds 12 GB of RAM once loaded, 14
+    # to 16 GB later with its prompt caches (--cache-ram 8192, against 16384 for the others). Cold from ceph it loads in
+    # 4.5 minutes, from the page cache in 10 s. It needs llama.cpp b12977 (docs/compute/llama.md).
+    # One slot of 192k: 197 tok/s at the start of a task, 170 with 30k of transcript, 109 at 180k; prompts are read at
+    # 6,900 tok/s, 5,700 at 180k. Filled to 180k, it found the three codes hidden at 10%, 50% and 90% of it. Its
+    # MTP head drafts two tokens at a time, as Unsloth advises, 54-56% of them accepted: 197 and 170 tok/s against 151
+    # and 129 without it; one token drafted gave 190 and 146, three 182 and 164.
+    # llama.cpp keeps its attention's cache whole, beside the compressed one that its indexer reads, and the draft a
+    # cache and scratch of its own, as large as the model's: 192k is what fits, with keys at 8 bits and values at 4,
+    # the draft's too (-ctkd, -ctvd). 1M would take 20 GiB of cache at 16 bits; 256k did not fit, nor did 192k with the
+    # values at 8 bits, which ran out of memory building its CUDA graph at the first reply.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b12977/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "8192", -ub, "512", --fit, "off",
+           -ot, per_layer_token_embd=CPU, --load-mode, "none", --lazy-mode, "off",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-mtp, --spec-draft-n-max, "2", -ctkd, q8_0, -ctvd, q4_0,
+           --temp, "1.0", --top-p, "0.95", --top-k, "20", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: ["off", low, high, xhigh]
+    effort: high
   gemma-4-31b:
     family: gemma
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/gemma-4-31B-it-qat-GGUF/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf
@@ -171,6 +233,25 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
     port: 8086
     hosts: [pc13, pc14, pc16, pc18, pc04, pc17, pc12]
+    vram_mib: 23300            # measured 22.8 GB at most with 128k in each of its two slots
+    fallbacks:                 # 64k less of context takes about 350 MB less
+      - {context: 196608, vram_mib: 22950}
+      - {context: 131072, vram_mib: 22600}
+    # Nemotron 3.5 Bolt for two agents at once: two slots of 128k, without a draft, as
+    # nemotron-3.5-bolt-74b-a9b_long_context's server serves one agent with 256k and NVIDIA's draft (its entry tells
+    # the model). One alone generates at 114 tok/s, 105 with 30k of transcript; two at once at 88 each, 172 in all,
+    # and 78 each, 142 in all, with 30k each. With the draft, two slots fit 32k each. Prompts are read at 4,250 tok/s.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "262144", --parallel, "2", --cache-ram, "16384", -ub, "512", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q8_0, --flash-attn, "on",
+           --temp, "1.0", --top-p, "0.95"]
+    template_kwargs: {enable_thinking: true, truncate_history_thinking: false}
+    effort: null             # thinking on; its chat template's medium_effort is not used
+  nemotron-3.5-bolt-74b-a9b_long_context:
+    family: nemotron
+    file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
+    port: 8093
+    hosts: [pc13, pc14, pc16, pc18, pc04, pc17, pc12]   # as nemotron-3.5-bolt-74b-a9b's
     vram_mib: 24300            # measured 24.0 GB with 256k of context and its draft
     fallbacks:
       - {context: 196608, vram_mib: 23950}   # measured 23.7 GB
@@ -179,13 +260,14 @@ models:
     # 74B parameters active, its experts at about 2 bits (IQ2_XXS, recovered by distillation), 22.0 GB in all. Its
     # few attention layers cache the context, its Mamba layers a fixed state. The sampling is NVIDIA's; the chat
     # template keeps its thinking across turns (truncate_history_thinking: false).
-    # NVIDIA's LiLiCorr draft for this build (a DFlash block drafter of 1.1B parameters, 1 GB, NVFP4, which
-    # llama.cpp runs on the 4090 with its own kernels) proposes two tokens at a time, 72-80% of them accepted: an
-    # agent with a 37k-token transcript gets 162-175 tok/s, against 102 without the draft and 137 for two slots
-    # without it together. Its whole 256k fits, in one slot. With a draft, llama.cpp keeps a Mamba state of about
-    # 165 MiB for each token it drafts, to undo the rejected ones, beside the draft's 1 GB: three drafted tokens
-    # ran out of memory on the first prompt, and two slots fit only 32k each. Hence -ub 128, which reads prompts at
-    # 2,200 tok/s. --fit off: llama.cpp's own fitting cannot size a DFlash draft, and aborts.
+    # NVIDIA's LiLiCorr draft for this build (a DFlash block drafter of 1.1B parameters, 1 GB, NVFP4, which llama.cpp
+    # runs on the 4090 with its own kernels) proposes two tokens at a time, 72-80% of them accepted: an agent with a
+    # 37k-token transcript gets 162-175 tok/s, against 102 without the draft; two agents at once, in
+    # nemotron-3.5-bolt-74b-a9b's two slots without it, 142 to 172 together. Its whole 256k fits, in one slot. With a
+    # draft, llama.cpp keeps a Mamba state of about 165 MiB for each token it drafts, to undo the rejected ones, beside
+    # the draft's 1 GB: three drafted tokens ran out of memory on the first prompt, and two slots fit only 32k each.
+    # Hence -ub 128, which reads prompts at 2,200 tok/s. --fit off: llama.cpp's own fitting cannot size a DFlash draft,
+    # and aborts.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "128", --fit, "off",
            --cache-type-k, q8_0, --cache-type-v, q8_0, --flash-attn, "on",
@@ -198,10 +280,30 @@ models:
     family: inkling
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
     port: 8090
-    hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: six models, five pcs
+    hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: more models than pcs
+    vram_mib: 23650            # measured 23.1 GB with 64k in each of its two slots and its draft, 23.2 GB at most
+    # Inkling 2 Mini for two agents at once: two slots of 64k, as inkling-2-mini_long_context's server serves one
+    # agent with 192k (its entry tells the model, the build and the draft). Each generates at 67 to 72 tok/s, 133 in
+    # all, at the start of a task as with 30k of transcript, against 113 for one alone, which is as fast as on one
+    # slot: its agents spend a third to half of their time in tools, and the other one uses the GPU meanwhile.
+    # The cache stays f16 (a q8_0 cache is slower on this model), -ub 256, the DSpark draft drafts three tokens in each
+    # slot; 64k each is what fits next to the second slot's scratch, which grows with its context.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "131072", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "256", --flash-attn, "on",
+           --spec-type, draft-dspark, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "128",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/dspark-Inkling-2-Mini-Q8_0.gguf,
+           --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    effort: medium           # low, medium or high: 0.2, 0.7 or 0.9 of its chat template's scale, whose own default is
+                             # 0.9; medium is faster for routine tasks
+  inkling-2-mini_long_context:
+    family: inkling
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
+    port: 8091
+    hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # as inkling-2-mini's
     vram_mib: 24250            # measured 23.8 GB at most, with up to 178k of its 192k read, its draft with it
-    ram_mib: 40960             # RAM free on the pc to start: its 32 GiB of --cache-ram, its buffers and room to spare
-    agents_per_slot: 2         # two agents take turns on its one slot: the GPU works while one of them runs a tool
     fallbacks:
       - {context: 163840, vram_mib: 23050}   # measured 22.3 GB loaded
       - {context: 131072, vram_mib: 21750}   # measured 21.0 GB loaded
@@ -226,8 +328,9 @@ models:
     # 30k of transcript, 91 at 100k, 67 at 178k; two, which Unsloth advises for this build, were as fast at the start
     # and slower after, and 94 tok/s without a draft. A prompt is read at 2,700 tok/s, 2,200 at 178k. Filled
     # to 178k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
-    # third to half of their time in tools, with the GPU idle: two take turns on the slot now, and the one that waits
-    # keeps its transcript in RAM, 88 KiB a token (10.4 GB at 121k), so 32 GiB of --cache-ram hold two of up to 190k.
+    # third to half of their time in tools, with the GPU idle: inkling-2-mini serves two of them at once, in two
+    # slots, and this one serves one agent with its whole context. Two agents taking turns on its one slot, as it once
+    # served them, kept the transcript of the one that waits in RAM, 88 KiB a token (10.4 GB at 121k).
     # llama.cpp keeps a slot whose start matches a request by more than --slot-prompt-similarity, 0.10 by default,
     # and reads the rest again without looking in that cache: two agents of a swarm share a long start, 19k of 35k and
     # 70k, so each switch read 30k to 74k tokens again, 4 of 10 minutes of a GPU. At 0.9 a switch saves the transcript
@@ -236,7 +339,7 @@ models:
     # reasoning_effort, which no request without thinking turns off (enable_thinking means nothing to it).
     binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
-           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "32768", --slot-prompt-similarity, "0.9",
+           --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "256", --flash-attn, "on",
            --spec-type, draft-dspark, -ngld, "99", --spec-draft-n-max, "3", --spec-draft-n-ubatch, "128",
            -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/dspark-Inkling-2-Mini-Q8_0.gguf,
@@ -352,7 +455,7 @@ models:
     request: {reasoning_effort: "{effort}"}
   cern-qwen3.8-27b:
     backend: cern
-    family: qwen             # the model of qwen3.8-27b, at full precision
+    family: qwen             # the model of Qwen3.8-27B, at full precision
     id: qwen3.8-27b-fp16
     context: 98304
     max_tokens: 32768
@@ -409,7 +512,7 @@ hosts:
 
 # The defaults of `f9-ai run`, and the settings of every request of an agent to a local model.
 agent:
-  models: [qwen3.8-27b-dynamic-v31]  # tried without --model, the first with a free slot; Claude ones cost money
+  models: [Qwen3.8-27B]  # tried without --model, the first with a free slot; Claude ones cost money
   mode: read                 # none, read, write or full
   max_turns: 40              # model turns per run
   max_tokens: 32768          # output tokens per model turn

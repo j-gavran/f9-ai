@@ -41,7 +41,7 @@ ninja -j 30 llama-server
 ```
 
 `GGML_CUDA_FA_QUANTS` names the pairs of key and value cache types whose FlashAttention kernels for generating
-are compiled: llama.cpp's four, and q8_0-q4_0, the caches of qwen3.8-27b-dynamic-v31. Without its kernel, a
+are compiled: llama.cpp's four, and q8_0-q4_0, the caches of Qwen3.8-27B. Without its kernel, a
 server converts its whole cache to f16 at every token it generates, and says so once in its log: `no
 FlashAttention vector kernel compiled for K/V types q8_0-q4_0, converting K and V to f16 instead (slow)`. A model
 with other cache types needs its pair added here.
@@ -88,12 +88,29 @@ git pull
 then build and install as above, and rerun the [measurements](models.md#measured) of the models you use:
 a new llama.cpp can change the memory a model takes, and the `vram_mib` of each model must stay above it.
 
+## A newer build, for Qwen4
+
+Qwen4-35B-A3B needs a llama.cpp newer than b12189: its architecture, `qwen4exp`, with its engram, a table of 11
+GB that it looks n-grams of the text up in, and its MTP head. It runs on release **b12977** (December 2026), in
+`llama.cpp/portable-b12977/llama-server`, which its `binary` in `config.yaml` names; the other models keep b12189
+until each is measured on the newer build. Build it as above, with the same flags, from a worktree of the checkout
+on ceph at that tag, so that the checkout itself stays at the build in use:
+
+```bash
+src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp
+git -C $src fetch --tags origin && git -C $src worktree add /data0/$USER/llama-src-b12977 b12977
+mkdir -p /data0/$USER/llama-build-b12977 && cd /data0/$USER/llama-build-b12977
+cmake -S /data0/$USER/llama-src-b12977 -B . -G Ninja ...   # the flags of the build above
+ninja -j 30 llama-server
+mkdir -p $src/portable-b12977 && cp bin/llama-server $src/portable-b12977/
+```
+
 ## Unsloth's build, for Inkling 2
 
 Inkling 2 Mini needs code that upstream llama.cpp does not have yet: its looped layers, its attention and its
 DSpark draft model. Unsloth merges those pull requests into a release of its own, such as **b12651-mix-c7059d6**,
-and publishes the merged source with it; its git branch alone does not have them. So `inkling-2-mini` runs on its
-own build, which its `binary` in `config.yaml` names, and the other models keep the build above. Build it the same
+and publishes the merged source with it; its git branch alone does not have them. So `inkling-2-mini` and
+`inkling-2-mini_long_context` run on its own build, which their `binary` in `config.yaml` names. Build it the same
 way, from that source, with the web page of the server left out (`-DLLAMA_USE_PREBUILT_UI=OFF`: the build would
 fetch it, and fails on a source archive). Unpack each release into a folder of its own: the CUDA part of the build
 compiles every `.cu` file in its folders, so a release unpacked over another also builds the files it dropped.

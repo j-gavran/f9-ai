@@ -21,7 +21,7 @@ from f9_ai.agents.claude import EFFORTS, ClaudeModel
 from f9_ai.agents.tools import MODE_TOOLS, ToolError, Tools, ToolsConfig, truncate
 from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern.gateway import CernModel, ready
-from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
+from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config
 from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.log import logger
@@ -905,7 +905,7 @@ def efforts_text(model: Any) -> str:
     elif isinstance(model, CernModel):
         levels = model.efforts
     else:
-        levels = LOCAL_EFFORTS if model.effort is not None else ()  # a template that reads one, else none
+        levels = model.efforts if model.effort is not None else ()  # a template that reads one, else none
     if not levels:
         return "no effort levels"
     own = f", {model.effort} by default" if model.effort else ""

@@ -18,7 +18,7 @@ from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.board_graph.graph import WorkGraph, edge_state, input_state, work_graph
 from f9_ai.board_graph.reading import SHOWN, frontier_text, held_lines, node_text, numbers_text, result_text
 from f9_ai.cern.gateway import CernModel, ready
-from f9_ai.compute.hosts import LOCAL_EFFORTS, LocalModel
+from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, check_effort
 from f9_ai.swarm.allocations import taken_out
 from f9_ai.swarm.board import URGENT, Board, BoardError, counted, mentioned, plural, task_ref, tool_counts
@@ -249,7 +249,7 @@ def efforts_of(model: Any) -> list[str]:
         return list(EFFORTS)
     if isinstance(model, CernModel):
         return list(model.efforts)
-    return list(LOCAL_EFFORTS) if model.effort is not None else []
+    return list(model.efforts) if model.effort is not None else []
 
 
 def capacity_of(model: LocalModel, report: list[dict[str, Any]], out: dict[str, list[str]], skip: list[str]) -> int:
@@ -831,7 +831,7 @@ class Crew:
                     where += (
                         f"; the masters' budget lets at most {cap} of its agents work at once, in all the subforums"
                     )
-                efforts = "low, medium or high"
+                efforts = ", ".join(model.efforts)
             if offer.effort:
                 effort = f"effort {offer.effort}"
             elif not efforts or (model.effort is None and isinstance(model, LocalModel)):

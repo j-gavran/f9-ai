@@ -60,9 +60,9 @@ that holds what others must not read. A copy is removed a day after its agent en
 
 ```bash
 f9-ai chat                          # pick a model from the list
-f9-ai chat --model qwen3.8-27b      # or name it
+f9-ai chat --model Qwen3.8-27B      # or name it
 f9-ai chat --model cern-glm-5.3-flash -C ~/proj -- --resume
-f9-ai chat --model qwen3.8-27b --window 65536      # the tokens of one request, which it compacts before
+f9-ai chat --model Qwen3.8-27B --window 65536      # the tokens of one request, which it compacts before
 ```
 
 It opens Claude Code's terminal, and it works as Claude Code does: the same commands, tools, permissions and
@@ -83,7 +83,7 @@ installed, see [Setup](install.md).
 
 **Its window.** Claude Code compacts the conversation before it fills the context of one request: it keeps the
 room of its longest reply free, and some more. A local model's server shares its context between its slots, such as
-qwen3.8-27b's two, 81,920 tokens each on a free GPU, so the chat says at its start how many tokens one request of
+Qwen3.8-27B's two, 73,728 tokens each on a free GPU, so the chat says at its start how many tokens one request of
 its model holds: those of the model's servers that run now, else a free GPU's; `--window` sets it. On a local
 model the chat also leaves out the tools of Claude Code's background work, cron, worktrees and teams, some 10,000
 tokens of every request, and keeps replies under 16,384 tokens. No model of the endpoint runs Claude Code's web
@@ -145,7 +145,7 @@ f9-ai endpoint --vscode      # or written into VS Code's settings here, when VS 
 - **Paste them:** in VS Code, run **Chat: Manage Language Models**, then **Add Models** and **Custom Endpoint**. It
   asks for a name, such as `F9 AI`; an API key: any word, such as `f9`, as the endpoint knows you by your user;
   and the API type: **Chat Completions**. In the `chatLanguageModels.json` it then opens, put what `--json` prints
-  in place of its new entry. Its models then show in the chat's model picker as `qwen3.8-27b (F9, local)`,
+  in place of its new entry. Its models then show in the chat's model picker as `Qwen3.8-27B (F9, local)`,
   `cern-glm-5.3-flash (F9, CERN)` and so on, each with the tokens of one request on a free GPU, and tools.
 - **F9 AI's tools**, its knowledge base, ATLAS Search and agents, in the chat's Agent mode: run
   `f9-ai endpoint --tools` on the pc. It adds their server, `f9-ai mcp`, to `~/.copilot/mcp-config.json`
@@ -156,7 +156,7 @@ f9-ai endpoint --vscode      # or written into VS Code's settings here, when VS 
 - **Over Remote-SSH**, VS Code keeps its settings on your laptop, not on the pc: paste them there, as above. If its
   chat does not reach the endpoint, forward port 8095 in VS Code's Ports view.
 - **Without a GitHub account**, VS Code's titles and commit messages take a model of its own: set
-  `chat.utilityModel` and `chat.utilitySmallModel` to models of F9 AI, such as qwen3.8-27b.
+  `chat.utilityModel` and `chat.utilitySmallModel` to models of F9 AI, such as Qwen3.8-27B.
 - **Claude Code** on a model of F9 AI: `f9-ai chat`.
 - **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, any key,
   and a model of `f9-ai endpoint`.

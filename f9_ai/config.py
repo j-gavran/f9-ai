@@ -14,7 +14,7 @@ from f9_ai.agents.tools import ToolsConfig
 from f9_ai.atlas.search import AtlasConfig
 from f9_ai.cern.gateway import CernConfig, CernModel
 from f9_ai.compute.docling import DoclingConfig
-from f9_ai.compute.hosts import LOCAL_EFFORTS, Host, HostConfig, LocalModel, ServerConfig
+from f9_ai.compute.hosts import Host, HostConfig, LocalModel, ServerConfig
 from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
 from f9_ai.swarm.lifecycle import SWARM_FILES, SwarmConfig
@@ -201,8 +201,8 @@ def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
 
 
 def check_effort(effort: str | None, names: list[str], models: dict[str, Model], where: str) -> None:
-    """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local ones fewer, and
-    CERN ones those of their config.
+    """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local and CERN ones those
+    of their config.
     """
     if effort is None:
         return
@@ -210,10 +210,8 @@ def check_effort(effort: str | None, names: list[str], models: dict[str, Model],
         model = models[name]
         if isinstance(model, ClaudeModel):
             allowed: tuple[str, ...] | list[str] = EFFORTS
-        elif isinstance(model, CernModel):
-            allowed = model.efforts
         else:
-            allowed = LOCAL_EFFORTS
+            allowed = model.efforts
         if effort not in allowed:
             takes = ", ".join(allowed) or "no effort levels"
             raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {takes}.")

@@ -105,8 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-tokens", type=int, help="max output tokens per turn")
     run.add_argument(
         "--effort",
-        help="reasoning effort: low, medium or high, on Claude also xhigh or max, on a CERN model those of its "
-        "config (default: the model's)",
+        help="reasoning effort, one of the model's: low to max on Claude, those of its config on a local or CERN "
+        "model (default: the model's)",
     )
     run.add_argument("--allow-outside", action="store_true", help="allow edits outside the working directory")
     run.add_argument("--no-guard", action="store_true", help="disable the bash command guard")

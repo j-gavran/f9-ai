@@ -14,14 +14,18 @@ a pc that loads one model is not started on for another. The context of each is 
 
 | Name | Model | Build | GPU it needs | Role in a swarm |
 |---|---|---|---|---|
-| `qwen3.8-27b` | Qwen3.8-27B | Unsloth UD-Q4_K_XL, 17.9 GB | 24 GB | the default: workers, reviewers, staff |
-| `qwen3.8-27b-dynamic-v31` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | for crews that pick it: twice as fast, one agent at a time with 144k |
+| `Qwen3.8-27B` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | the default of `f9-ai run`: two agents at once, 72k each |
+| `Qwen3.8-27B_long_context` | Qwen3.8-27B | the same | 24 GB | one agent with 144k |
+| `Qwen4-35B-A3B` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM; on [llama.cpp b12977](llama.md#a-newer-build-for-qwen4) | 24 GB, and 20 GB of RAM | for crews that pick it: two agents at once, 96k each |
+| `Qwen4-35B-A3B_long_context` | Qwen4-35B-A3B | the same | 24 GB, and 20 GB of RAM | one agent with 192k |
 | `gemma-4-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | 24 GB | for crews that pick it |
 | `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
 | `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
-| `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | for crews that pick it |
-| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: the longest context with its whole speed |
+| `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | 24 GB | for crews that pick it: two agents at once, 128k each |
+| `nemotron-3.5-bolt-74b-a9b_long_context` | Nemotron-3.5-Bolt-74B-A9B | the same, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | one agent with 256k |
+| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: two agents at once, 64k each |
+| `inkling-2-mini_long_context` | Inkling 2 Mini | the same | 24 GB | one agent with 192k |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
@@ -42,9 +46,17 @@ Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and d
 Qwen3.8-27B, which then took all of them; it stays the default of `f9-ai run` and of the crew the website
 suggests.
 Since each subforum's owner picks the models of its crew, the others are back for the crews that pick them,
-with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B and Thinking Machines' Inkling 2 Mini. Their
-licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige and Inkling models, MIT for GLM-4.7-Flash, OpenMDW-1.1 for Nemotron, commercial use allowed for all.
+with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B, Thinking Machines' Inkling 2 Mini and
+Qwen4-35B-A3B. Their licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige and Inkling models, MIT for GLM-4.7-Flash,
+OpenMDW-1.1 for Nemotron, commercial use allowed for all.
 A review goes to another agent than the author: one on a model of another family when one is free.
+
+Qwen3.8-27B, Qwen4-35B-A3B, Nemotron and Inkling each come twice, as two entries of the same model. The plain name
+serves two agents at once on a GPU, each in a slot of its own with half of the context the GPU holds; the name with
+`_long_context` serves one agent with all of it. Agents spend a third to half of their time in tools, while their
+GPU waits: in two slots the other agent uses it meanwhile, so two agents together do more on one GPU than one
+does. An agent hands its work off when its slot is nearly full, so a task whose transcript grows long, such as one
+that reads many files, gets more done on the long one.
 
 The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are smaller
 than the plain Q4_K_M builds. Nanbeige's IQ4_XS build is made with an importance matrix, close to Q4_K_M in
@@ -58,57 +70,71 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 
 | Model | Context of an agent | GPU memory | Speed |
 |---|---|---|---|
-| `qwen3.8-27b` | 160k, shared by two slots | 24.0 GB | 46 tok/s alone, 42 each and 82 in all with two at once; 32 at 140k of context |
-| `qwen3.8-27b-dynamic-v31` | 144k, one slot; K cache q8_0, V q4_0 | 23.7 GB | 92 to 106 tok/s: MTP drafts three tokens, 50-63% accepted |
+| `Qwen3.8-27B` | 144k in two slots of 72k; K cache q8_0, V q4_0; MTP drafts three tokens at a time | 24.1 GB | 92 to 106 tok/s alone, 50-63% of the drafts accepted; two at once 166 in all, 116 with 32k each |
+| `Qwen3.8-27B_long_context` | 144k, one slot; the same caches and draft | 23.7 GB | 115 tok/s, 97 with a 30k-token transcript, 67 at 135k |
+| `Qwen4-35B-A3B` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.7 GB | 197 tok/s alone, 170 with a 30k-token transcript, 54-56% of the drafts accepted; two at once 241 in all, 233 with 30k each; 151 alone without the draft |
+| `Qwen4-35B-A3B_long_context` | 192k, one slot; the same caches and draft | 23.8 GB | 197 tok/s, 170 with a 30k-token transcript, 109 at 180k; prompts read at 6,900 tok/s, 5,700 at 180k |
 | `gemma-4-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
 | `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
 | `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
-| `nemotron-3.5-bolt-74b-a9b` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
-| `inkling-2-mini` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.8 GB | 113 tok/s, 116 with a 30k-token transcript, 91 at 100k, 67 at 178k; 94 without the draft |
+| `nemotron-3.5-bolt-74b-a9b` | 256k in two slots of 128k, without a draft | 22.8 GB | 114 tok/s alone, 105 with a 30k-token transcript; two at once 172 in all, 142 with 30k each |
+| `nemotron-3.5-bolt-74b-a9b_long_context` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
+| `inkling-2-mini` | 128k in two slots of 64k; f16 cache; DSpark drafts three tokens at a time | 23.2 GB | 113 tok/s alone, 111 with a 30k-token transcript; two at once 133 in all, with 30k each too |
+| `inkling-2-mini_long_context` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.8 GB | 113 tok/s, 116 with a 30k-token transcript, 91 at 100k, 67 at 178k; 94 without the draft |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
-- Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to
-  another user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: qwen3.8-27b
-  128k or 96k, nanbeige4.3-33b 48k or 40k, nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini 160k or 128k. A server starts with the largest context the free memory
-  holds, and tries the next when it runs out of memory while loading; agents read the context from their
-  server. Qwen3.8-27B at 160k read a 140k-token prompt in 79 s, its memory unchanged, and recalled a fact from
-  its first line; Nanbeige4.3-33B did the same with 48k in 27 s, and Inkling 2 Mini, filled to 178k, found three codes
-  hidden at 10%, 50% and 90% of it, read in 81 s, and took three more turns.
-- **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b, nemotron-3.5-bolt-74b-a9b and
-  inkling-2-mini: an
+- Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to another
+  user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: Qwen3.8-27B and
+  Qwen3.8-27B_long_context 128k, 112k or 96k, both Qwen4-35B-A3B 160k or 128k, nanbeige4.3-33b 48k or 40k, both
+  nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini_long_context 160k or 128k. A server starts with the largest
+  context the free memory holds, and tries the next when it runs out of memory while loading; agents read the context
+  from their server. Qwen3.8-27B_long_context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at
+  10%, 50% and 90% of it; Qwen4-35B-A3B_long_context did the same at 180k, read at 5,700 tok/s; Nanbeige4.3-33B
+  recalled a fact from the first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three
+  codes, read in 81 s, and took three more turns.
+- **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and every `_long_context` model: an
   agent gets the whole context, and a second agent's request waits for the first's.
-- **Two slots** on the qwen and GLM servers, each with half of the context (`--parallel 2`): 80k on qwen3.8-27b,
-  99k on glm-4.7-flash. On qwen3.8-27b, two agents generate at once at 42 tok/s each, 82 in all,
-  against 46 for one alone, and each slot keeps its own agent's transcript cached, so two agents taking
-  turns read nothing again. A prompt is read at about 2,200 tokens a second, one or two at once.
+- **Two slots** on the servers of Qwen3.8-27B, Qwen4-35B-A3B, glm-4.7-flash, nemotron-3.5-bolt-74b-a9b and
+  inkling-2-mini, each with half of the context (`--parallel 2`): 72k on Qwen3.8-27B, 96k on Qwen4-35B-A3B, 99k
+  on glm-4.7-flash, 128k on nemotron-3.5-bolt-74b-a9b and 64k on inkling-2-mini. Two agents generate at once, each
+  slower than one alone, but 1.2 to 1.8 times as much in all, and each slot keeps its own agent's transcript cached,
+  so two agents taking turns read nothing again.
   The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the other's
   context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
   with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
-  way. With fixed slots an agent hands its work off at 85% of its own slot instead; in the swarms so far, 7% of
-  the tasks of qwen3.8-27b grew past 80k.
-- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), inkling-2-mini 32 GiB: when an
+  way. With fixed slots an agent hands its work off at 90% of its own slot instead; in the swarms so far, 7% of
+  the tasks of Qwen3.8-27B grew past 80k.
+- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), Qwen4-35B-A3B's 8 GiB: when an
   agent's turn comes after another agent's, and its slot served the other one, its transcript comes back from RAM
-  instead of being read again. Two agents take turns on inkling-2-mini's one slot (`agents_per_slot: 2`), as its
-  agents spent a third to half of their time in tools with the GPU idle; its transcripts take 88 KiB a token in RAM,
-  so 32 GiB hold two of up to 190k. Its server needs 40 GiB of RAM free to start (`ram_mib`), and stops when the
-  pc has less than 8 GiB left (`server.min_ram_available_mib`). With `--slot-prompt-similarity 0.9`, a switch
-  between its two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share
-  a long start kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm with more agents than slots read a third of its prompts
-  again. On a pc whose owner needs its RAM, the caches can be off (`server.cache_ram_mib: 0` in its entry of
-  `hosts`): a server there takes about 16 GB less, and reads a transcript again when its slot served another agent.
+  instead of being read again. With `--slot-prompt-similarity 0.9`, as Inkling's servers have it, a switch between
+  two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share a long start
+  kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm with
+  more agents than slots read a third of its prompts again. On a pc whose owner needs its RAM, the caches can be off
+  (`server.cache_ram_mib: 0` in its entry of `hosts`): a server there takes about 16 GB less, and reads a transcript
+  again when its slot served another agent.
+- Qwen4-35B-A3B's servers keep its engram in RAM, 10.7 GiB, read whole from ceph at the start (`--load-mode none
+  --lazy-mode off`): by default llama.cpp would map the file and read the rows the model needs from ceph as it goes.
+  A server holds 12 GB of RAM once loaded and up to 20 GB with its prompt caches: it needs that much available to
+  start (`ram_mib`), and stops when the pc has less than 8 GiB left (`server.min_ram_available_mib`).
 - Every chat model returns parsed tool calls and its reasoning.
 - Loading a model takes 6 to 40 s when the pc has the file in its page cache, and 3 to more than 5
-  minutes when it reads it cold from ceph, longer on a busy pc.
+  minutes when it reads it cold from ceph, longer on a busy pc: Qwen4-35B-A3B, 32 GB, took 4.5 minutes.
 
 ## Why long contexts fit
 
 Most layers of the Qwen and Gemma models do not keep a cache that grows with the context; all of Nanbeige's do.
 
 - **Qwen3.8-27B** has full attention in only 16 of its 64 layers (`full_attention_interval = 4`), with 4
-  key-value heads of 256 dimensions. At 8 bits that is about 35 KB per token of context, so 160k tokens
-  cost 5.6 GB.
+  key-value heads of 256 dimensions. With the keys at 8 bits and the values at 4, that is about 27 KB per token of
+  context, so 144k cost 3.9 GB, next to its draft's 2.2 GB.
+- **Qwen4-35B-A3B** attends in 10 of its 40 layers, with 2 key-value heads of 256 dimensions, and runs Gated
+  DeltaNet in the others, whose state has a fixed size. Its attention also keeps a compressed cache, a quarter as
+  long, in which an indexer picks the 2,048 entries each token attends to. llama.cpp keeps both caches, 10.8 KiB a
+  token with the keys at 8 bits and the values at 4, and its MTP head, a layer of its own, a cache of 1.1 KiB a token
+  and scratch memory as large as the model's, 0.8 GB at 192k. Next to its 18.8 GiB of weights on the GPU, 192k fit;
+  its 1M would take 20 GiB of cache at 16 bits alone. Its engram stays in RAM, see above.
 - **Gemma 4 31B** has global attention in 10 of its 60 layers and a 1024-token sliding window in the
   others: about 44 KB per token, plus a fixed amount per slot.
 - **Gemma 4 26B-A4B** has global attention in 5 of its 30 layers: about 11 KB per token, so 256k fit in
@@ -122,18 +148,18 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
   the GPU: with any draft, llama.cpp keeps a Mamba state of about 165 MiB for each token drafted, to undo those
   rejected, so it drafts two tokens, in one slot, with `-ub 128`. Three drafted tokens ran out of memory, and two
   slots held only 32k each.
-- **Inkling 2 Mini** is a mixture of 128 experts whose middle 12 of 24 layers run three times: 48 layer passes,
-  of which 8 attend to the whole context, with 8 key-value heads of 128 dimensions, and the others to a window of
-  1024 tokens: 32 KiB per token at 16 bits. Its attention adds a bias by relative position, which llama.cpp's
-  banded FlashAttention computes without writing it out, but only with a 16-bit cache in a single stream. With a
-  q8_0 cache, the bias of a batch of prompt tokens against the whole context needed 17.7 GB more, and two slots
-  fall back to the same path; so one slot, a 16-bit cache, and batches of 256 tokens (`-ub 256`), as the scratch
-  memory grows with the batch times the context. Next to Unsloth's UD-IQ4_XS, 15.7 GB, 192k fit; its UD-Q4_K_XL,
-  as close to the 8-bit weights by Unsloth's measure (mean KLD 0.0107 against 0.0109) and 1.9 GB larger, left room
-  for 144k. The model takes 1M, but no GPU of 24 GB does: its cache alone would take 34 GB. More than 192k fits with
-  some of its experts on the CPU: with those of its last 4 layers, 256k ran at 45 to 58 tok/s and read prompts at
-  half the speed, and failed at 165k for lack of scratch; with those of its 12 layers that run once, 352k ran at 38
-  to 48 tok/s.
+- **Inkling 2 Mini** is a mixture of 128 experts whose middle 12 of 24 layers run three times: 48 layer passes, of
+  which 8 attend to the whole context, with 8 key-value heads of 128 dimensions, and the others to a window of 1024
+  tokens: 32 KiB per token at 16 bits. Its attention adds a bias by relative position, which llama.cpp's banded
+  FlashAttention computes without writing it out, but only with a 16-bit cache in a single stream. With a q8_0 cache,
+  the bias of a batch of prompt tokens against the whole context needed 17.7 GB more, and two slots fall back to the
+  same path; so a 16-bit cache and batches of 256 tokens (`-ub 256`), as the scratch memory grows with the batch
+  times the context, and 64k in each of two slots, or 192k in one. Next to Unsloth's UD-IQ4_XS, 15.7 GB, 192k fit;
+  its UD-Q4_K_XL, as close to the 8-bit weights by Unsloth's measure (mean KLD 0.0107 against 0.0109) and 1.9 GB
+  larger, left room for 144k. The model takes 1M, but no GPU of 24 GB does: its cache alone would take 34 GB. More
+  than 192k fits with some of its experts on the CPU: with those of its last 4 layers, 256k ran at 45 to 58 tok/s and
+  read prompts at half the speed, and failed at 165k for lack of scratch; with those of its 12 layers that run once,
+  352k ran at 38 to 48 tok/s.
 
 ## Adding a model
 

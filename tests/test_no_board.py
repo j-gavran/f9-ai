@@ -726,6 +726,8 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         agents.start(ME, {**write, "copy": copy("0000000000bb"), "subdir": "../x"})
     with pytest.raises(BoardError, match="no chat model nope"):
         agents.start(ME, {"task": "x", "model": "nope", "mode": "none"})
+    with pytest.raises(BoardError, match=r"hire_agent\.effort 'huge' does not suit claude, which takes low"):
+        agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "effort": "huge"})
     research = agents.start(
         ME, {"task": "Read the charm papers.", "model": "claude", "mode": "none", "client": "VS Code"}
     )
