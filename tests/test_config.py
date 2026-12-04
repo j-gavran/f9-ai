@@ -21,22 +21,22 @@ def test_repo_config_loads():
         served[host.name] = list(host.servers)
     big = [
         "Qwen3.8-27B",
-        "Qwen3.8-27B_long_context",
+        "Qwen3.8-27B-long-context",
         "Qwen4-35B-A3B",
-        "Qwen4-35B-A3B_long_context",
+        "Qwen4-35B-A3B-long-context",
         "gemma-4-31b",
         "gemma-4-26b-a4b",
         "glm-4.7-flash",
         "nemotron-3.5-bolt-74b-a9b",
-        "nemotron-3.5-bolt-74b-a9b_long_context",
+        "nemotron-3.5-bolt-74b-a9b-long-context",
         "inkling-2-mini",
-        "inkling-2-mini_long_context",
+        "inkling-2-mini-long-context",
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
     for name in big:  # two options of a model: two agents at once, or one with the longest context
-        if name.endswith("_long_context"):
-            plain, long = config.models[name.removesuffix("_long_context")], config.models[name]
+        if name.endswith("-long-context"):
+            plain, long = config.models[name.removesuffix("-long-context")], config.models[name]
             assert isinstance(plain, LocalModel) and isinstance(long, LocalModel) and plain.file == long.file
             parallel = [model.args[model.args.index("--parallel") + 1] for model in (plain, long)]
             assert parallel == ["2", "1"] and plain.agents_per_slot == long.agents_per_slot == 1, name

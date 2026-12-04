@@ -35,7 +35,7 @@ ssh:
 # The 24 GB pcs serve Qwen3.8-27B, Qwen4-35B-A3B, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash,
 # nemotron-3.5-bolt-74b-a9b and inkling-2-mini (nanbeige4.3-33b is commented out below). Qwen3.8-27B, Qwen4-35B-A3B,
 # nemotron-3.5-bolt-74b-a9b and inkling-2-mini each come twice: the plain name serves two agents at once, in two
-# slots that share the GPU, and NAME_long_context one agent with the longest context the GPU holds. Of the 8 GB
+# slots that share the GPU, and NAME-long-context one agent with the longest context the GPU holds. Of the 8 GB
 # cards, pc02, pc10 and pc11 serve the embedding model and granite-docling-258m, which reads PDFs, alone
 # (qwen3.5-9b, which pc02 and pc10 served, is commented out below): a pc serves the model a run asks for, and
 # another once that server has stopped, idle for `idle_timeout`. Each model lists the pcs in another order, so runs
@@ -64,7 +64,7 @@ models:
     # Qwen3.8-27B in Unsloth's Dynamic 3.1 quant (2026-11-11), UD-Q4_K_XL: 5-10% more accurate than its earlier quant of
     # the same size, by Unsloth's measure, 0.3 GB smaller and 9% faster on prompts. With its MTP head as the draft,
     # three tokens at a time, of which 50-63% are accepted: 92-106 tok/s, twice the 47 without it, on a 4090. Two slots
-    # of 72k each, as for glm-4.7-flash, where Qwen3.8-27B_long_context serves one agent with 144k: two agents generate
+    # of 72k each, as for glm-4.7-flash, where Qwen3.8-27B-long-context serves one agent with 144k: two agents generate
     # at once, 166 tok/s in all on short prompts and 116 with 32k of transcript each, against 80 to 90 when they take
     # turns in one slot, and one alone as fast as before; an agent hands its work off at 90% of its 72k. Both slots
     # draft. The draft needs 2.2 GB, so the V cache is q4_0 and K stays q8_0, which decides what the model attends to;
@@ -80,7 +80,7 @@ models:
            --reasoning-preserve, --chat-template-kwargs, '{"reasoning_effort":"high"}']
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium
-  Qwen3.8-27B_long_context:
+  Qwen3.8-27B-long-context:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen3.8-27B-GGUF-dynamic-v31/Qwen3.8-27B-UD-Q4_K_XL.gguf
     port: 8092
@@ -113,7 +113,7 @@ models:
     fallbacks:
       - {context: 163840, vram_mib: 23550}   # measured 23.1 GB at most
       - {context: 131072, vram_mib: 22950}   # measured 22.5 GB at most
-    # Qwen4-35B-A3B for two agents at once: two slots of 96k, as Qwen4-35B-A3B_long_context's server serves one agent
+    # Qwen4-35B-A3B for two agents at once: two slots of 96k, as Qwen4-35B-A3B-long-context's server serves one agent
     # with 192k (its entry tells the model, the build, the engram and the caches). One alone generates as fast as
     # there, 197 tok/s, 170 with 30k of transcript; two at once 241 in all, 233 with 30k each. Without the draft, 151
     # alone and 191 for two at once with 30k each.
@@ -127,7 +127,7 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: ["off", low, high, xhigh]   # its chat template's; quoted, as YAML reads a bare off as false
     effort: high             # its chat template's own default; off turns its thinking off
-  Qwen4-35B-A3B_long_context:
+  Qwen4-35B-A3B-long-context:
     family: qwen
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
     port: 8096
@@ -238,7 +238,7 @@ models:
       - {context: 196608, vram_mib: 22950}
       - {context: 131072, vram_mib: 22600}
     # Nemotron 3.5 Bolt for two agents at once: two slots of 128k, without a draft, as
-    # nemotron-3.5-bolt-74b-a9b_long_context's server serves one agent with 256k and NVIDIA's draft (its entry tells
+    # nemotron-3.5-bolt-74b-a9b-long-context's server serves one agent with 256k and NVIDIA's draft (its entry tells
     # the model). One alone generates at 114 tok/s, 105 with 30k of transcript; two at once at 88 each, 172 in all,
     # and 78 each, 142 in all, with 30k each. With the draft, two slots fit 32k each. Prompts are read at 4,250 tok/s.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
@@ -247,7 +247,7 @@ models:
            --temp, "1.0", --top-p, "0.95"]
     template_kwargs: {enable_thinking: true, truncate_history_thinking: false}
     effort: null             # thinking on; its chat template's medium_effort is not used
-  nemotron-3.5-bolt-74b-a9b_long_context:
+  nemotron-3.5-bolt-74b-a9b-long-context:
     family: nemotron
     file: /ceph/grid/home/atlas/jang/local_llm/nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf
     port: 8093
@@ -282,7 +282,7 @@ models:
     port: 8090
     hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: more models than pcs
     vram_mib: 23650            # measured 23.1 GB with 64k in each of its two slots and its draft, 23.2 GB at most
-    # Inkling 2 Mini for two agents at once: two slots of 64k, as inkling-2-mini_long_context's server serves one
+    # Inkling 2 Mini for two agents at once: two slots of 64k, as inkling-2-mini-long-context's server serves one
     # agent with 192k (its entry tells the model, the build and the draft). Each generates at 67 to 72 tok/s, 133 in
     # all, at the start of a task as with 30k of transcript, against 113 for one alone, which is as fast as on one
     # slot: its agents spend a third to half of their time in tools, and the other one uses the GPU meanwhile.
@@ -298,7 +298,7 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # low, medium or high: 0.2, 0.7 or 0.9 of its chat template's scale, whose own default is
                              # 0.9; medium is faster for routine tasks
-  inkling-2-mini_long_context:
+  inkling-2-mini-long-context:
     family: inkling
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
     port: 8091
