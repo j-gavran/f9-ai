@@ -200,6 +200,20 @@ def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
     return models
 
 
+def nearest_effort(efforts: list[str], asked: str) -> str:
+    """Return the effort of `efforts`, a model's own, nearest to `asked`, one of Claude's `EFFORTS` as Claude Code
+    sends it: `asked` itself when the model takes it, else the one nearest on Claude's scale, the higher of two as
+    near. An effort the scale lacks, such as off or none, which turn thinking off, ranks below low.
+    """
+    if asked in efforts:
+        return asked
+
+    def rank(effort: str) -> int:
+        return EFFORTS.index(effort) if effort in EFFORTS else -1
+
+    return min(efforts, key=lambda effort: (abs(rank(effort) - rank(asked)), -rank(effort)))
+
+
 def check_effort(effort: str | None, names: list[str], models: dict[str, Model], where: str) -> None:
     """Raise unless every model of `names` takes `effort`: Claude ones any of `EFFORTS`, local and CERN ones those
     of their config.

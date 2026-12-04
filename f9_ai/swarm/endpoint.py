@@ -34,7 +34,7 @@ from f9_ai.agents.model import Reply, stream_reply
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern.gateway import CernModel, GatewayError, api_key, proxy_url
 from f9_ai.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server
-from f9_ai.config import Config, Model
+from f9_ai.config import Config, Model, nearest_effort
 from f9_ai.log import logger
 from f9_ai.swarm.allocations import hosts_for, taken_out, why_out
 from f9_ai.swarm.board import client_name
@@ -149,6 +149,23 @@ def model_named(config: Config, name: str) -> Model | None:
     return found if found is not None and found in chat_models(config) else None
 
 
+def asked_effort(path: str, request: dict[str, Any]) -> tuple[str, bool]:
+    """Return the effort `request` at `path` asks for, empty for none, and whether it asks for thinking: Claude Code
+    says them in output_config.effort and thinking, an OpenAI client in reasoning_effort, where none turns it off.
+    """
+    if path in ANTHROPIC:
+        effort = str((request.get("output_config") or {}).get("effort") or "")
+        return effort, (request.get("thinking") or {}).get("type") != "disabled"
+    effort = str(request.get("reasoning_effort") or "")
+    return ("", False) if effort == "none" else (effort, True)
+
+
+def effort_of(model: LocalModel | CernModel, asked: str) -> str | None:
+    """Return the effort `model` answers a request asked at `asked` at: the nearest of its own, else its default."""
+    levels = model.efforts if isinstance(model, CernModel) or model.effort is not None else []
+    return nearest_effort(levels, asked) if asked and levels else model.effort
+
+
 @contextmanager
 def answer(
     config: Config,
@@ -162,8 +179,16 @@ def answer(
     key, Anthropic's API translated to OpenAI's.
     """
     timeout = httpx.Timeout(READ_SECONDS, connect=30.0)
+    asked, think = asked_effort(path, request)
     if isinstance(model, LocalModel):
         body = {**(normalized(request) if path in ANTHROPIC else request), "model": model.name}
+        if path != "/v1/completions":  # a chat, through the model's chat template at the effort it takes
+            body.pop("reasoning_effort", None)  # said again as the model takes it, in its template's kwargs
+            given = {key: value for key, value in (body.pop("output_config", None) or {}).items() if key != "effort"}
+            body.update({"output_config": given} if given else {})
+            kwargs = model.chat_template_kwargs(effort_of(model, asked), think)
+            kwargs.update(body.get("chat_template_kwargs") or {})
+            body.update({"chat_template_kwargs": kwargs} if kwargs else {})
         if path in OPENAI and body.get("stream"):  # its last event says what it used, for F9 AI's books
             body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
         with httpx.Client(timeout=timeout) as http, http.stream("POST", f"{root}{path}", json=body) as found:
@@ -179,14 +204,14 @@ def answer(
         return
     with httpx.Client(proxy=proxy, timeout=timeout) as http:
         if path in OPENAI:
-            effort = str(request.get("reasoning_effort") or "") or model.effort
-            body = {**request, **model.extra_body(effort), "model": model.id}
+            given = {key: value for key, value in request.items() if key != "reasoning_effort"}
+            body = {**given, **model.extra_body(effort_of(model, asked), think), "model": model.id}
             body["max_tokens"] = min(int(body.get("max_tokens") or model.max_tokens), model.max_tokens)
             url = f"{settings.url.rstrip('/')}{path.removeprefix('/v1')}"
             with http.stream("POST", url, json=body, headers=sent) as found:
                 yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
             return
-        body = {**to_openai(request, model.id, model.max_tokens), **model.extra_body(model.effort)}
+        body = {**to_openai(request, model.id, model.max_tokens), **model.extra_body(effort_of(model, asked), think)}
         url = f"{settings.url.rstrip('/')}/chat/completions"
         if not request.get("stream"):
             found = http.post(url, json=body, headers=sent)

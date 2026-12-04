@@ -303,6 +303,56 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
         endpoint.shutdown()
 
 
+def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
+    config_file, tmp_path, upstream, monkeypatch
+):
+    monkeypatch.setenv("CERN_API_KEY", "cern-key")
+    qwen = {"template_kwargs": {"reasoning_effort": "{effort}"}, "efforts": ["off", "low", "high", "xhigh"]}
+    models = {
+        **BASE["models"],
+        "m": {**BASE["models"]["m"], **qwen, "effort": "high"},
+        "small": {**BASE["models"]["small"], "template_kwargs": {"enable_thinking": True}},  # it reads no effort
+        "glm": {
+            **GLM,
+            "efforts": ["none", "low", "high"],
+            "effort": "high",
+            "request": {"reasoning_effort": "{effort}"},
+        },
+    }
+    cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
+    daemon = {"endpoint_port": 18095, "subagents": str(tmp_path / "subagents")}
+    config = load_config(config_file(models=models, cern=cern, daemon=daemon, agent={"models": ["m"]}))
+    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model, found, host="": upstream)
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{endpoint.server_address[1]}"
+
+    def sent(path, **fields):
+        hi = {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 50, **fields}
+        httpx.post(f"{url}{path}", json=hi, headers={"x-api-key": "secret"})
+        return upstream.seen[-1][1]
+
+    try:  # as Claude Code says it: in output_config.effort, Claude's scale
+        asked = sent("/v1/messages", model="m", thinking={"type": "adaptive"}, output_config={"effort": "medium"})
+        assert asked["chat_template_kwargs"] == {"reasoning_effort": "high"} and "output_config" not in asked
+        for effort, taken in (("max", "xhigh"), ("low", "low"), ("xhigh", "xhigh")):
+            assert sent("/v1/messages", model="m", output_config={"effort": effort})["chat_template_kwargs"] == {
+                "reasoning_effort": taken
+            }
+        assert sent("/v1/messages", model="m")["chat_template_kwargs"] == {"reasoning_effort": "high"}  # its own
+        off = sent("/v1/messages", model="m", thinking={"type": "disabled"}, output_config={"effort": "high"})
+        assert off["chat_template_kwargs"] == {"reasoning_effort": "off", "enable_thinking": False}  # its lowest
+        unread = sent("/v1/messages", model="small", output_config={"effort": "low"})
+        assert unread["chat_template_kwargs"] == {"enable_thinking": True}  # its template's switch, as agents send it
+        openai = sent("/v1/chat/completions", model="m", reasoning_effort="medium")
+        assert openai["chat_template_kwargs"] == {"reasoning_effort": "high"} and "reasoning_effort" not in openai
+        assert sent("/v1/messages", model="glm", output_config={"effort": "medium"})["reasoning_effort"] == "high"
+        assert sent("/v1/chat/completions", model="glm", reasoning_effort="xhigh")["reasoning_effort"] == "high"
+        assert sent("/v1/chat/completions", model="glm", reasoning_effort="none")["reasoning_effort"] == "none"
+    finally:
+        endpoint.shutdown()
+
+
 def test_your_runner_opens_the_endpoint_on_a_free_port_and_keeps_its_key(config):
     first = open_endpoint(config)
     assert first is not None and first.server_address[1] == 18095
@@ -1063,7 +1113,23 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     )  # fmt: skip
     assert "ANTHROPIC_API_KEY" not in env  # your own Claude's key would win over the endpoint
     assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "8192"  # it compacts in time: the window of the model is its own
-    assert env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"] == "1"  # its /model picker lists the swarm's
+    picked = json.loads(argv[argv.index("--settings") + 1])["modelPicker"]  # its /model: F9 AI's models alone,
+    assert picked["replaceBuiltInOptions"] is True and [row["model"] for row in picked["options"]] == [
+        "m",
+        "small",
+        "glm",
+    ]
+    assert "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY" not in env  # whose discovery keeps none without claude in it
+    assert (
+        picked["options"][2]["description"]
+        == "Free, on the CERN AI Gateway, which gets what you write; no effort levels"
+    )
+    thinking = json.loads(chat_module.picker([dataclasses.replace(models["m"], effort="medium")]))
+    assert thinking["modelPicker"]["options"][0]["description"] == "Free, on F9 AI's GPU pcs; efforts low, medium, high"
+    only, _ = chat_module.chat_command(
+        config, tmp_path / "config.yaml", models["glm"], models["glm"], tmp_path, [], None, [models["glm"]]
+    )
+    assert [row["model"] for row in json.loads(only[only.index("--settings") + 1])["modelPicker"]["options"]] == ["glm"]
     assert env["ENABLE_TOOL_SEARCH"] == "false"  # F9 AI's tools at once: no model here loads them later
     assert env["ENABLE_CLAUDEAI_MCP_SERVERS"] == "false"  # no claude.ai connectors without the claude.ai login
     assert chat_module.window(models["m"]) is None  # a local model whose args set no context
@@ -1074,6 +1140,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
         config, tmp_path / "config.yaml", models["claude"], models["claude"], tmp_path, []
     )
     assert claude[-2:] == ["--model", "claude-test"] and "ANTHROPIC_BASE_URL" not in env  # your own Claude login
+    assert "--settings" not in claude  # with Claude's own /model
     assert "ENABLE_CLAUDEAI_MCP_SERVERS" not in env  # with your claude.ai connectors
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-login"))
