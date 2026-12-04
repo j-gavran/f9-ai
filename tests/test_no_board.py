@@ -49,6 +49,7 @@ from f9_ai.swarm.relays import Relays
 from f9_ai.swarm.resources import (
     AGENTS_GUIDE,
     ATLAS_GUIDE,
+    OCR_GUIDE,
     SWARM_GUIDE,
     AssistantTools,
     ResourceTools,
@@ -492,7 +493,7 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     )
     told = hello["result"]["instructions"] if hello is not None else ""  # what Claude Code shows at a session's start
     assert told.startswith("F9 AI: the group's shared sources, models and agents") and told.endswith(
-        f"{AGENTS_GUIDE}\n\n{SWARM_GUIDE}"
+        f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}"
     )
     assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
     assert "arxiv" not in told.lower()  # your Claude Code searches the web itself

@@ -22,6 +22,8 @@ from f9_ai.swarm.allocations import leaving_out
 if TYPE_CHECKING:
     from f9_ai.config import Config
 
+BLANK_SCALE = 0.5  # of the small image of a page that says whether it is blank, against 72 dots per inch
+WHITE = 230  # the grey of a blank page's darkest pixel at least, of 0 to 255
 # Files Docling reads besides PDFs and web pages, by suffix: images, of which the model reads the page, and documents,
 # which Docling reads without it. A text or a TeX file is kept as it is.
 IMAGES = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif")
@@ -188,11 +190,36 @@ def pages_of(path: Path) -> int:
             document.close()
 
 
-def markdown(config: "Config", path: Path, out: dict[str, list[str]] | None = None) -> str:
+def blank_pages(path: Path, first: int, last: int) -> set[int]:
+    """Return the pages from `first` to `last` of PDF `path` that are blank, white all over, such as the back of a
+    title page, of which the model would make words up; of an image, none.
+    """
+    if path.suffix.lower() != ".pdf":
+        return set()
+    import pypdfium2
+    from docling.utils.locks import pypdfium2_lock
+
+    found = set()
+    with pypdfium2_lock:  # pdfium is not thread-safe, and Docling uses it too
+        document = pypdfium2.PdfDocument(str(path))
+        try:
+            for number in range(first, last + 1):
+                darkest, _ = document[number - 1].render(scale=BLANK_SCALE).to_pil().convert("L").getextrema()
+                if darkest >= WHITE:
+                    found.add(number)
+        finally:
+            document.close()
+    return found
+
+
+def markdown(
+    config: "Config", path: Path, out: dict[str, list[str]] | None = None, first: int = 1, last: int = 0
+) -> str:
     """Return the text of PDF or image `path` in Markdown, as Docling reads it with the model of `docling.model`:
-    the pages of a PDF shared among the pcs that serve the model, one for each `docling.concurrency` pages at most.
-    Raises HostUnavailable when no pc serves the model now, and RuntimeError when it cannot read it: a PDF of more
-    than `docling.max_pages` pages, or of which a page failed, as its text would lack it, or one without text.
+    its pages `first` to `last`, every one by default, but the blank ones, shared among the pcs that serve the model,
+    one for each `docling.concurrency` pages at most. Raises HostUnavailable when no pc serves the model now, and RuntimeError
+    when it cannot read them: pages it lacks, more than `docling.max_pages`, of which a page failed, as its text
+    would lack it, or without text.
     """
     settings = config.docling
     model = config.models[settings.model]
@@ -200,17 +227,33 @@ def markdown(config: "Config", path: Path, out: dict[str, list[str]] | None = No
         raise RuntimeError(f"docling.model {settings.model} is no local model.")
     config = leaving_out(config, model.name, out or {})  # not on the pcs out of it now, as the daemon says
     pages = pages_of(path)
-    if not 0 < pages <= settings.max_pages:
-        raise RuntimeError(
-            f"{path.name} has {pages} pages: Docling reads 1 to {settings.max_pages} (docling.max_pages)."
-        )
-    servers = servers_of(config, model, -(-pages // settings.concurrency))
-    share = -(-pages // len(servers))
-    parts = [
-        (servers[index], first, min(first + share - 1, pages)) for index, first in enumerate(range(1, pages + 1, share))
-    ]
+    last = last or pages
+    if pages and not 1 <= first <= last <= pages:
+        raise RuntimeError(f"{path.name} has {pages} page(s): pages {first} to {last} are not all among them.")
+    count = last - first + 1
+    if not 0 < count <= settings.max_pages:
+        span = f"{pages} pages" if (first, last) == (1, pages) else f"{count} pages to read"
+        raise RuntimeError(f"{path.name} has {span}: Docling reads 1 to {settings.max_pages} (docling.max_pages).")
+    blank = blank_pages(path, first, last)
+    numbers = [number for number in range(first, last + 1) if number not in blank]
+    if not numbers:
+        raise RuntimeError(f"Docling found no text in {path.name}: its pages are blank.")
+    servers = servers_of(config, model, -(-len(numbers) // settings.concurrency))
+    share = -(-len(numbers) // len(servers))
+    parts: list[tuple[Server, list[tuple[int, int]]]] = []
+    for index, server in enumerate(servers):
+        spans: list[tuple[int, int]] = []  # its pages in runs of pages next to each other, as Docling reads a range
+        for number in numbers[index * share : (index + 1) * share]:
+            if spans and spans[-1][1] == number - 1:
+                spans[-1] = (spans[-1][0], number)
+            else:
+                spans.append((number, number))
+        if spans:
+            parts.append((server, spans))
     with ThreadPoolExecutor(len(parts)) as pool:
-        texts = list(pool.map(lambda part: read_pages(config, path, *part), parts))
+        texts = list(
+            pool.map(lambda part: "\n\n".join(read_pages(config, path, part[0], *span) for span in part[1]), parts)
+        )
     text = "\n\n".join(texts).strip()
     if not text:
         raise RuntimeError(f"Docling found no text in {path.name}.")

@@ -6,7 +6,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
-import pypdfium2
 import pytest
 from conftest import BASE
 from test_daemon import ME, wait_for
@@ -18,6 +17,7 @@ from f9_ai.compute.docling import (
     DOCUMENTS,
     IMAGES,
     DoclingConfig,
+    blank_pages,
     by_model,
     check,
     document_markdown,
@@ -30,10 +30,12 @@ from f9_ai.compute.hosts import HostUnavailable
 from f9_ai.config import DEFAULT_PATH, load_config
 from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
+from f9_ai.swarm import resources as resources_module
 from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm.board import Board
 from f9_ai.swarm.knowledge import MAIN_CHARS, _Reader
 from f9_ai.swarm.pool import DOCLING, Pool
+from f9_ai.swarm.resources import AssistantTools
 
 # The model that reads the pages, of kind document, on host b.
 READER = {"kind": "document", "family": "granite", "file": "/reader.gguf", "port": 8088, "hosts": ["b"], "args": []}
@@ -133,12 +135,17 @@ def png_of(path):
     return path
 
 
-def pdf_of(path, pages):
-    """Write a PDF of `pages` blank A4 pages at `path`."""
-    document = pypdfium2.PdfDocument.new()
-    for _ in range(pages):
-        document.new_page(595, 842)
-    document.save(str(path))
+def pdf_of(path, pages, blank=()):
+    """Write a PDF of `pages` A4 pages at `path`, a black bar on each but the pages of `blank`."""
+    from PIL import Image, ImageDraw
+
+    images = []
+    for number in range(1, pages + 1):
+        image = Image.new("RGB", (595, 842), "white")
+        if number not in blank:
+            ImageDraw.Draw(image).rectangle((50, 80, 450, 120), fill="black")
+        images.append(image)
+    images[0].save(path, save_all=True, append_images=images[1:], resolution=72)
     return path
 
 
@@ -175,6 +182,93 @@ def test_the_pcs_that_serve_the_model_read_a_part_of_the_pages_each_at_once(conf
     assert wanted == [3]  # a pc for each two pages, of which two serve the model
     assert (len(first.asked), len(second.asked)) == (3, 2)  # pages 1 to 3, and 4 and 5
     assert text.split("\n\n") == ["From the first pc"] * 3 + ["From the second pc"] * 2  # in their order
+
+
+def test_docling_reads_the_pages_asked_for_alone(config_file, servers, tmp_path):
+    start, wanted = servers
+    together = threading.Barrier(2, timeout=10)
+    first, second = start(page("From the first pc"), together), start(page("From the second pc"), together)
+    config = config_of(config_file, concurrency=2)
+    text = markdown(config, pdf_of(tmp_path / "paper.pdf", 9), first=3, last=6)
+    assert wanted == [2]  # a pc for each two of its four pages
+    assert (len(first.asked), len(second.asked)) == (2, 2)  # pages 3 and 4, and 5 and 6
+    assert text.split("\n\n") == ["From the first pc"] * 2 + ["From the second pc"] * 2
+    with pytest.raises(RuntimeError, match=r"paper\.pdf has 9 page\(s\): pages 8 to 10 are not all among them"):
+        markdown(config, tmp_path / "paper.pdf", first=8, last=10)
+    config.docling.max_pages = 3
+    with pytest.raises(RuntimeError, match=r"paper\.pdf has 4 pages to read: Docling reads 1 to 3"):
+        markdown(config, tmp_path / "paper.pdf", first=3, last=6)
+
+
+def test_docling_leaves_out_blank_pages_of_which_the_model_would_make_words_up(config_file, servers, tmp_path):
+    start, wanted = servers
+    server = start()
+    pdf = pdf_of(tmp_path / "paper.pdf", 5, blank=(2, 4))
+    assert blank_pages(pdf, 1, 5) == {2, 4} and blank_pages(png_of(tmp_path / "page.png"), 1, 1) == set()
+    text = markdown(config_of(config_file), pdf)
+    assert wanted == [1] and len(server.asked) == 3 and text.count("## The muon fit") == 3  # pages 1, 3 and 5
+    with pytest.raises(RuntimeError, match=r"no text in paper\.pdf: its pages are blank"):
+        markdown(config_of(config_file), pdf, first=4, last=4)
+
+
+def test_ocr_pdf_of_f9_ai_mcp_reads_a_pdf_of_yours_into_markdown_beside_it(config_file, servers, tmp_path, monkeypatch):
+    start, _ = servers
+    server = start()
+    config = config_of(config_file)
+    outs = []
+    read = docling_module.markdown
+
+    def markdown_of(config, path, out, first, last):
+        outs.append(out)
+        return read(config, path, out, first, last)
+
+    monkeypatch.setattr(docling_module, "markdown", markdown_of)
+
+    class Daemon:
+        def get(self, path, **params):
+            assert path == "/api/out"
+            return {"out": {"b": ["m"]}}  # a pc out of another model
+
+    tools = AssistantTools(config, tmp_path / "config.yaml", None, workdir=tmp_path)
+    assert tools.call("ocr_pdf", json.dumps({"file": "paper.pdf"})) == "Error: Log in first, with f9-ai login."
+    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=tmp_path)
+    assert "ocr_pdf" in {schema["function"]["name"] for schema in tools.schemas()}
+    assert "ocr_pdf turns a PDF or an image of this machine into a Markdown file" in tools.instructions()
+    pdf_of(tmp_path / "paper.pdf", 3)
+    said = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf"}))
+    assert said.startswith(f"Read every page of paper.pdf with OCR into {tmp_path / 'paper.md'}: ")
+    assert said.count("## The muon fit") == 3 and (tmp_path / "paper.md").read_text().count("## The muon fit") == 3
+    assert outs == [{"b": ["m"]}]  # it reads on no pc out of its model, as the daemon says
+    again = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "pages": "2-3"}))
+    assert again == f"Error: {tmp_path / 'paper.md'} exists: give out, the file for the Markdown."  # yours stays
+    said = tools.call("ocr_pdf", json.dumps({"file": str(tmp_path / "paper.pdf"), "pages": "2-3", "out": "p.md"}))
+    assert said.startswith(f"Read pages 2 to 3 of paper.pdf with OCR into {tmp_path / 'p.md'}: ")
+    assert said.count("## The muon fit") == 2 and (tmp_path / "p.md").read_text().count("## The muon fit") == 2
+    assert len(server.asked) == 5
+    monkeypatch.setattr(resources_module, "OCR_HEAD", 20)  # the answer gives the file's start, the file all of it
+    said = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "pages": "1", "out": "s.md"}))
+    whole = (tmp_path / "s.md").read_text().strip()
+    assert said.endswith(
+        f": {len(whole)} characters of Markdown.\n\n{whole[:20]}\n\n[... {len(whole) - 20} characters more in the file]"
+    )
+    for pages in ("3-1", "x", "0"):
+        wrong = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "pages": pages, "out": "q.md"}))
+        assert wrong == f"Error: pages names a page or a range of them, such as 3-7, not {pages}."
+    beyond = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "pages": "4", "out": "q.md"}))
+    assert beyond == "Error: RuntimeError: paper.pdf has 3 page(s): pages 4 to 4 are not all among them."
+    (tmp_path / "notes.txt").write_text("words")
+    assert tools.call("ocr_pdf", json.dumps({"file": "notes.txt"})) == "Error: notes.txt is no PDF or image."
+    assert tools.call("ocr_pdf", json.dumps({"file": "lost.pdf"})) == f"Error: No file {tmp_path / 'lost.pdf'}."
+
+    def busy(config, model, count):
+        raise HostUnavailable("No pc serves reader now: b is busy.")
+
+    monkeypatch.setattr(docling_module, "servers_of", busy)
+    said = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "out": "r.md"}))
+    assert said == "Error: No GPU pc reads it now: No pc serves reader now: b is busy."
+    config.docling.enabled = False
+    said = tools.call("ocr_pdf", json.dumps({"file": "paper.pdf", "out": "r.md"}))
+    assert said == "Error: F9 AI reads no PDF with OCR: docling is off in its config."
 
 
 def test_a_pdf_docling_cannot_read_whole_keeps_its_text_from_before(config_file, servers, tmp_path):

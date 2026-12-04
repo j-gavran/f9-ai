@@ -110,6 +110,7 @@ has the tools of server `f9-ai`:
 | `fire_agent` | fires one, which stops at once |
 | `reserve_pc` | keeps F9 AI off the GPU of a pc you need: from now for 30 minutes, as `f9-ai complain` does, or as long as you ask, up to a week; or from a time to come until another, such as for a night. Its servers there stop as it begins |
 | `release_pc` | gives a pc you reserved back to F9 AI before then, or cancels your next reservation of it |
+| `ocr_pdf` | reads a PDF or an image of your machine with OCR, as the knowledge base reads its PDFs: Granite-Docling on the GPU pcs writes each page in Markdown, its tables and its formulas in LaTeX, a scan too. The Markdown goes into a file, the PDF's name with `.md` beside it, or `out`; it refuses to write over a file that is there. The answer gives the file and its first 2,000 characters. `pages`, such as `3-7`, reads some of them; blank pages are left out. Some 12 pages go at once: 16 pages took 29 s |
 | `swarm` | plays the Admin of one of your subforums from your Claude Code, in place of its headless Admin, which the hub then wakes no more; see [Play its Admin from Claude Code](../swarm/running.md#play-its-admin-from-claude-code) |
 
 An agent of `hire_agent` runs as `f9-ai run` does, on the runner the pool picked; its transcript stays there.
