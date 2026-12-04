@@ -55,7 +55,7 @@ from f9_ai.swarm.resources import (
     ResourceTools,
     user_client,
 )  # fmt: skip
-from f9_ai.swarm.subagents import KEEP_SECONDS, Subagents
+from f9_ai.swarm.subagents import KEEP_SECONDS, LIMITS_VARIABLE, Subagents
 from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
 from f9_ai.swarm.translate import called_tools
 
@@ -480,6 +480,32 @@ def test_a_copys_changes_go_back_into_its_folder_once_on_its_own_machine_and_nev
     assert copies.give_back(third) == (True, f"Its changes are in {proj} already")
 
 
+def test_the_hirer_sizes_an_agents_run_to_its_task(config, tmp_path):
+    started: list[dict[str, Any]] = []
+
+    class Daemon:  # the daemon's API of your subagents, as you
+        def post(self, path: str, data: dict[str, Any]) -> Any:
+            started.append(data)
+            return {**data, "id": f"a{len(started)}", "status": "waiting"}
+
+    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=tmp_path)
+    sweep = {"task": "Read it all.", "model": "m", "mode": "none", "max_turns": 200, "max_compactions": 20}
+    said = tools.call("hire_agent", json.dumps({**sweep, "compact_at": 0.8}))
+    assert said == (
+        "Hired agent a1 on m, mode none, with no files, up to 200 turns and 20 handoff notes: waiting. agent_status "
+        "shows it."
+    )
+    given = {key: started[0][key] for key in ("max_turns", "max_compactions", "compact_at")}
+    assert given == {"max_turns": 200, "max_compactions": 20, "compact_at": 0.8}
+    claude = {"task": "Fix a.py.", "model": "claude", "mode": "none", "max_turns": 30}
+    said = tools.call("hire_agent", json.dumps(claude))
+    assert said.endswith("with no files, up to 30 turns: waiting. agent_status shows it.")
+    said = tools.call("hire_agent", json.dumps({**claude, "cap_usd": 2}))  # a Claude agent spends without a cap
+    assert said.startswith("Error: wrong arguments for hire_agent") and len(started) == 2
+    said = tools.call("hire_agent", json.dumps({"task": "Look.", "model": "glm", "mode": "none"}))
+    assert ", up to 40 turns and 3 handoff notes: waiting." in said and "max_turns" not in started[-1]  # F9 AI's own
+
+
 def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_reports(config, tmp_path):
     started: list[dict[str, Any]] = []
     agents: dict[str, dict[str, Any]] = {}
@@ -535,7 +561,10 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     ) in listed
     assert "An agent without a model gets the first of m the pool runs now, else a local one." in listed
     said = tools.call("hire_agent", json.dumps({"task": "Find the charm paper.", "model": "glm", "mode": "none"}))
-    assert said == "Hired agent a1 on glm, mode none, with no files: waiting. agent_status shows it."
+    assert said == (
+        "Hired agent a1 on glm, mode none, with no files, up to 40 turns and 3 handoff notes: waiting. agent_status "
+        "shows it."
+    )
     assert started[0] == {
         "task": "Find the charm paper.", "model": "glm", "mode": "none", "workdir": "", "copy": "", "subdir": "",
         "effort": "", "client": "",
@@ -906,6 +935,25 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert (yours / "0000000000bb").exists()  # fresh: such as one being made for an agent now
 
 
+def test_the_daemon_checks_the_limits_a_hirer_gives_and_hands_them_on(pool):
+    agents = Subagents(pool.pool, pool.config, lambda model: 2, pool.board)
+    with pytest.raises(BoardError, match=r"agent\.max_turns, agent\.max_tokens and agent\.request_timeout must be"):
+        agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "max_turns": 0})
+    with pytest.raises(BoardError, match=r"agent\.compact_at must be in \(0, 1\], got 2\.0"):
+        agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "compact_at": 2})
+    with pytest.raises(BoardError, match="The max_compactions of a subagent is a number, not 'many'"):
+        agents.start(ME, {"task": "x", "model": "claude", "mode": "none", "max_compactions": "many"})
+    sized = agents.start(ME, {"task": "Read it all.", "model": "claude", "mode": "none", "max_turns": 3})
+    assert sized["limits"] == {"max_turns": 3}
+    env = pool.bobs.jobs[-1]["env"]  # on bob's runner, which pledges Claude
+    assert json.loads(env[LIMITS_VARIABLE]) == {"max_turns": 3} and "F9_AI_SUBAGENT_CAP" not in env
+    token = agents.agents[sized["id"]].token
+    told = {"prompt_tokens": 100, "cached_tokens": 0, "completion_tokens": 10, "usd": 0.5, "turns": 2, "tools": {}}
+    assert agents.progress(token, told) == {"stop": None}
+    stop = agents.progress(token, {**told, "turns": 3})  # a Claude session counts no turns of its own
+    assert stop == {"stop": "You took 3 turns, as many as you were given: write what you have."}
+
+
 def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_file, tmp_path, monkeypatch, upstream):
     monkeypatch.setenv("CERN_API_KEY", "cern-key")
     models = {**BASE["models"], "glm": GLM}
@@ -937,6 +985,11 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
     assert where == "/api/subagents/report" and report["status"] == "done" and report["final"] == "Hi"
     assert report["host"] == "cern" and report["model"] == "glm"  # on the runner's own CERN key
     assert upstream.seen[-1][1]["auth"] == "Bearer cern-key" and report["patch"] == ""
+    monkeypatch.setenv(LIMITS_VARIABLE, json.dumps({"max_turns": 7, "max_compactions": 9}))
+    assert subagent_module.main(["a3", "glm", "none", "-", "-", "."]) == 0
+    run = json.loads((load_config(path).state_dir / "runs" / f"{sent[-1][1]['id']}.json").read_text())
+    assert run["max_turns"] == 7  # as its hirer gave it
+    monkeypatch.delenv(LIMITS_VARIABLE)
     proj = tmp_path / "proj"
     proj.mkdir()
     (proj / "a.py").write_text("x = 1\n")

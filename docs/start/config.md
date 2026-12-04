@@ -202,6 +202,9 @@ The defaults of `run`.
 | `max_compactions` | `3` | the handoff notes a run may write. A context full again after them ends the run with its report |
 | `request_timeout` | `1800` | seconds, a request may queue behind others |
 
+An agent hired with `hire_agent` of `f9-ai mcp` gets its own `max_turns`, `max_compactions` and `compact_at` when its
+hirer gives them, sized to its task; else these.
+
 ## `tools`
 
 | Key | Default | Meaning |

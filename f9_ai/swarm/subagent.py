@@ -41,7 +41,7 @@ from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import CAP_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import CAP_VARIABLE, LIMITS_VARIABLE, TASK_VARIABLE
 
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
@@ -149,7 +149,8 @@ def work(
     tools = ResourceTools(folder, mode, config.tools, client, reads)
     tools.indico = indico
     tools.gitlab = gitlab
-    return run, Agent(run, chat, tools, store, config.agent, before_turn=progress(client)).execute(), None
+    limits = dataclasses.replace(config.agent, **json.loads(os.environ.get(LIMITS_VARIABLE) or "{}"))  # its hirer's
+    return run, Agent(run, chat, tools, store, limits, before_turn=progress(client)).execute(), None
 
 
 def main(argv: list[str]) -> int:
