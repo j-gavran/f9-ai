@@ -308,7 +308,8 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "files it works on a copy of workdir, and its changes come into that folder once it is done, as a patch for "
         "you if they no longer apply. It sees only the task and the files it reads: give one goal, the files, what "
         "done means and how to check it; check what it reports. Its hire ends with its report: hire again for more "
-        "work.",
+        "work. Size its run to the task: a long one, such as reading through a large repository, needs more turns "
+        "and handoff notes than F9 AI's own, or a split among agents by area.",
         {
             "task": {"type": "string"},
             "model": {"type": "string", "description": "From models; empty for the default local one"},
@@ -325,6 +326,24 @@ ASSISTANT_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "type": "string",
                 "description": "One of the model's efforts, as models lists them: the user's, or yours when they "
                 "chose auto; empty for the model's own",
+            },
+            "max_turns": {
+                "type": "integer",
+                "description": "The most model turns it takes, such as 200 for a long task; empty for F9 AI's own",
+            },
+            "max_compactions": {
+                "type": "integer",
+                "description": "Of a local or CERN agent: the handoff notes it may write as its context fills, after "
+                "which it must report; empty for F9 AI's own",
+            },
+            "compact_at": {
+                "type": "number",
+                "description": "Of a local or CERN agent: how full its context gets before it writes them, such as "
+                "0.9; empty for F9 AI's own",
+            },
+            "cap_usd": {
+                "type": "number",
+                "description": "Of a Claude agent: the most dollars it spends; empty for none",
             },
         },
         ["task"],
@@ -780,18 +799,50 @@ class AssistantTools(ResourceTools):
             supply = None
         return models_text(self.swarm, supply)
 
-    def _hire_agent(self, task: str, model: str = "", mode: str = "read", workdir: str = "", effort: str = "") -> str:
+    def _hire_agent(
+        self,
+        task: str,
+        model: str = "",
+        mode: str = "read",
+        workdir: str = "",
+        effort: str = "",
+        max_turns: int | None = None,
+        max_compactions: int | None = None,
+        compact_at: float | None = None,
+        cap_usd: float | None = None,
+    ) -> str:
         if self.client is None:
             raise ToolError("Log in first, with f9-ai login: your agents come from F9 AI's pledge.")
         if mode not in MODE_TOOLS:
             raise ToolError(f"The mode is one of {', '.join(MODE_TOOLS)}, not {mode}.")
         folder = self.folder(workdir) if mode != "none" else None
+        given = {
+            "max_turns": max_turns,
+            "max_compactions": max_compactions,
+            "compact_at": compact_at,
+            "cap_usd": cap_usd,
+        }
+        limits = {key: value for key, value in given.items() if value is not None}
         try:
-            agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort, self.asker())
+            agent = start_subagent(self.swarm, self.client, task, model, mode, folder, effort, self.asker(), limits)
         except (HubError, CopyError) as e:
             raise ToolError(str(e)) from e
         place = f"on a copy of {folder}" if folder else "with no files"
-        return f"Hired agent {agent['id']} on {agent['model']}, mode {mode}, {place}: {agent['status']}. agent_status shows it."
+        own = self.swarm.agent  # F9 AI's, where the hire gave none
+        if isinstance(self.swarm.models.get(str(agent["model"])), ClaudeModel):
+            parts = [f"up to {max_turns} turns"] if max_turns else []
+            parts += [f"${cap_usd:g} at most"] if cap_usd else []
+        else:
+            turns, notes = (
+                max_turns or own.max_turns,
+                own.max_compactions if max_compactions is None else max_compactions,
+            )
+            parts = [f"up to {turns} turns and {notes} handoff notes"]
+        bounds = f", {' and '.join(parts)}" if parts else ""
+        return (
+            f"Hired agent {agent['id']} on {agent['model']}, mode {mode}, {place}{bounds}: {agent['status']}. "
+            "agent_status shows it."
+        )
 
     def _agent_status(self, ids: list[str] | None = None, wait: float = 0) -> str:
         if self.client is None:
@@ -854,10 +905,18 @@ class AssistantTools(ResourceTools):
 
 
 def start_subagent(
-    config: Config, client: HubClient, task: str, model: str, mode: str, folder: Path | None, effort: str, asker: str
+    config: Config,
+    client: HubClient,
+    task: str,
+    model: str,
+    mode: str,
+    folder: Path | None,
+    effort: str,
+    asker: str,
+    limits: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Start a subagent of yours on F9 AI's pledge, on a copy of `folder` in the shared folder when it has files,
-    for client `asker`, such as VS Code; return it as the daemon has it.
+    for client `asker`, such as VS Code, with the `limits` of its run its hirer gave; return it as the daemon has it.
     """
     copy, subdir = None, ""
     if mode != "none":
@@ -869,7 +928,7 @@ def start_subagent(
         copy, subdir = make_copy(Path(config.daemon.subagents), getpass.getuser(), folder)
     data = {
         "task": task, "model": model, "mode": mode, "workdir": str(folder) if folder else "",
-        "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort, "client": asker,
+        "copy": str(copy) if copy else "", "subdir": subdir, "effort": effort, "client": asker, **(limits or {}),
     }  # fmt: skip
     try:
         return dict(client.post("/api/subagents", data))
