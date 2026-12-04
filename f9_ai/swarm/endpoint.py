@@ -151,11 +151,12 @@ def model_named(config: Config, name: str) -> Model | None:
 
 def asked_effort(path: str, request: dict[str, Any]) -> tuple[str, bool]:
     """Return the effort `request` at `path` asks for, empty for none, and whether it asks for thinking: Claude Code
-    says them in output_config.effort and thinking, an OpenAI client in reasoning_effort, where none turns it off.
+    says them in output_config.effort and thinking, which it leaves out with thinking off; an OpenAI client in
+    reasoning_effort, where none turns it off.
     """
     if path in ANTHROPIC:
         effort = str((request.get("output_config") or {}).get("effort") or "")
-        return effort, (request.get("thinking") or {}).get("type") != "disabled"
+        return effort, (request.get("thinking") or {}).get("type") in ("adaptive", "enabled")
     effort = str(request.get("reasoning_effort") or "")
     return ("", False) if effort == "none" else (effort, True)
 

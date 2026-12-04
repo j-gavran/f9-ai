@@ -91,6 +91,13 @@ without effort levels, such as GLM-4.7-Flash, thinks as its config says, and wit
 lowest effort. Without an effort asked, a model answers at its own, `effort` in `config.yaml`. The chat sends each
 model's chat-template settings too, as agents get them, such as Gemma's switch for thinking.
 
+**Its thinking.** A model thinks by default: Claude Code asks for it in every request until you turn it off (with
+`MAX_THINKING_TOKENS=0`, say), and then the model answers without thinking, at its lowest effort. Claude Code shows the
+thinking, keeps it, and sends it back with the turns after, so each turn's thinking carries over to the next, as it
+does for an agent: the server of a local model hands it to the model's chat template, whose own settings keep it,
+Qwen's, GLM's, Nemotron's and Inkling's in every turn, Gemma's in its turns of tool calls; a CERN model gets it as its
+`reasoning_content`.
+
 **Its window.** Claude Code compacts the conversation before it fills the context of one request: it keeps the
 room of its longest reply free, and some more. A local model's server shares its context between its slots, such as
 Qwen3.8-27B's two, 73,728 tokens each on a free GPU, so the chat says at its start how many tokens one request of

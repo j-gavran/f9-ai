@@ -174,7 +174,9 @@ models:
            --jinja, -ngl, "99", -c, "65536", --parallel, "1", --cache-ram, "16384", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
+    # Its chat template thinks only with enable_thinking, and keeps the thinking of earlier tool calls only with
+    # preserve_thinking: both are off by default.
+    template_kwargs: {enable_thinking: true, preserve_thinking: true}
     effort: null             # Gemma's chat template has no effort levels: it only thinks or not, and
                              # template_kwargs turns thinking on
   gemma-4-26b-a4b:
@@ -188,7 +190,7 @@ models:
            --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", -ub, "1024",
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
-    template_kwargs: {enable_thinking: true}
+    template_kwargs: {enable_thinking: true, preserve_thinking: true}   # as gemma-4-31b's
     effort: null             # as gemma-4-31b's
   # nanbeige4.3-33b, commented out 2026-11-13. Uncomment the block to serve it again (docs/compute/models.md).
   # nanbeige4.3-33b:

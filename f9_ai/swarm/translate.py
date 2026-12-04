@@ -2,7 +2,8 @@
 first, runs on a model that speaks only the second, such as one of the CERN AI Gateway.
 
 A request goes over whole; an answer comes back whole, or as the events of a stream, built from the chunks of
-OpenAI's. Thinking is left out both ways: a model's reasoning stays with it.
+OpenAI's. Thinking goes both ways, as llama.cpp's own Anthropic API has it: a model's reasoning comes back as a
+thinking block, of an empty signature, and goes to it again with the turns after, as its reasoning_content.
 """
 
 import json
@@ -69,14 +70,19 @@ def user_messages(content: Any) -> list[dict[str, Any]]:
 
 
 def assistant_message(content: Any) -> dict[str, Any]:
-    """Return an assistant turn of Anthropic as an OpenAI message: its text, and its tool uses as tool calls."""
+    """Return an assistant turn of Anthropic as an OpenAI message: its text, its tool uses as tool calls, and its
+    thinking as its reasoning_content.
+    """
     if isinstance(content, str):
         return {"role": "assistant", "content": content}
     texts: list[str] = []
+    thoughts: list[str] = []
     calls: list[dict[str, Any]] = []
     for block in content or []:
         if block.get("type") == "text":
             texts.append(str(block.get("text", "")))
+        elif block.get("type") == "thinking" and block.get("thinking"):
+            thoughts.append(str(block["thinking"]))
         elif block.get("type") == "tool_use":
             arguments = json.dumps(block.get("input") or {})
             calls.append(
@@ -87,6 +93,8 @@ def assistant_message(content: Any) -> dict[str, Any]:
                 }
             )
     message: dict[str, Any] = {"role": "assistant", "content": "\n".join(texts) or None}
+    if thoughts:
+        message["reasoning_content"] = "\n".join(thoughts)
     if calls:
         message["tool_calls"] = calls
     return message
@@ -248,6 +256,9 @@ def from_openai(answer: dict[str, Any], model: str) -> dict[str, Any]:
     choice = (answer.get("choices") or [{}])[0]
     message = choice.get("message") or {}
     content: list[dict[str, Any]] = []
+    thought = message.get("reasoning_content") or message.get("reasoning")  # vLLM's, older and newer
+    if thought:
+        content.append({"type": "thinking", "thinking": thought, "signature": ""})
     if message.get("content"):
         content.append({"type": "text", "text": message["content"]})
     for call in message.get("tool_calls") or []:
@@ -287,27 +298,48 @@ def chunks_of(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
             continue
 
 
+def closed(index: int, kind: str) -> Iterator[bytes]:
+    """Return the events that close the open block `index` of `kind`, if any: a thinking block's empty signature
+    first, as Anthropic's API wants one before it closes, and as llama.cpp sends it.
+    """
+    if index < 0:
+        return
+    if kind == "thinking":
+        yield event("content_block_delta", {"index": index, "delta": {"type": "signature_delta", "signature": ""}})
+    yield event("content_block_stop", {"index": index})
+
+
 def stream_events(lines: Iterable[str], model: str) -> Iterator[bytes]:
-    """Return the events of an Anthropic stream of `model`, from the lines of an OpenAI stream: a block of text as
-    the text comes, a block for each tool call with its arguments as they come, and the end with the stop reason
-    and the usage, once the stream is over.
+    """Return the events of an Anthropic stream of `model`, from the lines of an OpenAI stream: a block of thinking
+    and one of text as they come, a block for each tool call with its arguments as they come, and the end with the
+    stop reason and the usage, once the stream is over.
     """
     yield event("message_start", {"message": {
         "id": message_id(), "type": "message", "role": "assistant", "model": model, "content": [],
         "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0},
     }})  # fmt: skip
     index = -1  # of the open block
-    open_kind = ""  # text, or the index of the tool call of OpenAI's that the open block is
+    open_kind = ""  # thinking, text, or the index of the tool call of OpenAI's that the open block is
     stop = "end_turn"
     usage: dict[str, Any] = {}
     for chunk in chunks_of(lines):
         usage = chunk.get("usage") or usage
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
+            thought = delta.get("reasoning_content") or delta.get("reasoning")
+            if thought:
+                if open_kind != "thinking":
+                    yield from closed(index, open_kind)
+                    index += 1
+                    open_kind = "thinking"
+                    started = {"type": "thinking", "thinking": "", "signature": ""}
+                    yield event("content_block_start", {"index": index, "content_block": started})
+                yield event(
+                    "content_block_delta", {"index": index, "delta": {"type": "thinking_delta", "thinking": thought}}
+                )
             if delta.get("content"):
                 if open_kind != "text":
-                    if index >= 0:
-                        yield event("content_block_stop", {"index": index})
+                    yield from closed(index, open_kind)
                     index += 1
                     open_kind = "text"
                     yield event("content_block_start", {"index": index, "content_block": {"type": "text", "text": ""}})
@@ -318,8 +350,7 @@ def stream_events(lines: Iterable[str], model: str) -> Iterator[bytes]:
                 key = f"tool {call.get('index', 0)}"
                 function = call.get("function") or {}
                 if open_kind != key:
-                    if index >= 0:
-                        yield event("content_block_stop", {"index": index})
+                    yield from closed(index, open_kind)
                     index += 1
                     open_kind = key
                     tool = call.get("id") or f"toolu_{secrets.token_hex(12)}"
@@ -335,8 +366,7 @@ def stream_events(lines: Iterable[str], model: str) -> Iterator[bytes]:
                     yield event("content_block_delta", {"index": index, "delta": partial})
             if choice.get("finish_reason"):
                 stop = STOP_REASONS.get(choice["finish_reason"], "end_turn")
-    if index >= 0:
-        yield event("content_block_stop", {"index": index})
+    yield from closed(index, open_kind)
     tokens = {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0)}
     yield event("message_delta", {"delta": {"stop_reason": stop, "stop_sequence": None}, "usage": tokens})
     yield event("message_stop", {})

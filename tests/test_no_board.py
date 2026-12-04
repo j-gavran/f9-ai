@@ -246,6 +246,35 @@ def test_claude_codes_system_messages_among_the_turns_go_to_the_system_prompt():
     assert loaded["tools"] == [{"name": "mcp__f9-ai__models", "input_schema": {}}]  # every tool at once
 
 
+def test_thinking_goes_both_ways_between_anthropics_api_and_openais():
+    turn = [{"type": "thinking", "thinking": "Read a first.", "signature": ""}, {"type": "text", "text": "Reading."}]
+    assert translate.assistant_message(turn) == {  # it goes to the model again with the turns after
+        "role": "assistant", "content": "Reading.", "reasoning_content": "Read a first."
+    }  # fmt: skip
+    answer = {"choices": [{"message": {"reasoning_content": "Easy.", "content": "Hi"}, "finish_reason": "stop"}]}
+    assert translate.from_openai(answer, "glm")["content"] == [
+        {"type": "thinking", "thinking": "Easy.", "signature": ""},  # as llama.cpp's own Anthropic API has it
+        {"type": "text", "text": "Hi"},
+    ]
+    chunks = (
+        {"choices": [{"delta": {"reasoning": "Ea"}}]},  # newer vLLM's name of it
+        {"choices": [{"delta": {"reasoning": "sy."}}]},
+        {"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]},
+    )
+    lines = [*(f"data: {json.dumps(chunk)}" for chunk in chunks), "data: [DONE]"]
+    events = [
+        json.loads(part.split("data: ", 1)[1])
+        for part in b"".join(translate.stream_events(lines, "glm")).decode().strip().split("\n\n")
+    ]
+    kinds = [(found["type"], (found.get("content_block") or found.get("delta") or {}).get("type")) for found in events]
+    assert kinds == [
+        ("message_start", None), ("content_block_start", "thinking"), ("content_block_delta", "thinking_delta"),
+        ("content_block_delta", "thinking_delta"), ("content_block_delta", "signature_delta"),  # before it closes
+        ("content_block_stop", None), ("content_block_start", "text"), ("content_block_delta", "text_delta"),
+        ("content_block_stop", None), ("message_delta", None), ("message_stop", None),
+    ]  # fmt: skip
+
+
 def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
     monkeypatch.setattr(
         endpoint_module.Places, "server", lambda places, model, found, host="": upstream
@@ -327,8 +356,9 @@ def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
 
-    def sent(path, **fields):
-        hi = {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 50, **fields}
+    def sent(path, **fields):  # thinking, as Claude Code asks for it while it is on
+        hi = {"messages": [{"role": "user", "content": "Hi"}], "max_tokens": 50, "thinking": {"type": "adaptive"}}
+        hi.update(fields)
         httpx.post(f"{url}{path}", json=hi, headers={"x-api-key": "secret"})
         return upstream.seen[-1][1]
 
@@ -342,6 +372,8 @@ def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
         assert sent("/v1/messages", model="m")["chat_template_kwargs"] == {"reasoning_effort": "high"}  # its own
         off = sent("/v1/messages", model="m", thinking={"type": "disabled"}, output_config={"effort": "high"})
         assert off["chat_template_kwargs"] == {"reasoning_effort": "off", "enable_thinking": False}  # its lowest
+        left = sent("/v1/messages", model="m", thinking=None, output_config={"effort": "high"})  # Claude Code's off
+        assert left["chat_template_kwargs"] == {"reasoning_effort": "off", "enable_thinking": False}
         unread = sent("/v1/messages", model="small", output_config={"effort": "low"})
         assert unread["chat_template_kwargs"] == {"enable_thinking": True}  # its template's switch, as agents send it
         openai = sent("/v1/chat/completions", model="m", reasoning_effort="medium")
