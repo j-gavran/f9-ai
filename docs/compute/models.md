@@ -17,7 +17,7 @@ a pc that loads one model is not started on for another. The context of each is 
 |---|---|---|---|---|
 | `Qwen3.8-27B` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | the default of `f9-ai run`: two agents at once, 72k each |
 | `Qwen3.8-27B-long-context` | Qwen3.8-27B | the same | 24 GB | one agent with 144k |
-| `Qwen4-35B-A3B` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM; on [llama.cpp b12977](llama.md#a-newer-build-for-qwen4) | 24 GB, and 20 GB of RAM | for crews that pick it: two agents at once, 96k each |
+| `Qwen4-35B-A3B` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM | 24 GB, and 20 GB of RAM | for crews that pick it: two agents at once, 96k each |
 | `Qwen4-35B-A3B-long-context` | Qwen4-35B-A3B | the same | 24 GB, and 20 GB of RAM | one agent with 192k |
 | `gemma-4-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | 24 GB | for crews that pick it |
 | `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
@@ -76,8 +76,8 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 |---|---|---|---|
 | `Qwen3.8-27B` | 144k in two slots of 72k; K cache q8_0, V q4_0; MTP drafts three tokens at a time | 24.1 GB | 92 to 106 tok/s alone, 50-63% of the drafts accepted; two at once 166 in all, 116 with 32k each |
 | `Qwen3.8-27B-long-context` | 144k, one slot; the same caches and draft | 23.7 GB | 115 tok/s, 97 with a 30k-token transcript, 67 at 135k |
-| `Qwen4-35B-A3B` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.7 GB | 197 tok/s alone, 170 with a 30k-token transcript, 54-56% of the drafts accepted; two at once 241 in all, 233 with 30k each; 151 alone without the draft |
-| `Qwen4-35B-A3B-long-context` | 192k, one slot; the same caches and draft | 23.8 GB | 197 tok/s, 170 with a 30k-token transcript, 109 at 180k; prompts read at 6,900 tok/s, 5,700 at 180k |
+| `Qwen4-35B-A3B` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.7 GB | 204 tok/s alone, 175 with a 30k-token transcript, 56-57% of the drafts accepted; two at once 252 in all, 243 with 30k each; 153 alone without the draft |
+| `Qwen4-35B-A3B-long-context` | 192k, one slot; the same caches and draft | 23.8 GB | 203 tok/s, 175 with a 30k-token transcript, 124 at 180k; prompts read at 7,100 tok/s, 5,900 at 180k |
 | `gemma-4-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
 | `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
@@ -95,7 +95,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini-long-context 160k or 128k. A server starts with the largest
   context the free memory holds, and tries the next when it runs out of memory while loading; agents read the context
   from their server. Qwen3.8-27B-long-context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at
-  10%, 50% and 90% of it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,700 tok/s; Nanbeige4.3-33B
+  10%, 50% and 90% of it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,900 tok/s; Nanbeige4.3-33B
   recalled a fact from the first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three
   codes, read in 81 s, and took three more turns.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and every `-long-context` model: an
