@@ -44,6 +44,7 @@ from f9_ai.swarm.mcp import Session
 from f9_ai.swarm.pool import (
     GONE,
     MAX_BUDGET,
+    RERANK,
     Pool,
     check_budget,
     check_pledge,
@@ -756,7 +757,10 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
     monkeypatch.setattr(
         runner_module, "embed", lambda config, texts, query=False, out=None: [fake_meaning(text) for text in texts]
     )
-    monkeypatch.setattr(runner_module, "readiness", lambda config: {})  # it reaches the GPU pcs
+    monkeypatch.setattr(
+        runner_module, "rerank", lambda config, query, texts, out=None: [float(len(text)) for text in texts]
+    )
+    monkeypatch.setattr(runner_module, "readiness", lambda config: {RERANK: None})  # it reaches the GPU pcs, reranks
     token = sign_in(daemon)
     running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
     thread = threading.Thread(target=running.run, daemon=True)
@@ -764,13 +768,14 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
     try:
         wait_for(lambda: daemon.pool.runners)
         [registered] = daemon.pool.runners.values()
-        daemon.pool.poll(registered.token, {"ready": {}, "cern_ends": None}, 0)
+        daemon.pool.poll(registered.token, {"ready": {RERANK: None}, "cern_ends": None}, 0)
         taken = []
         result = daemon.pool.result
         monkeypatch.setattr(daemon.pool, "result", lambda *args: taken.append(args[1]) or result(*args))
         vectors = daemon.pool.embed(["the loss is NaN", "the loader"])
         assert vectors == [fake_meaning("the loss is NaN"), fake_meaning("the loader")]
         assert len(taken) == 1  # sent back at once, not with the runner's next poll
+        assert daemon.pool.rerank("the loss", ["a", "bbb"]) == [1.0, 3.0] and len(taken) == 2  # its scores, at once
         board = daemon.board.scope("x")
         post = board.post("worker-1", "finding", "The loss is NaN")
         task = board.add_task("admin", "Fix the loader")

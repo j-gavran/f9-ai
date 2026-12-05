@@ -183,9 +183,21 @@ passage of about 1500 characters is embedded with F9 AI's embedding model, as th
 document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
 of the search by words. Without the embedder, the words alone.
 
+Then F9 AI's reranking model, on the 8 GB cards beside the embedder, reads the query with the best passages of the
+first 20 documents found, each under its document's title, and orders them by how well their best passage answers
+it: it reads the query and the passage together, as the two lists cannot. Each hit shows that passage. A runner
+that reaches the GPU pcs reranks for the daemon, as it embeds; while none can, the order of the two lists stays.
+
 A search may keep to one topic. Its words search the topic's documents alone; its meaning, those of a topic of up to
 30 documents passage by passage, and of a bigger topic those among the 4096 passages of the whole base nearest the
 query, which is as quick as a search of everything.
+
+It may keep to one kind of document, `arxiv`, `doi`, `pdf`, `web`, `file`, or `talk`, any document of an Indico, and
+to a time: `since` and `until`, each a year, a month or a day, included, and compared as closely as both are known,
+so that a document of 2024 is in a search since 2024-06. A document's time is its date, else the month of its arXiv
+number, else its year; one without any stays out of a search by time. `sort` orders what it finds: by relevance,
+the newest first, or the last added first. Without a query, a search lists the documents those keep, the newest
+first: what came in since a day, or the latest talks on a topic.
 
 A find searches the text of one document the same way, and gives its passages that answer, each with its section and
 where it starts in `text.md`: the part of a long paper that a question needs, without reading all of it.
@@ -196,6 +208,9 @@ share. What is close in meaning is found by each document's head, a passage that
 title, always, then its abstract and its summary, those it has, up to 4000 characters, all of it for 99 documents of
 100; with neither an abstract nor a summary, the beginning of its text after the title, until the librarian
 summarizes it. Each document connects to the five whose heads are nearest, at a cosine similarity of 0.5 or more.
+An agent's `knowledge_read` names those close in meaning and those its summary names or that name it, but not its
+citations, which are many, often wrong, and add noise; the website's graph has each document's three citations of
+the documents the base cites most.
 
 Nothing that is embedded names the authors: names mean little to the embedding model, and would draw the documents of
 the same people together, whatever they are about. The authors of a document, every one of them, are a passage of the
@@ -236,7 +251,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 
 | Who | What |
 |---|---|
-| Every agent | `knowledge_search`, of one topic if named, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools: each hit and document names the path of its whole text, its `text.md`, which they read or grep there at once, as your Claude Code does. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
+| Every agent | `knowledge_search`, of one topic, kind or time if named, and without a query the newest documents, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools: each hit and document names the path of its whole text, its `text.md`, which they read or grep there at once, as your Claude Code does. A rule of every agent says that the base is there, to search it first, and never to write in its folder |
 | Agents with the `find-sources` skill | also `arxiv_search`, `knowledge_add`, `knowledge_remove` and `knowledge_todo` (what the base lacks). The researcher has it |
 | Agents with the `curate-knowledge` skill | also `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_merge` (a topic into another, for good), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_add`, `knowledge_remove`, `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page) and `knowledge_todo`. The librarian has it |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
@@ -315,7 +330,7 @@ above the graph, the way there, such as *Topics › graphs › “jet tagging”
   graph with the passage of each that matches. From a topic's page it searches that topic alone, and says how to
   search every topic.
 - **A document's neighbourhood**: the document at the middle, and up to 60 documents it connects to, those close
-  in meaning first, then those it names or that name it, then those it cites or that cite it, the most cited first.
+  in meaning first, then those it names or that name it, then its top citations, the most cited first.
 - **Every document**: the whole map of meaning, without titles, which a document's tooltip and panel give. The
   topics you color name their parts and color their documents, the others grey: the five biggest at first; ×
   takes one away and **+ Color a topic** adds any, fifteen at most, each keeping its color. Your browser keeps your
@@ -347,10 +362,10 @@ In a graph of documents:
   the latest 64 until it draws the whole map anew; your page keeps the latest 50, which show at once.
 - **Colors and sizes.** A document has the color of the first of its topics in the legend, grey for the rest; the
   more documents of the base cite it, the bigger it is.
-- **Lines.** What a summary names is drawn, and the citations where they are not too many to see; the lines of
-  meaning, the citations and the topics are boxes to tick, which hold once you change them. Pointing at a document
-  draws all its lines, of every kind, and names its neighbours the base cites most. The boxes change what is drawn,
-  never where the documents lie.
+- **Lines.** The lines of meaning and what a summary names are drawn; the top citations, each document's three of
+  the documents the base cites most, and the topics are boxes to tick. Pointing at a document draws all its lines,
+  of every kind, and names its neighbours the base cites most. The boxes change what is drawn, never where the
+  documents lie.
 - **Titles** come where they fit, but on the graph of every document: zoomed out, of the biggest topics and of the
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,

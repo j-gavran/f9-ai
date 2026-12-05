@@ -130,6 +130,7 @@ as pcs join or leave; `f9-ai hosts` shows it as it is now. By the size of their 
 |---|---|---|
 | 24 GB | Qwen3.8-27B (4-bit), or another big model a crew picks | Workers, reviewers, Inspector, Planner, Deputy |
 | 8 GB, each | Qwen3-Embedding-0.6B (8-bit) | The board and the knowledge base by meaning, each a share: no agent |
+| 8 GB, each | Qwen3-Reranker-0.6B (8-bit) | The order of what a search of the knowledge base finds: no agent |
 | 8 GB, each | Granite-Docling-258M | The knowledge base's PDFs: no agent |
 
 - **One model per GPU.** Serve each with continuous batching so it handles several agents at once. The pcs' GPUs have no NVLink, so splitting one model across cards costs more than it gains.

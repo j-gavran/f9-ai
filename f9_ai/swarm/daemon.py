@@ -43,7 +43,7 @@ import yaml
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.cern.gateway import CernModel
 from f9_ai.compute import docling
-from f9_ai.compute.embed import embedding_model
+from f9_ai.compute.embed import embedding_model, reranking_model
 from f9_ai.compute.hosts import LocalModel, host_report, model_power
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import SPECS as GITLAB_SPECS
@@ -1623,7 +1623,11 @@ class Swarm:
                 text = query.get("q", "")
                 vectors = self.pool.embed([text], query=True) if text.strip() else None
                 vector = vectors[0] if vectors else None
-                return base.search(text, int(query.get("k", 8)), vector, query.get("topic", ""))
+                rerank = self.pool.rerank if reranking_model(self.config.models) else None
+                return base.search(
+                    text, int(query.get("k", 8)), vector, query.get("topic", ""), query.get("since", ""),
+                    query.get("until", ""), query.get("kind", ""), query.get("sort", ""), rerank,
+                )  # fmt: skip
             if parts == ["documents"]:
                 return base.documents(
                     query.get("sort", "added"), query.get("order", ""), query.get("topic", ""),

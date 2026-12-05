@@ -52,7 +52,8 @@ from f9_ai.swarm.tools import (
 SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_search": (
         "Search the F9 knowledge base by meaning and words: the papers with their TeX, PDFs, web pages and threads the "
-        "group keeps, most summarized. Each hit: its id, date, kind, title, topics and best passage.",
+        "group keeps, most summarized. Each hit: its id, date, kind, title, topics and best passage. Without a query, "
+        "the documents the filters keep, the newest first.",
         SPECS["knowledge_search"][1],
         SPECS["knowledge_search"][2],
     ),
