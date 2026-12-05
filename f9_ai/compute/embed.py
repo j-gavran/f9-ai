@@ -56,7 +56,8 @@ def reranking_model(models: dict[str, Any]) -> LocalModel | None:
 def rerank(config: "Config", query: str, texts: list[str], out: dict[str, list[str]] | None = None) -> list[float]:
     """Return the score of each of `texts`, in their order, for search `query`, the higher the better, from the least
     busy server of the reranking model, or from another once, when that one fails; none on the pcs `out` of it now.
-    Raises RuntimeError without a reranking model, HostUnavailable without a pc to serve it.
+    A search waits for no server to start (see `_servers_of`). Raises RuntimeError without a reranking model,
+    HostUnavailable without a server that answers now.
     """
     model = reranking_model(config.models)
     if model is None:
@@ -64,7 +65,7 @@ def rerank(config: "Config", query: str, texts: list[str], out: dict[str, list[s
     config = leaving_out(config, model.name, out or {})
     body = {"model": model.name, "query": query[:RERANK_CHARS], "documents": [text[:RERANK_CHARS] for text in texts]}
     for attempt in (1, 2):
-        chosen = _least_busy(_servers_of(config, model))
+        chosen = _least_busy(_servers_of(config, model, wait=False))
         with _lock:
             _busy[chosen.root] = _busy.get(chosen.root, 0) + 1
         try:
@@ -206,10 +207,12 @@ def _forget(model: LocalModel, server: Server) -> None:
         _servers[model.name] = [known for known in _servers.get(model.name, []) if known is not server]
 
 
-def _servers_of(config: "Config", model: LocalModel) -> list[Server]:
+def _servers_of(config: "Config", model: LocalModel, wait: bool = True) -> list[Server]:
     """Return the servers of `model` that answer through their tunnels, the first pcs of the model first: those that
     answered before; and those of its other pcs, started where their GPU has room, looked over at once when none
-    answers, else every SERVERS_SECONDS beside the work, so that no search waits for a server to start.
+    answers, else every SERVERS_SECONDS beside the work, so that no search waits for a server to start. Unless `wait`,
+    for a search that has an order without them, none is started or waited for here: when none answers, the pcs are
+    looked over beside the work too, and HostUnavailable says so at once.
     """
     with _lock:  # those that answered, but on a pc out of the model now
         known = [server for server in _servers.get(model.name, []) if server.host.name not in config.swarm.skip_hosts]
@@ -217,16 +220,22 @@ def _servers_of(config: "Config", model: LocalModel) -> list[Server]:
     up = []
     for server in known:
         try:
-            _ensure(model, server)
+            if wait:
+                _ensure(model, server)
+            else:
+                server.ensure(start=False)
         except HostUnavailable:
             _forget(model, server)
             continue
         up.append(server)
-    if up:
+    if up or not wait:
         if due:
             with _lock:
                 _looking.add(model.name)
             threading.Thread(target=_look, args=(config, model), daemon=True, name=f"servers-{model.name}").start()
+        if not up:
+            why = _reasons.get(model.name) or "its pcs are looked over beside the work"
+            raise HostUnavailable(f"No server of {model.name} answers now: {why}.")
         return up
     _look(config, model)
     with _lock:

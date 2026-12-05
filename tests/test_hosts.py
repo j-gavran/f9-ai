@@ -289,6 +289,19 @@ def test_a_server_that_may_not_start_says_it_is_for_the_ram(config_file, monkeyp
         server.ensure(state)  # not "GPU free enough": the run that wanted it goes on on another pc
 
 
+def test_work_that_waits_for_no_start_hears_at_once_that_a_server_does_not_answer(config_file, monkeypatch):
+    config = load_config(config_file())
+    server = config.make_hosts()[0].servers["m"]
+    done = []
+    monkeypatch.setattr(hosts.Tunnel, "open", lambda self: None)
+    monkeypatch.setattr(hosts.Tunnel, "healthy", lambda self, *args, **kwargs: False)
+    monkeypatch.setattr(type(server.host), "probe", lambda self: done.append("probe"))
+    monkeypatch.setattr(type(server), "start", lambda self: done.append("start"))
+    with pytest.raises(HostUnavailable, match=f"m does not answer on {server.host.name} now"):
+        server.ensure(start=False)
+    assert done == []  # neither looked at on the pc nor started
+
+
 def test_a_server_holds_the_pc_to_its_ram_floor_only_for_a_model_with_a_ram_mib(config_file):
     config = load_config(config_file())
     server = config.make_hosts()[0].servers["m"]

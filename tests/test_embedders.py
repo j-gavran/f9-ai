@@ -6,6 +6,7 @@ older config, which knows fewer servers, hides none of them.
 import base64
 import json
 import struct
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,6 +120,53 @@ def test_the_embedders_are_the_servers_of_the_models_pcs_that_answer_the_first_p
         embed_module._servers_of(config, model)
 
 
+def until(done):
+    """Return whether `done` came true within 5 seconds."""
+    deadline = time.monotonic() + 5
+    while not done() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return done()
+
+
+def test_a_search_waits_for_no_reranking_server_to_start_which_its_pcs_start_beside_it(config_file, monkeypatch):
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="rerank", name="ranked")
+    loads = threading.Event()  # a server that starts takes its time to load
+
+    class Fake:
+        def __init__(self, name, up):
+            self.root, self.host, self.up, self.started = f"http://{name}", SimpleNamespace(name=name), up, 0
+
+        def ensure(self, start=True):
+            if self.up:
+                return
+            if not start:
+                raise HostUnavailable(f"ranked does not answer on {self.host.name} now.")
+            loads.wait(5)
+            self.up, self.started = True, self.started + 1
+
+    servers = {"a": Fake("a", False), "b": Fake("b", True)}
+    hosts = [SimpleNamespace(name=name, servers={"ranked": server}) for name, server in servers.items()]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    monkeypatch.setitem(embed_module._servers, "ranked", [])  # a runner just started knows none
+    monkeypatch.setitem(embed_module._looked, "ranked", 0.0)
+    monkeypatch.setitem(embed_module._reasons, "ranked", "")
+    started = time.monotonic()
+    with pytest.raises(HostUnavailable, match="No server of ranked answers now: its pcs are looked over"):
+        embed_module._servers_of(config, model, wait=False)
+    assert time.monotonic() - started < 1  # the search keeps the order it has, at once
+    loads.set()  # beside it, b answers and a starts
+    assert until(lambda: "ranked" not in embed_module._looking)
+    assert embed_module._servers["ranked"] == [servers["a"], servers["b"]] and servers["a"].started == 1
+    assert embed_module._servers_of(config, model, wait=False) == [servers["a"], servers["b"]]
+    servers["a"].up = False  # its owner needed the GPU
+    loads.clear()
+    started = time.monotonic()
+    assert embed_module._servers_of(config, model, wait=False) == [servers["b"]]  # dropped, not started
+    assert time.monotonic() - started < 1 and servers["a"].started == 1
+    assert embed_module._servers["ranked"] == [servers["b"]]
+
+
 def probe(servers, error=None):
     """Return a probe of a pc, as a runner sends it, with `servers` up by name."""
     found = {name: ServerState(healthy=True, model=name) for name in servers}
@@ -190,7 +238,7 @@ def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, 
     pool = Pool({}, board, 1)
     asked = []
 
-    def ask(forum, owner, job, timeout, missing):
+    def ask(forum, owner, job, timeout, missing, slack=True):
         asked.append(owner)
         return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
 
@@ -212,10 +260,13 @@ def test_a_runner_that_fails_on_the_gpu_pcs_hands_the_work_on_and_is_asked_last_
     board = Board(tmp_path / "board.db")
     pool = Pool({}, board, 1)
     asked = []
+    slacks = []  # a search waits for the scores no longer than its time: not as long as a job may wait for a poll
     failing = {"jang"}
 
-    def ask(forum, owner, job, timeout, missing):
+    def ask(forum, owner, job, timeout, missing, slack=True):
         asked.append(owner)
+        if job["kind"] == "rerank":
+            slacks.append(slack)
         if owner in failing:
             return "fail", None, "HostUnavailable: No pc serves the embedder now: pc02: Connection timed out"
         if job["kind"] == "rerank":
@@ -238,7 +289,18 @@ def test_a_runner_that_fails_on_the_gpu_pcs_hands_the_work_on_and_is_asked_last_
     failing.clear()
     assert pool.rerank("query", ["a", "b"]) is None and asked[6:] == []  # no runner of a version that reranks
     older.ready[RERANK] = None
-    assert pool.rerank("query", ["a", "b"]) == [0.5, 0.5] and asked[6:] == ["kristofs"]
+    assert pool.rerank("query", ["a", "b"]) == [0.5, 0.5] and asked[6:] == ["kristofs"] and slacks == [False]
+    board.close()
+
+
+def test_a_search_waits_for_its_scores_no_longer_than_its_time(tmp_path):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    runner = pool.hello("jang", "pc18", {}, None)
+    runner.ready[RERANK] = None
+    started = time.monotonic()
+    assert pool.rerank("query", ["a", "b"], timeout=0.2) is None  # the runner never takes the job
+    assert time.monotonic() - started < 3  # not the 32 s a job may wait for a runner's poll
     board.close()
 
 
@@ -250,7 +312,13 @@ def test_the_reranking_model_scores_the_passages_in_their_order_another_server_w
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     servers = [SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")]
     monkeypatch.setitem(embed_module._servers, "reranker", list(servers))
-    monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: list(embed_module._servers["reranker"]))
+    waits = []
+
+    def servers_of(config, model, wait=True):
+        waits.append(wait)
+        return list(embed_module._servers["reranker"])
+
+    monkeypatch.setattr(embed_module, "_servers_of", servers_of)
     sent = []
 
     def post(url, json, timeout):
@@ -262,7 +330,7 @@ def test_the_reranking_model_scores_the_passages_in_their_order_another_server_w
 
     monkeypatch.setattr(embed_module.httpx, "post", post)
     assert embed_module.rerank(config, "q" * 3000, ["short", "y" * 3000]) == [0.1, 0.9]  # in their order
-    assert [url for url, _ in sent] == ["http://a/v1/rerank", "http://b/v1/rerank"]
+    assert [url for url, _ in sent] == ["http://a/v1/rerank", "http://b/v1/rerank"] and waits == [False, False]
     assert embed_module._servers["reranker"] == [servers[1]]  # the one that failed is dropped
     assert len(sent[1][1]["query"]) == len(sent[1][1]["documents"][1]) == embed_module.RERANK_CHARS  # cut to fit
     embed_module._busy.clear()
