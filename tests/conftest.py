@@ -108,6 +108,14 @@ def no_claude_login(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
 
 
 @pytest.fixture(autouse=True)
+def no_ticket_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every runner of a test off your Kerberos ticket and AFS token: it renews none; a test of the renewal
+    gives commands of its own.
+    """
+    monkeypatch.setattr("f9_ai.swarm.runner.RENEW_COMMANDS", ())
+
+
+@pytest.fixture(autouse=True)
 def own_ssh_connections(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the ssh connections that a test's commands would open off yours: their sockets in a folder of its own."""
     monkeypatch.setattr("f9_ai.compute.hosts.CONTROL_DIR", str(tmp_path_factory.mktemp("ssh") / "{user}"))

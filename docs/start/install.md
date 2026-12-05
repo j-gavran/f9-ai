@@ -32,6 +32,10 @@ f9-ai login
 
 Run it once, and again after a reboot of your machine, when your runner is gone.
 
+Your runner renews your Kerberos ticket and AFS token every hour, as `kinit -R` and `aklog` do: a ticket lasts a
+day, and may be renewed for a week after your `kinit`. After that week, your runner reaches neither the GPU pcs nor
+your AFS home: run `kinit && aklog`, then `f9-ai runner stop; f9-ai runner start`.
+
 ## 3. Claude and CERN, if you want them
 
 - **Claude:** install Claude Code, with `curl -fsSL https://claude.ai/install.sh | bash`, and log in once: run
