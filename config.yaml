@@ -115,10 +115,9 @@ models:
       - {context: 163840, vram_mib: 23550}   # measured 23.1 GB at most
       - {context: 131072, vram_mib: 22950}   # measured 22.5 GB at most
     # Qwen4-35B-A3B for two agents at once: two slots of 96k, as Qwen4-35B-A3B-long-context's server serves one agent
-    # with 192k (its entry tells the model, the build, the engram and the caches). One alone generates as fast as
-    # there, 197 tok/s, 170 with 30k of transcript; two at once 241 in all, 233 with 30k each. Without the draft, 151
-    # alone and 191 for two at once with 30k each.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b12977/llama-server
+    # with 192k (its entry tells the model, the engram and the caches). One alone generates as fast as there, 204
+    # tok/s, 175 with 30k of transcript; two at once 252 in all, 243 with 30k each. Without the draft, 153 alone and
+    # 184 for two at once with 30k each.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "196608", --parallel, "2", --cache-ram, "8192", -ub, "512", --fit, "off",
            -ot, per_layer_token_embd=CPU, --load-mode, "none", --lazy-mode, "off",
@@ -145,16 +144,15 @@ models:
     # keeps it on the CPU, and --load-mode none --lazy-mode off read it whole from ceph at the start, where llama.cpp
     # would map the file and read the rows it needs from ceph as it goes. A server holds 12 GB of RAM once loaded, 14
     # to 16 GB later with its prompt caches (--cache-ram 8192, against 16384 for the others). Cold from ceph it loads in
-    # 4.5 minutes, from the page cache in 10 s. It needs llama.cpp b12977 (docs/compute/llama.md).
-    # One slot of 192k: 197 tok/s at the start of a task, 170 with 30k of transcript, 109 at 180k; prompts are read at
-    # 6,900 tok/s, 5,700 at 180k. Filled to 180k, it found the three codes hidden at 10%, 50% and 90% of it. Its
-    # MTP head drafts two tokens at a time, as Unsloth advises, 54-56% of them accepted: 197 and 170 tok/s against 151
-    # and 129 without it; one token drafted gave 190 and 146, three 182 and 164.
+    # 4.5 minutes, from the page cache in 10 s. It needs llama.cpp b12977 or later (docs/compute/llama.md).
+    # One slot of 192k: 203 tok/s at the start of a task, 175 with 30k of transcript, 124 at 180k; prompts are read at
+    # 7,100 tok/s, 5,900 at 180k. Filled to 180k, it found the three codes hidden at 10%, 50% and 90% of it. Its
+    # MTP head drafts two tokens at a time, as Unsloth advises, 56-57% of them accepted: 203 and 175 tok/s against 153
+    # and 132 without it; one token drafted gave 192 and 148, three 187 and 165.
     # llama.cpp keeps its attention's cache whole, beside the compressed one that its indexer reads, and the draft a
     # cache and scratch of its own, as large as the model's: 192k is what fits, with keys at 8 bits and values at 4,
     # the draft's too (-ctkd, -ctvd). 1M would take 20 GiB of cache at 16 bits; 256k did not fit, nor did 192k with the
     # values at 8 bits, which ran out of memory building its CUDA graph at the first reply.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b12977/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "8192", -ub, "512", --fit, "off",
            -ot, per_layer_token_embd=CPU, --load-mode, "none", --lazy-mode, "off",
