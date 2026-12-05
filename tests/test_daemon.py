@@ -1147,6 +1147,40 @@ def test_claude_is_ready_on_a_runner_only_with_a_login(tmp_path, monkeypatch, fa
     assert claude_login(str(command)) is None
 
 
+def test_a_runner_renews_your_kerberos_ticket_and_afs_token_every_hour(config_file, tmp_path, monkeypatch):
+    ran = tmp_path / "ran.txt"
+
+    def command(name, code=0, said=""):
+        path = tmp_path / name
+        path.write_text(f'#!/bin/sh\necho {name} "$@" >> {ran}\necho "{said}" >&2\nexit {code}\n')
+        path.chmod(0o755)
+        return str(path)
+
+    kinit, aklog = command("kinit"), command("aklog")
+    monkeypatch.setattr(runner_module, "RENEW_COMMANDS", ((kinit, "-R"), (aklog,)))
+    assert runner_module.renew_login() is None
+    assert ran.read_text().splitlines() == ["kinit -R", "aklog"]  # the ticket first, then a token with it
+    expired = command("expired", 1, "kinit: Ticket expired while renewing credentials")
+    monkeypatch.setattr(runner_module, "RENEW_COMMANDS", ((expired, "-R"), (aklog,)))
+    assert runner_module.renew_login() == f"`{expired} -R` failed: kinit: Ticket expired while renewing credentials"
+    assert ran.read_text().splitlines()[-1] == "expired -R"  # and no token without the ticket
+    monkeypatch.setattr(runner_module, "RENEW_COMMANDS", ((str(tmp_path / "nowhere"), "-R"), (aklog,)))
+    assert runner_module.renew_login() is None and ran.read_text().splitlines()[-1] == "aklog"  # not here: left out
+    renewals = []
+    monkeypatch.setattr(runner_module, "renew_login", lambda: renewals.append(1) or "it failed")
+    said = []
+    monkeypatch.setattr(runner_module.logger, "warning", said.append)
+    running = runner_module.Runner(load_config(config_file()), None, "")
+    running._ready_at = time.time()  # no readiness in these reports
+    running.report()
+    running.report()  # within the hour: none again
+    wait_for(lambda: len(said) == 1)
+    assert renewals == [1] and said[0].startswith("Your Kerberos ticket and AFS token were not renewed: it failed.")
+    running._renewed = time.time() - runner_module.RENEW_SECONDS - 1  # an hour later
+    running.report()
+    wait_for(lambda: len(renewals) == 2)
+
+
 def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

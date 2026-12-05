@@ -71,6 +71,9 @@ RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll
 # claude-socks-<16 hex digits>.sock, and the path of a socket holds 107 characters at most.
 SCRATCH_CHARS = 72
 READY_SECONDS = 120.0  # how often the runner says again what is ready
+RENEW_SECONDS = 3600.0  # how often it renews your Kerberos ticket and AFS token, see renew_login
+RENEW_COMMANDS = (("kinit", "-R"), ("aklog",))  # the ticket, then an AFS token with it
+RENEW_TIMEOUT = 30.0  # seconds each of them may take
 ANSWER_SECONDS = 5.0  # how long the CERN AI Gateway may take to answer the runner's check that the way is open
 NO_ANSWER = (
     "The CERN AI Gateway does not answer through the eduVPN tunnel, whose session CERN may have dropped: sign in "
@@ -95,6 +98,26 @@ def claude_login(command: str) -> str | None:
     if (folder / ".credentials.json").is_file():
         return None
     return f"Claude Code is not logged in here ({folder}): run `claude` and /login"
+
+
+def renew_login() -> str | None:
+    """Renew your Kerberos ticket and take a new AFS token with it, with RENEW_COMMANDS, and return why not, None when
+    done. A ticket lasts a day and may be renewed for a week after your `kinit`: renewed, it keeps the runner's way to
+    the GPU pcs, and to your AFS home with your `claude` and tokens, that week long. A command not here, such as
+    aklog on a machine without AFS, is left out.
+    """
+    for command in RENEW_COMMANDS:
+        if shutil.which(command[0]) is None:
+            continue
+        line = " ".join(command)
+        try:
+            done = subprocess.run(list(command), capture_output=True, text=True, timeout=RENEW_TIMEOUT, check=False)
+        except subprocess.TimeoutExpired:
+            return f"`{line}` took more than {RENEW_TIMEOUT:g} s"
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip().splitlines()
+            return f"`{line}` failed" + (f": {said[-1]}" if said else f" with code {done.returncode}")
+    return None
 
 
 def readiness(config: Config) -> dict[str, str | None]:
@@ -230,6 +253,7 @@ class Runner:
         self._ready_at = 0.0
         self._synced = 0.0
         self._given = 0.0  # when it last gave work back into the folders it came from
+        self._renewed = 0.0  # when it last renewed your Kerberos ticket and AFS token
 
     @property
     def api(self) -> str:
@@ -374,6 +398,9 @@ class Runner:
             report["wait"] = BUSY_WAIT if running or self.shells or self.making else self.config.daemon.poll_seconds
             if self.probed is not None:
                 report["probe"], report["hosts"] = self.probed
+        if time.time() - self._renewed > RENEW_SECONDS:
+            self._renewed = time.time()
+            threading.Thread(target=self.renew, daemon=True, name="renew").start()  # never in the way of a poll
         if time.time() - self._ready_at > READY_SECONDS:
             report["ready"] = readiness(self.config)
             report["cern_ends"] = cern_session_ends(self.config)
@@ -383,6 +410,15 @@ class Runner:
             if self.quota.reading is not None:
                 report["quota"] = self.quota.reading
         return report
+
+    def renew(self) -> None:
+        """Renew your Kerberos ticket and AFS token (see renew_login), and log it when they were not."""
+        why = renew_login()
+        if why is not None:
+            logger.warning(
+                f"Your Kerberos ticket and AFS token were not renewed: {why}. Once they end, the runner reaches neither "
+                "the GPU pcs nor your AFS home: run `kinit && aklog`, then `f9-ai runner stop; f9-ai runner start`."
+            )
 
     def step(self) -> None:
         """Poll the daemon once, and do what it says."""
