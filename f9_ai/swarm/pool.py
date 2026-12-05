@@ -66,7 +66,7 @@ PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this
 PROBE_EVERY = 60.0  # seconds between two probes of the GPU pcs, each by one runner, for every user
 PROBE_WAIT = 90.0  # how long the runner asked for a probe has to bring it, before another is asked
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
-RERANK_SECONDS = 20.0  # how long a search waits for a runner's scores of its passages, its server's start included
+RERANK_SECONDS = 20.0  # how long a search waits for a runner's scores of its passages in all, then keeps its order
 GPU_TRIES = 2  # runners asked at most for one piece of work on the GPU pcs: when the pcs fail, all of them would
 GPU_FAILED_SECONDS = 600.0  # a runner whose work on the GPU pcs failed is asked last this long, see on_gpus
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
@@ -1267,17 +1267,18 @@ class Pool:
         """
         if not texts:
             return None
-        output = self.on_gpus({"kind": "rerank", "query": query, "texts": texts}, timeout, RERANK)
+        output = self.on_gpus({"kind": "rerank", "query": query, "texts": texts}, timeout, RERANK, slack=False)
         if output is None:
             return None
         scores = [float(score) for score in json.loads(output)]
         return scores if len(scores) == len(texts) else None
 
-    def on_gpus(self, job: dict[str, Any], timeout: float, needs: str | None = None) -> str | None:
+    def on_gpus(self, job: dict[str, Any], timeout: float, needs: str | None = None, slack: bool = True) -> str | None:
         """Return the output of `job` on the GPU pcs, which are everyone's, from a runner that reaches them, and is
         ready for what it `needs`, of a version that does the job: the newest first, whose config knows the servers
-        there are now, and another when one fails, GPU_TRIES in all, within about `timeout` seconds; one that failed in
-        the last GPU_FAILED_SECONDS last. None without one, or when they fail.
+        there are now, and another when one fails, GPU_TRIES in all, within about `timeout` seconds, and as long as a
+        job may take to reach a runner at its poll and come back if `slack`; one that failed in the last
+        GPU_FAILED_SECONDS last. None without one, or when they fail.
         """
         with self._lock:
             runners = [
@@ -1295,7 +1296,7 @@ class Pool:
             left = deadline - time.monotonic()
             if left <= 0:
                 break
-            status, _, output = self.ask("", runner.user, job, left, "No runner reaches the GPU pcs.")
+            status, _, output = self.ask("", runner.user, job, left, "No runner reaches the GPU pcs.", slack)
             with self._lock:
                 if status == "done":
                     self._gpu_failed.pop(runner.user, None)
@@ -1402,27 +1403,29 @@ class Pool:
         )
 
     def ask(
-        self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str
+        self, forum: str, owner: str, job: dict[str, Any], timeout: float, missing: str, slack: bool = True
     ) -> tuple[str, int | None, str]:
         """Hand `job` of subforum `forum` to the runner of `owner`, and return how it went: a status, a code and an
-        output, waiting about `timeout` seconds; `missing` says why there is no result when no runner of theirs runs.
+        output, waiting about `timeout` seconds, and as long as a job may take to reach a runner at its poll and come
+        back if `slack`; `missing` says why there is no result when no runner of theirs runs.
         """
         with self._lock:
             runner = next((runner for runner in self.runners.values() if runner.user == owner), None)
         if runner is None:
             return "timeout", None, missing
-        return self._ask(forum, runner, job, timeout).result or ("timeout", None, "The runner gave no result in time.")
+        found = self._ask(forum, runner, job, timeout, slack)
+        return found.result or ("timeout", None, "The runner gave no result in time.")
 
-    def _ask(self, forum: str, runner: Runner, job: dict[str, Any], timeout: float) -> Job:
+    def _ask(self, forum: str, runner: Runner, job: dict[str, Any], timeout: float, slack: bool = True) -> Job:
         """Hand `job` of subforum `forum` to `runner`, and return it once it has its result, or after about `timeout`
-        seconds without one.
+        seconds without one, and as long as a job may take to reach a runner at its poll and come back if `slack`.
         """
         found = Job(secrets.token_hex(8), forum, runner.token)
         with self._changed:
             self.jobs[found.id] = found
             runner.jobs.append({**job, "id": found.id})
             self._changed.notify_all()
-        if not found.done.wait(timeout + 2 * self.poll_seconds + 30):
+        if not found.done.wait(timeout + (2 * self.poll_seconds + 30 if slack else 0)):
             with self._lock:
                 self.jobs.pop(found.id, None)
         return found

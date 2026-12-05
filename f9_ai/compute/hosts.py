@@ -744,9 +744,12 @@ class Server:
         log = shlex.quote(f"{self.host.remote_dir}/server-{self.model.port}.log")
         return self.host.ssh(f"tail -n {lines} {log}").strip()
 
-    def ensure(self, state: HostState | None = None, abort: Callable[[], bool] | None = None) -> None:
-        """Make the server reachable through the tunnel, starting it when the GPU has room. While it loads,
-        `abort` is asked now and then whether the run still needs it.
+    def ensure(
+        self, state: HostState | None = None, abort: Callable[[], bool] | None = None, start: bool = True
+    ) -> None:
+        """Make the server reachable through the tunnel, starting it when the GPU has room if `start`, else raise
+        HostUnavailable when it does not answer now, for work that waits for no start. While it loads, `abort` is
+        asked now and then whether the run still needs it.
         """
         host = self.host.name
         try:
@@ -755,6 +758,8 @@ class Server:
             raise HostUnavailable(f"{host}: {e}") from e
         if self.tunnel.healthy():
             return
+        if not start:
+            raise HostUnavailable(f"{self.name} does not answer on {host} now.")
         state = state or self.host.probe()
         if state.error is not None:
             raise HostUnavailable(f"{host} is unreachable: {state.error}")
