@@ -26,14 +26,16 @@ f9-ai login
 - **It asks what you pledge**: what percent of the week of your Claude subscription F9 AI may use, 0 for none;
   and whether you give it your models of the CERN AI Gateway, which are free, yes or no.
   Nothing is pledged unless you say so: the share starts at 0 and the answer at no, and your answers are the
-  defaults the next time.
+  defaults the next time. A share above 0 needs Claude Code installed on the machine of your runner: without it,
+  `login` says how to install it and stops, and your pledge stays as it was.
 - **It starts your runner**, which gives F9 AI your pledge and runs its work, as you, in the background.
 
 Run it once, and again after a reboot of your machine, when your runner is gone.
 
 ## 3. Claude and CERN, if you want them
 
-- **Claude:** install Claude Code and log in once: run `claude`, then `/login`. f9-ai never asks for your
+- **Claude:** install Claude Code, with `curl -fsSL https://claude.ai/install.sh | bash`, and log in once: run
+  `claude`, then `/login`. f9-ai never asks for your
   Claude credentials: it starts Claude Code as you, and Claude Code uses its own login, in `~/.claude`, or in
   `$CLAUDE_CONFIG_DIR` when you set it. You need it for agents on Claude models, and for your Admin, which runs on
   your Claude login. Your runner gives your pledged Claude models only while that login is there.

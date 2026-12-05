@@ -999,6 +999,33 @@ def test_login_asks_what_you_pledge_and_starts_your_runner(swarm, capsys, monkey
     assert "You pledge nothing but the GPU pcs" in capsys.readouterr().out
 
 
+def test_login_stops_at_a_claude_pledge_without_claude_code(swarm, capsys, monkeypatch, tmp_path):
+    daemon, config, _ = swarm
+    config.cern.private_dir = str(tmp_path / "private")
+    (tmp_path / "private").mkdir()
+    monkeypatch.setattr(config.claude, "command", "no-claude-here")  # Claude Code is not installed on this machine
+    started = []
+    monkeypatch.setattr(cli_daemon, "start_runner", lambda config, config_file: started.append(1) or True)
+    answers = iter(["25"])
+    asked = []
+
+    def ask(question):
+        asked.append(question)
+        return next(answers)
+
+    with pytest.raises(ValueError, match="no `no-claude-here` command") as stopped:
+        cli_daemon.login(config, daemon.config_file, ask)
+    assert str(stopped.value).startswith("You pledge 25% of your Claude week, but Claude Code is not installed here")
+    assert "`curl -fsSL https://claude.ai/install.sh | bash`" in str(stopped.value) and "or pledge 0." in str(
+        stopped.value
+    )
+    assert len(asked) == 1 and not started  # asked nothing more, and started no runner
+    assert daemon.board.pledge_of(ME)["quota_pct"] == 0.0  # nothing sent: the pledge stays as it was
+    assert "Not usable from here yet" not in capsys.readouterr().out  # said once, as the login stops
+    answers = iter(["0", "", "", ""])  # none of the Claude week needs no Claude Code
+    assert cli_daemon.login(config, daemon.config_file, ask) == 0 and started
+
+
 def test_a_runner_stops_at_once_when_its_daemon_is_gone(swarm, tmp_path, monkeypatch):
     daemon, config, url = swarm
     state = tmp_path / "runner.json"

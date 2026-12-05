@@ -5,6 +5,7 @@ import contextlib
 import getpass
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +30,11 @@ from f9_ai.swarm.runner import readiness, state_file
 SCREEN = "f9-ai"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
 WEBSITE = "click your name at the top of the website (`f9-ai board` prints your link)"
+NO_CLAUDE = (
+    "You pledge {share:g}% of your Claude week, but Claude Code is not installed here: no `{command}` command. "
+    "Install it with `curl -fsSL https://claude.ai/install.sh | bash`, log in once with `claude` and /login, and run "
+    "`f9-ai login` again; or pledge 0. Your pledge stays as it was."
+)
 
 
 def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
@@ -124,14 +130,16 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
     """Ask what you pledge F9 AI: a share of the week of your Claude subscription, 0 for none, and your CERN AI
     Gateway models or not; send it to the daemon, and return your pledge. Each answer is what you pledged before, none
     at first; F9 AI's masters say how many agents of each model run, and F9 AI pays nothing beyond your
-    subscription.
+    subscription. A share above 0 needs Claude Code installed here, where your runner runs it: without it, ValueError
+    says how to install it, and nothing is sent.
     """
     link = DaemonLink.of(config)
     old = link.call("GET", "/api/pledge", token, retry=CHECK_SECONDS)["pledge"]
     why = readiness(config)
     claude = [model.name for model in config.models.values() if isinstance(model, ClaudeModel)]
     cern = [model.name for model in config.models.values() if isinstance(model, CernModel)]
-    for reason in sorted({str(why[name]) for name in claude + cern if why.get(name)}):
+    missing = bool(claude) and shutil.which(config.claude.command) is None  # no Claude Code here: said if pledged
+    for reason in sorted({str(why[name]) for name in (cern if missing else claude + cern) if why.get(name)}):
         _print(f"Not usable from here yet: {reason.rstrip('.')}. A pledge of it waits for that.")
     share, given = float(old["quota_pct"]), bool(old["cern"])
     if claude:
@@ -140,6 +148,8 @@ def ask_pledge(config: Config, token: str, ask: Callable[[str], str]) -> dict[st
             "work on every user's subforums. 0 for none"
         )
         share = percent(ask, question, share)
+        if share > 0 and missing:
+            raise ValueError(NO_CLAUDE.format(share=share, command=config.claude.command))
     if cern:
         given = yes(ask, "Pledge your CERN AI Gateway models to F9 AI, on your key and tunnel?", given)
     answer = link.call("POST", "/api/pledge", token, {"quota_pct": share, "cern": given})
