@@ -78,6 +78,15 @@ AGENTS_GUIDE = (
     "Claude one comes from the pledges of the group. agent_status waits for their reports; an agent's changes come "
     "into your folder once it is done. reserve_pc and release_pc keep F9 AI off a GPU pc the user needs."
 )
+# What the user does when their runner does not run, which only they can: Claude Code hears it from a tool.
+START_RUNNER = (
+    "Tell the user to start it with `f9-ai runner start` in a terminal, first `kinit && aklog` if their Kerberos ticket "
+    "or AFS token expired."
+)
+USER_STEPS_GUIDE = (
+    "When a tool's answer says what the user must run, such as `f9-ai login`, `kinit && aklog` or `f9-ai runner "
+    "start`, tell them: only they can, and these tools work again by themselves once they did."
+)
 OCR_HEAD = 2000  # characters of the Markdown that ocr_pdf gives back, of the file it writes
 OCR_GUIDE = "ocr_pdf turns a PDF or an image of this machine into a Markdown file, with OCR on the GPU pcs."
 # What your own Claude Code keeps in the knowledge base, as you: it removes what you added, or as a master any.
@@ -512,13 +521,15 @@ class AssistantTools(ResourceTools):
         self.read_until: dict[str, float] = {}  # when the briefing you read last of each was made
         # Asks the client's user, by MCP's elicitation, as its server can: None when it cannot.
         self.ask: Callable[[str, dict[str, Any]], dict[str, Any] | None] = lambda message, schema: None
+        self.cancelled: Callable[[], bool] = lambda: False  # whether the client cancelled the call that runs
 
     def instructions(self) -> str:
         """Return what your Claude Code hears of these tools at the start of its session: the agents and your
         subforums too.
         """
         written = f"\n\n{YOUR_KNOWLEDGE_GUIDE}" if self.client is not None else ""
-        return f"{super().instructions()}{written}\n\n{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}"
+        guides = f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}\n\n{USER_STEPS_GUIDE}"
+        return f"{super().instructions()}{written}\n\n{guides}"
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the shared sources but arXiv's search, as your Claude Code searches the web itself, and what it keeps
@@ -653,7 +664,7 @@ class AssistantTools(ResourceTools):
         limit = SWARM_OUTPUT_CHARS if name == "swarm" else self.config.max_output_chars
         try:  # capped as the other tools are: Claude Code refuses a much longer answer
             return truncate(str(getattr(self, f"_{name}")(**kwargs)), limit)
-        except (ToolError, ValueError, OSError) as e:
+        except (ToolError, ValueError, OSError, HubError) as e:
             return f"Error: {e}"
         except TypeError as e:
             return f"Error: wrong arguments for {name}: {e}"
@@ -698,7 +709,7 @@ class AssistantTools(ResourceTools):
     def _owner(self, forum: str) -> HubClient:
         """Return a client of the daemon as you, the owner, in subforum `forum`."""
         client = cast(HubClient, self.client)
-        return HubClient(0, client.token, base=client.base, headers={**client.headers, FORUM_HEADER: forum})
+        return client.acting(client.token, {**client.headers, FORUM_HEADER: forum})
 
     def _subforums(self) -> str:
         front = cast(HubClient, self.client).get("/api/front")
@@ -741,7 +752,7 @@ class AssistantTools(ResourceTools):
         except BoardError as e:
             raise ToolError(f"{e} {SET_CREW}") from None
         if options.get("runner") is None:
-            raise ToolError("Your runner, which makes the subforum's folder, does not run: start it with f9-ai login.")
+            raise ToolError(f"The user's runner, which makes the subforum's folder, does not run. {START_RUNNER}")
         answer = self.ask(open_text(data), CONFIRM)
         if answer is None:
             raise ToolError(
@@ -766,7 +777,7 @@ class AssistantTools(ResourceTools):
 
     def _take(self, forum: str) -> str:
         found = self._owner(forum).post("/api/admin/seat", {"take": True})
-        seat = AdminTools(HubClient(0, str(found["token"]), base=cast(HubClient, self.client).base))
+        seat = AdminTools(cast(HubClient, self.client).acting(str(found["token"]), {}))
         self.seats[forum] = seat
         return f"{SEATED.format(forum=forum)} {PLAYING}\n\n{self._briefing(forum, seat)}"
 
@@ -784,18 +795,31 @@ class AssistantTools(ResourceTools):
             new = [item for item in seat.client.get("/api/inbox", tier="admin") if item["created"] > since]
             if new or time.monotonic() >= deadline:
                 break
+            if self.cancelled():
+                return "Cancelled."  # never sent: the client gave the call up
             time.sleep(max(0.0, min(WAIT_POLL, deadline - time.monotonic())))
         if not new:
             return f"Nothing new for the Admin of {forum} in {seconds:.0f} s: its crew works on. Wait again."
         lines = [f"[{item['id']}] stakes {item['stakes']} {item['kind']}: {item['subject']}" for item in new]
         return f"New for the Admin of {forum}:\n" + "\n".join(lines) + "\nRead the briefing for all of it."
 
-    def _models(self) -> str:
-        try:  # what the pool runs now, as the daemon says: the masters' budget may give a model no agent
-            supply = self.client.get("/api/front").get("supply") if self.client is not None else None
+    def _front(self) -> dict[str, Any]:
+        """Return what the daemon's front page shows you, such as the runners and what the pool runs now: {} when you
+        are not logged in, or it does not answer.
+        """
+        if self.client is None:
+            return {}
+        try:
+            return dict(self.client.get("/api/front"))
         except HubError:
-            supply = None
-        return models_text(self.swarm, supply)
+            return {}
+
+    def _models(self) -> str:
+        front = self._front()  # what the pool runs now: the masters' budget may give a model no agent
+        text = models_text(self.swarm, front.get("supply"))
+        local = [name for name, model in self.swarm.models.items() if isinstance(model, LocalModel)]
+        note = runner_note(front, local)
+        return f"{text}\n\n{note}" if note else text
 
     def _hire_agent(
         self,
@@ -820,6 +844,7 @@ class AssistantTools(ResourceTools):
         except (HubError, CopyError) as e:
             raise ToolError(str(e)) from e
         place = f"on a copy of {folder}" if folder else "with no files"
+        note = runner_note(self._front(), [str(agent["model"])]) if agent["status"] == "waiting" else ""
         own = self.swarm.agent  # F9 AI's, where the hire gave none
         if isinstance(self.swarm.models.get(str(agent["model"])), ClaudeModel):
             parts = [f"up to {max_turns} turns"] if max_turns else []  # and no cap of dollars
@@ -830,10 +855,11 @@ class AssistantTools(ResourceTools):
             )
             parts = [f"up to {turns} turns and {notes} handoff notes"]
         bounds = f", {' and '.join(parts)}" if parts else ""
-        return (
+        hired = (
             f"Hired agent {agent['id']} on {agent['model']}, mode {mode}, {place}{bounds}: {agent['status']}. "
             "agent_status shows it."
         )
+        return f"{hired}\n\n{note}" if note else hired
 
     def _agent_status(self, ids: list[str] | None = None, wait: float = 0) -> str:
         if self.client is None:
@@ -844,18 +870,29 @@ class AssistantTools(ResourceTools):
             agents = [agent for agent in self.client.get("/api/subagents") if not wanted or agent["id"] in wanted]
             if not any(agent["status"] in ("waiting", "running") for agent in agents) or time.time() >= deadline:
                 break
+            if self.cancelled():
+                return "Cancelled."  # never sent, and what the agents changed comes at the next call
             time.sleep(POLL)
         given = {}  # what a done agent changed, in the folder it worked on a copy of: here, once
         for agent in agents:
             if agent["status"] == "done" and agent.get("copy"):
                 given[agent["id"]] = give_back(Path(str(agent["copy"])))
+        waiting = [str(agent["model"]) for agent in agents if agent["status"] == "waiting"]
+        note = runner_note(self._front(), waiting) if waiting else ""
         if not wanted:
             newest = sorted(agents, key=lambda agent: -float(agent.get("created") or 0))
             lines = [summary(agent) for agent in newest]
-            return "\n".join([*lines, "agent_status with ids gives their reports."]) if lines else "You hired no agent."
+            if not lines:
+                return "You hired no agent."
+            lines.append("agent_status with ids gives their reports.")
+            if note:
+                lines.append(note)
+            return "\n".join(lines)
         missing = [agent for agent in wanted if agent not in {found["id"] for found in agents}]
         lines = [describe(agent, fetch_patch(self.swarm, agent), given.get(agent["id"])) for agent in agents]
         lines += [f"Agent {agent}: no agent of yours, or over for long." for agent in missing]
+        if note:
+            lines.append(note)
         return "\n\n".join(lines) or "You hired no agent."
 
     def _fire_agent(self, id: str) -> str:  # noqa: A002  the name the model sees
@@ -970,7 +1007,7 @@ def describe(agent: dict[str, Any], patch: Path | None = None, given: tuple[bool
     runner = f", on the runner of {agent['runner']}" if agent.get("runner") else ""
     head = f"Agent {agent['id']} on {agent['model']}, mode {agent['mode']}, {where}{runner}"
     if agent["status"] == "waiting":
-        return f"{head}: waiting for its turn in your fair share. Task: {agent['task']}"
+        return f"{head}: waiting for a runner and its turn in your fair share. Task: {agent['task']}"
     if agent["status"] == "running":
         minutes = (time.time() - float(agent["started"])) / 60
         return f"{head}: running for {minutes:.0f} minutes. Task: {agent['task']}"
@@ -993,6 +1030,24 @@ def describe(agent: dict[str, Any], patch: Path | None = None, given: tuple[bool
         text += f" {changes}"
     final = str(found.get("final") or "")
     return f"{text}\n{final}" if final else text
+
+
+def runner_note(front: dict[str, Any], models: list[str]) -> str:
+    """Return what the user must do when, as the daemon's front page `front` says, no runner runs some of `models` now
+    for want of a runner, not of the masters' budget or a pledge, and theirs does not run either: '' otherwise, or
+    without the daemon's word.
+    """
+    if not front or any(found.get("user") == front.get("user") for found in front.get("runners") or []):
+        return ""
+    supply = front.get("supply") or {}
+    lacking = []
+    for name in dict.fromkeys(models):
+        have = supply.get(name)
+        if have is not None and not have.get("online") and not have.get("why"):
+            lacking.append(name)
+    if not lacking:
+        return ""
+    return f"No runner runs {', '.join(lacking)} now, and the user's runner does not run. {START_RUNNER}"
 
 
 def agents_text(have: dict[str, Any]) -> str:

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from f9_ai.compute.tunnel import Tunnel
-from f9_ai.swarm.client import HubClient, HubError
+from f9_ai.swarm.client import TIMEOUT, HubClient, HubError
 
 if TYPE_CHECKING:
     from f9_ai.config import Config
@@ -134,13 +134,13 @@ class DaemonLink:
 
     def request(
         self, method: str, path: str, token: str, data: Any = None, headers: dict[str, str] | None = None,
-        timeout: float | None = None, retry: float = RETRY_SECONDS,
+        timeout: float | None = None, retry: float = RETRY_SECONDS, params: dict[str, Any] | None = None,
     ) -> httpx.Response:  # fmt: skip
-        """Send a request to the daemon and return its response, waiting up to `retry` seconds for a daemon that
-        restarts or a tunnel that broke.
+        """Send a request to the daemon, with the query `params`, and return its response, waiting up to `retry`
+        seconds for a daemon that restarts or a tunnel that broke.
         """
         headers = {**({"Authorization": f"Bearer {token}"} if token else {}), **(headers or {})}
-        return self._send(method, path, headers, timeout, retry, json=data)
+        return self._send(method, path, headers, timeout, retry, json=data, params=params)
 
     @contextmanager
     def stream(self, path: str, token: str, data: Any) -> Iterator[httpx.Response]:
@@ -177,8 +177,14 @@ class DaemonLink:
                 httpx.ReadError,
                 httpx.WriteError,
                 RuntimeError,
+                OSError,
             ) as e:
                 if self._cancelled.is_set() or time.monotonic() > deadline:
+                    if isinstance(e, (RuntimeError, OSError)):  # ssh opened no tunnel, or its files are out of reach
+                        raise HubError(
+                            f"No tunnel to the F9 AI daemon on {self.settings.host} ({e}): when your Kerberos ticket "
+                            "or AFS token expired, `kinit && aklog` renews them, and it opens again at the next call."
+                        ) from e
                     raise HubError(
                         f"The F9 AI daemon on {self.settings.host} does not answer ({e}): its owner starts it with "
                         "`f9-ai daemon start`."
@@ -191,10 +197,10 @@ class DaemonLink:
 
     def call(
         self, method: str, path: str, token: str, data: Any = None, headers: dict[str, str] | None = None,
-        timeout: float | None = None, retry: float = RETRY_SECONDS,
+        timeout: float | None = None, retry: float = RETRY_SECONDS, params: dict[str, Any] | None = None,
     ) -> Any:  # fmt: skip
         """Return the answer of the daemon to a request, which must succeed."""
-        response = self.request(method, path, token, data, headers, timeout, retry)
+        response = self.request(method, path, token, data, headers, timeout, retry, params)
         try:
             answer = response.json()
         except ValueError as e:
@@ -217,6 +223,40 @@ class DaemonLink:
     def close(self) -> None:
         """Close the connections; the tunnel stays, for later commands."""
         self._client.close()
+
+
+class LinkedClient(HubClient):
+    """Calls to the daemon through `link`, as the user whose token is in file `path`, for a process that runs long,
+    such as `f9-ai mcp`: the tunnel opens at the first call and again once it broke, a call waits for a daemon that
+    restarts as long as for its answer, and the token is read at the first call after `f9-ai login`, so the process
+    never needs to start again.
+    """
+
+    def __init__(self, link: DaemonLink, path: Path, headers: dict[str, str] | None = None) -> None:
+        super().__init__(0, "", headers=headers)
+        self.link = link
+        self.path = path
+
+    def _call(
+        self, method: str, path: str, params: dict[str, Any] | None = None, data: dict[str, Any] | None = None,
+        timeout: float = TIMEOUT,
+    ) -> Any:  # fmt: skip
+        if not self.token:
+            self.token = saved_token(self.path)
+        return self.link.call(method, path, self.token, data, self.headers, timeout, timeout, params)
+
+
+def saved_token(path: Path) -> str:
+    """Return the token of your login, in file `path`; raise HubError with what to do when it is out of reach."""
+    try:
+        token = path.read_text().strip()
+    except FileNotFoundError:
+        token = ""
+    except OSError as e:  # such as a private folder on AFS without your AFS token
+        raise HubError(f"Your token of F9 AI is out of reach ({e}): `kinit && aklog` renews your AFS token.") from e
+    if not token:
+        raise HubError("You are not logged in to F9 AI: log in with `f9-ai login` in a terminal.")
+    return token
 
 
 def token_path(config: "Config") -> Path:

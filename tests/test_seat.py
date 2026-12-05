@@ -253,6 +253,6 @@ def test_the_mcp_server_speaks_a_revision_it_knows_and_asks_its_user_when_its_cl
     assert sent[3] == {"jsonrpc": "2.0", "id": 9, "result": {}}  # what came meanwhile, answered after
     cancelled = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}
     sent = served({"elicitation": {}}, cancelled)
-    assert sent[2]["result"]["content"][0]["text"] == "null"  # the user said nothing
+    assert [message.get("id") for message in sent] == [1, "f9-ai-ask-1"]  # a cancelled call is never answered
     sent = served({})  # a client that cannot ask
     assert len(sent) == 2 and sent[1]["result"]["content"][0]["text"] == "null"

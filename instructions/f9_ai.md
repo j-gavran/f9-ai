@@ -89,6 +89,9 @@ website, which signs them in: give it to them, never to anyone else.
 - **`No host can serve <model>`.** Wait, try another `--model`, or do the task yourself.
 - **`The F9 AI daemon on <its machine> does not answer`.** Tell the user: the daemon's owner starts it with
   `f9-ai daemon start`.
+- **`You are not logged in to F9 AI`, `No tunnel to the F9 AI daemon`, or a tool that says to start the user's
+  runner.** Ask the user to run what it says, `f9-ai login`, `kinit && aklog` or `f9-ai runner start`, in their own
+  terminal: the tools of `f9-ai mcp` then work again by themselves, without `/mcp`.
 - **`ssh to ... failed: Permission denied`.** The Kerberos ticket expired: ask the user to run `kinit`.
 - **`No CERN API key`, `The eduVPN tunnel to CERN does not run`, or `The eduVPN session is over`.** Ask the user
   to run `f9-ai cern key`, or `f9-ai cern vpn login`, in their own terminal: the key must not pass through

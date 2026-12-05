@@ -148,6 +148,21 @@ for and where to start, such as `code_list_projects` and `code_get_architecture`
 keeps the tools its server had when it started: after F9 AI gains a tool, reconnect `f9-ai` with `/mcp`, or
 start a new session.
 
+**It stays connected.** `f9-ai mcp` answers Claude Code from its start, logged in or not, so `/mcp` never shows
+it failed for want of a login or a tunnel:
+
+- **Your login.** Until you log in, its tools answer that you run `f9-ai login`. It reads your login at its next call,
+  with no restart.
+- **The daemon.** It opens its tunnel to the daemon at its first call, and again when the tunnel broke. A call waits
+  for a daemon that restarts as long as it waits for its answer, a minute. When ssh opens no tunnel, as with an
+  expired Kerberos ticket, its tools say to run `kinit && aklog`, and it reconnects at the next call.
+- **A cancelled call.** Each tool call runs in a thread of its own. When Claude Code cancels one, such as when you
+  press Esc while `agent_status` waits, its answer is never sent, and the next call is answered at once: a late
+  answer made Claude Code drop the connection.
+- **What only you can do.** When agents wait as no runner runs their model, and yours does not run either,
+  `hire_agent`, `agent_status` and `models` say so, with how to start it: `f9-ai runner start`, after
+  `kinit && aklog` when your ticket expired. Claude Code tells you.
+
 ## `f9-ai run`
 
 `f9-ai run` needs your login, in the shared config (`daemon.login_first`), and on a local or CERN model your

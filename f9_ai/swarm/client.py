@@ -1,5 +1,6 @@
 """Talk to the hub of a swarm over HTTP, with a token: the hub's own server, or the F9 AI daemon."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -34,6 +35,12 @@ class HubClient:
         except (OSError, ValueError, KeyError) as e:
             raise HubError(f"The hub of {directory.name} is not running.") from e
         return cls(port, (directory / "admin.token").read_text().strip())
+
+    def acting(self, token: str, headers: dict[str, str]) -> Self:
+        """Return a client the same way to the hub, as the caller whose token is `token`, with `headers`."""
+        found = copy.copy(self)
+        found.token, found.headers = token, headers
+        return found
 
     def get(self, path: str, /, **params: Any) -> Any:
         """Return the answer to GET `path`, with the query `params`: one named path too, as code_grep's folder."""
