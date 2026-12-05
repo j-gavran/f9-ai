@@ -46,7 +46,7 @@ from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_ai.compute.docling import markdown
-from f9_ai.compute.embed import embed
+from f9_ai.compute.embed import embed, rerank, reranking_model
 from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
@@ -60,7 +60,18 @@ from f9_ai.swarm.indico import IndicoError, IndicoTools
 from f9_ai.swarm.indico import get as indico_get
 from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch, short_hash
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
-from f9_ai.swarm.pool import ATLAS, DOCLING, GITLAB, INDICO, LOCAL, PART_BYTES, TUNNEL, pledge_text, state_to_json
+from f9_ai.swarm.pool import (
+    ATLAS,
+    DOCLING,
+    GITLAB,
+    INDICO,
+    LOCAL,
+    PART_BYTES,
+    RERANK,
+    TUNNEL,
+    pledge_text,
+    state_to_json,
+)
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_ai.swarm.subagents import KEEP_SECONDS
 from f9_ai.swarm.translate import usage_of
@@ -122,8 +133,8 @@ def renew_login() -> str | None:
 
 def readiness(config: Config) -> dict[str, str | None]:
     """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Indico as you (INDICO),
-    GitLab as you (GITLAB), Docling (DOCLING) and the way to CERN (TUNNEL) cannot be used from here now; None when
-    they can. The daemon counts what you pledge of those that are ready.
+    GitLab as you (GITLAB), Docling (DOCLING), reranking (RERANK) and the way to CERN (TUNNEL) cannot be used from
+    here now; None when they can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -146,6 +157,7 @@ def readiness(config: Config) -> dict[str, str | None]:
     has = config.gitlab.token(config.cern.private()) is not None
     found[GITLAB] = None if has else "no GitLab token: `f9-ai login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
+    found[RERANK] = None if reranking_model(config.models) else "the config has no reranking model"
     code = (
         "no git here"
         if shutil.which("git") is None
@@ -492,6 +504,8 @@ class Runner:
             threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
         elif kind == "embed":
             threading.Thread(target=self.embed, args=(job,), daemon=True, name=f"embed-{job['id']}").start()
+        elif kind == "rerank":
+            threading.Thread(target=self.rerank, args=(job,), daemon=True, name=f"rerank-{job['id']}").start()
         elif kind == "convert":
             threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
         elif kind == "stop_server":
@@ -721,6 +735,21 @@ class Runner:
             texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
             vectors = embed(self.config, texts, bool(job.get("query")), out)
             result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
+        except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
+            result = ["fail", None, f"{type(e).__name__}: {e}"]
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def rerank(self, job: dict[str, Any]) -> None:
+        """Score the passages of a job for its search with F9 AI's reranking model on the GPU pcs, and send the scores
+        back at once: a search of the knowledge base waits for them.
+        """
+        try:
+            texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
+            result: list[Any] = ["done", 0, json.dumps(rerank(self.config, str(job["query"]), texts, out))]
         except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
             result = ["fail", None, f"{type(e).__name__}: {e}"]
         try:

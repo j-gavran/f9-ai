@@ -2385,7 +2385,7 @@ document.addEventListener("click", async (event) => {
 // documents are a graph, as in Obsidian: what cites what, what a summary names, what is close in meaning, and the
 // topics they share; a search by words and meaning lights up what matches, and a document opens beside it.
 const KB_KINDS = {arxiv: "arXiv paper", web: "web page", pdf: "PDF", doi: "DOI", file: "file", topic: "topic"};
-const KB_EDGES = {similar: "close in meaning", links: "names", cites: "cites", topic: "topic"};
+const KB_EDGES = {similar: "close in meaning", links: "names", cites: "top citations", topic: "topic"};
 // The connections that lay the graph out, and how hard each kind pulls: what is close in meaning lies close, as on a
 // map, and what a summary names; citations and topics are drawn, but do not pull. A topic sits at the middle of its
 // documents.
@@ -2395,12 +2395,10 @@ const KB_PULL = {similar: 1, links: 0.6};
 const KB_TOPIC_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#59a14f", "#b07aa1", "#edc948", "#76b7b2", "#ff9da7",
   "#9c755f", "#2f8f9d", "#941fb1", "#f277fe", "#805ef9", "#b60152", "#576d07"];
 // How a document connects to another, as its panel says: the kinds of lines, and those of the other way round.
-const KB_LINKS = {...KB_EDGES, "cited by": "cited by", "named by": "named by"};
+const KB_LINKS = {...KB_EDGES, cites: "cites", "cited by": "cited by", "named by": "named by"};
 const KB_COLUMNS = {title: "Title", kind: "Kind", date: "Date", added: "Added", user: "Added by"};  // the list sorts by them
 const KB_PAGE = 50;  // documents on a page of the list
 const KB_ALL_TITLES = 60;  // a graph of this many nodes at most shows every title, where they fit best
-const KB_MANY_CITES = 3000;  // more citations than this, and they start hidden: they show around the node in focus
-const KB_FEW_CITES = 150;  // as many on a part of the base: a topic's papers cite each other a lot
 const KB_MARKED = "f9-ai-kb-marked";  // the topics this browser drops from the parts of the base, and those it adds
 const KB_COLORED = "f9-ai-kb-colored";     // where this browser keeps the topics it colors on the graph of every document
 const KB_COLORED_FIRST = 5;  // the biggest topics colored there until it chooses
@@ -2419,7 +2417,9 @@ const KB_MORPH = 700;  // ms the documents take to move from the whole map to th
 // documents of its topics too, which group its parts.
 const KB_PULL_MAP = {shares: 1};
 const KB_PULL_PART = {similar: 1, links: 0.6, topic: 0.15};
-const KB_SHOWN = {similar: false, links: true, cites: null, topic: false, shares: true};  // the lines drawn at first
+// The lines drawn at first: citations are many and often wrong, and the graph has only each document's few of the
+// documents cited most; they show around the node in focus.
+const KB_SHOWN = {similar: true, links: true, cites: false, topic: false, shares: true};
 const KB_MAP_CHARGE = -200;  // the push of a topic on the map: its circles are big
 const KB_MAP_REST = 60;  // the length that a line between two topics pulls toward
 const KB_MAP_CENTER = 0.15;  // the pull of the map's middle, which holds the topics that share little near the rest
@@ -2507,9 +2507,6 @@ async function viewKnowledge(parts) {
     const marked = new Set(KB.part.nodes.filter((node) => node.kind === "topic").map((node) => node.title));
     KB.colors = new Map(KB.part.slots.flatMap((topic, index) => (marked.has(topic) ? [[topic, KB_TOPIC_COLORS[index]]] : [])));
   }
-  // Citations are drawn where they are not too many to see, until you choose the lines yourself.
-  const cites = KB.part.edges.filter((edge) => edge[2] === "cites").length;
-  if (!KB.chosen) KB.shown.cites = cites <= (scope.kind === "all" ? KB_MANY_CITES : KB_FEW_CITES);
   const docs = graph.nodes.filter((node) => node.kind !== "topic");
   const summarized = docs.filter((node) => node.summarized).length;
   const links = graph.edges.filter((edge) => edge[2] !== "topic").length;
@@ -2900,7 +2897,7 @@ function kbMount() {
   kbKeys();
   // The lines shown change what is drawn, never where the documents lie.
   for (const box of document.querySelectorAll("[data-edge]")) {
-    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; KB.chosen = true; kbRequestDraw(); });
+    box.addEventListener("change", () => { KB.shown[box.dataset.edge] = box.checked; kbRequestDraw(); });
   }
   // The side panel: a document, or the results of a search, with a way back and a way out.
   on("kb-doc", "click", (event) => {
@@ -2948,7 +2945,6 @@ function kbReset() {
   try { localStorage.removeItem(KB_PLACES); localStorage.removeItem(KB_MARKED); } catch (error) {}
   KB.marked = null;
   KB.shown = {...KB_SHOWN};
-  KB.chosen = false;
   KB.selected = "";
   kbGo("#/knowledge");
 }

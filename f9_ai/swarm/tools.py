@@ -18,7 +18,15 @@ from f9_ai.swarm.codebase import TOOLS, tool_specs
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
 from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.jobs import JOB_KINDS, PROBE_SECONDS, QUIET_MINUTES, parse_probe, probe_command, ssh_name
-from f9_ai.swarm.knowledge import FEW_DOCUMENTS, FEWEST_TOPICS, TOPICS, added_by, import_said
+from f9_ai.swarm.knowledge import (
+    FEW_DOCUMENTS,
+    FEWEST_TOPICS,
+    SEARCH_KINDS,
+    SEARCH_SORTS,
+    TOPICS,
+    added_by,
+    import_said,
+)
 from f9_ai.swarm.services import Service
 
 # A conclusion is a task's report, and a handoff a part of it that release hands on.
@@ -43,7 +51,9 @@ ARXIV_STOP = frozenset(
     "this to was will with".split()
 )
 ATLAS_RETRY = 2.0  # seconds before the one retry of a call that ATLAS Search's server did not route to its tool
-LINK_ORDER = ("similar", "cited by", "named by", "cites", "links")  # the closest kinds first
+# The connections of a document that knowledge_read names, the closest kinds first: no citations, which are many,
+# often wrong, and add noise.
+LINK_ORDER = ("similar", "named by", "links")
 REPORTS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "work": (
         "Finish your task. outcome is done (with your conclusion: the claim in the title, the evidence and how "
@@ -444,13 +454,17 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_search": (
         "Search the knowledge base by meaning and words: the papers with their TeX, PDFs, web pages and threads that "
         "every subforum and user keeps; what subforums found is on the board (board_search). Each hit: its id, date, "
-        "kind, title, topics and best passage.",
+        "kind, title, topics and best passage. Without a query, the documents the filters keep, the newest first.",
         {
             "query": {"type": "string"},
             "k": {"type": "integer", "description": "Documents, 8 by default"},
             "topic": {"type": "string"},
+            "since": {"type": "string", "description": "A year, month or day, such as 2024-06"},
+            "until": {"type": "string", "description": "A year, month or day, included"},
+            "kind": {"type": "string", "enum": list(SEARCH_KINDS), "description": "talk: from Indico"},
+            "sort": {"type": "string", "enum": list(SEARCH_SORTS), "description": "relevance by default"},
         },
-        ["query"],
+        [],
     ),
     "knowledge_read": (
         "Read a knowledge-base document: without file, its summary, abstract, files and links; with file, such as "
@@ -901,17 +915,18 @@ def text_line(found: dict[str, Any]) -> str:
 
 
 def connections_text(links: list[dict[str, Any]]) -> str:
-    """Return the documents a document connects to, for knowledge_read: by kind, the closest kinds first, each with
-    how many there are and the first LINKS_SHOWN of them, the most similar first; a paper that cites hundreds of
-    the base's documents would pass every tool's limit otherwise.
+    """Return the documents a document connects to, for knowledge_read, of the kinds of LINK_ORDER, the closest
+    kinds first, each with how many there are and the first LINKS_SHOWN of them, the most similar first, as a
+    document may name hundreds of others; "" when it connects to none of them.
     """
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for link in links:
-        by_kind.setdefault(str(link["kind"]), []).append(link)
+        if link["kind"] in LINK_ORDER:
+            by_kind.setdefault(str(link["kind"]), []).append(link)
+    if not by_kind:
+        return ""
     parts = []
-    for kind in sorted(
-        by_kind, key=lambda kind: (LINK_ORDER.index(kind) if kind in LINK_ORDER else len(LINK_ORDER), kind)
-    ):
+    for kind in sorted(by_kind, key=LINK_ORDER.index):
         found = sorted(by_kind[kind], key=lambda link: -float(link.get("score") or 0))
         named = "; ".join(
             f"{link['id']}{f' ({link["score"]:.2f})' if 'score' in link else ''} {link['title']}"
@@ -919,7 +934,7 @@ def connections_text(links: list[dict[str, Any]]) -> str:
         )
         more = f"; and {len(found) - LINKS_SHOWN} more" if len(found) > LINKS_SHOWN else ""
         parts.append(f"{kind} ({len(found)}): {named}{more}")
-    return f"Connects to {len(links)} document(s). " + ". ".join(parts) + "."
+    return f"Connects to {sum(len(found) for found in by_kind.values())} document(s). " + ". ".join(parts) + "."
 
 
 class CodeTools:
@@ -1047,12 +1062,14 @@ class SourceTools(CodeTools):
                 return f"Error: {again}"
         return truncate(compact(name, text), self.config.max_output_chars)
 
-    def _knowledge_search(self, query: str, k: int = 8, topic: str = "") -> str:
-        if not query.strip():
-            raise ToolError("Give words to look for, or a question.")
+    def _knowledge_search(
+        self, query: str = "", k: int = 8, topic: str = "", since: str = "", until: str = "", kind: str = "",
+        sort: str = "",
+    ) -> str:  # fmt: skip
         lines = []
         texts = False
-        for found in self.client.get("/api/knowledge/search", q=query, k=int(k), topic=topic):
+        asked = {"q": query, "k": int(k), "topic": topic, "since": since, "until": until, "kind": kind, "sort": sort}
+        for found in self.client.get("/api/knowledge/search", **asked):
             when = found.get("date") or found.get("year")
             year = f" {when}" if when else ""
             tags = "".join(f" #{tag}" for tag in (found.get("topics") or [])[:TAGS])
@@ -1163,8 +1180,9 @@ class SourceTools(CodeTools):
                 f"Images: {len(images) - pages} figure(s) and {pages} page(s), such as {', '.join(images[:4])}: a "
                 "Claude agent looks at them with Read, in the folder."
             )
-        if found.get("links"):
-            lines.append(connections_text(found["links"]))
+        connections = connections_text(found.get("links") or [])
+        if connections:
+            lines.append(connections)
         return "\n".join(lines)
 
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees

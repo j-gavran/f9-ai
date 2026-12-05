@@ -18,7 +18,16 @@ from f9_ai.compute import embed as embed_module
 from f9_ai.compute.hosts import GpuInfo, HostState, HostUnavailable, ServerState
 from f9_ai.config import load_config
 from f9_ai.swarm.board import Board
-from f9_ai.swarm.pool import LOCAL, PROBE_EVERY, PROBE_SECONDS, PROBE_WAIT, Pool, state_to_json
+from f9_ai.swarm.pool import (
+    GPU_FAILED_SECONDS,
+    LOCAL,
+    PROBE_EVERY,
+    PROBE_SECONDS,
+    PROBE_WAIT,
+    RERANK,
+    Pool,
+    state_to_json,
+)
 
 
 @pytest.fixture
@@ -197,6 +206,66 @@ def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, 
     assert pool.embed(["text"]) == [b"vect"] and asked == ["jang", "kristofs"]  # one that reaches them
     assert pool._takes(older, "qwen3.5-9b") == 0  # a model that left the config: no runner takes it
     board.close()
+
+
+def test_a_runner_that_fails_on_the_gpu_pcs_hands_the_work_on_and_is_asked_last_a_while(tmp_path, monkeypatch):
+    board = Board(tmp_path / "board.db")
+    pool = Pool({}, board, 1)
+    asked = []
+    failing = {"jang"}
+
+    def ask(forum, owner, job, timeout, missing):
+        asked.append(owner)
+        if owner in failing:
+            return "fail", None, "HostUnavailable: No pc serves the embedder now: pc02: Connection timed out"
+        if job["kind"] == "rerank":
+            return "done", 0, json.dumps([0.5 for _ in job["texts"]])
+        return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
+
+    monkeypatch.setattr(pool, "ask", ask)
+    newer = pool.hello("jang", "pc18", {}, None)
+    older = pool.hello("kristofs", "pc05", {}, None)
+    older.started, newer.started = 100.0, 200.0
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang", "kristofs"]  # the newest fails: the next
+    assert pool.embed(["text"]) == [b"vect"] and asked[2:] == ["kristofs"]  # and is asked last a while
+    pool._gpu_failed["jang"] -= GPU_FAILED_SECONDS + 1
+    failing.clear()
+    assert pool.embed(["text"]) == [b"vect"] and asked[3:] == ["jang"]  # first again, after that while
+    third = pool.hello("masak", "pc17", {}, None)
+    third.started = 50.0
+    failing.update({"jang", "kristofs", "masak"})
+    assert pool.embed(["text"]) is None and asked[4:] == ["jang", "kristofs"]  # two fail: the pcs may be at fault
+    failing.clear()
+    assert pool.rerank("query", ["a", "b"]) is None and asked[6:] == []  # no runner of a version that reranks
+    older.ready[RERANK] = None
+    assert pool.rerank("query", ["a", "b"]) == [0.5, 0.5] and asked[6:] == ["kristofs"]
+    board.close()
+
+
+def test_the_reranking_model_scores_the_passages_in_their_order_another_server_when_one_fails(config_file, monkeypatch):
+    config = load_config(config_file())
+    with pytest.raises(RuntimeError, match="no reranking model"):
+        embed_module.rerank(config, "x", ["y"])
+    config.models["reranker"] = SimpleNamespace(kind="rerank", name="reranker")
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    servers = [SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")]
+    monkeypatch.setitem(embed_module._servers, "reranker", list(servers))
+    monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: list(embed_module._servers["reranker"]))
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append((url, json))
+        if url.startswith("http://a"):
+            raise httpx.ConnectError("its tunnel went away", request=httpx.Request("POST", url))
+        results = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]  # the best first
+        return httpx.Response(200, json={"results": results}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    assert embed_module.rerank(config, "q" * 3000, ["short", "y" * 3000]) == [0.1, 0.9]  # in their order
+    assert [url for url, _ in sent] == ["http://a/v1/rerank", "http://b/v1/rerank"]
+    assert embed_module._servers["reranker"] == [servers[1]]  # the one that failed is dropped
+    assert len(sent[1][1]["query"]) == len(sent[1][1]["documents"][1]) == embed_module.RERANK_CHARS  # cut to fit
+    embed_module._busy.clear()
 
 
 def test_the_8_gb_cards_embed_and_read_pdfs_alone(tmp_path):

@@ -1,9 +1,10 @@
 # Local Models
 
 The models for the agents are GGUF builds of 1.6 to 4 bits, served by the [portable llama.cpp build](llama.md) on
-ceph; with them, an embedding model, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning); and a vision model that reads the
+ceph; with them, an embedding model, for the board's [search by meaning](../swarm/members.md#the-board-by-meaning); a reranking model, which
+orders what a [search of the knowledge base](../sources/knowledge.md#finding) finds; and a vision model that reads the
 knowledge base's PDFs and images for [Docling](../sources/knowledge.md#markdown-with-docling). The big models take a GPU of 24 GB
-each, one at a time, as each takes most of it; the embedding model and the vision model share the GPUs of 8 GB,
+each, one at a time, as each takes most of it; the embedding, reranking and vision models share the GPUs of 8 GB,
 which serve nothing else.
 
 Which pcs serve which model is the admin's choice, in `config.yaml`: F9 AI's `hosts`, and the `hosts` of each
@@ -27,9 +28,10 @@ a pc that loads one model is not started on for another. The context of each is 
 | `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: two agents at once, 64k each |
 | `inkling-2-mini-long-context` | Inkling 2 Mini | the same | 24 GB | one agent with 192k |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
+| `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
-The GPUs of 8 GB serve the embedding model and Granite-Docling alone; Qwen3.5-9B, which two of them served, is out
+The GPUs of 8 GB serve the embedding model, the reranking model and Granite-Docling alone; Qwen3.5-9B, which two of them served, is out
 of the config. The embedding model runs on the GPU, where a post takes a fraction of a second, against a second on
 the CPU. Each of those GPUs serves one embedding server, of one slot and flash attention in 2.2 GB, which stays up,
 since every search and new task of the board needs it at once: it never stops for being idle, and still gives the
@@ -40,7 +42,9 @@ in turn, and one keeps its GPU busy. On an RTX 2060 SUPER, 64 passages of 600 wo
 meanwhile waited for all of them, with one, two or four slots alike, in 2.2, 3.1 and 4.8 GB. A desktop on the same
 GPU takes about 1.2 GB of it. Granite-Docling takes 1.0 GB, with its cache in q8_0, so it fits next to the
 embedding model (6.6 GB with both busy). The GPUs that serve it share the pages of a PDF, and read their parts at
-once.
+once. The reranking model takes 1.1 GB beside them, with one slot of 2048 tokens: a search and a passage, each cut
+to 1800 characters. It scores the 40 best passages of a search, each up to 1500 characters, in 1.7 s, and stays up
+as the embedding model does.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than
 Qwen3.8-27B, which then took all of them; it stays the default of `f9-ai run` and of the crew the website

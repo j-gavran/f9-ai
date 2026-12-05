@@ -676,6 +676,48 @@ def test_a_search_keeps_to_a_topic_and_a_find_to_the_passages_of_one_document(kb
         kb.find("arxiv-9999.99999", "muons")
 
 
+def test_a_search_keeps_to_a_kind_and_a_time_lists_without_a_query_and_reranks_the_best_passages(kb):
+    old = kb.add("2301.00002", "researcher-1")["id"]  # of 2023-01, by its number
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]  # of 2024-01, on charm
+    talk = kb.add("", "jang", title="Charm jets", content=typed("Charm jets, tagged."), filename="talk.md")["id"]
+    kb.edit(talk, {"date": "2024-06-15"}, "Its meeting.", "jang")
+    kb._db.execute("UPDATE documents SET url = 'https://indico.cern.ch/event/1/', line = 'On charm.' WHERE id = ?",
+                   (talk,))  # fmt: skip
+    notes = kb.add("", "jang", title="Notes on charm", content=typed("Charm, in short."), filename="notes.md")["id"]
+    kb._db.execute("UPDATE documents SET year = '2024', date = '' WHERE id = ?", (notes,))
+    loose = kb.add("", "jang", title="Loose notes", content=typed("Charm, of no time."), filename="loose.md")["id"]
+    kb._db.execute("UPDATE documents SET year = '', date = '' WHERE id = ?", (loose,))
+
+    def ids(**how):
+        return [found["id"] for found in kb.search(**how)]
+
+    assert ids(query="", k=10) == [talk, paper, notes, old, loose]  # the newest first, a year after its days
+    assert ids(query="", k=2, sort="added") == [loose, notes]
+    assert kb.search("", k=1)[0]["passage"] == "On charm."  # its line
+    assert ids(query="", kind="talk") == [talk] and ids(query="", kind="arxiv") == [paper, old]
+    assert ids(query="", since="2024-06") == [talk, notes]  # each as closely as both are known
+    assert ids(query="", until="2024-01") == [paper, notes, old]
+    assert ids(query="", since="2024-01-20", until="2024", kind="file") == [talk, notes]
+    assert set(ids(query="charm")) == {paper, talk, notes, loose}
+    assert set(ids(query="charm", since="2024-02")) == {talk, notes}
+    assert ids(query="charm", sort="newest") == [talk, paper, notes, loose]
+    asked = []
+
+    def rerank(query, texts):
+        asked.append((query, texts))
+        return [float(text.startswith("Loose notes\n\n")) for text in texts]
+
+    assert ids(query="charm", k=1, rerank=rerank) == [loose] and asked[0][0] == "charm"
+    assert len(asked[0][1]) == 4  # the best passage of each document found, by words alone here
+    assert ids(query="charm", rerank=lambda query, texts: None) == ids(query="charm")  # it cannot: as fused
+    when = {"id": "arxiv-hep-ph_9909265", "kind": "arxiv", "date": "", "year": "1999"}
+    assert knowledge_module.when_of(when) == "1999-09"  # a number of before 2007
+    for how, said in (({"since": "2024/06"}, "since 2024/06 is no date"), ({"kind": "paper"}, "No kind paper"),
+                      ({"sort": "oldest"}, "No order oldest")):  # fmt: skip
+        with pytest.raises(KnowledgeError, match=said):
+            kb.search("charm", **how)
+
+
 def _chunks_of(kb, doc):
     """Return the passages of `doc` that are embedded: all but the names of its authors."""
     return [row[0] for row in kb._db.execute("SELECT rowid FROM chunks WHERE doc = ? AND part != 'authors'", (doc,))]
@@ -1670,14 +1712,30 @@ def test_the_images_of_a_page_come_within_their_time_and_the_page_without_the_re
     assert not any(address.endswith(".png") for address in web.asked)
 
 
-def test_a_document_that_cites_hundreds_of_others_reads_with_its_connections_counted_not_listed():
+def test_the_graph_keeps_the_citations_of_the_documents_cited_most_and_counts_every_one(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    cited = kb.add("2301.00002", "researcher-1")["id"]  # by the bibliography of paper
+    notes = kb.add("", "user", title="Notes", content=typed(f"[[{paper}]] and [[{cited}]]."), filename="notes.md")["id"]
+    for name in ("plan", "memo"):
+        kb.add("", "user", title=name, content=typed(f"The {name} starts from [[{paper}]]."), filename=f"{name}.md")
+    monkeypatch.setattr(knowledge_module, "TOP_CITES", 1)
+    graph = kb.graph()
+    edges = edges_of(graph)
+    assert (notes, paper, "cites") in edges and (notes, cited, "cites") not in edges  # of the one cited most
+    assert (paper, cited, "cites") in edges  # its only one
+    counted = {node["id"]: node.get("cited") for node in graph["nodes"]}
+    assert (counted[paper], counted[cited]) == (3, 2)  # by every citation
+
+
+def test_a_document_named_by_hundreds_reads_with_its_connections_counted_not_listed_and_no_citations():
     from f9_ai.swarm.tools import LINKS_SHOWN, connections_text
 
     links = [{"id": f"arxiv-{n}", "title": f"Cited paper {n}", "kind": "cites"} for n in range(572)]
     links += [{"id": f"arxiv-c{n}", "title": f"Citing paper {n}", "kind": "cited by"} for n in range(97)]
+    links += [{"id": f"file-n{n}", "title": f"Note {n}", "kind": "named by"} for n in range(300)]
     links += [{"id": f"arxiv-s{n}", "title": f"Close paper {n}", "kind": "similar", "score": n / 10} for n in range(8)]
     text = connections_text(links)
-    assert text.startswith("Connects to 677 document(s). similar (8): arxiv-s7 (0.70) Close paper 7; arxiv-s6 (0.60)")
-    assert "cited by (97): arxiv-c0 Citing paper 0;" in text and f"; and {97 - LINKS_SHOWN} more" in text
-    assert text.index("similar (8)") < text.index("cited by (97)") < text.index("cites (572)")
-    assert f"and {572 - LINKS_SHOWN} more" in text and len(text) < 5000  # 88k characters when every one was named
+    assert text.startswith("Connects to 308 document(s). similar (8): arxiv-s7 (0.70) Close paper 7; arxiv-s6 (0.60)")
+    assert "named by (300): file-n0 Note 0;" in text and f"; and {300 - LINKS_SHOWN} more" in text
+    assert "cite" not in text and len(text) < 5000  # citations stay out: many, often wrong
+    assert connections_text(links[:669]) == ""  # citations alone: nothing to say

@@ -17,6 +17,7 @@ from f9_ai.agents.tools import ToolsConfig
 from f9_ai.cli import daemon as cli_daemon
 from f9_ai.cli import knowledge as knowledge_cli
 from f9_ai.cli import main as cli
+from f9_ai.compute import embed as embed_module
 from f9_ai.compute.hosts import HostUnavailable
 from f9_ai.config import load_config
 from f9_ai.swarm import daemon as daemon_module
@@ -258,6 +259,30 @@ def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skil
     assert sessions[0].write_dirs == []  # it reads the knowledge base as any file, and never writes in it
 
 
+def test_a_search_keeps_to_its_filters_and_a_reranking_model_of_the_config_orders_it(base, monkeypatch):
+    daemon, _, url = base
+    token = sign_in(daemon)
+    paper = call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001"})[1]["id"]
+    forum = {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
+    page = call(url, token, "POST", "/api/knowledge/documents", forum)[1]["id"]
+    assert [hit["id"] for hit in call(url, token, "GET", "/api/knowledge/search", kind="web")[1]] == [page]
+    status, error = call(url, token, "GET", "/api/knowledge/search", q="charm", since="soon")
+    assert status == 400 and error["error"].startswith("since soon is no date")
+    scored = []
+
+    def rerank(query, texts):
+        scored.append(query)
+        return [float(text.startswith("TTree")) for text in texts]
+
+    monkeypatch.setattr(daemon.pool, "rerank", rerank)
+    call(url, token, "GET", "/api/knowledge/search", q="charm TTree")
+    assert scored == []  # no reranking model in the config
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    monkeypatch.setitem(daemon.config.models, "reranker", SimpleNamespace(kind="rerank", name="reranker"))
+    hits = call(url, token, "GET", "/api/knowledge/search", q="charm TTree")[1]
+    assert [hit["id"] for hit in hits] == [page, paper] and scored == ["charm TTree"]
+
+
 def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(base, monkeypatch):
     daemon, _, url = base
     token = sign_in(daemon)
@@ -422,7 +447,10 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
         "arxiv-1 2024-03 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
     )
-    assert asked[-1] == ("/api/knowledge/search", {"q": "jets", "k": 8, "topic": "graphs"})
+    filters = {"since": "", "until": "", "kind": "", "sort": ""}
+    assert asked[-1] == ("/api/knowledge/search", {"q": "jets", "k": 8, "topic": "graphs", **filters})
+    tools.call("knowledge_search", '{"kind": "talk", "since": "2026-11"}')  # no query: what they keep, the newest first
+    assert asked[-1][1] == {"q": "", "k": 8, "topic": "", **filters, "kind": "talk", "since": "2026-11"}
     assert tools.call("knowledge_read", '{"document": "arxiv-1", "find": "tagging"}') == (
         "The passages of arxiv-1 that match, the best first:\n\n[1] Results, at offset 120 of text.md:\n"
         "The jets are tagged.\n\n[2] summary:\nIn short.\n\n"

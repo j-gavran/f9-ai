@@ -1,5 +1,6 @@
 """Embeddings of texts by F9 AI's embedding model, a llama.cpp server on the GPU pcs: the board's posts and tasks
-by meaning, for its search, its news and the planners' duplicates.
+by meaning, for its search, its news and the planners' duplicates. And the scores of passages for a search, by its
+reranking model, which orders what the knowledge base finds.
 
 A runner embeds for the daemon, as it runs the hub's checks: it reaches the pcs with its user's Kerberos ticket, and
 starts the servers, as for a model of the agents. Each pc of the model serves one: a batch is shared among those that
@@ -29,6 +30,7 @@ REQUEST_SECONDS = 300.0  # an embedding of a few texts takes a second; its serve
 FIT_SHARE = 0.9  # a text too long for the context is cut to this share of what the context holds
 FIT_TRIES = 3  # times a text is cut, each to what its server says, before the last try
 SERVERS_SECONDS = 60.0  # how often the pcs of the model whose servers do not answer are looked over again
+RERANK_CHARS = 1800  # of a search and of a passage the reranking model reads: a pair fits its slot of 2048 tokens
 
 _servers: dict[str, list[Server]] = {}  # the servers of each model that answered, the first pcs first
 _looked: dict[str, float] = {}  # when the pcs of each model were last looked over
@@ -44,6 +46,42 @@ def embedding_model(models: dict[str, Any]) -> LocalModel | None:
     return next(
         (model for model in models.values() if isinstance(model, LocalModel) and model.kind == "embedding"), None
     )
+
+
+def reranking_model(models: dict[str, Any]) -> LocalModel | None:
+    """Return F9 AI's reranking model, the first of the config, or None without one."""
+    return next((model for model in models.values() if isinstance(model, LocalModel) and model.kind == "rerank"), None)
+
+
+def rerank(config: "Config", query: str, texts: list[str], out: dict[str, list[str]] | None = None) -> list[float]:
+    """Return the score of each of `texts`, in their order, for search `query`, the higher the better, from the least
+    busy server of the reranking model, or from another once, when that one fails; none on the pcs `out` of it now.
+    Raises RuntimeError without a reranking model, HostUnavailable without a pc to serve it.
+    """
+    model = reranking_model(config.models)
+    if model is None:
+        raise RuntimeError("The config has no reranking model.")
+    config = leaving_out(config, model.name, out or {})
+    body = {"model": model.name, "query": query[:RERANK_CHARS], "documents": [text[:RERANK_CHARS] for text in texts]}
+    for attempt in (1, 2):
+        chosen = _least_busy(_servers_of(config, model))
+        with _lock:
+            _busy[chosen.root] = _busy.get(chosen.root, 0) + 1
+        try:
+            response = httpx.post(f"{chosen.root}/v1/rerank", json=body, timeout=REQUEST_SECONDS)
+            response.raise_for_status()
+            break
+        except httpx.HTTPError:
+            _forget(model, chosen)  # its pc or its tunnel went away: another pc, or the same anew
+            if attempt == 2:
+                raise
+        finally:
+            with _lock:
+                _busy[chosen.root] -= 1
+    scores = [0.0] * len(texts)
+    for item in response.json()["results"]:
+        scores[int(item["index"])] = float(item["relevance_score"])
+    return scores
 
 
 def pack(vector: list[float]) -> bytes:

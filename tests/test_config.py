@@ -40,11 +40,11 @@ def test_repo_config_loads():
             assert isinstance(plain, LocalModel) and isinstance(long, LocalModel) and plain.file == long.file
             parallel = [model.args[model.args.index("--parallel") + 1] for model in (plain, long)]
             assert parallel == ["2", "1"] and plain.agents_per_slot == long.agents_per_slot == 1, name
-    small = ["granite-docling-258m", "qwen3-embedding-0.6b"]
+    small = ["granite-docling-258m", "qwen3-embedding-0.6b", "qwen3-reranker-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
-    }  # fmt: skip  # the 8 GB cards embed and read PDFs alone
+    }  # fmt: skip  # the 8 GB cards embed, rerank and read PDFs alone
     assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():

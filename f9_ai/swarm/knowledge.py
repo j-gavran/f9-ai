@@ -100,9 +100,15 @@ FUSION = 60  # the constant of reciprocal rank fusion
 NEAREST = 4096  # passages the vector index gives at most: the nearest of the whole base, of which a topic keeps its own
 EXACT_DOCS = 30  # a topic of at most this many documents has each of its passages measured against the query
 FIND = 5  # passages of one document that a find gives
+RERANK_DOCS = 20  # documents a search finds whose passages the reranking model scores, the best of the two ways first
+SEARCH_KINDS = (*KINDS, "talk")  # of the documents a search keeps: a talk is one of an Indico, of any kind
+SEARCH_SORTS = ("relevance", "newest", "added")  # how a search orders the documents it gives
+INDICO_URL = re.compile(r"^https?://indico\.")  # indico.cern.ch, indico.global and the others
+ARXIV_MONTH = re.compile(r"^arxiv-(?:[A-Za-z.-]+_)?(\d{2})(\d{2})")  # of 2403.07053, or hep-ph/0503172 before 2007
 READ_CHARS = 20_000  # of a file, per read
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
+TOP_CITES = 3  # citations of each document that the graph keeps: of the documents of the base cited most
 PARTS_KEPT = 64  # maps of a part of the base that it keeps, the latest asked for: see `part_places`
 PART_MOST = 2000  # documents of a part laid out alone, at most: a bigger part shows where it lies on the whole map
 HEAD_CHARS = 4000  # of the head of a document, which stands for it: the whole of it in 99 documents of 100
@@ -739,6 +745,18 @@ def refs_of(text: str) -> set[str]:
     found |= {f"url:{match.group(0).rstrip('.,);')}" for match in URL_REF.finditer(text)}
     found |= {f"doc:{match.group(1)}" for match in WIKI_REF.finditer(text)}
     return found
+
+
+def when_of(row: sqlite3.Row | dict[str, Any]) -> str:
+    """Return when the document of `row` came out or took place, as closely as it is known: its date, else the month
+    of its arXiv number, else its year; "" when none is known.
+    """
+    if row["date"]:
+        return str(row["date"])
+    found = ARXIV_MONTH.match(str(row["id"])) if row["kind"] == "arxiv" else None
+    if found:
+        return f"{'19' if int(found[1]) >= 91 else '20'}{found[1]}-{found[2]}"  # arXiv began in 1991
+    return str(row["year"])
 
 
 def _match(query: str) -> str:
@@ -2518,16 +2536,42 @@ class Knowledge:
 
     # Finding.
 
-    def search(self, query: str, k: int = 8, vector: bytes | None = None, topic: str = "") -> list[dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        k: int = 8,
+        vector: bytes | None = None,
+        topic: str = "",
+        since: str = "",
+        until: str = "",
+        kind: str = "",
+        sort: str = "",
+        rerank: Callable[[str, list[str]], list[float] | None] | None = None,
+    ) -> list[dict[str, Any]]:
         """Return the `k` documents that best match `query`, by its words and, with `vector`, the vector of the
-        query, by its meaning, of topic `topic` alone if given: each with the passage that matches best and its
-        section. Each list ranks a document by its best passage, so a long one counts no more than a short one, and
-        the two ranks are fused.
+        query, by its meaning: each with the passage that matches best and its section. Each list ranks a document by
+        its best passage, so a long one counts no more than a short one, and the two ranks are fused. `rerank` scores
+        the best passages of the first RERANK_DOCS for the query, or gives None when it cannot: the best passage of
+        each then ranks it. Of topic `topic` alone if given, of `kind`, one of SEARCH_KINDS, and from `since` until
+        `until`, each a year, a month or a day and included (see `when_of`). `sort` orders the documents found, by
+        relevance, the newest first, or the last added first. Without a query or a vector, the documents those keep,
+        the newest or the last added first.
         """
+        for name, value in (("since", since), ("until", until)):
+            if value and not DATE.fullmatch(value):
+                raise KnowledgeError(f"{name} {value} is no date: a year, a month or a day, such as 2024-06.")
+        if kind and kind not in SEARCH_KINDS:
+            raise KnowledgeError(f"No kind {kind}: {', '.join(SEARCH_KINDS)}.")
+        if sort and sort not in SEARCH_SORTS:
+            raise KnowledgeError(f"No order {sort}: {', '.join(SEARCH_SORTS)}.")
         words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
         with self._lock:
             docs = self._of_topic(topic) if topic.strip() else None
+            if since or until or kind:
+                docs = self._kept(docs, since, until, kind)
+            if not query.strip() and vector is None:
+                return self._listed(docs, k, sort)
             if words:
                 lists.append(self._by_words(words, docs, HITS))
             if vector is not None:
@@ -2543,7 +2587,7 @@ class Knowledge:
                 )
             }
             scores: dict[str, float] = {}
-            best: dict[str, tuple[int, str]] = {}  # the passage that shows the document, and its snippet
+            shown: dict[str, list[tuple[int, str]]] = {}  # the best passage of each list that finds the document
             for found in lists:
                 ranks: dict[str, int] = {}
                 for chunk, snippet in found:
@@ -2552,11 +2596,10 @@ class Knowledge:
                     doc = chunks[chunk]["doc"]
                     if doc not in ranks:
                         ranks[doc] = len(ranks)
-                        if doc not in best or (snippet and not best[doc][1]):
-                            best[doc] = (chunk, snippet)
+                        shown.setdefault(doc, []).append((chunk, snippet))
                 for doc, rank in ranks.items():
                     scores[doc] = scores.get(doc, 0.0) + 1 / (FUSION + rank)
-            ranked = sorted(scores, key=lambda doc: -scores[doc])[: max(1, k)]
+            ranked = sorted(scores, key=lambda doc: -scores[doc])[: max(1, k, RERANK_DOCS if rerank else 0)]
             documents = {
                 row["id"]: row
                 for row in self._db.execute(
@@ -2564,11 +2607,27 @@ class Knowledge:
                     ranked,
                 )
             }
+        ranked = [doc for doc in ranked if doc in documents]
+        best = {doc: shown[doc][0] for doc in ranked}  # by words, with its words marked, when they found it
+        if rerank is not None and len(ranked) > 1:
+            pairs = [(doc, each) for doc in ranked for each in shown[doc]]
+            texts = [f"{documents[doc]['title']}\n\n{chunks[each[0]]['text']}" for doc, each in pairs]
+            found_scores = rerank(query, texts)
+            if found_scores is not None:
+                reranked: dict[str, float] = {}
+                for (doc, each), score in zip(pairs, found_scores, strict=True):
+                    if doc not in reranked or score > reranked[doc]:
+                        reranked[doc] = score
+                        best[doc] = each
+                ranked = sorted(ranked, key=lambda doc: -reranked[doc])
+        ranked = ranked[: max(1, k)]
+        if sort == "newest":
+            ranked.sort(key=lambda doc: when_of(documents[doc]), reverse=True)
+        elif sort == "added":
+            ranked.sort(key=lambda doc: -documents[doc]["added"])
         results = []
         for doc in ranked:
-            row = documents.get(doc)
-            if row is None:
-                continue
+            row = documents[doc]
             chunk, snippet = best[doc]
             passage = " ".join(snippet.split()) if snippet else " ".join(chunks[chunk]["text"].split())[:320]
             part = chunks[chunk]["part"]
@@ -2582,6 +2641,55 @@ class Knowledge:
                 }
             )  # fmt: skip
         return results
+
+    def _kept(self, docs: list[str] | None, since: str, until: str, kind: str) -> list[str]:
+        """Return the ids of the documents of `docs`, or of the whole base, of `kind`, one of SEARCH_KINDS, from
+        `since` until `until`, each compared as closely as both are known, so that a document of 2024 is in a search
+        since 2024-06.
+        """
+        among = None if docs is None else set(docs)
+        kept = []
+        for row in self._db.execute("SELECT id, kind, year, date, url FROM documents"):
+            if among is not None and row["id"] not in among:
+                continue
+            if kind == "talk" and not INDICO_URL.match(row["url"]):
+                continue
+            if kind not in ("", "talk") and row["kind"] != kind:
+                continue
+            when = when_of(row)
+            if (since or until) and not when:
+                continue
+            if since and when[: len(since)] < since[: len(when)]:
+                continue
+            if until and when[: len(until)] > until[: len(when)]:
+                continue
+            kept.append(str(row["id"]))
+        return kept
+
+    def _listed(self, docs: list[str] | None, k: int, sort: str) -> list[dict[str, Any]]:
+        """Return `k` of the documents of `docs`, or of the whole base, the last added first if `sort` is added, else
+        the newest first: each with its line as its passage.
+        """
+        among = None if docs is None else set(docs)
+        rows = [
+            row
+            for row in self._db.execute(
+                "SELECT id, kind, title, year, date, authors, url, line, topics, added FROM documents"
+            )
+            if among is None or row["id"] in among
+        ]
+        if sort == "added":
+            rows.sort(key=lambda row: -row["added"])
+        else:
+            rows.sort(key=when_of, reverse=True)
+        return [
+            {
+                "id": row["id"], "kind": row["kind"], "title": row["title"], "year": row["year"], "date": row["date"],
+                "authors": row["authors"], "url": row["url"], "line": row["line"], "topics": json.loads(row["topics"]),
+                "section": "", "passage": row["line"], "path": self._text_path(row["id"]),
+            }
+            for row in rows[: max(1, k)]
+        ]  # fmt: skip
 
     def find(self, doc: str, query: str, k: int = FIND, vector: bytes | None = None) -> list[dict[str, Any]]:
         """Return the `k` passages of the text of document `doc` that best match `query`, by its words and, with
@@ -2879,10 +2987,11 @@ class Knowledge:
 
     def graph(self) -> dict[str, Any]:
         """Return the documents as a graph: a node for each, and for each topic, and edges of what cites what
-        (cites), what a summary names (links), what is close in meaning (similar, each document's NEIGHBOURS
-        closest), and of the topics (topic). Each edge is [source, target, kind, weight], its ends by their place in
-        the nodes: tens of thousands stay small. A document says how many documents of the base cite it (cited), and
-        where it lies on the map of meaning (place), once the map has it: see `redraw`.
+        (cites, each document's TOP_CITES of those cited most), what a summary names (links), what is close in
+        meaning (similar, each document's NEIGHBOURS closest), and of the topics (topic). Each edge is [source, target,
+        kind, weight], its ends by their place in the nodes: tens of thousands stay small. A document says how many
+        documents of the base cite it (cited), and where it lies on the map of meaning (place), once the map has it:
+        see `redraw`.
         """
         with self._lock:
             if self._graph is not None and self._graph[0] == self.version:
@@ -2890,10 +2999,22 @@ class Knowledge:
             rows = self._db.execute("SELECT * FROM documents").fetchall()
             keys = self._keys(rows)
             edges: dict[tuple[str, str, str], float | int] = {}
+            cites: dict[str, set[str]] = {}
             for ref in self._db.execute("SELECT doc, ref, kind FROM refs"):
                 target = keys.get(ref["ref"])
-                if target is not None and target != ref["doc"]:
+                if target is None or target == ref["doc"]:
+                    continue
+                if ref["kind"] == "cites":
+                    cites.setdefault(ref["doc"], set()).add(target)
+                else:
                     edges[(ref["doc"], target, ref["kind"])] = 1
+            cited: dict[str, int] = {}
+            for targets in cites.values():
+                for target in targets:
+                    cited[target] = cited.get(target, 0) + 1
+            for doc, targets in cites.items():
+                for target in sorted(targets, key=lambda target: (-cited[target], target))[:TOP_CITES]:
+                    edges[(doc, target, "cites")] = 1
             taken: dict[str, int] = {}
             for row in self._db.execute("SELECT a, b, score FROM similar ORDER BY score DESC"):
                 if taken.get(row["a"], 0) < NEIGHBOURS or taken.get(row["b"], 0) < NEIGHBOURS:
@@ -2903,10 +3024,6 @@ class Knowledge:
             places = layout.spread(
                 {row["doc"]: (row["x"], row["y"]) for row in self._db.execute("SELECT doc, x, y FROM places")}
             )
-            cited: dict[str, int] = {}
-            for _, target, kind in edges:
-                if kind == "cites":
-                    cited[target] = cited.get(target, 0) + 1
             nodes = []
             topics: dict[str, int] = {}
             for row in rows:

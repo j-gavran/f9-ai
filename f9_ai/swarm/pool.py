@@ -51,6 +51,7 @@ SWARM_USE = "claude_swarm_use"  # on a user's own board: what F9 AI used of thei
 # since then; one back later was off, and the rise since is mostly its user's own.
 RAN_KEPT = 2 * QUOTA_SECONDS
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
+RERANK = "rerank"  # the readiness of reranking, for a runner: of a version that reranks, with a reranking model
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
 FILE_BYTES = MAX_BYTES  # of such a file, at most: the knowledge base's
@@ -65,6 +66,9 @@ PROBE_SECONDS = 600.0  # a server keeps the state that a runner's probe saw this
 PROBE_EVERY = 60.0  # seconds between two probes of the GPU pcs, each by one runner, for every user
 PROBE_WAIT = 90.0  # how long the runner asked for a probe has to bring it, before another is asked
 EMBED_SECONDS = 60.0  # how long the board waits for a runner's embeddings, its server's start included
+RERANK_SECONDS = 20.0  # how long a search waits for a runner's scores of its passages, its server's start included
+GPU_TRIES = 2  # runners asked at most for one piece of work on the GPU pcs: when the pcs fail, all of them would
+GPU_FAILED_SECONDS = 600.0  # a runner whose work on the GPU pcs failed is asked last this long, see on_gpus
 LEASE_SECONDS = 1800.0  # a lease that is not given back for this long is over: a request takes no longer
 ROUTE_WAIT = 3.0  # seconds a session waits to ask again for a pledge of a model, its turn not come yet
 KEEP_OFF_SECONDS = 120.0  # how often a server the probes still see on a reserved pc is asked again to stop
@@ -232,6 +236,7 @@ class Pool:
         # The latest probe of each runner's user: a runner of an older config knows fewer servers than another.
         self.probes: dict[str, tuple[float, list[dict[str, Any]], list[str]]] = {}
         self._asked: tuple[float, str] = (0.0, "")  # when a runner was last asked to probe the pcs, and which
+        self._gpu_failed: dict[str, float] = {}  # when work on the GPU pcs last failed, by the runner's user
         self.speeds = Speeds()  # how fast each server worked, from the counters the probes read
         self._unmetered: dict[tuple[str, str], float] = {}  # GPU-seconds outside the boards, by (forum, model)
         self.allocations = Allocations.load(board.swarm_setting(SETTING))  # what the masters allocate
@@ -1246,19 +1251,58 @@ class Pool:
 
     def embed(self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS) -> list[bytes] | None:
         """Return the vectors of `texts` from F9 AI's embedding model, of searches if `query`, as a runner that
-        reaches the GPU pcs makes them, whoever's it is: the pcs are everyone's. None without one, or when it fails.
+        reaches the GPU pcs makes them (see `on_gpus`). None without one, or when they all fail.
         """
-        with self._lock:
-            runner = self._newest([found for found in self.runners.values() if not found.ready.get(LOCAL)])
-        if runner is None or not texts:
+        if not texts:
             return None
-        job = {"kind": "embed", "texts": texts, "query": query}
-        status, _, output = self.ask("", runner.user, job, timeout, "No runner reaches the GPU pcs.")
-        if status != "done":
-            logger.warning(f"The runner of {runner.user} embedded nothing: {output[:300]}")
+        output = self.on_gpus({"kind": "embed", "texts": texts, "query": query}, timeout)
+        if output is None:
             return None
         vectors = [base64.b64decode(vector) for vector in json.loads(output)]
         return vectors if len(vectors) == len(texts) else None
+
+    def rerank(self, query: str, texts: list[str], timeout: float = RERANK_SECONDS) -> list[float] | None:
+        """Return how well each of `texts` answers search `query`, the higher the better, by F9 AI's reranking model,
+        as a runner that reaches the GPU pcs scores them (see `on_gpus`). None without one, or when they all fail.
+        """
+        if not texts:
+            return None
+        output = self.on_gpus({"kind": "rerank", "query": query, "texts": texts}, timeout, RERANK)
+        if output is None:
+            return None
+        scores = [float(score) for score in json.loads(output)]
+        return scores if len(scores) == len(texts) else None
+
+    def on_gpus(self, job: dict[str, Any], timeout: float, needs: str | None = None) -> str | None:
+        """Return the output of `job` on the GPU pcs, which are everyone's, from a runner that reaches them, and is
+        ready for what it `needs`, of a version that does the job: the newest first, whose config knows the servers
+        there are now, and another when one fails, GPU_TRIES in all, within about `timeout` seconds; one that failed in
+        the last GPU_FAILED_SECONDS last. None without one, or when they fail.
+        """
+        with self._lock:
+            runners = [
+                found
+                for found in self.runners.values()
+                if not found.ready.get(LOCAL)
+                and not found.restart
+                and (needs is None or (needs in found.ready and found.ready[needs] is None))
+            ]
+            failed = dict(self._gpu_failed)
+        now = time.time()
+        runners.sort(key=lambda runner: (failed.get(runner.user, 0.0) > now - GPU_FAILED_SECONDS, -runner.started))
+        deadline = time.monotonic() + timeout
+        for runner in runners[:GPU_TRIES]:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            status, _, output = self.ask("", runner.user, job, left, "No runner reaches the GPU pcs.")
+            with self._lock:
+                if status == "done":
+                    self._gpu_failed.pop(runner.user, None)
+                    return output
+                self._gpu_failed[runner.user] = time.time()
+            logger.warning(f"The runner of {runner.user} did no {job['kind']} on the GPU pcs: {output[:300]}")
+        return None
 
     def git(self, user: str, job: dict[str, Any], timeout: float) -> tuple[str, int | None, str]:
         """Return how the runner of `user` did job `job` of the code base, with git and their ssh key: clone or update
