@@ -40,6 +40,7 @@ from f9_ai.swarm.client import HubError
 from f9_ai.swarm.copies import CopyError
 from f9_ai.swarm.endpoint import EndpointClient, endpoint_of
 from f9_ai.swarm.indico import indico_tools
+from f9_ai.swarm.link import DaemonLink, LinkedClient, token_path
 from f9_ai.swarm.mcp import BoardServer, Session
 from f9_ai.swarm.resources import AssistantTools, ResourceTools, atlas_tools, user_client
 from f9_ai.swarm.runner import claude_login
@@ -492,10 +493,8 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"{e}\n")
             return 1
     if args.command == "mcp":
-        client = user_client(config)
-        if client is None:
-            sys.stderr.write(f"{chat_commands.LOG_IN}\n")
-            return 1
+        # Answers from the start, logged in or not: it opens its tunnel at the first call, and again once it broke.
+        client = LinkedClient(DaemonLink.of(config), token_path(config))
         workdir = Path(args.workdir).expanduser().resolve() if args.workdir else None
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
         tools.indico = indico_tools(config.indico, config.cern.private())  # your own Indico API token
@@ -504,6 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
         tools.ask = server.ask  # the user confirms in their client's dialog, such as a subforum the swarm tool opens
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page
+        tools.cancelled = server.cancelled  # a wait for agents or a subforum's Admin ends once its call is cancelled
         server.session = Session(client)  # the daemon hears of it, for the front page
         server.serve(sys.stdin, sys.stdout)
         return 0

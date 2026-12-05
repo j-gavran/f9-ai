@@ -7,12 +7,15 @@ Claude Code starts it with the agent's token, or the Admin's, in `$F9_AI_TOKEN`:
 
 It speaks JSON-RPC 2.0, one message per line, and answers only what a tool server needs: initialize,
 tools/list, tools/call and ping. It asks a client that has them for its roots, its workspace folders, when a tool
-needs to know where the user works, as VS Code's chat has them. As a user's own server, `f9-ai mcp`, it tells the
-daemon of its session, for the front page: that it opened, its tool calls, and that it ended.
+needs to know where the user works, as VS Code's chat has them. A tool call runs in a thread of its own, so that the
+client's cancel of it is heard while it runs: its answer is then never sent, which a client may take for a broken
+connection. As a user's own server, `f9-ai mcp`, it tells the daemon of its session, for the front page: that it
+opened, its tool calls, and that it ended.
 """
 
 import json
 import os
+import queue
 import secrets
 import sys
 import threading
@@ -163,10 +166,17 @@ class BoardServer:
         self.client_asks = False  # whether the client asks its user what a server asks it to, by MCP's elicitation
         self._roots: list[Path] | None = None  # as the client last gave them
         self._asked = 0
-        self._call: Any = None  # the id of the tool call that runs, which the client may cancel
-        self._stdin: TextIO | None = None
         self._stdout: TextIO | None = None
-        self._pending: deque[str] = deque()  # what the client sent while a tool waited for its roots
+        self._events: queue.Queue[tuple[str, Any]] = queue.Queue()  # a line of the client, its end, a call done
+        self._pending: deque[str] = deque()  # what the client sent while a tool call ran, answered after it
+        self._running: Any = None  # the id of the tool call whose answer the next ones wait for
+        self._changed = threading.Condition()  # of what follows, which a tool call waits on for the client
+        self._answers: dict[str, Any] = {}  # the client's answers to this server's requests, by their id
+        self._working: set[Any] = set()  # the tool calls whose thread runs, by their id
+        self._cancelled: set[Any] = set()  # those of them the client cancelled
+        self._ended = False  # the client closed stdin
+        self._writing = threading.Lock()
+        self._local = threading.local()  # the id of the call a thread runs
         self.client_name = ""  # the client's, as it said at its start, such as Visual Studio Code
         self.session: Session | None = None  # a user's own server's, which the daemon hears of
 
@@ -176,61 +186,58 @@ class BoardServer:
         """
         if self._roots is not None:
             return self._roots
-        self._roots = []
-        if not self.client_roots or self._stdin is None or self._stdout is None:
+        if not self.client_roots or self._stdout is None:
+            self._roots = []
             return self._roots
-        self._asked += 1
-        ident = f"f9-ai-roots-{self._asked}"
-        self._send({"jsonrpc": "2.0", "id": ident, "method": "roots/list"})
-        while True:
-            line = self._stdin.readline()
-            if not line:
-                break
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                message = None
-            if isinstance(message, dict) and message.get("id") == ident and "method" not in message:
-                for root in (message.get("result") or {}).get("roots") or []:
-                    found = urlparse(str(root.get("uri") or ""))
-                    path = Path(unquote(found.path))
-                    if found.scheme in ROOT_SCHEMES and path.is_dir():
-                        self._roots.append(path)
-                break
-            self._pending.append(line)  # answered after the tool's call
-        return self._roots
+        answer = self._request("roots", "roots/list")
+        if answer is None and (self.cancelled() or self._ended):
+            return []  # asked again at the next call
+        found = []
+        for root in (answer or {}).get("roots") or []:
+            parsed = urlparse(str(root.get("uri") or ""))
+            path = Path(unquote(parsed.path))
+            if parsed.scheme in ROOT_SCHEMES and path.is_dir():
+                found.append(path)
+        self._roots = found
+        return found
 
     def ask(self, message: str, schema: dict[str, Any]) -> dict[str, Any] | None:
         """Ask the client's user `message`, with a form of `schema`, by MCP's elicitation, and return their answer:
         its action, accept, decline or cancel, and the form's content. None when the client cannot ask, or the call
         that asks is cancelled: the user said nothing.
         """
-        if not self.client_asks or self._stdin is None or self._stdout is None:
+        if not self.client_asks or self._stdout is None:
             return None
-        self._asked += 1
-        ident = f"f9-ai-ask-{self._asked}"
-        self._send({"jsonrpc": "2.0", "id": ident, "method": "elicitation/create",
-                    "params": {"message": message, "requestedSchema": schema}})  # fmt: skip
-        while True:
-            line = self._stdin.readline()
-            if not line:
-                return None
-            try:
-                found = json.loads(line)
-            except json.JSONDecodeError:
-                found = None
-            if isinstance(found, dict) and found.get("id") == ident and "method" not in found:
-                answer = found.get("result")
-                return answer if isinstance(answer, dict) else None
-            if isinstance(found, dict) and found.get("method") == "notifications/cancelled":
-                if (found.get("params") or {}).get("requestId") == self._call:
-                    return None
-            self._pending.append(line)  # answered after the tool's call
+        return self._request("ask", "elicitation/create", {"message": message, "requestedSchema": schema})
+
+    def _request(self, kind: str, method: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """Send request `method` to the client, with `params`, and return its result: None when it is none, or the
+        tool call that asks is cancelled, or the client leaves, first.
+        """
+        call = getattr(self._local, "call", None)
+        with self._changed:
+            self._asked += 1
+            ident = f"f9-ai-{kind}-{self._asked}"
+        request: dict[str, Any] = {"jsonrpc": "2.0", "id": ident, "method": method}
+        if params is not None:
+            request["params"] = params
+        self._send(request)
+        with self._changed:
+            self._changed.wait_for(lambda: ident in self._answers or call in self._cancelled or self._ended)
+            found = self._answers.pop(ident, None)
+        result = found.get("result") if isinstance(found, dict) else None
+        return result if isinstance(result, dict) else None
+
+    def cancelled(self) -> bool:
+        """Return whether the client cancelled the tool call that this thread runs."""
+        with self._changed:
+            return getattr(self._local, "call", None) in self._cancelled
 
     def _send(self, message: dict[str, Any]) -> None:
         assert self._stdout is not None  # noqa: S101  only while it serves
-        self._stdout.write(json.dumps(message) + "\n")
-        self._stdout.flush()
+        with self._writing:
+            self._stdout.write(json.dumps(message) + "\n")
+            self._stdout.flush()
 
     def tool_list(self) -> list[dict[str, Any]]:
         """Return the tools in the shape MCP wants, those that load upfront marked so for Claude Code."""
@@ -271,9 +278,10 @@ class BoardServer:
             result = {"tools": self.tool_list()}
         elif method == "tools/call":
             name = str(params.get("name", ""))
-            self._call = request["id"]
-            text = self.tools.call(name, json.dumps(params.get("arguments") or {}))
-            self._call = None
+            try:
+                text = self.tools.call(name, json.dumps(params.get("arguments") or {}))
+            except Exception as e:  # noqa: BLE001  one failing call must not end the session
+                text = f"Error: {type(e).__name__}: {e}"
             result = {"content": [{"type": "text", "text": text}], "isError": text.startswith("Error")}
             if self.session is not None:
                 self.session.called(name)
@@ -284,26 +292,92 @@ class BoardServer:
         return {"jsonrpc": "2.0", "id": request["id"], "result": result}
 
     def serve(self, stdin: TextIO, stdout: TextIO) -> None:
-        """Answer requests from `stdin` on `stdout` until stdin closes."""
-        self._stdin, self._stdout = stdin, stdout
-        while True:
-            line = self._pending.popleft() if self._pending else stdin.readline()
-            if not line:
-                break
-            if not line.strip():
+        """Answer requests from `stdin` on `stdout` until stdin closes, in their order: a tool call in a thread of its
+        own, while this one hears the client's answers to what the call asks it, and its cancel.
+        """
+        self._stdout = stdout
+        threading.Thread(target=self._read, args=(stdin,), daemon=True, name="mcp-stdin").start()
+        while not (self._ended and self._running is None and not self._pending):
+            if self._running is None and self._pending:
+                self._take(self._pending.popleft())
                 continue
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError:
-                response: dict[str, Any] | None = {
-                    "jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "The request is not JSON."},
-                }  # fmt: skip
+            kind, item = self._events.get()
+            if kind == "line":
+                self._take(item)
+            elif kind == "done":
+                self._done(*item)
             else:
-                response = self.answer(request)
-            if response is not None:
-                self._send(response)
+                with self._changed:
+                    self._ended = True
+                    self._changed.notify_all()
         if self.session is not None:
             self.session.closed()
+
+    def _read(self, stdin: TextIO) -> None:
+        """Pass on what the client sends, a line at a time, then the end of stdin."""
+        try:
+            for line in iter(stdin.readline, ""):
+                self._events.put(("line", line))
+        finally:  # a stdin that fails ends the session too
+            self._events.put(("end", None))
+
+    def _take(self, line: str) -> None:
+        """Answer `line` of the client, or keep it for after the tool call that runs: the client's answers to this
+        server's requests, and a cancel, are taken at once.
+        """
+        if not line.strip():
+            return
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            self._send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "The request is not JSON."}})
+            return
+        if isinstance(message, dict) and "id" in message and "method" not in message:  # an answer to this server
+            with self._changed:
+                self._answers[str(message["id"])] = message
+                self._changed.notify_all()
+            return
+        if isinstance(message, dict) and message.get("method") == "notifications/cancelled":
+            call = (message.get("params") or {}).get("requestId")
+            with self._changed:
+                if call in self._working:
+                    self._cancelled.add(call)
+                    self._changed.notify_all()
+            if call == self._running:
+                self._running = None  # the next ones go on: its answer is never sent
+            return
+        if self._running is not None:
+            self._pending.append(line)
+            return
+        if isinstance(message, dict) and message.get("method") == "tools/call" and "id" in message:
+            self._running = message["id"]
+            with self._changed:
+                self._working.add(message["id"])
+            threading.Thread(target=self._work, args=(message,), daemon=True, name="mcp-call").start()
+            return
+        response = self.answer(message)
+        if response is not None:
+            self._send(response)
+
+    def _work(self, request: dict[str, Any]) -> None:
+        """Run tool call `request`, in a thread of its own, and hand its answer to the loop of `serve`."""
+        self._local.call = request["id"]
+        response = None
+        try:
+            response = self.answer(request)
+        finally:  # the loop waits for it, whatever happened
+            self._events.put(("done", (request["id"], response)))
+
+    def _done(self, call: Any, response: dict[str, Any] | None) -> None:
+        """Send the answer `response` of tool call `call`, unless the client cancelled it."""
+        with self._changed:
+            self._working.discard(call)
+            cancelled = call in self._cancelled
+            self._cancelled.discard(call)
+        if call == self._running:
+            self._running = None
+        if response is not None and not cancelled:
+            self._send(response)
 
 
 def main(argv: list[str]) -> int:

@@ -39,6 +39,7 @@ from f9_ai.swarm import quota as quota_module
 from f9_ai.swarm import resources as resources_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.board import Board, BoardError, client_name
+from f9_ai.swarm.client import HubError
 from f9_ai.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.mcp import BoardServer, Session
@@ -51,6 +52,7 @@ from f9_ai.swarm.resources import (
     ATLAS_GUIDE,
     OCR_GUIDE,
     SWARM_GUIDE,
+    USER_STEPS_GUIDE,
     AssistantTools,
     ResourceTools,
     user_client,
@@ -488,6 +490,10 @@ def test_the_hirer_sizes_an_agents_run_to_its_task(config, tmp_path):
             started.append(data)
             return {**data, "id": f"a{len(started)}", "status": "waiting"}
 
+        def get(self, path: str, **params: Any) -> Any:
+            assert path == "/api/front"  # whether a runner runs the model of an agent that waits: no word
+            return {}
+
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=tmp_path)
     sweep = {"task": "Read it all.", "model": "m", "mode": "none", "max_turns": 200, "max_compactions": 20}
     said = tools.call("hire_agent", json.dumps({**sweep, "compact_at": 0.8}))
@@ -504,6 +510,43 @@ def test_the_hirer_sizes_an_agents_run_to_its_task(config, tmp_path):
     assert said.startswith("Error: wrong arguments for hire_agent") and len(started) == 2
     said = tools.call("hire_agent", json.dumps({"task": "Look.", "model": "glm", "mode": "none"}))
     assert ", up to 40 turns and 3 handoff notes: waiting." in said and "max_turns" not in started[-1]  # F9 AI's own
+
+
+def test_your_claude_tells_you_to_start_your_runner_when_your_agents_wait_for_one(config, tmp_path):
+    runners: list[dict[str, Any]] = []  # none runs
+    down = False
+
+    class Daemon:  # the daemon's API of your subagents, as you
+        def post(self, path: str, data: dict[str, Any]) -> Any:
+            return {**data, "id": "a1", "status": "waiting"}
+
+        def get(self, path: str, **params: Any) -> Any:
+            if down:
+                raise HubError("The F9 AI daemon on pc12 does not answer.")
+            if path == "/api/subagents":
+                return [{"id": "a1", "model": "m", "mode": "none", "status": "waiting", "task": "Look.", "created": 1}]
+            assert path == "/api/front"
+            local = {"agents": 2, "free": 0, "running": 0, "hosts": ["a"], "online": False, "why": None}
+            return {"user": ME, "runners": runners, "supply": {"m": local}}
+
+    tools = AssistantTools(config, tmp_path / "config.yaml", Daemon(), workdir=tmp_path)
+    steps = (
+        "No runner runs m now, and the user's runner does not run. Tell the user to start it with `f9-ai runner start` "
+        "in a terminal, first `kinit && aklog` if their Kerberos ticket or AFS token expired."
+    )
+    hire = json.dumps({"task": "Look.", "model": "m", "mode": "none"})
+    assert tools.call("hire_agent", hire).endswith(f"agent_status shows it.\n\n{steps}")
+    assert tools.call("agent_status", "{}").endswith(f"agent_status with ids gives their reports.\n{steps}")
+    assert tools.call("models", "{}").endswith(f"\n\n{steps}")
+    runners.append({"user": ME})  # it runs: the agent waits for no runner of yours
+    assert tools.call("hire_agent", hire).endswith("agent_status shows it.")
+    assert "runner start" not in tools.call("agent_status", json.dumps({"ids": ["a1"]}))
+    tools.cancelled = lambda: True  # the client gave up the call: it waits no longer
+    began = time.monotonic()
+    assert tools.call("agent_status", json.dumps({"ids": ["a1"], "wait": 6})) == "Cancelled."
+    assert time.monotonic() - began < 3
+    down = True  # an error of the daemon is an answer, not the end of the server
+    assert tools.call("agent_status", "{}") == "Error: The F9 AI daemon on pc12 does not answer."
 
 
 def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_reports(config, tmp_path):
@@ -604,8 +647,8 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     )
     told = hello["result"]["instructions"] if hello is not None else ""  # what Claude Code shows at a session's start
     assert told.startswith("F9 AI: the group's shared sources, models and agents") and told.endswith(
-        f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}"
-    )
+        f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}\n\n{USER_STEPS_GUIDE}"
+    )  # last, that Claude Code tells its user what only they can do
     assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
     assert "arxiv" not in told.lower()  # your Claude Code searches the web itself
     sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
@@ -1156,12 +1199,21 @@ def test_your_mcp_server_tells_the_daemon_of_its_session():
     assert len(told) == 2
 
 
-def test_chat_and_the_mcp_server_need_you_logged_in(config, tmp_path, monkeypatch, capsys):
+def test_the_chat_needs_you_logged_in_and_the_mcp_server_answers_with_how(config, tmp_path, monkeypatch, capsys):
     args = SimpleNamespace(model="m", small_model=None, workdir=str(tmp_path), claude_args=[])
     with pytest.raises(ValueError, match="Log in first, with `f9-ai login`"):
         chat_module.chat(args, config, tmp_path / "config.yaml")
-    assert cli.main(["mcp", "--config", str(tmp_path / "config.yaml")]) == 1
-    assert "Log in first, with `f9-ai login`" in capsys.readouterr().err
+    asked = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "claude-code"}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "knowledge_search", "arguments": {"query": "charm"}}},
+    ]  # fmt: skip
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO("".join(json.dumps(line) + "\n" for line in asked)))
+    monkeypatch.setattr(cli, "atlas_tools", lambda config: None)
+    assert cli.main(["mcp", "--config", str(tmp_path / "config.yaml")]) == 0  # it answers Claude Code, not logged in
+    sent = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert sent[0]["id"] == 1 and sent[1]["result"]["isError"]
+    assert "You are not logged in to F9 AI: log in with `f9-ai login`" in sent[1]["result"]["content"][0]["text"]
 
 
 def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_path, monkeypatch):
@@ -1647,6 +1699,10 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
         def post(self, path: str, data: dict[str, Any]) -> Any:
             started.append(data)
             return {**data, "id": f"a{len(started)}", "status": "waiting"}
+
+        def get(self, path: str, **params: Any) -> Any:
+            assert path == "/api/front"  # whether a runner runs the model of an agent that waits: no word
+            return {}
 
     monkeypatch.chdir(proj)  # where the server runs, when the client gives no root
     tools = AssistantTools(config, tmp_path / "config.yaml", Daemon())  # as VS Code starts it: no -C
