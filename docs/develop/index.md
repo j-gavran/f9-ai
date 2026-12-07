@@ -24,6 +24,10 @@ Changes to the daemon, the pool or the runner have tests that run a daemon and a
 (`tests/test_daemon.py`); a change that the live swarm should see needs `f9-ai daemon stop` and `start` on
 the daemon's machine after the merge.
 
+When the daemon is slow to answer, `kill -USR1 <pid>` on its machine has it write the stack of every thread to
+`stacks.txt` in its folder (`daemon.dir`), and it goes on. Its log names each git command that took more than 10
+seconds, and each hold of the board's lock, or wait for it, longer than 2 seconds, with the callers.
+
 !!! warning "The GPU pcs are colleagues' workstations"
     Live tests start servers of up to 23 GB there. Keep them short, and stop your servers afterwards.
 

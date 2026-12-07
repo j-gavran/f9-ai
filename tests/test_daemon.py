@@ -3,6 +3,7 @@
 import datetime as dt
 import getpass
 import json
+import os
 import shutil
 import signal
 import socket
@@ -579,6 +580,51 @@ def test_a_subforum_that_ends_gives_its_accepted_work_into_the_checkout_it_came_
     assert (checkout / "calc.py").read_text() == "x = 2\n"  # in your files, as a change you commit when you want
     said = [event["reason"] for event in board.events(limit=50) if event["kind"] == "given"]
     assert said == [f"Its accepted work is applied in {checkout}: calc.py"]  # on its log
+
+
+def test_the_work_of_a_stopped_subforum_goes_back_once_no_merge_waits(swarm, runner, tmp_path, monkeypatch):
+    daemon, config, url = swarm
+    monkeypatch.setattr(runner_module, "SYNC_SECONDS", 0.0)
+    checkout = repository(tmp_path / "proj")
+    forum = join(daemon, config, runner.token, checkout, source_host=runner.host)
+    board = daemon.board.scope(forum)
+    tree = branches.integration_tree(daemon.forums / forum)
+    wait_for(tree.is_dir)
+    (tree / "calc.py").write_text("x = 2\n")
+    subprocess.run(
+        ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Fix"], check=True
+    )
+    board.keep("merges", json.dumps([{"post": 1, "decider": "admin", "closes": None}]))  # a merge still to do
+    owner = HubClient(0, runner.token, base=url, headers={FORUM_HEADER: forum})
+    owner.post("/api/stop", {"reason": "done"})
+    wait_for(lambda: board.get("status") == "stopped")
+    time.sleep(2.5)  # the runner polls every second meanwhile
+    assert not board.get("given_back") and (checkout / "calc.py").read_text() == "x = 1\n"
+    board.keep("merges", "")
+    wait_for(lambda: board.get("given_back"))
+    assert (checkout / "calc.py").read_text() == "x = 2\n"
+
+
+def test_the_merges_a_subforum_left_as_the_daemon_stopped_while_it_closed_go_at_the_next_start(swarm, tmp_path):
+    daemon, config, url = swarm
+    token = sign_in(daemon)
+    forum = join(daemon, config, token, repository(tmp_path / "proj"))
+    board = daemon.board.scope(forum)
+    HubClient(0, token, base=url, headers={FORUM_HEADER: forum}).post("/api/stop", {"reason": "done"})
+    wait_for(lambda: board.get("status") == "stopped")
+    board.keep("merges", json.dumps([{"post": 4, "decider": "admin", "closes": None}]))  # its shutdown cut off
+    again = Swarm(config, daemon.config_file)  # the daemon of the next start, which has no hub to do them
+    again.load()
+    assert forum not in again.hubs and board.get("merges") == ""  # so its work goes back to its owner
+    said = [event["reason"] for event in board.events() if event["kind"] == "merge"]
+    assert said == ["The daemon stopped before the work of #4 was merged: it stays on its branches."]
+
+
+def test_a_signal_has_the_daemon_write_the_stack_of_every_thread(swarm):
+    daemon, _, _ = swarm
+    os.kill(os.getpid(), signal.SIGUSR1)  # as `kill -USR1` of the daemon's process
+    stacks = daemon.directory / "stacks.txt"
+    wait_for(lambda: "serve_logins" in stacks.read_text() and "serve_forever" in stacks.read_text())
 
 
 def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runner, tmp_path, monkeypatch):

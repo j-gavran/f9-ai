@@ -13,13 +13,14 @@ import json
 import re
 import secrets
 import sqlite3
-import threading
 import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from f9_ai.swarm.watched import WatchedLock
 
 # A handoff is a part of a task's result, handed to the tasks that wait for it with release, before its report.
 MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker", "handoff")
@@ -445,7 +446,7 @@ class Board:
         self.title_chars = title_chars
         self.body_chars = body_chars
         self.admin_body_chars = admin_body_chars or body_chars  # the Admin's posts may be longer
-        self._lock = threading.Lock()
+        self._lock = WatchedLock("the board")  # the log names a long hold of it, or a long wait
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         if wal:  # one that others read, such as a backup, while it writes: on a local disk alone, never a network one
             self._db.execute("PRAGMA journal_mode=WAL")
@@ -819,9 +820,13 @@ class Board:
 
     def keep(self, key: str, value: str) -> None:
         """Change the setting `key`, one that the website does not show, such as the hub's own counts: it counts no
-        new version, which would have the website and the work graph read the board again.
+        new version, which would have the website and the work graph read the board again. An empty value drops the
+        setting, so that a thread that writes it after its subforum was deleted brings no row of it back.
         """
         with self._write(visible=False) as db:
+            if not value:
+                db.execute("DELETE FROM meta WHERE forum = ? AND key = ?", (self.forum, key))
+                return
             db.execute(
                 "INSERT INTO meta (forum, key, value) VALUES (?, ?, ?) ON CONFLICT(forum, key) DO UPDATE SET value = ?",
                 (self.forum, key, value, value),

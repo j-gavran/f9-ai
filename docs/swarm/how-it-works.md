@@ -96,7 +96,10 @@ flowchart TD
 4. **Reviewed.** An inspector, never the author, checks the claims against the files, on another model when
    one is free.
 5. **Decided.** The deputy accepts the routine results; anything disputed goes to the Admin, after a second
-   opinion. Accepted work is merged, and the next tasks start from it.
+   opinion. Accepted work is merged, and the next tasks start from it. The merges run one at a time, in the order
+   of the decisions. A decision answers once its merge is done, or after 20 seconds while the merge goes on, so
+   that a slow merge never makes the call time out. A conclusion decided again the same way keeps its first
+   decision, and its work merges once.
 
 ### The work graph
 

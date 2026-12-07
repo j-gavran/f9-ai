@@ -15,6 +15,7 @@ in once, through its login socket, which knows them by their user on the machine
 import base64
 import dataclasses
 import datetime as dt
+import faulthandler
 import gzip
 import json
 import logging
@@ -74,6 +75,7 @@ from f9_ai.swarm.lifecycle import check_time, files_of, time_left
 from f9_ai.swarm.link import FORUM_HEADER, prepare_shared
 from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
+from f9_ai.swarm.merges import WAITING as MERGING
 from f9_ai.swarm.optimize import Optimizer
 from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
@@ -103,7 +105,8 @@ ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, su
 LISTED = (
     "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "admin_mode", "background", "recurring",
 )  # what the list of the subforums shows of their settings  # fmt: skip
-COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host")  # of a subforum, for a runner's poll
+# Of a subforum, for a runner's poll: its work goes back to its owner once it stopped and no merge waits.
+COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host", MERGING)
 SOURCES = (
     "board",
     "subagent",
@@ -505,14 +508,24 @@ class Swarm:
         return dict(self.library.get_skill(name) or {})
 
     def load(self) -> None:
-        """Start the hubs of the subforums that were open when the daemon last stopped."""
+        """Start the hubs of the subforums that were open when the daemon last stopped. The merges that a closed one
+        still had to do, when the daemon stopped as it closed, are dropped: no hub does them, and its work goes back to
+        its owner once none waits.
+        """
         for forum in self.board.forums():
-            if self.board.scope(forum).get("status") in OPEN:
+            board = self.board.scope(forum)
+            if board.get("status") in OPEN:
                 try:
                     self.open_hub(forum)
                     logger.info(f"Subforum {forum} goes on")
                 except Exception as e:  # noqa: BLE001  one broken subforum must not keep the others down
                     logger.warning(f"Subforum {forum} does not start: {type(e).__name__}: {e}")
+            elif board.get(MERGING):
+                refs = ", ".join(f"#{job['post']}" for job in json.loads(board.get(MERGING)))
+                said = f"The daemon stopped before the work of {refs} was merged: it stays on its branches."
+                board.log("merge", "hub", "swarm", said)
+                board.keep(MERGING, "")
+                logger.warning(f"Subforum {forum} stopped before the work of {refs} was merged")
 
     def join(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is: the hub wakes
@@ -1826,6 +1839,8 @@ class Swarm:
     def run(self) -> None:
         """Serve the website and the API, and run the rounds of the subforums, until stopped."""
         prepare_shared()
+        stacks = (self.directory / "stacks.txt").open("a")  # `kill -USR1 <pid>` writes the stack of every thread there
+        faulthandler.register(signal.SIGUSR1, file=stacks, all_threads=True)
         self.load()
         server = DaemonServer(("127.0.0.1", self.settings.port), self)
         threading.Thread(target=server.serve_forever, daemon=True, name="http").start()
@@ -1852,6 +1867,8 @@ class Swarm:
                 self.code.close()  # codebase-memory-mcp's daemon, with Lens
             self.library.close()
             self.board.close()
+            faulthandler.unregister(signal.SIGUSR1)
+            stacks.close()
             logger.info("The F9 AI daemon stopped")
 
     def serve_logins(self) -> None:
@@ -2216,7 +2233,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 if settings.get("status") in OPEN:
                     sources.append(found)
                 elif settings.get("status") == "stopped" and not settings.get("given_back"):
-                    if settings.get("source_host") == polled.host:
+                    if settings.get("source_host") == polled.host and not settings.get(MERGING):
                         finished.append(found)
             return {**answer, "sources": sources, "finished": finished}
         if parts == ["given"]:

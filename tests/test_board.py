@@ -1,12 +1,16 @@
+import re
 import sqlite3
+import threading
 import time
 from typing import Any
 
 import pytest
 
 from f9_ai.swarm import board as board_module
+from f9_ai.swarm import watched
 from f9_ai.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
 from f9_ai.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
+from f9_ai.swarm.watched import WatchedLock
 
 
 @pytest.fixture
@@ -14,6 +18,42 @@ def board(tmp_path):
     board = Board(tmp_path / "swarm.db", title_chars=40, body_chars=200)
     yield board
     board.close()
+
+
+def test_a_setting_kept_empty_has_no_row_so_a_deleted_subforum_does_not_come_back(board):
+    gone = board.scope("gone")
+    gone.set("status", "running")
+    gone.keep("merges", "[1]")
+    assert gone.get("merges") == "[1]" and "gone" in board.forums()
+    board.delete_forum("gone")
+    gone.keep("merges", "")  # the last write of a merge that ended after its subforum was deleted
+    assert "gone" not in board.forums() and gone.get("merges") == ""
+
+
+def test_a_long_hold_of_the_boards_lock_or_a_long_wait_for_it_is_logged_with_the_callers(monkeypatch, caplog):
+    monkeypatch.setattr(watched, "SLOW_LOCK", 0.1)
+    lock = WatchedLock("the board")
+    with lock:
+        pass
+    assert "the lock of the board" not in caplog.text  # a quick one is not
+    held = threading.Event()
+
+    def write():  # as a long write
+        with lock:
+            held.set()
+            time.sleep(0.5)
+
+    holder = threading.Thread(target=write, name="holder")
+    holder.start()
+    held.wait(5)
+    with lock:  # waits for it
+        pass
+    holder.join(5)
+    holding = r"holder waited 0\.\d s for the lock of the board and held it 0\.[5-9] s, from:\n(.*\n)*.*in write"
+    assert re.search(holding, caplog.text)
+    assert re.search(
+        r"waited 0\.[2-9] s for the lock of the board and held it 0\.0 s, from:\n(.*\n)*.*in test_a_long", caplog.text
+    )
 
 
 def test_plurals_of_roles_and_counts():
