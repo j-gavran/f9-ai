@@ -1,5 +1,7 @@
 import json
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -8,6 +10,11 @@ from test_shared_work import Script, call, git, work
 from test_teamwork import Direct
 
 from f9_ai.cli.swarm import show_diff
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import HostState
+from f9_ai.swarm import branches as branches_module
+from f9_ai.swarm import checks as checks_module
+from f9_ai.swarm import hub as hub_module
 from f9_ai.swarm import member
 from f9_ai.swarm.admin import briefing
 from f9_ai.swarm.branches import (
@@ -20,6 +27,8 @@ from f9_ai.swarm.branches import (
     tree_of,
     worktree,
 )
+from f9_ai.swarm.hub import Hub, route
+from f9_ai.swarm.merges import Merges
 from f9_ai.swarm.powers import Actor
 
 ADMIN = Actor("admin", "admin")
@@ -281,3 +290,169 @@ def test_changes_made_in_the_worktree_of_the_integration_branch_are_kept_and_und
     assert not [task for task in hub.board.tasks("open") if task["title"].startswith("Merge the work of")]
     three_branch = branch_of(repo, hub.directory, hub.board.get_task(hub.board.get_post(three)["task"]))
     assert merge(tree, three_branch, "x") == CONFLICT and git(tree, "status", "--porcelain") == ""  # undone
+
+
+def decisions_of(hub, conclusion):
+    """Return the decision posts of conclusion `conclusion`."""
+    thread = hub.board.thread(hub.board.get_post(conclusion)["thread"])
+    return [post["id"] for post in thread if post["type"] == "decision" and post["parent"] == conclusion]
+
+
+def test_a_conclusion_accepted_again_keeps_its_first_decision_and_merges_once(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    first = hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "Checked."})
+    events = len(hub.board.events(limit=1000))
+    # As after a call that timed out but went in: the Admin accepts it again.
+    again = hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "Checked again."})
+    assert again == first == decisions_of(hub, conclusion)
+    assert len(hub.board.events(limit=1000)) == events  # no outcome counted twice, no second merge
+    integration = hub.board.get("integration")
+    assert git(repo, "log", "--format=%s", integration).count(f"Accepted #{conclusion}:") == 1
+    # Another verdict is a decision of its own.
+    rejected = hub.decide(ADMIN, {"posts": [conclusion], "verdict": "rejected", "reason": "It breaks y."})
+    assert rejected != first and decisions_of(hub, conclusion) == first + rejected
+
+
+def test_two_calls_that_decide_one_conclusion_at_once_make_one_decision(team, monkeypatch):
+    hub = team
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    update = hub.board.update_task
+
+    def slow(*args, **kwargs):  # the first call is under way, its verdict set and its decision not yet posted
+        time.sleep(0.3)
+        update(*args, **kwargs)
+
+    monkeypatch.setattr(hub.board, "update_task", slow)
+    answers = []
+
+    def decide():
+        answers.append(hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "Checked."}))
+
+    calls = [threading.Thread(target=decide) for _ in range(2)]
+    for thread in calls:
+        thread.start()
+    for thread in calls:
+        thread.join(10)
+    assert len(answers) == 2 and answers[0] == answers[1] == decisions_of(hub, conclusion)
+
+
+def test_a_decision_answers_before_a_slow_merge_which_goes_on_after_it(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    integration = hub.board.get("integration")
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    monkeypatch.setattr(hub_module, "MERGE_WAIT", 0.2)
+    release = threading.Event()
+    integrate = hub.integrate
+
+    def stuck(*args, **kwargs):  # as git on a slow file system
+        release.wait(10)
+        integrate(*args, **kwargs)
+
+    monkeypatch.setattr(hub, "integrate", stuck)
+    start = time.monotonic()
+    [decision] = hub.decide(ADMIN, {"posts": [conclusion], "verdict": "accepted", "reason": "Checked."})
+    assert time.monotonic() - start < 5 and decisions_of(hub, conclusion) == [decision]
+    assert hub.board.get_post(conclusion)["verdict"] == "accepted"
+    assert git(repo, "show", f"{integration}:calc.py") == START  # not merged yet
+    assert [job["post"] for job in json.loads(hub.board.get("merges"))] == [conclusion]  # kept on the board
+    release.set()
+    assert hub.merges.wait(10) == []
+    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
+    assert hub.board.get("merges") == ""
+
+
+def test_the_merges_a_stopped_hub_left_to_do_are_done_when_it_starts_again(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    integration = hub.board.get("integration")
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    monkeypatch.setattr(hub_module, "MERGE_WAIT", 0.0)
+    with monkeypatch.context() as stopped:
+        stopped.setattr(Merges, "_start", lambda merges: None)  # the hub stopped before it merged
+        accept(hub, conclusion)
+    assert git(repo, "show", f"{integration}:calc.py") == START
+    again = Hub(hub.config, hub.directory, hub.config_file, board=hub.board)  # the hub of the next start
+    again.merges.resume()
+    assert again.merges.wait(10) == []
+    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
+    assert hub.board.get("merges") == ""
+
+
+def test_a_stopping_swarm_merges_the_work_it_accepted_before_its_worktrees_go(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    integration = hub.board.get("integration")
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    monkeypatch.setattr(hub_module, "MERGE_WAIT", 0.0)
+    release = threading.Event()
+    integrate = hub.integrate
+
+    def slow(*args, **kwargs):
+        release.wait(10)
+        integrate(*args, **kwargs)
+
+    monkeypatch.setattr(hub, "integrate", slow)
+    accept(hub, conclusion)
+    assert git(repo, "show", f"{integration}:calc.py") == START  # it merges after the answer
+    threading.Timer(0.3, release.set).start()
+    hub.shutdown()
+    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
+    assert not integration_tree(hub.directory).exists()
+
+
+def test_the_empty_files_of_claude_codes_sandbox_are_no_change_of_the_integration_worktree(team, monkeypatch):
+    hub = team
+    repo = repo_of(hub)
+    tree = integration_tree(hub.directory)
+    integration = hub.board.get("integration")
+    _, first = change(hub, monkeypatch, "Add the package", "package.json", '{"name": "calc"}\n')
+    for name in (".env", "package.json", ".gitmodules"):
+        (tree / name).write_text("")  # as Claude Code's sandbox makes them where an agent that reads works
+    accept(hub, first)
+    assert git(repo, "show", f"{integration}:package.json") == '{"name": "calc"}\n'  # no placeholder stopped it
+    assert not (hub.directory / "integration-changes").exists()  # nothing kept: nothing was changed
+    assert git(tree, "status", "--porcelain") == ""
+    # A real change beside them is kept, and named alone.
+    _, second = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    (tree / ".env").write_text("")
+    (tree / "notes.txt").write_text("a note\n")
+    accept(hub, second)
+    [said] = [event["reason"] for event in hub.board.events(limit=50) if "changes of its own" in event["reason"]]
+    assert "notes.txt" in said and ".env" not in said
+    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
+
+
+def test_a_git_command_that_hangs_is_stopped_and_a_slow_one_logged(tmp_path, monkeypatch, caplog):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "git").write_text("#!/bin/sh\nexec sleep 5\n")  # as git stuck on a file system
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
+    monkeypatch.setattr(branches_module, "GIT_SECONDS", 0.3)
+    start = time.monotonic()
+    done = branches_module.git(tmp_path, "status", "--porcelain")
+    assert time.monotonic() - start < 3
+    assert done.returncode != 0 and "was stopped" in done.stderr and "was stopped" in caplog.text
+    monkeypatch.setattr(branches_module, "GIT_SECONDS", 600.0)
+    monkeypatch.setattr(branches_module, "SLOW_GIT", 0.0)
+    (folder / "git").write_text("#!/bin/sh\nexit 0\n")
+    caplog.clear()
+    assert branches_module.git(tmp_path, "rev-parse", "HEAD").returncode == 0
+    assert f"git rev-parse HEAD in {tmp_path} took" in caplog.text
+
+
+def test_reading_a_post_or_its_thread_runs_no_git_once_the_hub_knows_its_branch(team, monkeypatch):
+    hub = team
+    _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    accept(hub, conclusion)
+    ran = []
+    real = checks_module.git
+    monkeypatch.setattr(checks_module, "git", lambda *args: ran.append(args) or real(*args))
+    thread = hub.board.get_post(conclusion)["thread"]
+    assert route(hub, ADMIN, "GET", f"/api/posts/{conclusion}", {}, {})["id"] == conclusion
+    assert route(hub, ADMIN, "GET", f"/api/threads/{thread}", {}, {})
+    assert ran == []  # on a slow file system, git held every read

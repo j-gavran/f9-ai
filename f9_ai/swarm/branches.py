@@ -28,11 +28,26 @@ GUARDED = frozenset({
 # The swarm's own commits and merges skip the hooks of the repository, such as a pre-commit that needs a tool the
 # agents' environment lacks: the hub's check is what holds the work to the rules.
 NO_HOOKS = ("--no-verify",)
+GIT_SECONDS = 600.0  # a git command that runs longer is stopped: one stuck on a file system would hold its caller
+SLOW_GIT = 10.0  # seconds after which the log names a git command: on ceph, one took minutes in a busy swarm
 
 
 def git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run git in `path` and return the result, whatever its exit code."""
-    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+    """Run git in `path` and return the result, whatever its exit code: one that ran GIT_SECONDS is stopped, and
+    failed.
+    """
+    command = ["git", "-C", str(path), *args]
+    start = time.monotonic()
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=GIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        said = f"git {args[0] if args else ''} in {path} ran {GIT_SECONDS:.0f} s and was stopped"
+        logger.warning(said)
+        return subprocess.CompletedProcess(command, 1, "", said)
+    took = time.monotonic() - start
+    if took > SLOW_GIT:
+        logger.warning(f"git {' '.join(args)[:120]} in {path} took {took:.0f} s")
+    return done
 
 
 def as_author(name: str) -> list[str]:
@@ -173,11 +188,26 @@ def merge(path: Path, branch: str, message: str, author: str = "f9-ai") -> str |
 def tidy(path: Path, keep: Path) -> tuple[list[str], Path | None]:
     """Put the worktree at `path` back to its commit when something changed it, such as a script an agent ran there,
     which would stop every merge into it: what changed, untracked files too, is kept as a patch in folder `keep`.
-    Return the files that changed, and the patch; none and None when nothing did.
+    Return the files that changed, and the patch; none and None when nothing did. The empty files that Claude Code's
+    sandbox makes, of the names of GUARDED, are no change: they go, without a patch.
     """
     status = git(path, "status", "--porcelain", "--untracked-files=all")
-    changed = [line[3:] for line in status.stdout.splitlines() if line.strip()]
-    if status.returncode != 0 or not changed:
+    if status.returncode != 0:
+        return [], None
+    changed = []
+    sandbox = []
+    for line in status.stdout.splitlines():
+        if not line.strip():
+            continue
+        file = path / line[3:]
+        guarded = line.startswith("?? ") and file.name in GUARDED and file.is_file() and not file.is_symlink()
+        if guarded and file.stat().st_size == 0:
+            sandbox.append(file)
+        else:
+            changed.append(line[3:])
+    if not changed:
+        for file in sandbox:  # a merge that brings a file of that name would stop at it
+            file.unlink(missing_ok=True)
         return [], None
     git(path, "add", "-A")
     patch = git(path, "diff", "--cached", "--binary", "HEAD").stdout

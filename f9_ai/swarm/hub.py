@@ -73,6 +73,7 @@ from f9_ai.swarm.indico import IndicoError, indico_tools
 from f9_ai.swarm.jobs import JOB_KINDS, Jobs, state_text
 from f9_ai.swarm.library import Library
 from f9_ai.swarm.lifecycle import OVER_GRACE, check_time, discard, files_of, time_left, time_text
+from f9_ai.swarm.merges import Merges
 from f9_ai.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_ai.swarm.reputation import Reputation
 from f9_ai.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, seats, spec_of
@@ -91,6 +92,8 @@ PHASES = ("wide", "narrow")
 FILES_MOST = 200  # entries of a folder that the Admin's files tool lists
 TASK_NAME = re.compile(r"[a-z][a-z0-9_.-]{0,39}")  # a name a planner gives a task, for the after of the next
 WAKE_TIMEOUT = 120.0  # seconds a stopping hub waits for the Admin's wake to end
+MERGE_WAIT = 20.0  # seconds a decision waits for the merges of the work it accepts before it answers
+MERGE_DRAIN = 600.0  # seconds a stopping hub waits for the merges still to do
 WORDS_SCORE = 0.25  # what matching the words of a search adds to a post's closeness in meaning, from 0 to 1
 DUPLICATES = 6  # the tasks closest to a planner's new one that the hub compares it with
 EXCERPT = 400  # characters of a message to the Admin in the item of its inbox
@@ -364,6 +367,9 @@ class Hub:
         self._hosts_report: list[dict[str, Any]] = []
         self._stopping = threading.Event()
         self._merging = threading.Lock()  # one merge into the integration branch at a time
+        self._deciding = threading.Lock()  # one decision at a time: one made again sees the first
+        self._base: str | None = None  # the commit of the integration branch after the hub's latest merge
+        self._base_seen = False
         self._last_meter = time.time()
         self.reputation = Reputation(config, self.board)
         self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor, library)
@@ -372,6 +378,7 @@ class Hub:
         self.desk = AdminDesk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
         self.jobs = Jobs(config, self.board, directory, self.crew)
+        self.merges = Merges(self.board, self.merge_accepted)
         stored = self.board.get("crew")
         if stored or self.crew.executor.shared:
             # On the swarm, a subforum's crew is the one its owner picked on its website, and none until they do. A
@@ -1276,14 +1283,37 @@ class Hub:
         self, decider: str, posts: list[int], verdict: str, reason: str, closes: list[str] | None = None
     ) -> list[int]:
         """Decide conclusions `posts` with `verdict` for `reason`, as `decider`: the Admin, or the deputy for a
-        routine one; return the decision posts. An accepted conclusion closes the review comments of `closes`, or
-        when it is None, those of the tasks of its work.
+        routine one; return the decision posts. A conclusion decided so already keeps its decision, as after a call
+        that timed out but went in. The work of an accepted one merges after that of the decisions before it, and
+        closes the review comments of `closes`, or when it is None, those of the tasks of its work: the answer waits
+        MERGE_WAIT seconds at most for that, and the merge goes on after.
+        """
+        with self._deciding:
+            decisions, accepted = self._settle(decider, posts, verdict, reason, closes)
+        if accepted:
+            self.merges.wait(MERGE_WAIT, accepted)
+        return decisions
+
+    def _settle(
+        self, decider: str, posts: list[int], verdict: str, reason: str, closes: list[str] | None
+    ) -> tuple[list[int], list[int]]:
+        """Decide conclusions `posts` as `settle` does, and return the decision posts and the accepted conclusions
+        whose work merges now.
         """
         decisions = []
+        accepted = []
         for post_id in posts:
             post = self.board.get_post(post_id)
             if post is None or post["type"] != "conclusion":
                 raise BoardError(f"Post {post_id} is not a conclusion.")
+            if post["verdict"] == verdict:
+                earlier = None
+                for reply in self.board.thread(post["thread"]):
+                    if reply["type"] == "decision" and reply["parent"] == post_id:
+                        earlier = reply["id"]
+                if earlier is not None:
+                    decisions.append(earlier)
+                    continue
             self.board.update_post(post_id, verdict=verdict)
             task = self.board.get_task(post["task"]) if post["task"] is not None else None
             if task is not None and task["kind"] in ("work", "rollup", "revise"):
@@ -1306,9 +1336,8 @@ class Hub:
             self.crew.drop_reviews(post_id, f"#{post_id} was {verdict} already.", kinds, keep=decider)
             if verdict == "accepted":
                 self.credit(post, task)
-                before = current_base(self.board)
-                self.integrate(post, task, decider)
-                self.close_comments(post, task, decider, closes, before)
+                self.merges.add(post_id, decider, closes)
+                accepted.append(post_id)
             if task is not None and task["kind"] == "rollup":
                 self.close_subforum(task["subforum"], post, verdict, reason)
             if task is not None:
@@ -1318,7 +1347,30 @@ class Hub:
                     self.reputation.apply("team", "hub", task["created_by"], why, sign=sign, post=post_id)
             self.board.resolve_post(post_id, f"{verdict} by {decider}")
             decisions.append(decision)
-        return decisions
+        return decisions, accepted
+
+    def merge_accepted(self, job: dict[str, Any]) -> None:
+        """Merge the work of the conclusion that `job` names into the integration branch, and close the review
+        comments it closes, as `Merges` does after its acceptance, in turn.
+        """
+        post = self.board.get_post(int(job["post"]))
+        if post is None or post["verdict"] != "accepted":
+            return  # decided otherwise since
+        task = self.board.get_task(post["task"]) if post["task"] is not None else None
+        before = current_base(self.board)
+        self.integrate(post, task, str(job["decider"]))
+        self.close_comments(post, task, str(job["decider"]), job["closes"], before)
+        self._base = current_base(self.board)
+        self._base_seen = True
+
+    def base(self) -> str | None:
+        """Return the commit of the integration branch as the hub saw it after its latest merge, for the reads of
+        posts, which run no git for it: on a slow file system, git took minutes a read.
+        """
+        if not self._base_seen:
+            self._base = current_base(self.board)
+            self._base_seen = True
+        return self._base
 
     def start_integration(self) -> None:
         """Make sure the integration branch of the swarm and its worktree exist, when it works on a git repository."""
@@ -1332,6 +1384,7 @@ class Hub:
             return
         if branch is not None:
             self.board.set("integration", branch)
+        self._base_seen = False
 
     def integrate(self, post: dict[str, Any], task: dict[str, Any] | None, decider: str = "admin") -> None:
         """Merge the work of accepted conclusion `post` into the integration branch: that of its task, or for a
@@ -2301,6 +2354,12 @@ class Hub:
         self.desk.join(WAKE_TIMEOUT)  # their usage goes on the board before the board closes
         self.checker.stop(WAKE_TIMEOUT)
         self.jobs.stop(WAKE_TIMEOUT)
+        left = self.merges.wait(MERGE_DRAIN)  # the accepted work, before the worktree of its branch goes
+        if left:
+            refs = ", ".join(f"#{post}" for post in left)
+            said = f"The swarm stopped before the work of {refs} was merged: it stays on its branches."
+            self.board.log("merge", "hub", "swarm", said)
+            logger.warning(f"Subforum {self.swarm} stopped before the work of {refs} was merged")
         if self.board.get("workdir"):
             remove_worktrees(Path(self.board.get("workdir")), self.directory)  # the work stays on its branches
         scratch = self.directory / "scratch"
@@ -2343,9 +2402,12 @@ class Hub:
         )  # fmt: skip
 
     def begin(self) -> None:
-        """Set the swarm running: its integration branch, the tasks an earlier hub left working, and its checks."""
+        """Set the swarm running: its integration branch and the merges into it that an earlier hub left to do, the
+        tasks it left working, and its checks.
+        """
         self.board.set("status", "running")
         self.start_integration()
+        self.merges.resume()
         self.crew.recover()
         self.checker.start()
         self.jobs.start()
@@ -2421,7 +2483,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             posts = board.thread(_int(parts[1], "thread"))
             if not posts:
                 raise NotFound(f"No thread {parts[1]}.")
-            base = current_base(board) if any(post["type"] == "conclusion" for post in posts) else None
+            base = hub.base() if any(post["type"] == "conclusion" for post in posts) else None
             return with_names(board, [{**post, "check": check_text(board, post, base)} for post in posts])
         if parts[0] == "posts" and (len(parts) == 2 or (len(parts) == 4 and parts[1] == "f")):
             # A post of any subforum, which agents read and cite: 12 of this one, f/<subforum>/12 of another; the
@@ -2431,7 +2493,7 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if post is None:
                 raise NotFound(f"No post {ref}.")
             mine = post["forum"] == board.forum
-            shown = {**post, "check": check_text(board, post, current_base(board)) if mine else ""}
+            shown = {**post, "check": check_text(board, post, hub.base()) if mine else ""}
             return with_names(board, [shown])[0]
         if parts == ["posts"]:
             return board.latest_posts(query.get("type"), _int(query.get("limit", 50), "limit"))
