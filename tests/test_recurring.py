@@ -133,7 +133,8 @@ def test_a_run_is_named_by_its_time_and_its_goal_tells_what_the_last_run_did(loc
     goal = run_goal(entry, last)
     assert "The last run, hep-ml-papers-20261122-0600, ran from 2026-11-22 06:00 to 2026-11-22 07:30." in goal
     assert goal.endswith("Its final report:\n\nFour papers: A, B, C and D.")
-    assert "Its final report is posted to a Mattermost channel, in Markdown" in goal
+    assert "Its final report is its message to the group: it is posted as it stands to the group's chat" in goal
+    assert "leave out post and task numbers, costs and how the swarm worked." in goal
     cut = run_goal(entry, {**last, "report": "y" * 9000})
     assert cut.endswith("y ...") and cut.count("y") < 4000  # at most REPORT_CHARS of it
     assert "It left no final report." in run_goal(entry, {**last, "report": ""})
@@ -180,7 +181,7 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
         True,
     )
     assert "seat" not in data and data["mattermost"] == LINK and data["title"] == "New HEP ML papers"
-    assert "This is its first run." in data["description"] and "Mattermost channel" in data["description"]
+    assert "This is its first run." in data["description"] and "chat channel on Mattermost" in data["description"]
     assert (entry.last, entry.runs, entry.slot) == ("hep-ml-papers-20261122-0600", 1, at(2026, 11, 22, 6))
     schedules.step(at(2026, 11, 22, 6, 2))
     settle(schedules)
@@ -341,24 +342,24 @@ def mattermost(tmp_path):
     server.server_close()
 
 
-def test_a_final_report_is_markdown_with_its_title_and_what_it_cost(local, board):
+def test_the_message_to_a_channel_is_the_report_alone(board):
     forum = board.scope("hep-ml-papers-20261123-0600")
-    forum.set("created", str(at(2026, 11, 23, 6)))
-    forum.set("closed", str(at(2026, 11, 23, 7, 30)))
     forum.set("goal_post", str(forum.post("admin", "goal", "New HEP ML papers", "Add them.", whole=True)))
-    forum.set("report_post", str(forum.post("admin", "report", "Final report", "Four papers.", whole=True)))
-    text = report_text(forum, "hep-ml-papers-20261123-0600")
-    assert text.startswith(
-        "**New HEP ML papers**\nSwarm hep-ml-papers-20261123-0600, from 2026-11-23 06:00 to 2026-11-23 07:30: $0.00 "
-        "and 0.00 GPU-hours.\n\nFour papers.\n"
-    )
-    assert text.endswith("Its board is on F9 AI's website, under Swarms: hep-ml-papers-20261123-0600.")
+    report = "# HEP ML papers, 23 Nov\n\n**4 new**\n\n- [A](https://arxiv.org/abs/2611.00001): why it matters"
+    forum.set("report_post", str(forum.post("admin", "report", "HEP ML papers", f"{report}\n", whole=True)))
+    assert report_text(forum, "hep-ml-papers-20261123-0600") == report  # its own heading, as it stands
+    plain = board.scope("plain")
+    plain.set("goal_post", str(plain.post("admin", "goal", "Find the bug", "Find it.", whole=True)))
+    plain.set("report_post", str(plain.post("admin", "report", "Final report", "It is in the loss.", whole=True)))
+    assert report_text(plain, "plain") == "**Find the bug**\n\nIt is in the loss."  # under the goal's title
     other = board.scope("hunt")
+    other.set("goal_post", str(other.post("admin", "goal", "Hunt the NaN", "Find it.", whole=True)))
+    assert report_text(other, "hunt") == "**Hunt the NaN**\n\nIt ended with no final report."
     found = other.post("worker-1", "conclusion", "The loss is NaN from step 40", "It is.")
     other.update_post(found, verdict="accepted")
-    assert (
-        f"No final report was signed off. The conclusions it accepted:\n\n- #{found} The loss is NaN from step 40"
-        in report_text(other, "hunt")
+    other.post("worker-2", "conclusion", "The data are fine", "They are.")
+    assert report_text(other, "hunt") == (
+        "**Hunt the NaN**\n\nIt ended with no final report. What it found:\n\n- The loss is NaN from step 40"
     )
 
 
@@ -573,7 +574,7 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     assert goal["body"].startswith(long) and len(long) > 20000  # the whole description, past every post's limit
     assert "This is its first run." in goal["body"] and board.get("recurring") == "hep-ml-papers"
     assert board.get("background") == "1" and board.get("mattermost") == link
-    assert "Its final report is posted to a Mattermost channel" in goal["body"]
+    assert "Its final report is its message to the group" in goal["body"]
     wait_for(lambda: run in daemon.pool.background)
     listed = httpx.get(f"{url}/api/forums", params={"token": token}).json()
     assert [(item["background"], item["recurring"]) for item in listed if item["forum"] == run] == [
@@ -582,7 +583,7 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     daemon.hubs[run].stop()
     wait_for(lambda: len(FakeMattermost.posts) == 1, 30)
     [post] = FakeMattermost.posts
-    assert post["channel"] == "llm" and post["text"].startswith(f"**New HEP ML papers**\nSwarm {run}, from ")
+    assert post == {"channel": "llm", "text": "**New HEP ML papers**\n\nIt ended with no final report."}
     assert "The final report was posted to its Mattermost channel." in [
         event["reason"] for event in board.events_of(("mattermost",))
     ]
@@ -601,7 +602,7 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     daemon.hubs["once"].stop()
     wait_for(lambda: len(FakeMattermost.posts) == 2, 30)
     wait_for(lambda: "quiet" not in daemon.hubs, 30)
-    assert "Swarm once, from " in FakeMattermost.posts[1]["text"] and len(FakeMattermost.posts) == 2
+    assert FakeMattermost.posts[1]["text"].startswith("**New HEP ML papers**\n") and len(FakeMattermost.posts) == 2
     assert daemon.board.scope("quiet").events_of(("mattermost",)) == []
     details = httpx.get(f"{url}/api/recurring/hep-ml-papers", params={"token": bob}).json()  # its page
     assert details["form"]["title"] == "New HEP ML papers" and details["channel"] == link

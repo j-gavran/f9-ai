@@ -129,8 +129,9 @@ def run_goal(entry: Recurring, last: dict[str, Any] | None) -> str:
     ]
     if entry.form.get("mattermost"):
         lines.append(
-            "Its final report is posted to a Mattermost channel, in Markdown: write it for the people there, who read "
-            "it without the board."
+            "Its final report is its message to the group: it is posted as it stands to the group's chat channel on "
+            "Mattermost, which renders Markdown. Write it for the people there, who never see the board: open with a "
+            "heading, and leave out post and task numbers, costs and how the swarm worked."
         )
     report = ""
     if last is None:

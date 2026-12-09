@@ -5,7 +5,6 @@ channel of that team, and to the private ones its maker is in, for any user's su
 
 import json
 import re
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,38 +13,27 @@ from f9_ai.swarm.board import Board, BoardError
 
 SECONDS = 30.0  # for the server to answer
 POST_CHARS = 16000  # of one post at most, as the server takes 16383 by default: a longer report goes as several
-STAMP = "%Y-%m-%d %H:%M"
 CHANNEL = re.compile(r"/([A-Za-z0-9_.-]+)/channels/([A-Za-z0-9_.-]+)/?")  # the path of a channel's link: team, name
 
 
 def report_text(board: Board, forum: str) -> str:
-    """Return the post of the final report of subforum `forum`, in Markdown, as `board`, its part of the board, keeps
-    it: the report its Admin signed off, else the conclusions it accepted.
+    """Return the message of subforum `forum` to its channel, in Markdown, as `board`, its part of the board, keeps
+    it: the report its Admin signed off, under the goal's title unless it starts with a heading of its own; else the
+    conclusions it accepted.
     """
     goal = board.get_post(int(board.get("goal_post") or 0))
-    title = goal["title"] if goal is not None else forum
-    started = time.localtime(float(board.get("created") or 0))
-    closed = time.localtime(float(board.get("closed") or 0) or time.time())
-    spend = board.spend()
-    lines = [
-        f"**{title}**",
-        f"Swarm {forum}, from {time.strftime(STAMP, started)} to {time.strftime(STAMP, closed)}: "
-        f"${spend['usd']:.2f} and {spend['gpu_hours']:.2f} GPU-hours.",
-        "",
-    ]
+    title = f"**{goal['title'] if goal is not None else forum}**"
     signed = board.get_post(int(board.get("report_post") or 0))
     if signed is not None:
-        lines.append(str(signed["body"]).strip())
-    else:
-        accepted = []
-        for post in reversed(board.latest_posts("conclusion", limit=500)):
-            if post["verdict"] == "accepted":
-                accepted.append(f"- #{post['id']} {post['title']} ({post['author']})")
-        lines.append("No final report was signed off." + (" The conclusions it accepted:" if accepted else ""))
-        if accepted:
-            lines += ["", *accepted]
-    lines += ["", f"Its board is on F9 AI's website, under Swarms: {forum}."]
-    return "\n".join(lines)
+        body = str(signed["body"]).strip()
+        return body if body.startswith("#") else f"{title}\n\n{body}"
+    accepted = []
+    for post in reversed(board.latest_posts("conclusion", limit=500)):
+        if post["verdict"] == "accepted":
+            accepted.append(f"- {post['title']}")
+    if not accepted:
+        return f"{title}\n\nIt ended with no final report."
+    return "\n".join([title, "", "It ended with no final report. What it found:", "", *accepted])
 
 
 def parts(text: str) -> list[str]:

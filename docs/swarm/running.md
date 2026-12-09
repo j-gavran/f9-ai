@@ -62,8 +62,9 @@ every day at 06:00, run in the background, with your group's channel.
 ### Reports on Mattermost
 
 F9 AI posts the final report of a subforum to the Mattermost channel its form gives, through an incoming webhook of
-CERN's Mattermost: its title, when it ran and what it spent, and the report its Admin signed off, in Markdown, as
-several posts if it is long. The webhook belongs to the team ijs and posts to its channels alone, for any user's
+CERN's Mattermost: the report its Admin signed off, as it stands, in Markdown, under the goal's title unless it opens
+with a heading of its own, and as several posts if it is long. Its goal tells the Admin that the report is its
+message to the group, written for people who never see the board. The webhook belongs to the team ijs and posts to its channels alone, for any user's
 swarms: any public channel of the team, and the private ones of the account that made the webhook, once it is added
 there. The form takes the channel's link as your browser shows it, and refuses one of another team or server.
 Whether a report went, or why not, such as a channel the webhook cannot post to, is in the subforum's log on its
