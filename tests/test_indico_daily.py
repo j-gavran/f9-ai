@@ -1,4 +1,4 @@
-"""The daily import of Indico: each run of one recurring swarm starts with the meetings of the day before in one
+"""The daily import of Indico: each run of one recurring swarm starts with the meetings of its day in one
 category, but the branches left out, added to the knowledge base as the master who turned it on sees them, and
 listed in the run's goal; a master turns it on and off on the Master page.
 """
@@ -93,6 +93,8 @@ class Indico:
             raise KnowledgeError(f"Indico protects {url}, and {user} has no runner with an Indico API token now.")
         if url == LISTING:
             return answer({"count": len(EVENTS), "results": EVENTS})
+        if url.startswith(f"{ROOT}/export/categ/6733.json?"):  # another day, such as today's for Run now: no meetings
+            return answer({"count": 0, "results": []})
         for number, path in PATHS.items():
             if url == f"{ROOT}/category/{number}/info":
                 return answer({"category": {"id": int(number), "path": path}})
@@ -173,6 +175,7 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
         "day": DAY, "by": "ann", "meetings": 3, "skipped": 1, "files": 3, "kept": 2, "failed": [], "error": "",
     }  # fmt: skip
     assert imports.progress is None and last["finished"] >= last["started"]
+    assert imports.prepare("news", at("2026-12-08", 23, 30)) == text  # in the evening, its own day
     again = imports.prepare("news", at("2026-12-09", 6))  # a run tried again: what is there is not fetched again
     assert again == text and asked.count(slides(1756494, "intro.pdf")) == 1
     assert [url for url, _ in indico.asked].count(slides(1756494, "intro.pdf")) == 1
@@ -264,7 +267,8 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
     assert "<div>Off.</div>" in found["off"] and '<a data-master="indico/on">Turn on</a>' in found["off"]
     assert "No import yet." in found["off"] and "all its branches but National and institute meetings" in found["off"]
     assert (
-        "Each run of the recurring swarm new-in-atlas starts by adding the meetings of the day before" in found["off"]
+        "Each run of the recurring swarm new-in-atlas starts by adding the meetings of its day, its own in the evening"
+        in found["off"]
     )
     on = found["on"]
     assert "On, through the runner of jang." in on and '<a data-master="indico/off">Turn off</a>' in on
@@ -275,3 +279,20 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
     )
     assert "<summary>1 meeting did not come</summary>" in on and "Indico shows no event 1700000" in on
     assert "The last, of 2026-12-08, at 60: The meetings of 2026-12-08 did not come: no runner" in found["failed"]
+
+
+def test_what_a_run_starts_with_takes_its_time_off_the_runs_time_limit(board):  # noqa: F811
+    opener = Opener()
+    material = {"news": "## The meetings"}
+    schedules = Schedules(board, opener, lambda forum: None, set, lambda name, moment: material.get(name, ""))
+    for name in ("news", "quiet"):
+        schedules.add(
+            ME, {**FORM, "name": name, "time_limit_minutes": 300, "times": [{"day": "day", "at": "23:30"}]}, set()
+        )
+    now = time.time()
+    schedules._open("news", now - 2 * 3600)  # its import took two hours, a retry included
+    schedules._open("quiet", now - 2 * 3600)  # nothing to start with: its limit stays
+    schedules._open("news", now - 10 * 3600 - 60)
+    limits = [form["time_limit_minutes"] for _, form in opener.opened]
+    assert 179 < limits[0] <= 180 and limits[1] == 300 and limits[2] == 30  # at least 30 minutes for its work
+    assert schedules.entries["news"].form["time_limit_minutes"] == 300  # the form of the next runs is as it was

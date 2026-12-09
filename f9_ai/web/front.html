@@ -1883,7 +1883,7 @@ function indicoDailyCard(daily, act) {
       <div>${daily.by ? `On, through the runner of ${esc(daily.by)}.` : "Off."}</div>${running}
       <div class="meta">${lastText}</div>${failed}
       <div class="acts">${daily.by ? act("Turn off", "indico/off") : act("Turn on", "indico/on")}</div>
-      <div class="meta" style="margin-top:6px">Each run of the recurring swarm ${esc(daily.swarm)} starts by adding the meetings of the day before in <a href="${esc(daily.url)}" target="_blank" rel="noopener">Indico's category ${esc(daily.category)}</a>${skip} to the knowledge base, talk by talk, as the master who turned it on sees them, through their runner with their Indico API token; its goal lists them. While it is off, the swarm's runs do not open.</div></div>`;
+      <div class="meta" style="margin-top:6px">Each run of the recurring swarm ${esc(daily.swarm)} starts by adding the meetings of its day, its own in the evening and the day before after midnight, in <a href="${esc(daily.url)}" target="_blank" rel="noopener">Indico's category ${esc(daily.category)}</a>${skip} to the knowledge base, talk by talk, as the master who turned it on sees them, through their runner with their Indico API token; its goal lists them. While it is off, the swarm's runs do not open.</div></div>`;
 }
 
 // The allocations' form of the Master page: its fields follow the kind of allocation, each list of models what that

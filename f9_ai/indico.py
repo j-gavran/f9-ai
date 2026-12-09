@@ -31,7 +31,7 @@ class IndicoConfig:
     tokens: str = "https://indico.cern.ch/user/tokens/"  # where a user makes a personal token
     token_file: str = "indico.token"  # noqa: S105  the name of the token's file in cern.private_dir
     timeout: float = 60.0  # seconds a request may take
-    daily_category: str = ""  # the category whose meetings of the day before go into the knowledge base; "": none
+    daily_category: str = ""  # the category whose meetings of a run's day go into the knowledge base; "": none
     daily_skip: list[str] = field(default_factory=list)  # the titles of its branches left out
     daily_swarm: str = ""  # the recurring swarm whose runs start with that import, at its times
     daily_topics: list[str] = field(default_factory=list)  # the topics of the knowledge base every talk gets
