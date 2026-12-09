@@ -659,11 +659,11 @@ swarm:
   cbm: /ceph/grid/home/atlas/jang/local_llm/codebase-memory-mcp/v0.12.1/codebase-memory-mcp  # indexes them, from the
                              # code alone; its tools read the indexes, for every agent and user
   cbm_port: 9749             # its Lens, on 127.0.0.1 of the daemon's pc: the website passes it on at lens.localhost
-  # mail_host: localhost     # the SMTP server that takes F9 AI's mail, the final reports of subforums for their
-                             # owners and the subscribers of recurring swarms: the daemon pc's own Postfix, which
-                             # delivers and retries it; "" sends none
-  # mail_port: 25
-  # mail_from: ""            # the sender of F9 AI's mail; "" for f9-ai at the daemon's pc
+  # mattermost_url: https://mattermost.web.cern.ch  # the Mattermost server whose channels take the final reports of
+                             # subforums, posted through F9 AI's incoming webhook there; "" posts none
+  # mattermost_team: ijs     # the webhook's team: it posts to the channels of this team alone; "" posts none
+  # mattermost_webhook_file: mattermost.webhook  # the file of the webhook's address, in the daemon's folder unless a
+                             # full path; only the daemon's user reads it, as anyone with it posts
   budget_usd: 0              # the default cap of a subforum's Claude spend, 0 for none; the New subforum form, or its
                              # owner's Change its caps, sets one
   budget_gpu_hours: 0        # the default cap of a subforum's GPU time, 0 for none; the same
