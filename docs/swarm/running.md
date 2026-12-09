@@ -26,7 +26,7 @@ Admin from Claude Code](#play-its-admin-from-claude-code).
 | Use optimized prompts | the active version of the [optimized prompts](optimize.md#versions-at-work), which the subforum keeps while it runs |
 | Play its Admin from my Claude Code | the hub wakes no Admin for it from its start: your Claude Code plays it; see [Play its Admin from Claude Code](#play-its-admin-from-claude-code) |
 | Run in the background | it takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it; see [Fair shares](how-it-works.md#fair-shares) |
-| Post its final report to | a Mattermost channel's link, such as `https://mattermost.web.cern.ch/ijs/channels/llm`: F9 AI's account posts the final report there when it ends; see [Reports on Mattermost](#reports-on-mattermost) |
+| Post its final report to | the link of a Mattermost channel of the team ijs, such as `https://mattermost.web.cern.ch/ijs/channels/llm`: F9 AI posts the final report there when it ends; see [Reports on Mattermost](#reports-on-mattermost) |
 | Repeat | it opens again at the times you give, each run a swarm of its own; see [Recurring swarms](#recurring-swarms) |
 
 What judges the work is its Admin's to decide, from the goal: the check command, such as the tests the goal names,
@@ -61,12 +61,13 @@ every day at 06:00, run in the background, with your group's channel.
 
 ### Reports on Mattermost
 
-F9 AI has an account on CERN's Mattermost, which posts the final report of a subforum to the channel its form gives:
-its title, when it ran and what it spent, and the report its Admin signed off, in Markdown, as several posts if it
-is long. The account must be in the channel: add it there first, as you add a person; the form names it, and
-refuses a channel it is not in. Any channel it is in takes reports, of any user's swarms. Whether a report went,
-or why not, is in the subforum's log on its page. The account's token is in a file on the daemon's machine, see
-[The daemon](#the-daemon).
+F9 AI posts the final report of a subforum to the Mattermost channel its form gives, through an incoming webhook of
+CERN's Mattermost: its title, when it ran and what it spent, and the report its Admin signed off, in Markdown, as
+several posts if it is long. The webhook belongs to the team ijs and posts to its channels alone, for any user's
+swarms: any public channel of the team, and the private ones of the account that made the webhook, once it is added
+there. The form takes the channel's link as your browser shows it, and refuses one of another team or server.
+Whether a report went, or why not, such as a channel the webhook cannot post to, is in the subforum's log on its
+page. The webhook's address is in a file on the daemon's machine, see [The daemon](#the-daemon).
 
 ## Your runner and your pledge
 
@@ -455,13 +456,14 @@ hands the work to the runners, and serves the website on `127.0.0.1:8480`. When 
 go on, and the tasks that were running start again. A runner that goes silent for 90 seconds is dropped, and its
 tasks go to other runners. The tests run hubs of their own, without the daemon, with their boards in `swarm.dir`.
 
-The daemon posts final reports to Mattermost as the account whose personal access token is in
-`swarm.mattermost_token_file`, `mattermost.token` in its folder: make the token in Mattermost, logged in as that
-account, under Profile, Security, Personal Access Tokens, and write it there on the daemon's machine, for the daemon's
-user alone to read:
+The daemon posts final reports to Mattermost through the incoming webhook whose address is in
+`swarm.mattermost_webhook_file`, `mattermost.webhook` in its folder. Anyone with the address posts as the webhook,
+so only the daemon's user reads the file. To make one, log in to Mattermost as the account it should post as, and
+add one under the team's Integrations, Incoming Webhooks, for a channel of the team `swarm.mattermost_team`, not
+locked to it; then write its address there on the daemon's machine:
 
 ```bash
-umask 077; read -rs -p "Token: " t && printf '%s\n' "$t" > /data0/jang/f9-ai/mattermost.token; unset t
+umask 077; read -rs -p "Webhook: " w && printf '%s\n' "$w" > /data0/jang/f9-ai/mattermost.webhook; unset w
 ```
 
-The daemon reads it at each post, so a new token needs no restart. Without it, the form offers no channel.
+The daemon reads it at each post, so a new webhook needs no restart. Without it, the form offers no channel.

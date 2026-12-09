@@ -1326,8 +1326,8 @@ function swarmForm(options, values) {
         <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${pick("wrap_up_percent") || 80}" style="width:64px">% of it</label>
         <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox"${on(given.background)} name="background"> Run in the background</label>
-      ${options.mattermost ? `<label class="field">Post its final report to <input name="mattermost" type="url" value="${esc(given.mattermost || "")}" placeholder="${esc(options.mattermost.url)}/team/channels/name: empty for none">
-        <span class="hint">A Mattermost channel's link, as your browser shows it, of a channel F9 AI's account${options.mattermost.account ? `, @${esc(options.mattermost.account)},` : ""} is in: add it to the channel first. It posts there when it ends; of a recurring swarm, at the end of every run.</span></label>` : ""}
+      ${options.mattermost ? `<label class="field">Post its final report to <input name="mattermost" type="url" value="${esc(given.mattermost || "")}" placeholder="${esc(options.mattermost.url)}/${esc(options.mattermost.team)}/channels/name: empty for none">
+        <span class="hint">The link of a Mattermost channel of the team ${esc(options.mattermost.team)}, as your browser shows it: a public channel, or a private one F9 AI's account is in. It posts there when it ends; of a recurring swarm, at the end of every run.</span></label>` : ""}
       <div class="section"><h3>Repeat</h3>
         <label class="choice"><input type="checkbox" name="repeat"${existing ? " checked disabled" : ""}> Open it again at these times, each run a swarm of its own</label>
         <div id="repeat-times"${existing ? "" : " hidden"}><div id="repeat-rows">${(given.times || []).map(repeatRow).join("")}</div><button type="button" id="repeat-add">+ Add a time</button>
@@ -1381,7 +1381,7 @@ function mountSwarmForm(options, values, save) {
         time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
         run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
         external: field("external").checked, seat: !repeating && field("seat").checked,
-        // Without F9 AI's account the form shows no channel, and an edit keeps the one it had.
+        // Without F9 AI's webhook the form shows no channel, and an edit keeps the one it had.
         background: field("background").checked, mattermost: field("mattermost") ? field("mattermost").value.trim() : (values || {}).mattermost || "",
       };
       if (repeating) body.times = repeatTimes(form);

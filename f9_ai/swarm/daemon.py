@@ -222,8 +222,12 @@ class Swarm:
         self.optimizer = Optimizer(self)  # how F9 AI learns from its board: distillations, versions
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
         self.schedules = Schedules(self.board, self.open_forum, self.last_run, self.open_forums)
-        # F9 AI's account on Mattermost, which posts the final reports of subforums to the channels their owners give.
-        self.mattermost = Mattermost(config.swarm.mattermost_url, self.directory / config.swarm.mattermost_token_file)
+        # F9 AI's webhook on Mattermost, which posts the final reports of subforums to the channels their owners give.
+        self.mattermost = Mattermost(
+            config.swarm.mattermost_url,
+            config.swarm.mattermost_team,
+            self.directory / config.swarm.mattermost_webhook_file,
+        )
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of F9 AI, who steers every subforum, job, pc and user: one of
@@ -560,9 +564,7 @@ class Swarm:
             run_on = str(data.get("run_on") or "any")
             if run_on not in RUN_ON:
                 raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
-            channel = str(data.get("mattermost") or "").strip()
-            if channel:
-                self.mattermost.team_and_name(channel)
+            channel = self.mattermost.check(str(data.get("mattermost") or ""))
             repo = directory / "repo"
             workdir = str(repo) if (repo / ".git").exists() else str(data.get("source") or "")
             if not (repo / ".git").exists():
@@ -627,9 +629,8 @@ class Swarm:
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars,
             "prompts": self.library.active(),
-            # F9 AI's account on Mattermost, which a channel for the final report must have as a member
-            "mattermost": {"url": self.mattermost.url, "account": self.mattermost.name()}
-            if self.mattermost.ready() else None,
+            # The channels of the team of F9 AI's webhook on Mattermost take the final reports
+            "mattermost": {"url": self.mattermost.url, "team": self.mattermost.team} if self.mattermost.ready() else None,
         }  # fmt: skip
 
     def check_form(self, data: dict[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
@@ -647,12 +648,7 @@ class Swarm:
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config)
         check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
-        channel = str(data.get("mattermost") or "").strip()
-        if channel and (data.get("recurring") or not self.mattermost.ready()):
-            # A run's channel was checked when its recurring swarm was kept; without F9 AI's token, nothing checks it.
-            self.mattermost.team_and_name(channel)
-        else:
-            self.mattermost.check(channel)
+        self.mattermost.check(str(data.get("mattermost") or ""))
         return title, goal, workdir, settings
 
     def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:

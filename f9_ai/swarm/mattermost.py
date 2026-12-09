@@ -1,16 +1,14 @@
-"""F9 AI on Mattermost: the final report of a subforum, posted to the channel its owner gave, by F9 AI's account on
-the server, whose personal access token the daemon keeps in a file of its own. Any user's subforum posts to any
-channel that account is in.
+"""F9 AI on Mattermost: the final report of a subforum, posted to the channel its owner gave through F9 AI's incoming
+webhook, whose address the daemon keeps in a file of its own. A webhook belongs to one team: it posts to any public
+channel of that team, and to the private ones its maker is in, for any user's subforum.
 """
 
 import json
 import re
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
 
 from f9_ai.swarm.board import Board, BoardError
 
@@ -68,86 +66,68 @@ def parts(text: str) -> list[str]:
 
 
 class Mattermost:
-    """F9 AI's account on a Mattermost server, which posts final reports to the channels it is in."""
+    """F9 AI's incoming webhook on a Mattermost server, which posts final reports to the channels of its team."""
 
-    def __init__(self, url: str, token_file: Path) -> None:
+    def __init__(self, url: str, team: str, webhook_file: Path) -> None:
         self.url = url.rstrip("/")
-        self.token_file = token_file
-        self._name = ""  # the account's user name, once the server told it
+        self.team = team
+        self.webhook_file = webhook_file
 
     def ready(self) -> bool:
-        """Return whether F9 AI has an account on the server: the server, and the file of its token."""
-        return bool(self.url) and self.token_file.is_file()
+        """Return whether F9 AI posts to Mattermost: a server, the webhook's team and the file of its address."""
+        return bool(self.url and self.team) and self.webhook_file.is_file()
 
-    def _call(self, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
-        """Return the answer of the server's API to `method` `path` with `data`, as F9 AI's account; raise OSError."""
-        token = self.token_file.read_text().strip()
-        request = urllib.request.Request(  # noqa: S310  swarm.mattermost_url, which must be https
-            self.url + path,
-            data=json.dumps(data).encode() if data is not None else None,
-            method=method,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(request, timeout=SECONDS) as answer:  # noqa: S310  the same
-            return json.loads(answer.read() or b"null")
+    def check(self, link: str) -> str:
+        """Return `link`, the link of a channel of the webhook's team, checked; "" for none."""
+        link = link.strip()
+        if link:
+            self.channel(link)
+        return link
 
-    def name(self) -> str:
-        """Return the user name of F9 AI's account, "" when the server does not tell it."""
-        if not self._name and self.ready():
-            try:
-                self._name = str(self._call("GET", "/api/v4/users/me")["username"])
-            except (OSError, ValueError, KeyError, TypeError):
-                return ""  # it only names the account in what the website says
-        return self._name
-
-    def team_and_name(self, link: str) -> tuple[str, str]:
-        """Return the team and the name of the channel of `link`, a channel's link on the server."""
+    def channel(self, link: str) -> str:
+        """Return the name of the channel of `link`, a channel's link of the webhook's team."""
         path = link[len(self.url) :] if self.url and link.startswith(self.url + "/") else ""
         found = CHANNEL.fullmatch(path)
         if found is None:
             raise BoardError(
                 f"A channel's link is such as {self.url or 'https://server'}/team/channels/name, not {link}."
             )
-        return found.group(1), found.group(2)
-
-    def channel(self, link: str) -> str:
-        """Return the id of the channel of `link`, which F9 AI's account must be in to post there."""
-        if not self.ready():
-            raise BoardError("F9 AI has no Mattermost account yet: a master gives it one.")
-        team, name = self.team_and_name(link)
-        try:
-            found = self._call(
-                "GET", f"/api/v4/teams/name/{urllib.parse.quote(team)}/channels/name/{urllib.parse.quote(name)}"
-            )
-            self._call("GET", f"/api/v4/channels/{urllib.parse.quote(str(found['id']))}/members/me")
-        except urllib.error.HTTPError as e:
-            if e.code == 401:
-                raise BoardError("Mattermost refused F9 AI's token: a master gives it a new one.") from e
-            if e.code in (403, 404):
-                account = self.name()
-                raise BoardError(
-                    f"F9 AI is not in the channel {link}: add {f'@{account}' if account else 'its account'} to it first."
-                ) from e
-            raise
-        return str(found["id"])
-
-    def check(self, link: str) -> str:
-        """Return `link`, the link of a channel that F9 AI's account is in, checked on the server; "" for none."""
-        link = link.strip()
-        if not link:
-            return ""
-        try:
-            self.channel(link)
-        except OSError as e:
-            raise BoardError(f"Mattermost did not answer, so the channel is not checked: {e}") from e
-        return link
+        if found.group(1) != self.team:
+            raise BoardError(f"F9 AI posts to the channels of the team {self.team or 'none yet'} alone, not {link}.")
+        return found.group(2)
 
     def post(self, link: str, report: str) -> int:
         """Post `report` to the channel of `link`, in parts of POST_CHARS at most, and return how many posts it took.
-        Raise BoardError when the channel takes none, OSError when the server fails.
+        Raise BoardError when the channel takes none, OSError when the server does not answer.
         """
-        channel = self.channel(link)
+        name = self.channel(link)
+        if not self.ready():
+            raise BoardError("F9 AI has no Mattermost webhook: a master gives it one.")
+        hook = self.webhook_file.read_text().strip()
+        if not hook.startswith(self.url + "/hooks/"):
+            raise BoardError(f"F9 AI's Mattermost webhook is no webhook of {self.url}: a master gives it a new one.")
         found = parts(report)
         for part in found:
-            self._call("POST", "/api/v4/posts", {"channel_id": channel, "message": part})
+            request = urllib.request.Request(  # noqa: S310  of swarm.mattermost_url, which must be https
+                hook,
+                data=json.dumps({"channel": name, "text": part}).encode(),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=SECONDS):  # noqa: S310  the same
+                    pass
+            except urllib.error.HTTPError as e:
+                if e.code == 404:  # what the server says names no channel
+                    raise BoardError(
+                        f"F9 AI's webhook posts to no channel {name} of the team {self.team}: "
+                        "a public one, or a private one its account is in."
+                    ) from e
+                said = e.read().decode(errors="replace")
+                try:
+                    said = str(json.loads(said).get("message") or said)
+                except (ValueError, AttributeError):
+                    pass
+                said = said.replace(hook.rsplit("/", 1)[-1], "...")  # the server names the webhook's key, a secret
+                raise BoardError(f"Mattermost took no post to {link}: {said.strip()[:300] or e.code}") from e
         return len(found)

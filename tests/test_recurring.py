@@ -299,37 +299,29 @@ def test_its_owner_or_a_master_edits_it_from_its_next_run_on(local, board):
 
 
 class FakeMattermost(BaseHTTPRequestHandler):
-    """Mattermost's API as the tests see it: of the team ijs, the channel llm, which F9 AI's account is in, and other,
-    which it is not; the posts it took, and the token they came with.
+    """An incoming webhook of Mattermost as the tests see it: /hooks/k3y9secret posts to the channels llm and
+    town-square of its team, and to no other, and names itself when it refuses; the posts it took.
     """
 
     posts: ClassVar[list] = []
+    status = 404  # of a channel it does not post to, as the server answers
 
-    def answer(self, code, data):
-        body = json.dumps(data).encode()
+    def answer(self, code, body, kind="application/json"):
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        if self.headers["Authorization"] != "Bearer secret":
-            return self.answer(401, {"message": "Invalid or expired session"})
-        found = {
-            "/api/v4/users/me": {"username": "f9-ai-bot"},
-            "/api/v4/teams/name/ijs/channels/name/llm": {"id": "c1"},
-            "/api/v4/teams/name/ijs/channels/name/other": {"id": "c2"},
-            "/api/v4/channels/c1/members/me": {"channel_id": "c1"},
-        }.get(self.path)
-        return self.answer(200, found) if found is not None else self.answer(404, {"message": "not found"})
-
     def do_POST(self):
-        if self.headers["Authorization"] != "Bearer secret":
-            return self.answer(401, {"message": "Invalid or expired session"})
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        FakeMattermost.posts.append((self.path, data))
-        return self.answer(201, {"id": f"p{len(FakeMattermost.posts)}"})
+        if self.path != "/hooks/k3y9secret":
+            return self.answer(400, b'{"message": "Invalid webhook.", "status_code": 400}')
+        if data.get("channel") not in ("llm", "town-square"):
+            said = b"Failed to handle the payload of media type application/json for incoming webhook k3y9secret."
+            return self.answer(FakeMattermost.status, b'{"message": "' + said + b'"}')
+        FakeMattermost.posts.append(data)
+        return self.answer(200, b"ok", "text/plain")
 
     def log_message(self, *args):
         pass
@@ -337,14 +329,14 @@ class FakeMattermost(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def mattermost(tmp_path):
-    """Return F9 AI's account on a fake Mattermost server, with its token, and the server's address."""
-    FakeMattermost.posts = []
+    """Return F9 AI's webhook on a fake Mattermost server, of the team ijs, and the server's address."""
+    FakeMattermost.posts, FakeMattermost.status = [], 404
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeMattermost)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}"
-    token = tmp_path / "mattermost.token"
-    token.write_text("secret\n")
-    yield Mattermost(url, token), url
+    webhook = tmp_path / "mattermost.webhook"
+    webhook.write_text(f"{url}/hooks/k3y9secret\n")
+    yield Mattermost(url, "ijs", webhook), url
     server.shutdown()
     server.server_close()
 
@@ -380,39 +372,46 @@ def test_a_long_report_goes_as_several_posts_cut_between_lines():
     assert [len(part) for part in parts(long)] == [POST_CHARS, POST_CHARS, 10]
 
 
-def test_f9_ai_posts_to_a_channel_its_account_is_in_and_says_why_not(mattermost, tmp_path):
-    account, url = mattermost
+def test_f9_ai_posts_to_the_channels_of_its_webhooks_team_and_says_why_not(mattermost, tmp_path):
+    webhook, url = mattermost
     link = f"{url}/ijs/channels/llm"
-    assert account.ready() and account.check("") == "" and account.check(f" {link} ") == link
-    assert account.check(link + "/") == link + "/" and account.name() == "f9-ai-bot"
+    assert webhook.ready() and webhook.check("") == "" and webhook.check(f" {link} ") == link
+    assert webhook.check(link + "/") == link + "/"
     for wrong in (LINK, f"{url}/ijs/messages/@bob", f"{url}/ijs", f"{url}/ijs/channels/llm/x", "llm"):
         with pytest.raises(BoardError, match="A channel's link is such as"):
-            account.check(wrong)
-    for missing in (f"{url}/ijs/channels/other", f"{url}/ijs/channels/none", f"{url}/cern/channels/llm"):
-        with pytest.raises(BoardError, match=r"F9 AI is not in the channel .* add @f9-ai-bot to it first"):
-            account.check(missing)
+            webhook.check(wrong)
+    with pytest.raises(BoardError, match="the channels of the team ijs alone"):  # the same name, of another team
+        webhook.check(f"{url}/cern/channels/llm")
     report = "\n".join(f"- paper {number}: " + "x" * 90 for number in range(200))
-    assert account.post(link, report) == 2
-    assert [(path, data["channel_id"]) for path, data in FakeMattermost.posts] == [("/api/v4/posts", "c1")] * 2
-    assert "\n".join(data["message"] for _, data in FakeMattermost.posts) == report
-    with pytest.raises(BoardError, match="add @f9-ai-bot"):  # nothing goes to a channel it is not in
-        account.post(f"{url}/ijs/channels/other", "A report.")
-    assert len(FakeMattermost.posts) == 2
-    nobody = Mattermost(url, tmp_path / "no-token")
-    assert not nobody.ready() and nobody.name() == ""
-    with pytest.raises(BoardError, match="no Mattermost account"):
-        nobody.check(link)
-    account.token_file.write_text("expired\n")  # read at each call: a new token needs no restart
-    with pytest.raises(BoardError, match="refused F9 AI's token"):
-        account.check(link)
-    down = Mattermost("http://127.0.0.1:1", account.token_file)
-    with pytest.raises(BoardError, match="Mattermost did not answer"):
-        down.check("http://127.0.0.1:1/ijs/channels/llm")
+    assert webhook.post(link, report) == 2
+    assert [data["channel"] for data in FakeMattermost.posts] == ["llm", "llm"]
+    assert "\n".join(data["text"] for data in FakeMattermost.posts) == report
+    with pytest.raises(BoardError, match="posts to no channel other of the team ijs: a public one, or a private"):
+        webhook.post(f"{url}/ijs/channels/other", "A report.")
+    FakeMattermost.status = 500  # another refusal, which names the webhook's key
+    with pytest.raises(BoardError, match=r"Mattermost took no post to .*: Failed to handle the payload") as refused:
+        webhook.post(f"{url}/ijs/channels/other", "A report.")
+    assert str(refused.value).endswith("for incoming webhook ....")  # its log shows no secret
+    assert "k3y9secret" not in str(refused.value) and len(FakeMattermost.posts) == 2
+    webhook.webhook_file.write_text(f"{url}/hooks/old\n")
+    with pytest.raises(BoardError, match="Invalid webhook"):
+        webhook.post(link, "A report.")
+    webhook.webhook_file.write_text("https://elsewhere.example.org/hooks/k3y9secret\n")  # to its own server alone
+    with pytest.raises(BoardError, match=r"no webhook of http://127\.0\.0\.1"):
+        webhook.post(link, "A report.")
+    nothing = Mattermost(url, "ijs", tmp_path / "no-webhook")
+    assert not nothing.ready() and nothing.check(link) == link  # the link is checked all the same
+    with pytest.raises(BoardError, match="no Mattermost webhook"):
+        nothing.post(link, "A report.")
+    assert not Mattermost(url, "", webhook.webhook_file).ready()
+    down = tmp_path / "down.webhook"
+    down.write_text("http://127.0.0.1:1/hooks/k3y9secret\n")
     with pytest.raises(OSError, match="Connection refused"):
-        down.post("http://127.0.0.1:1/ijs/channels/llm", "A report.")
-    assert SwarmConfig().mattermost_url == "https://mattermost.web.cern.ch"
+        Mattermost("http://127.0.0.1:1", "ijs", down).post("http://127.0.0.1:1/ijs/channels/llm", "A report.")
+    assert len(FakeMattermost.posts) == 2
+    assert (SwarmConfig().mattermost_url, SwarmConfig().mattermost_team) == ("https://mattermost.web.cern.ch", "ijs")
     with pytest.raises(ValueError, match="https address"):
-        SwarmConfig(mattermost_url="http://mattermost.web.cern.ch")  # never its token in the clear
+        SwarmConfig(mattermost_url="http://mattermost.web.cern.ch")  # never its webhook in the clear
 
 
 def test_a_background_swarm_takes_only_what_no_other_swarm_waits_for(config_file, tmp_path):
@@ -482,7 +481,7 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     code = """(() => {
       const options = {title_chars: 300, budget_usd: 0, budget_gpu_hours: 0, time_limit_minutes: 0,
         wrap_up_percent: 80, prompts: "config", runner: {host: "pc18"},
-        mattermost: {url: "https://mattermost.web.cern.ch", account: "f9-ai-bot"}};
+        mattermost: {url: "https://mattermost.web.cern.ch", team: "ijs"}};
       const values = {name: "hep-ml-papers", title: "New HEP ML papers", description: "Add <every> paper.", background: true,
         budget_usd: 2, time_limit_minutes: 120, times: [{day: "monday", at: "05:00"}, {day: "friday", at: "05:30"}],
         mattermost: "https://mattermost.web.cern.ch/ijs/channels/llm"};
@@ -500,7 +499,8 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     assert 'name="seat"' not in edit  # nobody plays its Admin
     assert 'name="mattermost" type="url" value="https://mattermost.web.cern.ch/ijs/channels/llm"' in edit
     assert 'name="seat"' in fresh and "Open the subforum" in fresh and "readonly" not in fresh
-    assert 'name="mattermost" type="url" value=""' in fresh and "F9 AI's account, @f9-ai-bot, is in" in fresh
+    assert 'name="mattermost" type="url" value=""' in fresh and "a Mattermost channel of the team ijs" in fresh
+    assert 'placeholder="https://mattermost.web.cern.ch/ijs/channels/name: empty for none"' in fresh
     assert 'name="mattermost"' not in found["none"] and 'name="email"' not in fresh  # no account: no channel
     assert '<div id="repeat-times" hidden>' in fresh
 
@@ -538,12 +538,12 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
 
 def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, runner, mattermost, monkeypatch):  # noqa: F811
     daemon, _, url = swarm
-    daemon.mattermost, server = mattermost  # F9 AI's account on a Mattermost of the tests, never the real one
+    daemon.mattermost, server = mattermost  # F9 AI's webhook on a Mattermost of the tests, never the real one
     link = f"{server}/ijs/channels/llm"
     monkeypatch.setattr(hub_module, "WAKE_TIMEOUT", 1.0)  # a closing run waits that long for its Admin's wake
     token, bob = runner.token, daemon.board.user_token("bob")
     options = httpx.get(f"{url}/api/new", params={"token": token}).json()
-    assert options["mattermost"] == {"url": server, "account": "f9-ai-bot"}
+    assert options["mattermost"] == {"url": server, "team": "ijs"}
     times = [{"day": "thursday", "at": "12:00"}, {"day": "monday", "at": "13:00"}]
     long = f"{FORM['description']} {'Check each paper twice. ' * 900}".strip()  # a goal has no limit
     data = {**FORM, "description": long, "times": times, "mattermost": link}
@@ -559,7 +559,7 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
         )
     for wrong, why in (
         ({"name": "Hep"}, "3 to 50"),
-        ({"name": "papers-2", "mattermost": f"{server}/ijs/channels/other"}, "add @f9-ai-bot to it first"),
+        ({"name": "papers-2", "mattermost": f"{server}/cern/channels/llm"}, "the channels of the team ijs alone"),
         ({"name": "papers-3", "mattermost": LINK}, "A channel's link is such as"),  # of another server
     ):
         refused = httpx.post(f"{url}/api/recurring", params={"token": token}, json={**data, **wrong}, timeout=60)
@@ -581,8 +581,8 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     ]
     daemon.hubs[run].stop()
     wait_for(lambda: len(FakeMattermost.posts) == 1, 30)
-    [(_, post)] = FakeMattermost.posts
-    assert post["channel_id"] == "c1" and post["message"].startswith(f"**New HEP ML papers**\nSwarm {run}, from ")
+    [post] = FakeMattermost.posts
+    assert post["channel"] == "llm" and post["text"].startswith(f"**New HEP ML papers**\nSwarm {run}, from ")
     assert "The final report was posted to its Mattermost channel." in [
         event["reason"] for event in board.events_of(("mattermost",))
     ]
@@ -601,7 +601,7 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     daemon.hubs["once"].stop()
     wait_for(lambda: len(FakeMattermost.posts) == 2, 30)
     wait_for(lambda: "quiet" not in daemon.hubs, 30)
-    assert "Swarm once, from " in FakeMattermost.posts[1][1]["message"] and len(FakeMattermost.posts) == 2
+    assert "Swarm once, from " in FakeMattermost.posts[1]["text"] and len(FakeMattermost.posts) == 2
     assert daemon.board.scope("quiet").events_of(("mattermost",)) == []
     details = httpx.get(f"{url}/api/recurring/hep-ml-papers", params={"token": bob}).json()  # its page
     assert details["form"]["title"] == "New HEP ML papers" and details["channel"] == link
@@ -618,8 +618,8 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     assert by_master.status_code == 200 and by_master.json()["owner"] == edited.json()["owner"]
     assert daemon.schedules.entries["hep-ml-papers"].form["crew"] == crew
     assert httpx.post(f"{url}/api/recurring/hep-ml-papers/pause", params={"token": carol}, json={}).status_code == 200
-    nothing = daemon.mattermost.token_file.with_name("no-token")
-    daemon.mattermost = Mattermost(server, nothing)  # without its token, an edit keeps the channel
+    nothing = daemon.mattermost.webhook_file.with_name("no-webhook")
+    daemon.mattermost = Mattermost(server, "ijs", nothing)  # without its webhook, an edit keeps the channel
     kept = httpx.post(address, params={"token": token}, json={**edit, "mattermost": link}, timeout=60)
     assert kept.status_code == 200 and kept.json()["channel"] == link
     wrong = httpx.post(address, params={"token": token}, json={**edit, "mattermost": "llm"}, timeout=60)

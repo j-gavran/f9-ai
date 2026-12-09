@@ -38,7 +38,8 @@ class SwarmConfig:
     cbm: str = ""  # codebase-memory-mcp, which indexes the code base's repositories on the daemon's pc; empty: none
     cbm_port: int = 9749  # its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on
     mattermost_url: str = "https://mattermost.web.cern.ch"  # the server whose channels take final reports; "": none
-    mattermost_token_file: str = "mattermost.token"  # noqa: S105  the file of its account's token, in the daemon's folder
+    mattermost_team: str = "ijs"  # the team of F9 AI's incoming webhook there, whose channels it posts to; "": none
+    mattermost_webhook_file: str = "mattermost.webhook"  # the file of the webhook's address, in the daemon's folder
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
@@ -106,7 +107,8 @@ class SwarmConfig:
         self.mattermost_url = str(self.mattermost_url or "").strip().rstrip("/")
         if self.mattermost_url and not self.mattermost_url.startswith("https://"):
             raise ValueError(f"swarm.mattermost_url is a server's https address, or empty, not {self.mattermost_url}.")
-        self.mattermost_token_file = str(self.mattermost_token_file or "").strip()
+        self.mattermost_team = str(self.mattermost_team or "").strip()
+        self.mattermost_webhook_file = str(self.mattermost_webhook_file or "").strip()
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         self.max_runs = int(self.max_runs)
