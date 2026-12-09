@@ -1,5 +1,6 @@
-"""The daily import of Indico: each run of one recurring swarm starts with the meetings of the day before in one
-category of Indico, all its branches but those left out, added to the knowledge base talk by talk, as the master who
+"""The daily import of Indico: each run of one recurring swarm starts with the meetings of its day in one category of
+Indico, the day of its time 12 hours before, so that a run in the evening takes its own day and one after midnight the
+day before, all its branches but those left out, added to the knowledge base talk by talk, as the master who
 turned the import on sees them, through their runner with their Indico API token. The run's goal lists the meetings,
 each talk with the document it became.
 """
@@ -8,7 +9,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
 from f9_ai.indico import IndicoConfig, talks_of
@@ -19,6 +20,7 @@ from f9_ai.swarm.knowledge import Knowledge, KnowledgeError, Page
 BY = "indico_daily_by"  # the board's setting: the master who turned the import on, "" while it is off
 LAST = "indico_daily_last"  # the board's setting: how the last import went
 FAILED = 20  # failures the last import keeps for the Master page
+BACK = 12 * 3600  # a run's day is that of its time less this: its own in the evening, the day before after midnight
 Meeting = tuple[str, dict[str, Any], list[dict[str, Any]]]  # its branch, its event as Indico exports it, its talks
 
 
@@ -60,8 +62,8 @@ class IndicoDaily:
         self.board.set_swarm_setting(BY, master if on else "")
 
     def prepare(self, swarm: str, moment: float) -> str:
-        """Return what the run of recurring swarm `swarm` at `moment` starts with: the meetings of the day before, once
-        they are in the knowledge base, for the swarm of the import; "" for any other.
+        """Return what the run of recurring swarm `swarm` at `moment` starts with: the meetings of its day, once they
+        are in the knowledge base, for the swarm of the import; "" for any other.
         """
         if not self.settings.daily_category or swarm != self.settings.daily_swarm:
             return ""
@@ -70,7 +72,7 @@ class IndicoDaily:
             raise BoardError("The daily import of Indico is off: a master turns it on, on the Master page.")
         if self.knowledge is None:
             raise BoardError("F9 AI has no knowledge base for the daily import of Indico: swarm.knowledge_dir.")
-        day = date(*time.localtime(moment)[:3]) - timedelta(days=1)  # by the daemon's clock, as the swarm's times
+        day = date(*time.localtime(moment - BACK)[:3])  # by the daemon's clock, as the swarm's times
         return self.run(day.isoformat(), user, self.knowledge)
 
     def run(self, day: str, user: str, knowledge: Knowledge) -> str:

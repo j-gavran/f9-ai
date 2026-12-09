@@ -25,6 +25,7 @@ NAME = re.compile(r"[a-z][a-z0-9-]{1,48}[a-z0-9]")  # its runs add -YYYYMMDD-HHM
 AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 RETRY_SECONDS = 300.0  # between two tries to open a run that could not open, such as while its owner's runner is down
 REPORT_CHARS = 4000  # of the last run's final report in the goal of the next, at most
+LEAST_MINUTES = 30.0  # of the time limit of a run once what it starts with, such as the daily import, took its time
 STAMP = "%Y-%m-%d %H:%M"
 FORM_KEYS = (  # what of the form for a new swarm opens each run
     "title", "description", "workdir", "crew", "budget_usd", "budget_gpu_hours", "time_limit_minutes",
@@ -326,6 +327,9 @@ class Schedules:
             else:
                 try:
                     material = self.prepare(name, moment) if self.prepare is not None else ""
+                    limit = float(form.get("time_limit_minutes") or 0)
+                    if material and limit:  # the time it took counts: the run ends at its time plus its limit
+                        form["time_limit_minutes"] = max(limit - (time.time() - moment) / 60, LEAST_MINUTES)
                     goal = run_goal(entry, self.last_run(last) if last else None, material)
                     forum = self.open_run(owner, {**form, "name": run, "description": goal, "recurring": name})["forum"]
                 except Exception as e:  # noqa: BLE001  a run that does not open is tried again, and the website says why
