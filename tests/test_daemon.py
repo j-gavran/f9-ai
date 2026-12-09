@@ -389,6 +389,8 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     board.record_tools("w2", {"swarm/post": 2, "atlas/aos_search": 2}, "board")  # as the board kept a Claude agent's
     board.record_tools("admin", {"admin/search": 1, "admin/accept": 1}, "board")  # and the Admin's, at first
     own.record_tools(ME, {"knowledge_search": 2}, "mcp", "VS Code")
+    bob = {"mcp__f9-ai__indico_search": 3, "knowledge_search": 1}  # as Claude Code names a tool of an MCP server
+    daemon.board.scope("~bob").record_tools("bob", bob, "mcp", "Claude Code")
     own.record_tools(ME, {"read_file": 2}, "session", "f9-ai run")  # as your runner's endpoint counted them
     now = time.time()
     daemon.board.keep_subagent({"id": "a1", "user": ME, "model": "claude", "mode": "none", "client": "VS Code",
@@ -412,7 +414,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert len(days["buckets"]) == 30 and days["buckets"][-1]["start"] == midnight.timestamp()  # today, last
     today = days["buckets"][-1]
     assert today["tokens"] == {"local": 1020, "cern": 0, "claude": 103, "other": 7} and today["own"] == 20
-    assert today["sources"] == {"board": 1110, "subagent": 0, "session": 20}  # where the tokens came from
+    assert today["sources"] == {"board": 1110, "subagent": 0, "session": 20, "mcp": 0}  # where the tokens came from
     assert (today["usd"], today["requests"], today["gpu_hours"], today["kwh"]) == (0.25, 5, 3.0, 0.5)
     assert today["gpu_own"] == 1.0  # of them outside the boards
     assert today["requests_by"] == {"local": 4, "cern": 0, "claude": 1, "other": 0}  # by where they ran
@@ -422,7 +424,7 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert today["own_by"] == {"local": 20, "cern": 0, "claude": 0, "other": 0}  # outside the boards, by where it ran
     assert (today["own_requests"], today["own_clients"], today["opened"]) == (1, {"VS Code": 1}, 1)
     assert set(days) == {"start", "end", "step", "buckets", "load", "pcs", "breakdowns"}  # what the page draws
-    assert today["tools"] == {"board": 11, "agent": 0, "mcp": 2, "session": 2}
+    assert today["tools"] == {"board": 11, "agent": 0, "mcp": 6, "session": 2}
     assert today["slots"] == {"running": 1.0, "capacity": 2.0, "waiting": 1.0}  # of the GPU pcs' models
     found = days["breakdowns"]  # by user, model, subforum and tool: in the range, of all time, by source and by step
     assert [(row["name"], row["total"], row["board"], row["session"], row["all_time"]) for row in found["users"]] == [
@@ -436,15 +438,24 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert (claude["total"], claude["tier"], claude["cells"][-1], claude["cells"][0]) == (
         103,
         "claude",
-        [103, 0, 0],
+        [103, 0, 0, 0],
         None,
     )
     tools = {row["name"]: row for row in found["tools"]}
     assert {name: row["total"] for name, row in tools.items()} == {
-        "read_file": 5, "post": 3, "aos_search": 3, "knowledge_search": 2, "board_search": 1, "accept": 1,
+        "read_file": 5, "post": 3, "aos_search": 3, "knowledge_search": 3, "indico_search": 3, "board_search": 1,
+        "accept": 1,
     }  # fmt: skip  # one name a tool, of any server
-    assert (tools["knowledge_search"]["session"], tools["read_file"]["board"]) == (2, 3)  # an MCP client's, an agent's
-    assert tools["read_file"]["session"] == 2  # and a run's, as a user's own session
+    assert (tools["knowledge_search"]["mcp"], tools["read_file"]["board"]) == (3, 3)  # MCP clients', an agent's
+    assert (tools["read_file"]["session"], tools["knowledge_search"]["session"]) == (2, 0)  # a run's, of its own
+    # How people use MCP: each user with the tools they called most, each tool with who called it most.
+    assert [(row["name"], row["total"], row["mcp"], row["top"], row["all_time"]) for row in found["mcp_users"]] == [
+        ("bob", 4, 4, [["indico_search", 3], ["knowledge_search", 1]], 4), (ME, 2, 2, [["knowledge_search", 2]], 2),
+    ]  # fmt: skip
+    assert found["mcp_users"][0]["cells"][-1] == [0, 0, 0, 4] and found["mcp_users"][0]["cells"][0] is None
+    assert {row["name"]: (row["total"], row["top"]) for row in found["mcp_tools"]} == {
+        "indico_search": (3, [["bob", 3]]), "knowledge_search": (3, [[ME, 2], ["bob", 1]]),
+    }  # fmt: skip
     assert {(row["name"], row["tier"]) for row in found["models"]} == {
         ("m", "local"),
         ("claude", "claude"),
@@ -460,7 +471,9 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     assert sum(sum(bucket["tokens"].values()) for bucket in minutes["buckets"]) == 1130  # the same tokens
     before = history(**{"from": start - 86400, "to": start, "step": 3600}).json()
     assert sum(sum(bucket["tokens"].values()) for bucket in before["buckets"]) == 0  # a day before them: none
-    assert before["breakdowns"] == {"users": [], "models": [], "forums": [], "tools": []}
+    assert before["breakdowns"] == {
+        "users": [], "models": [], "forums": [], "tools": [], "mcp_users": [], "mcp_tools": [],
+    }  # fmt: skip
     assert history(**{"from": start, "to": end, "step": 7}).json()["error"].startswith("A step is one of")
     assert history(**{"from": end, "to": start, "step": 3600}).status_code == 400  # it ends before it starts
     assert "at most 400 steps" in history(**{"from": now - 3 * 86400, "to": now, "step": 60}).json()["error"]
@@ -1508,7 +1521,7 @@ def test_the_front_page_has_the_costs_of_every_subforum_and_outside_the_boards(s
     daemon.show_now()
     front = httpx.get(f"{url}/api/front", params={"token": token}).json()
     assert "spend" not in front  # on the Costs page, not on the side of every page
-    assert front["mcp"] == [{"user": ME, "clients": ["Claude Code"], "sessions": 1, "calls": 0, "open": 1}]
+    assert front["mcp"] == [{"user": ME, "clients": ["Claude Code"], "sessions": 1, "calls": 0, "open": 1, "tools": []}]
     assert httpx.get(f"{url}/api/costs", params={"token": "nope"}).status_code == 403
 
 
@@ -1671,20 +1684,30 @@ def test_the_pledges_of_agents_by_model_turn_once_into_shares_and_the_masters_bu
     assert Pool(models, fresh).budget == {} and fresh.pledge_of("ann")["quota_pct"] == 30.0
 
 
-def test_the_front_page_shows_each_user_of_mcp_of_the_last_day_once(swarm):
+def test_the_front_page_shows_each_user_of_mcp_of_the_last_day_once_with_the_tools_they_called(swarm):
     daemon, _, _ = swarm
     board = daemon.board
-    board.keep_session("0" * 16, ME, "mcp", "VS Code", calls=2, ended=True)
-    board.keep_session("1" * 16, ME, "mcp", "Claude Code", calls=3)
-    board.keep_session("2" * 16, ME, "mcp", "Claude Code", calls=1)
-    board.keep_session("3" * 16, "bob", "mcp", "Claude Code", calls=1)
-    board.keep_session("4" * 16, "carol", "mcp", "Claude Code", calls=9)
+
+    def told(user, session, client, tools, event="ping"):
+        """Have the MCP client `client` of `user` tell its tool calls since it last told, as `f9-ai mcp` does."""
+        daemon.mcp(user, {"session": session * 16, "client": client, "tools": tools, "event": event})
+
+    told(ME, "0", "VS Code", {"mcp__f9-ai__knowledge_search": 2}, "close")
+    told(ME, "1", "Claude Code", {"mcp__f9-ai__indico_read": 1})
+    told(ME, "2", "Claude Code", {"mcp__f9-ai__knowledge_search": 1})
+    told("bob", "3", "Claude Code", {"mcp__f9-ai__models": 1})
+    told("carol", "4", "Claude Code", {"mcp__f9-ai__knowledge_search": 9})
+    told("dave", "5", "Claude Code", {"mcp__f9-ai__aos_search": 50})
     board._db.execute("UPDATE sessions SET seen = seen - 90000 WHERE user = 'carol'")  # a day and more ago
+    board._db.execute("UPDATE tools SET time = time - 90000 WHERE actor IN ('carol', 'dave')")
     board._db.execute("UPDATE sessions SET seen = seen - 600 WHERE user = 'bob'")  # quiet for ten minutes: over
-    assert sorted(daemon.mcp_users(), key=lambda found: found["user"] != "bob") == [
-        {"user": "bob", "clients": ["Claude Code"], "sessions": 1, "calls": 1, "open": 0},
-        {"user": ME, "clients": ["Claude Code", "VS Code"], "sessions": 3, "calls": 6, "open": 2},
-    ]
+    told("dave", "5", "Claude Code", {"mcp__f9-ai__aos_search": 1})  # a session of yesterday, open still
+    assert sorted(daemon.mcp_users(), key=lambda found: ["bob", "dave", ME].index(found["user"])) == [
+        {"user": "bob", "clients": ["Claude Code"], "sessions": 1, "calls": 1, "open": 0, "tools": [["models", 1]]},
+        {"user": "dave", "clients": ["Claude Code"], "sessions": 1, "calls": 1, "open": 1, "tools": [["aos_search", 1]]},
+        {"user": ME, "clients": ["Claude Code", "VS Code"], "sessions": 3, "calls": 4, "open": 2,
+         "tools": [["knowledge_search", 3], ["indico_read", 1]]},
+    ]  # fmt: skip  # the calls of the day alone, which its tools add up to
 
 
 def test_the_masters_budget_caps_the_agents_of_a_local_model_and_at_0_its_agents_wait(tmp_path, config_file):

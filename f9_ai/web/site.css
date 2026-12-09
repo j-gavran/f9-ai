@@ -213,6 +213,9 @@ details.task .task-body { padding: 8px 12px 10px 33px; }
 .msg.hl .bubble { box-shadow: 0 0 0 2px var(--accent); }
 .side-link { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px dashed var(--line); }
 .side-link:last-child { border-bottom: 0; }
+.mcp-user > summary { cursor: pointer; }
+.mcp-tools { padding: 0 0 4px 12px; font-size: 12px; }
+.mcp-tools .side-link { padding: 1px 0; border-bottom: 0; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
 /* Forms: the crew editor, your pledge and a new subforum. */
 .form { display: grid; gap: 10px; }
@@ -285,19 +288,19 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 :root {
   --viz-local: #1baf7a; --viz-cern: #2a78d6; --viz-claude: #eb6834; --viz-other: #898781;
   --viz-done: #5b6684; --viz-working: #9aa4bf; --viz-waiting: #dde3ee; --viz-free: #eef1f8;
-  --viz-board: #6250d6; --viz-subagent: #e87ba4; --viz-session: #eda100;
+  --viz-board: #6250d6; --viz-subagent: #e87ba4; --viz-session: #eda100; --viz-mcp: #3d3d3d;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
-    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500;
+    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500; --viz-mcp: #b0b0b0;
   }
 }
 :root[data-theme="dark"] {
     --viz-local: #199e70; --viz-cern: #3987e5; --viz-claude: #d95926; --viz-other: #898781;
     --viz-done: #8f9bc2; --viz-working: #56618a; --viz-waiting: #2a355c; --viz-free: #151d3b;
-    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500;
+    --viz-board: #9085e9; --viz-subagent: #d55181; --viz-session: #c98500; --viz-mcp: #b0b0b0;
 }
 .home-title { margin: 2px 0 14px; font-size: 22px; }
 .home-sub { margin: 4px 0 8px; font-size: 14px; }
@@ -321,6 +324,7 @@ button.pill { border: 0; cursor: pointer; font-family: inherit; line-height: inh
 .s-count { fill: var(--viz-done); background: var(--viz-done); } .ramp-neutral { fill: var(--viz-other); background: var(--viz-other); }
 .src-board { fill: var(--viz-board); background: var(--viz-board); } .src-subagent { fill: var(--viz-subagent); background: var(--viz-subagent); }
 .src-session { fill: var(--viz-session); background: var(--viz-session); }
+.src-mcp { fill: var(--viz-mcp); background: var(--viz-mcp); }
 .work { display: grid; gap: 2px; }
 .work-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, 1.4fr); gap: 14px; align-items: center;
   padding: 8px 0; border-top: 1px solid var(--line); }
@@ -402,6 +406,7 @@ svg.chart rect[data-heat]:hover { stroke: var(--text); stroke-width: 1; }
 .ranked-track .split i:last-child { border-radius: 0 4px 4px 0; }
 .ranked-track .split .src-board { background: var(--viz-board); } .ranked-track .split .src-subagent { background: var(--viz-subagent); }
 .ranked-track .split .src-session { background: var(--viz-session); }
+.ranked-track .split .src-mcp { background: var(--viz-mcp); }
 .ranked-row:hover .split i, .ranked-row:focus .split i { filter: brightness(1.15); }
 .totals-head { margin: 28px 0 10px; font-size: 13px; font-weight: 650; color: var(--muted); }
 .breakdown .ranked { max-width: 760px; gap: 9px 14px; }

@@ -112,8 +112,10 @@ SOURCES = (
     "board",
     "subagent",
     "session",
-)  # where work came from: a subforum's agents, a user's subagents, their sessions
-VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "session", "session": "session"}  # a tool's caller
+    "mcp",
+)  # where work came from: a subforum's agents, a user's subagents, their sessions, and of tool calls their MCP clients
+VIA_SOURCE = {"board": "board", "agent": "subagent", "mcp": "mcp", "session": "session"}  # a tool's caller
+MCP_TOP = 8  # of each user of MCP, the tools they called most, and of each tool, its users, in a breakdown's tooltip
 TIERS = ("local", "cern", "claude")  # where a model runs: the GPU pcs, the CERN AI Gateway, Claude
 BODY_LIMIT = 4_000_000  # bytes of a request
 FILE_LIMIT = MAX_BYTES * 4 // 3 + BODY_LIMIT  # of a request that adds a file to the knowledge base, in base64
@@ -1095,7 +1097,9 @@ class Swarm:
         tokens (of a tool, its calls) in the range and of all time, by where they came from (SOURCES), and in each
         bucket, as `cells`: none, or those of each source.
         """
-        kinds: dict[str, dict[str, dict[str, Any]]] = {"users": {}, "models": {}, "forums": {}, "tools": {}}
+        kinds: dict[str, dict[str, dict[str, Any]]] = {
+            "users": {}, "models": {}, "forums": {}, "tools": {}, "mcp_users": {}, "mcp_tools": {},
+        }  # fmt: skip
 
         def entry(kind: str, name: str, **more: Any) -> dict[str, Any]:
             if name not in kinds[kind]:
@@ -1148,6 +1152,21 @@ class Swarm:
             name = tool_name(str(row["tool"]))
             if name in kinds["tools"]:
                 kinds["tools"][name]["all_time"] += int(row["n"] or 0)
+        # How people use MCP: the calls of each user's MCP clients, by user with the tools they called most, and by
+        # tool with the users who called it most.
+        for row in raw["mcp_items"]:
+            user, tool, n = str(row["actor"]), tool_name(str(row["tool"])), int(row["n"] or 0)
+            for kind, name, other in (("mcp_users", user, tool), ("mcp_tools", tool, user)):
+                found = entry(kind, name, top={})
+                add(found, row["b"], "mcp", n)
+                found["top"][other] = found["top"].get(other, 0) + n
+        for row in raw["all_mcp"]:
+            for kind, name in (("mcp_users", str(row["actor"])), ("mcp_tools", tool_name(str(row["tool"])))):
+                if name in kinds[kind]:
+                    kinds[kind][name]["all_time"] += int(row["n"] or 0)
+        for kind in ("mcp_users", "mcp_tools"):
+            for found in kinds[kind].values():
+                found["top"] = sorted(found["top"].items(), key=lambda item: (-item[1], item[0]))[:MCP_TOP]
         return {
             kind: sorted(found.values(), key=lambda row: -row["total"])[:ITEM_ROWS] for kind, found in kinds.items()
         }
@@ -1160,15 +1179,21 @@ class Swarm:
 
     def mcp_users(self) -> list[dict[str, Any]]:
         """Return the users whose MCP clients F9 AI heard of in the last MCP_DAY, one each: their clients, how many
-        sessions and tool calls of them, and how many of those sessions are open now.
+        sessions of them, how many of those are open now, and the tool calls of that day, in all and by tool.
         """
         now = time.time()
+        tools: dict[str, list[list[Any]]] = {}  # of each user, [tool, calls], the most called first
+        for row in self.board.tool_calls_since(now - MCP_DAY, "mcp"):
+            tools.setdefault(str(row["actor"]), []).append([str(row["tool"]), int(row["calls"])])
         found: dict[str, dict[str, Any]] = {}
         for session in self.board.sessions_since(now - MCP_DAY):
             user = str(session["user"])
-            entry = found.setdefault(user, {"user": user, "clients": [], "sessions": 0, "calls": 0, "open": 0})
+            calls = sum(count for _, count in tools.get(user, []))  # of the day: a session may be older
+            entry = found.setdefault(
+                user,
+                {"user": user, "clients": [], "sessions": 0, "calls": calls, "open": 0, "tools": tools.get(user, [])},
+            )
             entry["sessions"] += 1
-            entry["calls"] += int(session["calls"])
             if session["client"] not in entry["clients"]:
                 entry["clients"].append(session["client"])
             if session["ended"] is None and session["seen"] >= now - SESSION_SECONDS:

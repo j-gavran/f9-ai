@@ -202,12 +202,12 @@ const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", 
 const FOCUSED_STEPS = 120;  // a chart of more steps than this leaves them out of the keyboard's way: they show on hover
 // The series of a chart by where its models run, in the order they stack: [key, name, class].
 const TIER_SERIES = [["local", "GPU pcs", "tier-local"], ["cern", "CERN", "tier-cern"], ["claude", "Claude", "tier-claude"], ["other", "other", "tier-other"]];
-// Where work came from: the agents of the subforums, a user's subagents, and a user's own sessions; of tool calls, the
-// last are their sessions on F9 AI's models, as their runner's endpoint saw them, and their MCP clients. In the
-// order of the daemon's cells.
+// Where work came from: the agents of the subforums, a user's subagents, and a user's own sessions on F9 AI's models,
+// as their runner's endpoint saw them; of tool calls, also their MCP clients. In the order of the daemon's cells.
 const SOURCE_SERIES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code and runs", "src-session"]];
-const TOOL_SOURCES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code, runs and MCP clients", "src-session"]];
-const VIA_SOURCES = {board: "board", agent: "subagent", mcp: "session", session: "session"};
+const TOOL_SOURCES = [["board", "agents of subforums", "src-board"], ["subagent", "subagents", "src-subagent"], ["session", "chats, VS Code, Claude Code and runs", "src-session"],
+  ["mcp", "MCP clients, such as Claude Code", "src-mcp"]];
+const VIA_SOURCES = {board: "board", agent: "subagent", mcp: "mcp", session: "session"};
 // The tool calls of a bucket that came from `source`, one of TOOL_SOURCES, of whichever of its callers.
 const callsFrom = (bucket, source) => Object.entries(bucket.tools).filter(([via]) => VIA_SOURCES[via] === source).reduce((total, [, n]) => total + n, 0);
 const DAY = 86400;
@@ -539,7 +539,7 @@ function homeHistory(history) {
     modelsChart(history),
   ];
   return `<div class="card home part-head" id="history"><div class="label">History</div><h2 class="home-title">What F9 AI did</h2>
-    ${rangeControls(bounds)}</div>${charts.join("")}${homeBreakdowns(history)}${homeOutsideHistory(history)}`;
+    ${rangeControls(bounds)}</div>${charts.join("")}${homeBreakdowns(history)}${homeOutsideHistory(history)}${homeMcp(history)}`;
 }
 
 // A measure of the history, on a card of its own: its heading with its total in the range, a note under it, and its
@@ -814,7 +814,7 @@ function homeBreakdowns(history) {
   const tierOf = (row) => `<i class="tier-dot tier-${esc(row.tier)}" title="${esc(TIER_NAMES[row.tier] || row.tier)}"></i>`;
   const money = (row) => (row.usd ? ` · ${dollars(row.usd)}` : "");
   return [
-    breakdownSection(history, found.users || [], "users", "Who used F9 AI", "tokens", SOURCE_SERIES, (row) => esc(row.name),
+    breakdownSection(history, found.users || [], "users", "Who used F9 AI's models", "tokens", SOURCE_SERIES, (row) => esc(row.name),
       (row) => [["", "requests to the models", compact(row.requests)], ["", "spent", dollars(row.usd)]], money),
     breakdownSection(history, found.models || [], "models", "Models", "tokens", SOURCE_SERIES, (row) => `${tierOf(row)}${esc(row.name)}`,
       (row) => [[`tier-${row.tier}`, `on ${TIER_NAMES[row.tier] || row.tier}`, ""], ["", "tokens in", compact(row.input)], ["", "read from the cache", compact(row.cached)],
@@ -874,7 +874,7 @@ function homeOutsideHistory(history) {
       "No subagent started in this range.",
       columnChart(history, {label: "Subagents started", series: [["subagents", "subagents started", "s-count"]], value: (bucket) => bucket.subagents, whole: true,
         more: (bucket) => [["", "done", compact(bucket.done_own || 0)], ["", "failed", compact(bucket.failed_own || 0)]]})),
-    chartSection("Tool calls outside the boards, by who called them", compact(sum((bucket) => callsFrom(bucket, "subagent") + callsFrom(bucket, "session"))),
+    chartSection("Tool calls outside the boards, by who called them", compact(sum((bucket) => callsFrom(bucket, "subagent") + callsFrom(bucket, "session") + callsFrom(bucket, "mcp"))),
       `${compact(sum((bucket) => callsFrom(bucket, "subagent")))} by subagents · ${compact(sum((bucket) => bucket.tools.session || 0))} by chats, VS Code, Claude Code and runs · ${compact(sum((bucket) => bucket.tools.mcp || 0))} by MCP clients, in ${plural(sum((bucket) => bucket.opened || 0), "MCP session")}`,
       "No tool call outside the boards in this range.",
       columnChart(history, {label: "Tool calls outside the boards", series: TOOL_SOURCES.slice(1), whole: true, keyed: true, value: callsFrom,
@@ -883,6 +883,17 @@ function homeOutsideHistory(history) {
   return `<div class="card home part-head"><div class="label">Outside the boards</div><h2 class="home-title">Each user's own use</h2>
     <div class="meta">not of a subforum: their chats, VS Code, Claude Code and f9-ai run, their subagents and their MCP clients &middot; ${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div></div>
     ${charts.join("")}`;
+}
+
+// How people use MCP, their own Claude Code or VS Code with f9-ai mcp, in the range: who called F9 AI's tools, each
+// with the tools they called most, and which tools, each with who called it most.
+function homeMcp(history) {
+  const found = history.breakdowns || {};
+  const top = (label) => (row) => (row.top || []).map(([name, n]) => ["", `${label} ${name}`, compact(n)]);
+  return `<div class="card home part-head"><div class="label">MCP</div><h2 class="home-title">How people use MCP</h2>
+    <div class="meta">the tools of F9 AI that each user's own Claude Code or VS Code called with <code>f9-ai mcp</code>, outside the boards &middot; ${esc(rangeName({from: history.start, to: history.end, step: history.step}))}</div></div>
+    ${breakdownSection(history, found.mcp_users || [], "mcp_users", "Who called F9 AI's tools by MCP", "calls", TOOL_SOURCES, (row) => esc(row.name), top("called"), () => "")}
+    ${breakdownSection(history, found.mcp_tools || [], "mcp_tools", "Which tools they called", "calls", TOOL_SOURCES, (row) => esc(row.name), top("by"), () => "")}`;
 }
 
 // Nice round ticks from 0 to past `max`: four or five of them, whole numbers when `whole`, such as a count.
@@ -1437,6 +1448,7 @@ async function viewRecurring(name) {
 // The GPU pcs, as the runners' last probe saw them: F9 pledges their models. A pc opens, on a click, into its
 // GPU with the processes on it, who is logged in, and its model servers with their slots.
 const openHosts = new Set();  // the pcs whose details are open, kept as the page draws them again
+const openMcp = new Set();  // the users of the MCP card whose tools are unfolded, kept likewise
 
 function serverState(server) {
   return server.healthy ? `up, ${server.in_use} of ${server.capacity} slot(s) in use` : server.supervised ? "starting" : "stopped";
@@ -3829,6 +3841,20 @@ async function kbAdd() {
   }
 }
 
+// The users whose own clients of f9-ai mcp, such as Claude Code or VS Code, F9 AI heard of in the last 24 hours, one
+// line each: their clients, their tool calls of those hours, and open now, if a session is; a click on the line
+// unfolds the tools they called, the most called first.
+function mcpCard(users) {
+  const lines = users.map((user) => {
+    const line = `<span>${esc(user.user)} <span class="meta">${esc(user.clients.filter(Boolean).join(", ") || "a client")}</span></span><span class="meta">${plural(user.calls, "call")}${user.open ? " &middot; open" : ""}</span>`;
+    const title = `${plural(user.sessions, "session")}, ${user.open} open now`;
+    if (!user.tools.length) return `<div class="side-link" title="${title}">${line}</div>`;
+    const tools = user.tools.map(([tool, calls]) => `<div class="side-link"><span>${esc(tool)}</span><span class="meta">${calls}</span></div>`).join("");
+    return `<details class="mcp-user" data-mcp="${esc(user.user)}"${openMcp.has(user.user) ? " open" : ""}><summary class="side-link" title="${title}; a click shows the tools">${line}</summary><div class="mcp-tools">${tools}</div></details>`;
+  }).join("");
+  return `<div class="card"><h3>MCP in the last 24 hours</h3>${lines || '<div class="meta">Nobody.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-ai mcp</code></div></div>`;
+}
+
 function renderSide() {
   const forums = front.forums.filter((forum) => forum.status !== "stopped").slice(0, 12).map((forum) =>
     `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a>${statusPill(forum.status)}</div>`).join("");
@@ -3837,11 +3863,8 @@ function renderSide() {
   const cloud = knowledge
     ? KB.topics.slice(0, 40).map((item) => `<a class="topic" href="#/knowledge/topic:${encodeURIComponent(item.topic)}" title="${item.documents} document(s)">${esc(item.topic)}</a>`).join(" ")
     : "";
-  // The users whose own clients of f9-ai mcp, such as Claude Code or VS Code, F9 AI heard of in the last 24
-  // hours, one line each: their clients, and the tools they called in all their sessions; open now, if one is.
-  const sessions = (front.mcp || []).map((user) => `<div class="side-link" title="${plural(user.sessions, "session")}, ${user.open} open now"><span>${esc(user.user)} <span class="meta">${esc(user.clients.filter(Boolean).join(", ") || "a client")}</span></span><span class="meta">${plural(user.calls, "call")}${user.open ? " &middot; open" : ""}</span></div>`).join("");
   document.getElementById("side").innerHTML = `
-    <div class="card"><h3>MCP in the last 24 hours</h3>${sessions || '<div class="meta">Nobody.</div>'}<div class="meta" style="margin-top:6px">Claude Code or VS Code with <code>f9-ai mcp</code></div></div>
+    ${mcpCard(front.mcp || [])}
     <div class="card"><h3>Running swarms</h3>${forums || '<div class="meta">None running.</div>'}<div class="meta" style="margin-top:6px"><a href="#/new">+ New swarm</a></div></div>
     <div class="card"><h3>Runners</h3>${runners || '<div class="meta">None connected.</div>'}<div class="meta" style="margin-top:6px"><a href="#/pledges">What each gives</a></div></div>
     ${cloud ? `<div class="card"><h3>Topics of the knowledge base</h3><div>${cloud}</div></div>` : ""}`;
@@ -3924,6 +3947,8 @@ window.addEventListener("hashchange", () => { editing = false; refresh(true); })
 document.addEventListener("toggle", (event) => {
   const name = event.target.dataset && event.target.dataset.host;
   if (name) event.target.open ? openHosts.add(name) : openHosts.delete(name);
+  const user = event.target.dataset && event.target.dataset.mcp;
+  if (user) event.target.open ? openMcp.add(user) : openMcp.delete(user);
 }, true);
 const THEMES = {auto: "◐", light: "☀", dark: "☾"};
 function setTheme(theme) {

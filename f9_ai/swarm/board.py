@@ -193,6 +193,7 @@ CREATE TABLE IF NOT EXISTS tools (
     calls INTEGER NOT NULL, via TEXT NOT NULL, client TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tools_time ON tools(time);
+CREATE INDEX IF NOT EXISTS tools_via ON tools(via, time);
 CREATE TABLE IF NOT EXISTS subagents (
     id TEXT PRIMARY KEY, user TEXT NOT NULL, model TEXT NOT NULL, mode TEXT NOT NULL, client TEXT NOT NULL DEFAULT '',
     runner TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, created REAL NOT NULL, started REAL, ended REAL,
@@ -2134,7 +2135,15 @@ class Board:
             ),
         }
         if not details:  # the totals alone, such as today's for the front page's now: no breakdowns by who and what
-            return {**found, "items": [], "tool_items": [], "all_usage": [], "all_tools": []}
+            return {
+                **found,
+                "items": [],
+                "tool_items": [],
+                "all_usage": [],
+                "all_tools": [],
+                "mcp_items": [],
+                "all_mcp": [],
+            }
         # By bucket, and of all time, for the breakdowns: the usage of each subforum or user's own use (forum ~user),
         # model and role, and the tool calls of each tool and caller.
         found["items"] = self._all(
@@ -2154,6 +2163,17 @@ class Board:
             f"SELECT forum, model, tier, role, {tokens} AS tokens FROM usage GROUP BY forum, model, tier, role"  # noqa: S608  our text
         )
         found["all_tools"] = self._all("SELECT tool, via, SUM(calls) AS n FROM tools GROUP BY tool, via")
+        # The calls of the users' MCP clients, by bucket, user and tool, and of all time.
+        found["mcp_items"] = self._all(
+            f"SELECT {by_time} AS b, actor, tool, SUM(calls) AS n FROM tools WHERE {span} AND via = 'mcp'"  # noqa: S608  our text
+            " GROUP BY b, actor, tool",
+            *at,
+            start,
+            end,
+        )
+        found["all_mcp"] = self._all(
+            "SELECT actor, tool, SUM(calls) AS n FROM tools WHERE via = 'mcp' GROUP BY actor, tool"
+        )
         return found
 
     # The corpus that the prompt optimization learns from.
@@ -2328,6 +2348,15 @@ class Board:
     def sessions_since(self, since: float) -> list[dict[str, Any]]:
         """Return the MCP sessions seen since `since`, open or ended, by user."""
         return self._all("SELECT user, client, calls, seen, ended FROM sessions WHERE seen >= ? ORDER BY user", since)
+
+    def tool_calls_since(self, since: float, via: str) -> list[dict[str, Any]]:
+        """Return the tool calls made `via` one of TOOL_VIAS since `since`, by actor and tool, the most called first."""
+        return self._all(
+            "SELECT actor, tool, SUM(calls) AS calls FROM tools WHERE time >= ? AND via = ? GROUP BY actor, tool"
+            " ORDER BY actor, calls DESC, tool",
+            since,
+            via,
+        )
 
     def user_of(self, token: str) -> str | None:
         """Return the user whose token is `token`, or None."""
