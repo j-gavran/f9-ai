@@ -58,3 +58,22 @@ PowerPoint, else its page when it has an abstract. Each document has the talk's 
 the day it was given. A cancelled talk, as its title says, stays out, and so does one with no file and no abstract,
 or a file that is there already. The answer says how many files come, and the documents arrive one by one. Of a
 protected event, the list and the files come through the runner of the user they are added for, with their token.
+
+### The daily import
+
+Every run of one recurring swarm, `indico.daily_swarm`, starts with the meetings of the day before, from 00:00 to
+23:59 by the daemon's clock, in one category of Indico, `indico.daily_category`: in F9 AI's config the swarm
+new-in-atlas and ATLAS Meetings, all its branches but National and institute meetings. At the swarm's time, before its
+run opens, the daemon:
+
+1. lists the meetings of that day in the category and every branch below it, but those of `indico.daily_skip`;
+2. adds them to the knowledge base meeting by meeting, as a whole event above but only the talks of that day, so a
+   workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`;
+3. opens the run, whose goal lists the meetings by branch, each with its time and address, and each talk with a file
+   with its speakers and the document it became, or that it did not come.
+
+It runs as the master who turned it on, on the [Master page](../masters.md): the list and the files come through
+their runner, with their token, so their runner must run then. While it is off, the swarm's runs do not open, and the
+website says why. A run that could not list the day is tried again five minutes later, like any run that did not
+open; what came the first time is not fetched again. The Master page shows the last import: its day, how many
+meetings and files, how many of the files are in the knowledge base, and the meetings that did not come.

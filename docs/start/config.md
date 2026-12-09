@@ -261,6 +261,10 @@ base of the users who add an Indico API token at `f9-ai login`.
 | `tokens` | `https://indico.cern.ch/user/tokens/` | where you make an API token, of the scope Everything (only GET), which `login` asks for |
 | `token_file` | `indico.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
 | `timeout` | `60` | seconds a request may take |
+| `daily_category` | `""` | the number of the category whose meetings of the day before start each run of `daily_swarm`, added to the knowledge base: see [The daily import](../sources/indico.md#the-daily-import); `""` for none. F9 AI's config: `6733`, ATLAS Meetings |
+| `daily_skip` | `[]` | the titles of the branches of that category left out, such as `National and institute meetings` |
+| `daily_swarm` | `""` | the recurring swarm whose runs start with that import, at its times; given with `daily_category` |
+| `daily_topics` | `[]` | the topics of the knowledge base every talk of the import is filed under, such as `atlas` |
 
 ## `gitlab`
 

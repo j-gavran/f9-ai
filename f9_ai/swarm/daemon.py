@@ -68,6 +68,7 @@ from f9_ai.swarm.crew import capacity_of
 from f9_ai.swarm.executor import task_key
 from f9_ai.swarm.hub import Hub, NotFound, check_crew, check_running, crew_options, route
 from f9_ai.swarm.indico import SPECS as INDICO_SPECS
+from f9_ai.swarm.indico_daily import IndicoDaily
 from f9_ai.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_ai.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_ai.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
@@ -220,8 +221,12 @@ class Swarm:
         self.library = Library(self.directory / "library.db")
         self.seed_library()
         self.optimizer = Optimizer(self)  # how F9 AI learns from its board: distillations, versions
+        # The daily import of Indico, with which each run of one recurring swarm starts, as a master turns it on.
+        self.indico_daily = IndicoDaily(config.indico, self.board, self.knowledge, self.through_indico)
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
-        self.schedules = Schedules(self.board, self.open_forum, self.last_run, self.open_forums)
+        self.schedules = Schedules(
+            self.board, self.open_forum, self.last_run, self.open_forums, self.indico_daily.prepare
+        )
         # F9 AI's webhook on Mattermost, which posts the final reports of subforums to the channels their owners give.
         self.mattermost = Mattermost(
             config.swarm.mattermost_url,

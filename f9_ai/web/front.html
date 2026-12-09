@@ -1862,9 +1862,28 @@ async function viewMaster() {
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and that alone: it still reports its GPU use, the agents on it finish their tasks, and its server stops once idle. A pc that takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock, is out of every model the rest of the day.</div></div>
+    ${indicoDailyCard(data.indico_daily, act)}
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
       <div class="meta" style="margin-top:6px">Clears the books of all of F9 AI: the Costs tab, and each subforum's costs and what its caps count, from zero again. The names of deleted subforums stay taken.</div></div>
     <div class="card"><h3>What the masters did</h3>${log || none("Nothing yet.")}</div>`;
+}
+
+// The daily import of Indico on the Master page, when the config names a category: what it takes, whether it is on
+// and through whose runner, what runs now and how the last import went; a master turns it on or off.
+function indicoDailyCard(daily, act) {
+  if (!daily) return "";
+  const skip = daily.skip.length ? `, all its branches but ${esc(daily.skip.join(", "))}` : "";
+  const last = daily.last;
+  const lastText = !last ? "No import yet." : last.error ? `The last, of ${esc(last.day)}, ${ago(last.finished)}: ${esc(last.error)}`
+    : `The last, of ${esc(last.day)}, ${ago(last.finished)}, in ${Math.round((last.finished - last.started) / 60)} min: ${last.meetings} meetings, ${last.kept} of their ${last.files} files in the knowledge base${last.skipped ? `, ${last.skipped} meetings of the branches left out` : ""}.`;
+  const failed = last && last.failed && last.failed.length
+    ? `<details><summary>${plural(last.failed.length, "meeting")} did not come</summary>${last.failed.map((line) => `<div class="meta">${esc(line)}</div>`).join("")}</details>` : "";
+  const running = daily.running ? `<div>Adding the meetings of ${esc(daily.running.day)}: ${daily.running.done} of ${daily.running.meetings}, since ${ago(daily.running.started)}.</div>` : "";
+  return `<div class="card"><h3>Daily import of Indico</h3>
+      <div>${daily.by ? `On, through the runner of ${esc(daily.by)}.` : "Off."}</div>${running}
+      <div class="meta">${lastText}</div>${failed}
+      <div class="acts">${daily.by ? act("Turn off", "indico/off") : act("Turn on", "indico/on")}</div>
+      <div class="meta" style="margin-top:6px">Each run of the recurring swarm ${esc(daily.swarm)} starts by adding the meetings of the day before in <a href="${esc(daily.url)}" target="_blank" rel="noopener">Indico's category ${esc(daily.category)}</a>${skip} to the knowledge base, talk by talk, as the master who turned it on sees them, through their runner with their Indico API token; its goal lists them. While it is off, the swarm's runs do not open.</div></div>`;
 }
 
 // The allocations' form of the Master page: its fields follow the kind of allocation, each list of models what that

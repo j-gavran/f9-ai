@@ -112,7 +112,7 @@ class Master:
         return {
             "forums": forums, "jobs": jobs, "hosts": swarm.compute(), "runners": list(runners.values()),
             "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(), "budget": swarm.pool.budget,
-            "models": budget_models(swarm), "max_budget": MAX_BUDGET,
+            "models": budget_models(swarm), "max_budget": MAX_BUDGET, "indico_daily": swarm.indico_daily.state(),
         }  # fmt: skip
 
     def record(self, master: str, did: str, reason: str, forum: str = "") -> None:
@@ -144,6 +144,11 @@ class Master:
             return self.reset_costs(master, reason, data)
         if parts == ["budget"]:
             return self.set_budget(master, reason, data)
+        if len(parts) == 2 and parts[0] == "indico" and parts[1] in ("on", "off"):
+            self.swarm.indico_daily.turn(master, parts[1] == "on")
+            how = f"on, through the runner of {master}" if parts[1] == "on" else "off"
+            self.record(master, f"turned the daily import of Indico {how}", reason)
+            return {"indico_daily": self.swarm.indico_daily.state()}
         raise NotFound(f"No action of the masters {'/'.join(parts)}.")
 
     def set_budget(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:

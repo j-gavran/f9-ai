@@ -1086,15 +1086,18 @@ class Knowledge:
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
 
-    def add_event(self, event: str, who: str, forum: str, topics: list[str]) -> dict[str, Any]:
+    def add_event(self, event: str, who: str, forum: str, topics: list[str], day: str = "") -> dict[str, Any]:
         """Add every talk of event `event` of Indico, by its number, for `who` of subforum `forum`, under `topics`, in
         the background: its PDFs, else its other files, else its page when it has an abstract, each with the talk's
-        title, speakers and year; a talk that is there already, or cancelled, is left out. What Indico protects comes
-        through the runner of whom it is added for, with their Indico API token. Return what it adds.
+        title, speakers and year; a talk that is there already, or cancelled, is left out, and with `day`, such as
+        2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is added for,
+        with their Indico API token. Return what it adds.
         """
         user = (self.owner_of(forum) if forum and self.owner_of else "") or who
         found = self._event(event, user)
         items, left = talks_of(found)
+        if day:
+            items = [item for item in items if item["date"] == day]
         adding = [item for item in items if not self._has(item["url"])]
         with self._lock:
             running = self.imports.get(event)
@@ -1133,6 +1136,17 @@ class Knowledge:
                 raise KnowledgeError(f"Indico shows no event {event} to anyone: {e}") from None
         if found is None:
             raise KnowledgeError(f"Indico shows no event {event}: it does not exist, or {user} may not see it.")
+        return found
+
+    def ids_of(self, urls: list[str]) -> dict[str, str]:
+        """Return the ids of the documents of addresses `urls`, by address: of those the base has."""
+        found = {}
+        with self._lock:
+            for url in urls:
+                row = self._db.execute("SELECT id FROM documents WHERE source = ? OR url = ? LIMIT 1", (url, url))
+                kept = row.fetchone()
+                if kept is not None:
+                    found[url] = str(kept["id"])
         return found
 
     def _has(self, url: str) -> bool:
