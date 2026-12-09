@@ -20,6 +20,7 @@ alone. Its page shows, and refreshes as they change:
 | Runners | every runner, its user, machine and pledge, what it runs, whether it is drained or restarts, and whether it is of a version that restarts itself | drain one, give it work again, restart it, disconnect it |
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
 | Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, the pcs taken out of models, and the hours a pc takes agents | add one, remove one |
+| Daily import of Indico | when the config names one: the category it imports for its recurring swarm, whether it is on and through whose runner, the import that runs now and the last one | turn it on, through your own runner, or off |
 | What the masters did | the latest actions of the masters, with their reasons: folded to the latest one, the rest a click away | |
 
 ## What each action does

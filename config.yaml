@@ -589,6 +589,13 @@ indico:
   tokens: https://indico.cern.ch/user/tokens/
   token_file: indico.token
   timeout: 60                # seconds a request may take
+  # Each run of the recurring swarm daily_swarm starts with the meetings of the day before in category
+  # daily_category, all its branches but those of daily_skip, added to the knowledge base through the runner of the
+  # master who turned the import on, on the Master page; its goal lists them.
+  daily_category: "6733"     # ATLAS Meetings
+  daily_skip: [National and institute meetings]
+  daily_swarm: new-in-atlas
+  daily_topics: [atlas]      # every talk it adds is filed under these, besides what its summary gives it
 
 # CERN's GitLab, read only, as each user sees it: a user who adds a personal access token at `f9-ai login`, of the
 # scope read_api alone, made at `tokens`, keeps it in cern.private_dir. Their agents read, with the gitlab_ tools,

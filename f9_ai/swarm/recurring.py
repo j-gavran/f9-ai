@@ -117,9 +117,10 @@ def run_name(name: str, moment: float) -> str:
     return f"{name}-{time.strftime('%Y%m%d-%H%M', time.localtime(moment))}"
 
 
-def run_goal(entry: Recurring, last: dict[str, Any] | None) -> str:
-    """Return the goal of the next run of `entry`: its whole description, what a run is, and of `last`, its last run
-    if any, when it ran and the start of its final report.
+def run_goal(entry: Recurring, last: dict[str, Any] | None, material: str = "") -> str:
+    """Return the goal of the next run of `entry`: its whole description, what a run is, `material` that it starts
+    with, such as the meetings of the day the daily import of Indico added, and of `last`, its last run if any, when it
+    ran and the start of its final report.
     """
     lines = [
         str(entry.form.get("description") or "").strip(),
@@ -147,6 +148,8 @@ def run_goal(entry: Recurring, last: dict[str, Any] | None) -> str:
         if not report:
             lines.append("It left no final report.")
     text = "\n".join(lines)
+    if material:
+        text += f"\n\n{material}"
     if report:
         cut = report if len(report) <= REPORT_CHARS else f"{report[: REPORT_CHARS - 4].rstrip()} ..."
         text += f"\n\nIts final report:\n\n{cut}"
@@ -179,11 +182,13 @@ class Schedules:
         open_run: Callable[[str, dict[str, Any]], dict[str, Any]],
         last_run: Callable[[str], dict[str, Any] | None],
         running: Callable[[], set[str]],
+        prepare: Callable[[str, float], str] | None = None,
     ) -> None:
         self.board = board
         self.open_run = open_run  # opens a subforum for its owner, as the form for a new swarm does
         self.last_run = last_run  # when a run ran, and its final report; None for one that is gone
         self.running = running  # the subforums that run now
+        self.prepare = prepare  # what a recurring swarm's run at a moment starts with, such as the daily import's
         self._lock = threading.Lock()
         self._opening: set[str] = set()  # the recurring swarms whose run opens now
         self.entries = {entry.name: entry for entry in load(board.swarm_setting(SETTING))}
@@ -319,8 +324,9 @@ class Schedules:
             if run in self.board.forum_names():  # opened before the board kept so, such as by a daemon that stopped
                 forum = run
             else:
-                goal = run_goal(entry, self.last_run(last) if last else None)
                 try:
+                    material = self.prepare(name, moment) if self.prepare is not None else ""
+                    goal = run_goal(entry, self.last_run(last) if last else None, material)
                     forum = self.open_run(owner, {**form, "name": run, "description": goal, "recurring": name})["forum"]
                 except Exception as e:  # noqa: BLE001  a run that does not open is tried again, and the website says why
                     with self._lock:

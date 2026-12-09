@@ -9,7 +9,7 @@ event adds every talk of it, each with its title, speakers and day.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,6 +31,10 @@ class IndicoConfig:
     tokens: str = "https://indico.cern.ch/user/tokens/"  # where a user makes a personal token
     token_file: str = "indico.token"  # noqa: S105  the name of the token's file in cern.private_dir
     timeout: float = 60.0  # seconds a request may take
+    daily_category: str = ""  # the category whose meetings of the day before go into the knowledge base; "": none
+    daily_skip: list[str] = field(default_factory=list)  # the titles of its branches left out
+    daily_swarm: str = ""  # the recurring swarm whose runs start with that import, at its times
+    daily_topics: list[str] = field(default_factory=list)  # the topics of the knowledge base every talk gets
 
     def __post_init__(self) -> None:
         self.url = str(self.url).rstrip("/")
@@ -43,6 +47,20 @@ class IndicoConfig:
         self.timeout = float(self.timeout)
         if self.timeout <= 0:
             raise ValueError("indico.timeout must be positive.")
+        self.daily_category = str(self.daily_category or "").strip()
+        self.daily_swarm = str(self.daily_swarm or "").strip()
+        if not isinstance(self.daily_skip, list):
+            raise ValueError(f"indico.daily_skip is a list of the titles of branches, not {self.daily_skip!r}.")
+        self.daily_skip = [str(title).strip() for title in self.daily_skip if str(title).strip()]
+        if not isinstance(self.daily_topics, list):
+            raise ValueError(f"indico.daily_topics is a list of topics, not {self.daily_topics!r}.")
+        self.daily_topics = [str(topic).strip() for topic in self.daily_topics if str(topic).strip()]
+        if self.daily_category and not self.daily_category.isdigit():
+            raise ValueError(f"indico.daily_category is the number of a category, not {self.daily_category!r}.")
+        if bool(self.daily_category) != bool(self.daily_swarm):
+            raise ValueError(
+                "indico.daily_category and indico.daily_swarm go together: the import starts the swarm's runs."
+            )
 
     @property
     def host(self) -> str:
