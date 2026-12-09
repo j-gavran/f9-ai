@@ -73,13 +73,13 @@ from f9_ai.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_ai.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_ai.swarm.lifecycle import check_time, files_of, time_left
 from f9_ai.swarm.link import FORUM_HEADER, prepare_shared
-from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
+from f9_ai.swarm.mattermost import Mattermost, report_text
 from f9_ai.swarm.merges import WAITING as MERGING
 from f9_ai.swarm.optimize import Optimizer
 from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
-from f9_ai.swarm.recurring import Schedules, check_address
+from f9_ai.swarm.recurring import Schedules
 from f9_ai.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
 from f9_ai.swarm.roles import NAME, RESERVED, Skill
 from f9_ai.swarm.subagents import Subagents
@@ -222,6 +222,8 @@ class Swarm:
         self.optimizer = Optimizer(self)  # how F9 AI learns from its board: distillations, versions
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
         self.schedules = Schedules(self.board, self.open_forum, self.last_run, self.open_forums)
+        # F9 AI's account on Mattermost, which posts the final reports of subforums to the channels their owners give.
+        self.mattermost = Mattermost(config.swarm.mattermost_url, self.directory / config.swarm.mattermost_token_file)
 
     def is_master(self, user: str) -> bool:
         """Return whether `user` is a master of F9 AI, who steers every subforum, job, pc and user: one of
@@ -558,7 +560,9 @@ class Swarm:
             run_on = str(data.get("run_on") or "any")
             if run_on not in RUN_ON:
                 raise BoardError(f"A subforum runs its work on {' or '.join(RUN_ON)} runner, not {run_on}.")
-            email = check_address(str(data.get("email") or ""))
+            channel = str(data.get("mattermost") or "").strip()
+            if channel:
+                self.mattermost.team_and_name(channel)
             repo = directory / "repo"
             workdir = str(repo) if (repo / ".git").exists() else str(data.get("source") or "")
             if not (repo / ".git").exists():
@@ -585,7 +589,7 @@ class Swarm:
                 # owner's runner too, as on any other.
                 ("confined", "" if data.get("source") else "1"),
                 ("background", "1" if data.get("background") else ""),  # it takes what no other swarm waits for
-                ("email", email),  # its final report goes there when it closes
+                ("mattermost", channel),  # the Mattermost channel its final report is posted to when it closes
                 ("recurring", str(data.get("recurring") or "")),  # the recurring swarm it is a run of
             ):
                 board.set(key, value)
@@ -622,7 +626,10 @@ class Swarm:
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars,
-            "prompts": self.library.active(), "mail": bool(settings.mail_host),
+            "prompts": self.library.active(),
+            # F9 AI's account on Mattermost, which a channel for the final report must have as a member
+            "mattermost": {"url": self.mattermost.url, "account": self.mattermost.name()}
+            if self.mattermost.ready() else None,
         }  # fmt: skip
 
     def check_form(self, data: dict[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
@@ -640,7 +647,12 @@ class Swarm:
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, _ = check_crew(data.get("crew") or {}, self.config)
         check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
-        check_address(str(data.get("email") or ""))
+        channel = str(data.get("mattermost") or "").strip()
+        if channel and (data.get("recurring") or not self.mattermost.ready()):
+            # A run's channel was checked when its recurring swarm was kept; without F9 AI's token, nothing checks it.
+            self.mattermost.team_and_name(channel)
+        else:
+            self.mattermost.check(channel)
         return title, goal, workdir, settings
 
     def open_forum(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -679,8 +691,7 @@ class Swarm:
 
     def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
         """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume, edit with the form `data` or
-        delete it, which its owner or a master does; or subscribe them, any user, with the address `data` gives, or
-        unsubscribe them.
+        delete it, which its owner or a master does.
         """
         found: dict[str, Any]
         master = self.is_master(user)
@@ -695,13 +706,8 @@ class Swarm:
         elif action == "delete":
             self.schedules.remove(name, user, master)
             found = {"deleted": name}
-        elif action in ("subscribe", "unsubscribe"):
-            self.schedules.subscribe(name, user, str(data.get("email") or "") if action == "subscribe" else None)
-            found = {"recurring": name, "subscribed": action == "subscribe"}
         else:
-            raise NotFound(
-                f"A recurring swarm runs now, pauses, resumes, is edited, deleted or subscribed to: not {action}."
-            )
+            raise NotFound(f"A recurring swarm runs now, pauses, resumes, is edited or deleted: not {action}.")
         self.show_now()
         return found
 
@@ -722,31 +728,29 @@ class Swarm:
             return set(self.hubs)
 
     def finish(self, forum: str, hub: Hub) -> None:
-        """Shut subforum `forum` down, as its `hub` runs it, then mail its final report to whom asked for it."""
+        """Shut subforum `forum` down, as its `hub` runs it, then post its final report to its channel, if it has one."""
         hub.shutdown()
-        self.mail_report(forum)
+        self.post_report(forum)
 
-    def mail_report(self, forum: str) -> None:
-        """Mail the final report of subforum `forum`, which closed, to the address its owner gave it, and to the
-        subscribers of the recurring swarm it is a run of; its log says to how many it went, never to whom.
+    def post_report(self, forum: str) -> None:
+        """Post the final report of subforum `forum`, which closed, to the Mattermost channel it was given, if any;
+        its log says whether it went.
         """
         board = self.board.scope(forum)
-        recurring = board.get("recurring")
-        addresses = set(self.schedules.subscribers(recurring)) if recurring else set()
-        if board.get("email"):
-            addresses.add(board.get("email"))
-        if not addresses or not self.config.swarm.mail_host:
+        channel = board.get("mattermost")
+        if not channel:
             return
-        subject, text = report_mail(board, forum, recurring)
-        sent = 0
-        for address in sorted(addresses):  # one mail each: no subscriber sees the others' addresses
-            try:
-                send(self.config.swarm, address, subject, text)
-                sent += 1
-            except OSError as e:
-                logger.warning(f"The final report of {forum} was not mailed to one of its addresses: {e}")
-        board.log("mail", "hub", "swarm", f"The final report was mailed to {sent} of {len(addresses)} address(es).")
-        logger.info(f"The final report of {forum} was mailed to {sent} of {len(addresses)} address(es)")
+        try:
+            count = self.mattermost.post(channel, report_text(board, forum))
+        except (OSError, BoardError) as e:
+            said = f"The final report was not posted to its Mattermost channel: {e}"
+            logger.warning(f"Subforum {forum}: {said}")
+        else:
+            said = "The final report was posted to its Mattermost channel" + (
+                f", in {count} posts." if count > 1 else "."
+            )
+            logger.info(f"Subforum {forum}: {said}")
+        board.log("mattermost", "hub", "swarm", said)
 
     def taken_names(self) -> set[str]:
         """Return the names no new subforum may have: those of the subforums the board has or had, and of the folders
@@ -1151,10 +1155,7 @@ class Swarm:
         """Return what every page of the website shows, for `user`: the subforums, the topics of every subforum, the
         runners, the pledges, the spend and the masters' allocations.
         """
-        return {
-            **self.front_data(), "user": user, "master": self.is_master(user),
-            "subscribed": self.schedules.subscribed(user),  # the recurring swarms they get the reports of, and where
-        }  # fmt: skip
+        return {**self.front_data(), "user": user, "master": self.is_master(user)}
 
     def mcp_users(self) -> list[dict[str, Any]]:
         """Return the users whose MCP clients F9 AI heard of in the last MCP_DAY, one each: their clients, how many

@@ -37,9 +37,8 @@ class SwarmConfig:
     code_update_minutes: float = 480.0  # each repository to its branch's latest commit, indexed if changed; 0: never
     cbm: str = ""  # codebase-memory-mcp, which indexes the code base's repositories on the daemon's pc; empty: none
     cbm_port: int = 9749  # its Lens's port on 127.0.0.1 of the daemon's pc, which the website passes on
-    mail_host: str = "localhost"  # the SMTP server that takes F9 AI's mail, such as the daemon pc's own; "": none
-    mail_port: int = 25
-    mail_from: str = ""  # the sender of F9 AI's mail; "" for f9-ai at the daemon's pc
+    mattermost_url: str = "https://mattermost.web.cern.ch"  # the server whose channels take final reports; "": none
+    mattermost_token_file: str = "mattermost.token"  # noqa: S105  the file of its account's token, in the daemon's folder
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
@@ -104,9 +103,10 @@ class SwarmConfig:
             raise ValueError(f"swarm.code_update_minutes is 0, for never, or more, not {self.code_update_minutes}.")
         self.cbm = str(Path(str(self.cbm)).expanduser()) if self.cbm else ""
         self.cbm_port = int(self.cbm_port)
-        self.mail_host = str(self.mail_host or "").strip()
-        self.mail_port = int(self.mail_port)
-        self.mail_from = str(self.mail_from or "").strip()
+        self.mattermost_url = str(self.mattermost_url or "").strip().rstrip("/")
+        if self.mattermost_url and not self.mattermost_url.startswith("https://"):
+            raise ValueError(f"swarm.mattermost_url is a server's https address, or empty, not {self.mattermost_url}.")
+        self.mattermost_token_file = str(self.mattermost_token_file or "").strip()
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         self.max_runs = int(self.max_runs)
