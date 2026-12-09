@@ -1353,6 +1353,7 @@ def test_home_draws_each_measure_on_a_card_of_its_own_and_the_work_outside_the_b
     ):
         assert part in outside
     assert '<div class="card home part-head"><div class="label">Outside the boards</div>' in outside
+    assert "${homeOutsideHistory(history)}${homeMcp(history)}" in history  # how people use MCP, last
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -1390,6 +1391,37 @@ def test_a_breakdown_draws_a_lane_each_in_the_colors_of_where_the_work_came_from
                             ["src-subagent", "by subagents", "10"]]  # fmt: skip
     assert found["miham"] == [["", "tokens", "1"], ["src-session", "by chats, VS Code, Claude Code and runs", "1"]]
     assert found["none"] is None  # no lanes when no row did anything
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_how_people_use_mcp_shows_each_user_with_their_tools_and_each_tool_with_its_users(tmp_path):
+    page = FRONT.read_text()
+    charts = page[page.index("const esc = ") : page.index("// Nice round ticks from 0")]
+    script = tmp_path / "mcp.js"
+    script.write_text(
+        charts
+        + """
+      const history = {start: 0, end: 300, step: 100, buckets: [0, 1, 2].map((i) => ({start: i * 100, end: i * 100 + 100})),
+        breakdowns: {mcp_users: [{name: "andrazt", total: 45, all_time: 60, board: 0, subagent: 0, session: 0, mcp: 45,
+          cells: [[0, 0, 0, 40], null, [0, 0, 0, 5]], top: [["indico_search", 27], ["indico_read", 18]]}],
+          mcp_tools: [{name: "indico_search", total: 27, all_time: 30, board: 0, subagent: 0, session: 0, mcp: 27,
+          cells: [[0, 0, 0, 27], null, null], top: [["andrazt", 27]]}]}};
+      process.stdout.write(JSON.stringify({part: homeMcp(history), lane: heatTip("b-mcp_users 0 0")[1],
+        none: homeMcp({...history, breakdowns: {}})}));
+    """
+    )
+    found = json.loads(
+        subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
+    )
+    part = found["part"]
+    assert '<div class="label">MCP</div><h2 class="home-title">How people use MCP</h2>' in part
+    users, tools = part.split('<h3 class="home-sub">')[1:3]
+    assert users.startswith("Who called F9 AI&#39;s tools by MCP") and tools.startswith("Which tools they called")
+    assert 'class="src-mcp"' in users and "src-board" not in users  # only the MCP clients' color, in its legend too
+    assert "by MCP clients, such as Claude Code" in users and "45 · all time 60" in users
+    assert "called indico_search" in users and "by andrazt" in tools  # on hover: a user's tools, a tool's users
+    assert found["lane"] == [["", "calls", "40"], ["src-mcp", "by MCP clients, such as Claude Code", "40"]]
+    assert found["none"].count("None in this range.") == 2
 
 
 def test_each_subforum_has_a_tab_of_its_final_report():
@@ -1701,3 +1733,34 @@ def test_the_empty_bar_of_a_pc_no_runner_reaches_is_as_thin_as_the_others_and_it
     gpus = gpus[: gpus.index("function homeHistory(")]
     assert ".slice(" not in gpus  # cut by the row's width, with an ellipsis, not after 60 characters, mid-escape
     assert '<span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus  # whole, on hover
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_mcp_card_unfolds_the_tools_each_user_called_and_keeps_them_unfolded(tmp_path):
+    page = FRONT.read_text()
+    card = page[page.index("function mcpCard(users) {") : page.index("function renderSide() {")]
+    prelude = (
+        card
+        + """
+      const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+      const openMcp = new Set(["ann"]);
+    """
+    )
+    code = """({
+      none: mcpCard([]),
+      card: mcpCard([
+        {user: "ann", clients: ["Claude Code"], sessions: 2, calls: 5, open: 1, tools: [["indico_search", 4], ["models", 1]]},
+        {user: "bob", clients: ["VS Code"], sessions: 1, calls: 3, open: 0, tools: [["knowledge_search", 3]]},
+        {user: "carol", clients: [""], sessions: 1, calls: 0, open: 1, tools: []},
+      ]),
+    })"""
+    found = run_front(tmp_path, code, prelude=prelude)
+    assert '<div class="meta">Nobody.</div>' in found["none"]
+    ann, bob = found["card"].split('<details class="mcp-user"')[1:3]
+    assert ann.startswith(' data-mcp="ann" open>') and bob.startswith(' data-mcp="bob">')  # as its reader left it
+    assert '<span class="meta">5 calls &middot; open</span></summary>' in ann
+    assert '<div class="side-link"><span>indico_search</span><span class="meta">4</span></div>' in ann
+    assert ann.index("indico_search") < ann.index("models")  # the most called first
+    assert '<div class="side-link" title="1 session, 1 open now"><span>carol <span class="meta">a client</span>' in bob
+    assert "0 calls &middot; open</span></div>" in bob  # no calls: nothing to unfold
+    assert "event.target.dataset.mcp" in page and "openMcp.add(user)" in page  # the page keeps what a reader unfolds
