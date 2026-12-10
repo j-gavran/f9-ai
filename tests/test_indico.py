@@ -520,7 +520,7 @@ WORKSHOP = {
     "contributions": [
         {
             "title": "Jet   tagging", "url": f"{IML}/contributions/1/", "startDate": {"date": "2027-01-02"},
-            "speakers": [{"first_name": "Bob", "last_name": "Roe"}, {"fullName": "Doe, Ann"}],
+            "speakers": [{"first_name": "Bob", "last_name": "Roe", "affiliation": " Jozef  Stefan Institute (SI)"}, {"fullName": "Doe, Ann"}],
             "folders": [{"attachments": [
                 attached("jets.pdf"), attached("jets.pptx", PPTX), {"type": "link", "link_url": "https://arxiv.org/abs/2401.00001"},
             ]}],
@@ -550,12 +550,13 @@ def test_an_events_talks_come_with_their_titles_speakers_and_days():
     items, left = talks_of(WORKSHOP)
     day = {"date": "2026-11-09", "year": "2026"}  # of the event, for a talk without its own
     assert items == [
-        {"url": f"{IML}/attachments/1/jets.pdf", "title": "Jet tagging", "authors": ["Bob Roe", "Ann Doe"], "date": "2027-01-02", "year": "2027"},
-        {"url": f"{IML}/attachments/2/tracks.pptx", "title": "Tracking", "authors": ["Cy Poe"], **day},
-        {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], **day},
-        {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], **day},
-        {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], **day},
-    ]  # fmt: skip  # its PDFs, else its other files, else its page; a file of two talks, once
+        {"url": f"{IML}/attachments/1/jets.pdf", "title": "Jet tagging", "authors": ["Bob Roe", "Ann Doe"],
+         "affiliations": ["Jozef Stefan Institute (SI)", ""], "date": "2027-01-02", "year": "2027"},
+        {"url": f"{IML}/attachments/2/tracks.pptx", "title": "Tracking", "authors": ["Cy Poe"], "affiliations": [""], **day},
+        {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], "affiliations": [], **day},
+        {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], "affiliations": [], **day},
+        {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], "affiliations": [], **day},
+    ]  # fmt: skip  # its PDFs, else its other files, else its page; a file of two talks, once; its speakers' affiliations
     assert left == [
         "Nothing to read: no file and no abstract",
         "Quantized nets (CANCELLED): cancelled",

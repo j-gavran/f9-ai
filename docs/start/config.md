@@ -265,6 +265,7 @@ base of the users who add an Indico API token at `f9-ai login`.
 | `daily_skip` | `[]` | the titles of the branches of that category left out, such as `National and institute meetings` |
 | `daily_swarm` | `""` | the recurring swarm whose runs start with that import, at its times; given with `daily_category` |
 | `daily_topics` | `[]` | the topics of the knowledge base every talk of the import is filed under, such as `atlas` |
+| `daily_home` | `[]` | the affiliations, as Indico gives a speaker's, whose talks the run's list marks with 🎉 and lists first, accents and case aside, such as `Jozef Stefan Institute` |
 
 ## `gitlab`
 

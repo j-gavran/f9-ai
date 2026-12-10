@@ -8,12 +8,17 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from f9_ai.swarm.board import Board, BoardError
 
 SECONDS = 30.0  # for the server to answer
 POST_CHARS = 16000  # of one post at most, as the server takes 16383 by default: a longer report goes as several
 CHANNEL = re.compile(r"/([A-Za-z0-9_.-]+)/channels/([A-Za-z0-9_.-]+)/?")  # the path of a channel's link: team, name
+# An image of the knowledge base that a report shows, ![its caption](kb:DOCUMENT/FILE), such as a slide's page,
+# kb:DOC/pages/page-05.png: a mail carries it, a channel gets a link to its source, as a webhook posts no files.
+KB_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(kb:(\w[\w.-]*)/([\w./-]+)\)")
+PAGE = re.compile(r"(?:^|/)page-0*(\d+)\.png$")  # a page of a PDF, as its document keeps it: its number
 
 
 def report_text(board: Board, forum: str) -> str:
@@ -34,6 +39,33 @@ def report_text(board: Board, forum: str) -> str:
     if not accepted:
         return f"{title}\n\nIt ended with no final report."
     return "\n".join([title, "", "It ended with no final report. What it found:", "", *accepted])
+
+
+def kb_images(text: str) -> list[tuple[str, str]]:
+    """Return the images of the knowledge base that `text` shows, each as its document and file, once, in order."""
+    found: list[tuple[str, str]] = []
+    for _, doc, path in KB_IMAGE.findall(text):
+        if (doc, path) not in found:
+            found.append((doc, path))
+    return found
+
+
+def linked(text: str, sources: dict[str, str]) -> str:
+    """Return `text` with each image of the knowledge base as a link to the source of its document, `sources` gives
+    them, at its page when it is a page of a PDF; as its caption alone when its document has none.
+    """
+
+    def link(match: re.Match[str]) -> str:
+        caption, doc, path = match.groups()
+        source = sources.get(doc, "")
+        if not source:
+            return f"*{caption}*" if caption else ""
+        page = PAGE.search(path)
+        if page and urlsplit(source).path.lower().endswith(".pdf"):
+            source = f"{source}#page={int(page.group(1))}"
+        return f"[{caption or 'The image'}]({source})"
+
+    return KB_IMAGE.sub(link, text)
 
 
 def parts(text: str) -> list[str]:

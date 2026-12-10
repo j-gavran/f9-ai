@@ -8,6 +8,7 @@ each talk with the document it became.
 import json
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -147,6 +148,24 @@ class IndicoDaily:
         return [str(step["title"]) for step in path[below:]]
 
 
+HOME = "\N{PARTY POPPER}"  # the mark of a talk with a speaker of the group's own institute
+
+
+def plain(name: str) -> str:
+    """Return `name` without accents, in lower case, its words split by one space: a name as people write it."""
+    letters = unicodedata.normalize("NFKD", name)
+    return " ".join("".join(letter for letter in letters if not unicodedata.combining(letter)).lower().split())
+
+
+def is_home(item: dict[str, Any], settings: IndicoConfig) -> bool:
+    """Return whether talk `item` has a speaker of one of the affiliations of `settings.daily_home`."""
+    for affiliation in item.get("affiliations") or []:
+        for home in settings.daily_home:
+            if plain(home) in plain(affiliation):
+                return True
+    return False
+
+
 def index_text(
     day: str,
     title: str,
@@ -155,7 +174,8 @@ def index_text(
     ids: dict[str, str],
 ) -> str:
     """Return the list of `meetings` of `day` in category `title`, for a run's goal: by branch, each meeting with its
-    time and address, each talk of the day with a file with its speakers and the document `ids` gives it.
+    time and address, each talk of the day with a file with its speakers and the document `ids` gives it; the talks
+    of a speaker of the group's own institute marked HOME, and listed first too.
     """
     when = date.fromisoformat(day)
     files = sum(len(items) for _, _, items in meetings)
@@ -167,6 +187,19 @@ def index_text(
         f"{len(meetings)} meetings with {files} files of talks of that day. {len(ids)} of the files are in the "
         "knowledge base, as the documents named here; the others did not come.",
     ]
+    homes = []
+    for _, event, items in meetings:
+        for item in items:
+            if is_home(item, settings):
+                meeting = " ".join(str(event.get("title") or "").split())
+                homes.append(
+                    f"- {item['title']} ({', '.join(item['authors'])}), at {meeting}, {event.get('url') or ''}"
+                )
+    if homes:
+        lines += [
+            "", f"### Talks of speakers of {', '.join(settings.daily_home)} {HOME}", "",
+            f"The group's own: each is marked {HOME} in the list too.", *homes,
+        ]  # fmt: skip
     branch = None
     for found, event, items in meetings:
         if found != branch:
@@ -177,7 +210,8 @@ def index_text(
         lines += ["", f"**{' '.join(str(event.get('title') or '').split())}**, {at}, {event.get('url') or ''}"]
         for item in items:
             speakers = f" ({', '.join(item['authors'])})" if item["authors"] else ""
-            lines.append(f"- {item['title']}{speakers}: {ids.get(item['url'], 'not in the knowledge base')}")
+            mark = f" {HOME}" if is_home(item, settings) else ""
+            lines.append(f"- {item['title']}{speakers}{mark}: {ids.get(item['url'], 'not in the knowledge base')}")
         if not items:
             lines.append("- no files")
     return "\n".join(lines)

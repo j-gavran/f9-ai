@@ -23,6 +23,14 @@ CASES = [
         '<h4>Plan</h4><p>First line<br>second line</p><p>With <a href="#/p/12">#12</a> and snake_case_name.</p>',
     ),
     ("Task #3 waits for #4, as task #5 does.", '<p>Task #3 waits for <a href="#/p/4">#4</a>, as task #5 does.</p>'),
+    (  # an image of the knowledge base shows, with the reader's token, but not in code
+        'See ![The *plot* "x"](kb:pdf-x_1.2/pages/page-05.png), `![no](kb:a/b.png)` and ![up](kb:../x/../../y.png)',
+        '<p>See <a href="/api/knowledge/documents/pdf-x_1.2/raw?file=pages%2Fpage-05.png&amp;token=a-_k_-z" '
+        'target="_blank" rel="noopener"><img class="kb-image" '
+        'src="/api/knowledge/documents/pdf-x_1.2/raw?file=pages%2Fpage-05.png&amp;token=a-_k_-z" '
+        'alt="The *plot* &quot;x&quot;" title="The *plot* &quot;x&quot;"></a>, <code>![no](kb:a/b.png)</code> and '
+        "![up](kb:../x/../../y.png)</p>",  # no document is named ..
+    ),
     (
         "**bold**, `a_b < c`, _it_, *it2*, ~~gone~~ and **`load_crew`**",
         "<p><strong>bold</strong>, <code>a_b &lt; c</code>, <em>it</em>, <em>it2</em>, <del>gone</del> and "

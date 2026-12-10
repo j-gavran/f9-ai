@@ -22,8 +22,9 @@ from f9_ai.swarm import hub as hub_module
 from f9_ai.swarm import mail
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.hub import NotFound
+from f9_ai.swarm.knowledge import KnowledgeError
 from f9_ai.swarm.lifecycle import SwarmConfig
-from f9_ai.swarm.mattermost import POST_CHARS, Mattermost, parts, report_text
+from f9_ai.swarm.mattermost import POST_CHARS, Mattermost, kb_images, linked, parts, report_text
 from f9_ai.swarm.pool import Pool
 from f9_ai.swarm.powers import Forbidden
 from f9_ai.swarm.recurring import (
@@ -400,7 +401,7 @@ def test_a_final_report_goes_by_mail_as_its_markdown_and_as_html(board, monkeypa
     assert mail.report_mail(board.scope("bare"), "bare")[0] == "bare"  # no goal: the subforum's name
     Server.sent = []
     monkeypatch.setattr(mail.smtplib, "SMTP", Server)
-    mail.send(SwarmConfig(), "me@example.org", subject, text)
+    mail.send(SwarmConfig(), "me@example.org", subject, text, {})
     [message] = Server.sent
     assert (message["To"], message["Subject"], Server.reached) == ("me@example.org", subject, ("localhost", 25))
     assert message["From"].startswith("F9 AI <f9-ai@") and message.get_content_type() == "multipart/alternative"
@@ -417,6 +418,41 @@ def test_a_final_report_goes_by_mail_as_its_markdown_and_as_html(board, monkeypa
     assert '<td style="border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; text-align:right;">3</td>' in page
     for useless in ("$", "GPU-hours", "subscriber", "board", "F9 AI's website"):
         assert useless not in plain_part.get_content()  # the report alone
+
+
+def test_a_report_shows_an_image_of_the_knowledge_base_in_its_mail_and_links_its_source_on_the_channel(monkeypatch):
+    text = (
+        "# News\n\n![KAIROS: t0 within 60 ps](kb:pdf-talk/pages/page-05.png)\n\n![A figure](kb:arxiv-1/pages/page-02.png), "
+        "![gone](kb:pdf-gone/figures/a.png), ![again](kb:pdf-talk/pages/page-05.png) and ![](kb:pdf-gone/b.png)"
+    )
+    assert kb_images(text) == [
+        ("pdf-talk", "pages/page-05.png"), ("arxiv-1", "pages/page-02.png"), ("pdf-gone", "figures/a.png"),
+        ("pdf-gone", "b.png"),
+    ]  # fmt: skip  # each once
+    slides = "https://indico.cern.ch/event/1/attachments/2/3/kairos.pdf"
+    sources = {"pdf-talk": slides, "arxiv-1": "https://arxiv.org/abs/2611.00001", "pdf-gone": ""}
+    assert linked(text, sources) == (
+        f"# News\n\n[KAIROS: t0 within 60 ps]({slides}#page=5)\n\n[A figure](https://arxiv.org/abs/2611.00001), "
+        f"*gone*, [again]({slides}#page=5) and "
+    )  # at its page of a PDF, but not of a page that is not one; with no source, its caption alone
+    Server.sent = []
+    monkeypatch.setattr(mail.smtplib, "SMTP", Server)
+    png = b"\x89PNG\r\n\x1a\n the page"
+    mail.send(SwarmConfig(), "me@example.org", "News", text, {("pdf-talk", "pages/page-05.png"): (png, "image/png")})
+    [message] = Server.sent
+    plain, related = message.iter_parts()
+    assert plain.get_content().rstrip("\n") == (
+        "# News\n\n*KAIROS: t0 within 60 ps*\n\n*A figure*, *gone*, *again* and "
+    )  # the image is in the HTML
+    assert related.get_content_type() == "multipart/related"
+    page, image = related.iter_parts()
+    shown = page.get_content()
+    assert shown.count('<img src="cid:image-1@f9-ai"') == 2 and 'alt="KAIROS: t0 within 60 ps"' in shown
+    assert 'style="max-width: 100%; height: auto;"' in shown and "<em>gone</em>" in shown and "kb:" not in shown
+    assert (image["Content-ID"], image.get_content_type(), image.get_filename()) == (
+        "<image-1@f9-ai>", "image/png", "page-05.png"
+    )  # fmt: skip
+    assert image.get_content() == png
 
 
 class FakeMattermost(BaseHTTPRequestHandler):
@@ -677,11 +713,31 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
     assert 'data-action="send-again"' in master and "Send its last report again" not in found["owner"][0]
 
 
+class Shelf:
+    """A knowledge base of the tests with one talk, of slides of a PDF, and its page 5."""
+
+    def get(self, doc):
+        if doc != "pdf-talk":
+            raise KnowledgeError(f"The knowledge base has no document {doc}.")
+        return {"id": doc, "url": "https://indico.example/kairos.pdf"}
+
+    def raw(self, doc, path):
+        if (doc, path) != ("pdf-talk", "pages/page-05.png"):
+            raise KnowledgeError(f"{doc} has no image {path}.")
+        return b"png", "image/png"
+
+
 def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner, mattermost, monkeypatch):  # noqa: F811
     daemon, _, url = swarm
     daemon.mattermost, server = mattermost  # F9 AI's webhook on a Mattermost of the tests, never the real one
     sent = []  # and no mail server: the mails it would send
-    monkeypatch.setattr(daemon_module, "send", lambda settings, to, subject, text: sent.append((to, subject, text)))
+    images = []
+
+    def send(settings, to, subject, text, shown):
+        sent.append((to, subject, text))
+        images.append(shown)
+
+    monkeypatch.setattr(daemon_module, "send", send)
     link = f"{server}/ijs/channels/llm"
     monkeypatch.setattr(hub_module, "WAKE_TIMEOUT", 1.0)  # a closing run waits that long for its Admin's wake
     token, bob = runner.token, daemon.board.user_token("bob")
@@ -812,6 +868,17 @@ def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner,
         patched.setattr(daemon, "open_forums", lambda: {run})
         running = httpx.post(again, params={"token": carol}, json={"mail": True})
     assert running.status_code == 400 and "still runs" in running.json()["error"]
+    # A report that shows a slide of the knowledge base: the mails carry it, the channel links to it.
+    report = "# HEP ML papers\n\n![The plot](kb:pdf-talk/pages/page-05.png) ![gone](kb:pdf-gone/pages/page-01.png)"
+    board.set("report_post", str(board.post("admin", "report", "HEP ML papers", report, whole=True)))
+    monkeypatch.setattr(daemon, "knowledge", Shelf())
+    images.clear()
+    shown = httpx.post(again, params={"token": carol}, json={"channel": True, "mail": True}, timeout=60)
+    assert shown.status_code == 200, shown.text
+    assert FakeMattermost.posts[-1]["text"] == (
+        "# HEP ML papers\n\n[The plot](https://indico.example/kairos.pdf#page=5) *gone*"
+    )
+    assert images == [{("pdf-talk", "pages/page-05.png"): (b"png", "image/png")}] * 2  # to each subscriber
     edit = {**data, "title": "HEP ML papers", "times": [{"day": "monday", "at": "05:00"}]}
     address = f"{url}/api/recurring/hep-ml-papers/edit"
     assert httpx.post(address, params={"token": bob}, json=edit).status_code == 403

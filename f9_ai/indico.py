@@ -35,6 +35,7 @@ class IndicoConfig:
     daily_skip: list[str] = field(default_factory=list)  # the titles of its branches left out
     daily_swarm: str = ""  # the recurring swarm whose runs start with that import, at its times
     daily_topics: list[str] = field(default_factory=list)  # the topics of the knowledge base every talk gets
+    daily_home: list[str] = field(default_factory=list)  # affiliations whose speakers' talks the list marks
 
     def __post_init__(self) -> None:
         self.url = str(self.url).rstrip("/")
@@ -55,6 +56,9 @@ class IndicoConfig:
         if not isinstance(self.daily_topics, list):
             raise ValueError(f"indico.daily_topics is a list of topics, not {self.daily_topics!r}.")
         self.daily_topics = [str(topic).strip() for topic in self.daily_topics if str(topic).strip()]
+        if not isinstance(self.daily_home, list):
+            raise ValueError(f"indico.daily_home is a list of affiliations, not {self.daily_home!r}.")
+        self.daily_home = [" ".join(str(name).split()) for name in self.daily_home if str(name).strip()]
         if self.daily_category and not self.daily_category.isdigit():
             raise ValueError(f"indico.daily_category is the number of a category, not {self.daily_category!r}.")
         if bool(self.daily_category) != bool(self.daily_swarm):
@@ -123,6 +127,7 @@ def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
             person for person in talk.get("speakers") or talk.get("primaryauthors") or [] if isinstance(person, dict)
         ]
         authors = [name for name in (name_of(person) for person in people) if name]
+        affiliations = [" ".join(str(person.get("affiliation") or "").split()) for person in people]
         on = str((talk.get("startDate") or {}).get("date") or "")[:10] or day  # the talk's day, else its event's
         when = {"date": on, "year": on[:4]}
         attached = [
@@ -138,10 +143,20 @@ def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         chosen = pdfs or attached
         for found in chosen:
             name = title if len(chosen) == 1 else f"{title} ({found.get('filename')})"
-            items.append({"url": str(found["download_url"]), "title": name, "authors": authors, **when})
+            items.append(
+                {
+                    "url": str(found["download_url"]),
+                    "title": name,
+                    "authors": authors,
+                    "affiliations": affiliations,
+                    **when,
+                }
+            )
         if not chosen:
             if str(talk.get("description") or "").strip() and talk.get("url"):
-                items.append({"url": str(talk["url"]), "title": title, "authors": authors, **when})
+                items.append(
+                    {"url": str(talk["url"]), "title": title, "authors": authors, "affiliations": affiliations, **when}
+                )
             else:
                 left.append(f"{title}: no file and no abstract")
     unique = {item["url"]: item for item in reversed(items)}  # a file of two talks, once: the first's

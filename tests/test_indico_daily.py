@@ -24,7 +24,11 @@ from f9_ai.swarm.knowledge import KnowledgeError, Page
 from f9_ai.swarm.recurring import Schedules
 
 SETTINGS = IndicoConfig(
-    daily_category="6733", daily_skip=["National and institute meetings"], daily_swarm="news", daily_topics=["atlas"]
+    daily_category="6733",
+    daily_skip=["National and institute meetings"],
+    daily_swarm="news",
+    daily_topics=["atlas"],
+    daily_home=["Jozef Stefan Institute"],
 )
 DAY = "2026-12-08"
 ROOT = "https://indico.cern.ch"
@@ -47,11 +51,12 @@ def slides(event, name):
     return f"{ROOT}/event/{event}/contributions/1/attachments/2/3/{name}"
 
 
-def talk(event, title, day, at, name="", speaker=""):
+def talk(event, title, day, at, name="", speaker="", affiliation=""):
     """Return a contribution as Indico exports it: of `day` at `at`, with the file `name` if given."""
     files = [{"type": "file", "filename": name, "content_type": "application/pdf", "download_url": slides(event, name)}]
+    people = [{"fullName": speaker, "affiliation": affiliation}] if speaker else []
     return {
-        "title": title, "startDate": {"date": day, "time": at}, "speakers": [{"fullName": speaker}] if speaker else [],
+        "title": title, "startDate": {"date": day, "time": at}, "speakers": people,
         "folders": [{"attachments": files}] if name else [],
     }  # fmt: skip
 
@@ -65,13 +70,13 @@ def meeting(number, category, title, day, at, talks):
 
 EVENTS = [
     meeting(1756494, 18714, "Higgs and Di-Higgs  Plenary", DAY, "10:00:00", [
-        talk(1756494, "Introduction", DAY, "10:00:00", "intro.pdf", "Yang, Hongtao"),
+        talk(1756494, "Introduction", DAY, "10:00:00", "intro.pdf", "Yang, Hongtao", "Stefan University (DE)"),
         talk(1756494, "[HIGP Approval] VBF H->tautau", DAY, "10:30:00", "approval.pdf", "Doe, Ann"),
     ]),
     meeting(1761684, 2031, "IHEP ATLAS group meeting", DAY, "07:30:00", [talk(1761684, "News", DAY, "07:30:00", "a.pdf")]),
     meeting(1739400, 6848, "End-of-the-year physics workshop", "2026-12-07", "15:00:00", [
         talk(1739400, "Opening", "2026-12-07", "15:00:00", "old.pdf"),
-        talk(1739400, "Top quark summary", DAY, "09:00:00", "top.pdf", "Roe, Bob"),
+        talk(1739400, "Top quark summary", DAY, "09:00:00", "top.pdf", "Roe, Bob", "Jo\u017eef  Stefan Institute (SI)"),
     ]),
     meeting(1700000, 2636, "ATLAS Weekly", DAY, "14:00:00", [talk(1700000, "Management news", DAY, "14:00:00")]),
     meeting(1639365, 18714, "L1CT Weekly Meetings 2026", "2026-01-01", "08:00:00", [
@@ -146,10 +151,15 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
         "and institute meetings: 3 meetings with 3 files of talks of that day. 2 of the files are in the knowledge "
         "base, as the documents named here; the others did not come.",
         "",
+        "### Talks of speakers of Jozef Stefan Institute \N{PARTY POPPER}",
+        "",
+        "The group's own: each is marked \N{PARTY POPPER} in the list too.",
+        "- Top quark summary (Bob Roe), at End-of-the-year physics workshop, https://indico.cern.ch/event/1739400/",
+        "",
         "### ATLAS Collaboration Weeks",
         "",
         "**End-of-the-year physics workshop**, 2026-12-07, https://indico.cern.ch/event/1739400/",
-        f"- Top quark summary (Bob Roe): {ids[slides(1739400, 'top.pdf')]}",
+        f"- Top quark summary (Bob Roe) \N{PARTY POPPER}: {ids[slides(1739400, 'top.pdf')]}",
         "",
         "### ATLAS Weekly",
         "",
@@ -216,8 +226,14 @@ def test_the_daily_imports_settings_go_together():
         IndicoConfig(daily_category="6733", daily_swarm="news", daily_skip="National and institute meetings")
     with pytest.raises(ValueError, match=r"indico\.daily_topics is a list of topics, not 'atlas'"):
         IndicoConfig(daily_category="6733", daily_swarm="news", daily_topics="atlas")
-    found = IndicoConfig(daily_category=" 6733 ", daily_swarm="news", daily_skip=[" A ", ""], daily_topics=[" atlas "])
+    with pytest.raises(ValueError, match=r"indico\.daily_home is a list of affiliations"):
+        IndicoConfig(daily_category="6733", daily_swarm="news", daily_home="Jozef Stefan Institute")
+    found = IndicoConfig(
+        daily_category=" 6733 ", daily_swarm="news", daily_skip=[" A ", ""], daily_topics=[" atlas "],
+        daily_home=["  Jozef  Stefan ", " "],
+    )  # fmt: skip
     assert (found.daily_category, found.daily_skip, found.daily_topics) == ("6733", ["A"], ["atlas"])
+    assert found.daily_home == ["Jozef Stefan"]
 
 
 def test_a_master_turns_the_daily_import_on_and_off_on_the_master_page(master):  # noqa: F811
