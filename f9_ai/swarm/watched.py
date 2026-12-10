@@ -43,3 +43,42 @@ class WatchedLock:
                 f"{threading.current_thread().name} waited {waited:.1f} s for the lock of {self.name} and held it "
                 f"{held:.1f} s, from:\n{callers}"
             )
+
+
+class WatchedRLock:
+    """A reentrant lock, used in a `with` as a `threading.RLock`, that logs as WatchedLock does: the time from its
+    first acquire by a thread to its last release, once, when the thread no longer holds it.
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._lock = threading.RLock()
+        self._depth = 0  # of the thread that holds it: only that thread changes it
+        self._since = 0.0
+        self._waited = 0.0
+
+    def __enter__(self) -> "WatchedRLock":
+        start = time.monotonic()
+        self._lock.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            self._since = time.monotonic()
+            self._waited = self._since - start
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, value: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        self._depth -= 1
+        if self._depth:
+            self._lock.release()
+            return
+        held = time.monotonic() - self._since
+        waited = self._waited
+        self._lock.release()
+        if held > SLOW_LOCK or waited > SLOW_LOCK:
+            callers = "".join(traceback.format_stack(limit=CALLERS + 1)[:-1])
+            logger.warning(
+                f"{threading.current_thread().name} waited {waited:.1f} s for the lock of {self.name} and held it "
+                f"{held:.1f} s, from:\n{callers}"
+            )

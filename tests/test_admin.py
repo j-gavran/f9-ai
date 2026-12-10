@@ -227,7 +227,7 @@ def test_items_about_one_post_show_it_once(hub):
     )
 
 
-def test_nothing_of_the_briefing_is_cut_and_a_first_wake_reads_all_it_may_hire(hub, tmp_path):
+def test_nothing_of_the_briefing_is_cut_but_a_long_goal_after_the_first_wake_which_reads_all_it_may_hire(hub, tmp_path):
     goal = "Write the talk. " + "Each frame makes one point. " * 200  # most of what the briefing may hold
     hub.set_goal(ADMIN, goal)
     hub.post(WORKER, {"type": "blocker", "title": "No data", "body": "@admin where is it?"})
@@ -247,6 +247,11 @@ def test_nothing_of_the_briefing_is_cut_and_a_first_wake_reads_all_it_may_hire(h
     assert listing in text and listing.endswith("\nThe crew: no agent yet.")  # all of it, for the Admin that hires
     hub.set_notes(ADMIN, "The crew is hired.")
     assert "The crew works on" not in briefing(hub.crew)  # the ground is of the first wake
+    assert briefing(hub.crew).startswith(f"# Goal\n{goal}\n\n# State")  # a goal of a few pages stays whole
+    hub.set_goal(ADMIN, "Sum up the day. " + "A meeting of the day, with its talks. " * 400)
+    head = hub.board.get("goal")[: hub.crew.settings.admin_body_chars]
+    told = f"# Goal\n{head} ... (the whole goal: read_post #{hub.board.get('goal_post')})\n\n# State"
+    assert briefing(hub.crew).startswith(told)  # a longer one, read whole at the first wake: its head at later ones
 
 
 def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):

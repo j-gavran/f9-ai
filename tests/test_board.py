@@ -10,7 +10,7 @@ from f9_ai.swarm import board as board_module
 from f9_ai.swarm import watched
 from f9_ai.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
 from f9_ai.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
-from f9_ai.swarm.watched import WatchedLock
+from f9_ai.swarm.watched import WatchedLock, WatchedRLock
 
 
 @pytest.fixture
@@ -54,6 +54,20 @@ def test_a_long_hold_of_the_boards_lock_or_a_long_wait_for_it_is_logged_with_the
     assert re.search(
         r"waited 0\.[2-9] s for the lock of the board and held it 0\.0 s, from:\n(.*\n)*.*in test_a_long", caplog.text
     )
+
+
+def test_a_reentrant_watched_lock_logs_once_the_whole_hold_from_its_first_with_to_its_last(monkeypatch, caplog):
+    monkeypatch.setattr(watched, "SLOW_LOCK", 0.1)
+    lock = WatchedRLock("the knowledge base")
+    with lock, lock:
+        pass
+    assert "the lock of the knowledge base" not in caplog.text
+    with lock:
+        with lock:  # as a write that indexes its document again: long, but not yet the end of the hold
+            time.sleep(0.15)
+        time.sleep(0.06)
+    assert caplog.text.count("the lock of the knowledge base") == 1
+    assert re.search(r"waited 0\.0 s for the lock of the knowledge base and held it 0\.[2-9] s", caplog.text)
 
 
 def test_plurals_of_roles_and_counts():
