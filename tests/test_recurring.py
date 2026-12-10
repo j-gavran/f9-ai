@@ -1,6 +1,6 @@
 """Recurring swarms: the times they run at, their runs, each a subforum whose goal tells what the last run did, the
-Mattermost channel the final report of every run is posted to, and background swarms, which take only what no other
-swarm waits for.
+Mattermost channel the final report of every run is posted to, its subscribers, who get it by mail, and background
+swarms, which take only what no other swarm waits for.
 """
 
 import json
@@ -17,7 +17,9 @@ from test_daemon import ME, runner, swarm, wait_for  # noqa: F401  the fixtures
 from test_site import FRONT, run_front
 
 from f9_ai.config import load_config
+from f9_ai.swarm import daemon as daemon_module
 from f9_ai.swarm import hub as hub_module
+from f9_ai.swarm import mail
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.lifecycle import SwarmConfig
@@ -135,6 +137,18 @@ def test_a_run_is_named_by_its_time_and_its_goal_tells_what_the_last_run_did(loc
     assert goal.endswith("Its final report:\n\nFour papers: A, B, C and D.")
     assert "Its final report is its message to the group: it is posted as it stands to the group's chat" in goal
     assert "leave out post and task numbers, costs and how the swarm worked." in goal
+    assert "mail" not in goal
+    entry.subscribers = {ME: "me@example.org"}  # a subscriber too: the channel and the mail
+    both = run_goal(entry, last)
+    assert (
+        "group's chat channel on Mattermost, which renders Markdown, and mailed as it stands to the subscribers" in both
+    )
+    entry.form["mattermost"] = ""
+    entry.subscribers, entry.addresses = {}, ["list@example.org"]  # an address a master added: the mail alone
+    mailed = run_goal(entry, last)
+    assert "its message to the group: it is mailed as it stands to the subscribers of this recurring swarm" in mailed
+    assert "Mattermost" not in mailed and "leave out post and task numbers" in mailed
+    entry.form["mattermost"], entry.addresses = LINK, []
     cut = run_goal(entry, {**last, "report": "y" * 9000})
     assert cut.endswith("y ...") and cut.count("y") < 4000  # at most REPORT_CHARS of it
     assert "It left no final report." in run_goal(entry, {**last, "report": ""})
@@ -146,7 +160,7 @@ def test_a_recurring_swarm_has_a_name_of_its_own_and_its_times(board):
     schedules = Schedules(board, Opener(), lambda forum: None, set)
     for wrong, said in (
         ({"name": "Hep"}, "3 to 50"), ({"name": "x" * 51}, "3 to 50"), ({"times": []}, "Give the times"),
-        ({"name": "taken-name"}, "called taken-name already"),
+        ({"name": "taken-name"}, "called taken-name already"), ({"email": "me"}, "An email address"),
     ):  # fmt: skip
         with pytest.raises(BoardError, match=said):
             schedules.add(ME, {**FORM, **wrong}, {"taken-name"})
@@ -157,8 +171,10 @@ def test_a_recurring_swarm_has_a_name_of_its_own_and_its_times(board):
     assert "seat" not in form and "times" not in form and form["mattermost"] == LINK  # nobody plays a run's Admin
     assert load("not json") == [] and load('[{"name": "x"}]') == []  # what does not read is left out
     kept = json.loads(board.swarm_setting("recurring"))
-    kept[0]["subscribers"] = {ME: "me@example.org"}  # of the email subscriptions, before the channels
-    assert [entry.name for entry in load(json.dumps(kept))] == ["hep-ml-papers"]
+    del kept[0]["addresses"]  # as kept before masters added addresses: it reads, with none
+    kept[0]["subscribers"] = {ME: "me@example.org"}
+    [entry] = load(json.dumps(kept))
+    assert (entry.subscribers, entry.addresses) == ({ME: "me@example.org"}, [])
 
 
 def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local, board):
@@ -297,6 +313,110 @@ def test_its_owner_or_a_master_edits_it_from_its_next_run_on(local, board):
     assert details["form"]["title"] == "HEP ML papers" and details["channel"] == LINK
     with pytest.raises(NotFound):
         schedules.details("nothing")
+
+
+def test_any_user_subscribes_with_their_address_and_sees_only_their_own(board):
+    schedules = Schedules(board, Opener(), lambda forum: None, set)
+    schedules.add(ME, {**FORM, "email": "me@example.org"}, set())  # the address of the form subscribes its owner
+    assert "email" not in schedules.entries["hep-ml-papers"].form  # nor does a run get it: the subscribers do
+    schedules.subscribe("hep-ml-papers", "bob", " bob@example.org ")
+    schedules.subscribe("hep-ml-papers", "ana", "me@example.org")  # an address twice: one mail
+    assert schedules.subscribers("hep-ml-papers") == ["bob@example.org", "me@example.org"]
+    assert schedules.subscribed("bob") == {"hep-ml-papers": "bob@example.org"} and schedules.subscribed("carol") == {}
+    listing = schedules.listing()
+    assert listing[0]["subscribers"] == 2 and "@" not in json.dumps(listing)  # nobody sees the others' addresses
+    assert "addresses" not in schedules.details("hep-ml-papers")  # nor on its page, but a master
+    for wrong, said in ((" ", "Give the email address"), ("bob", "An email address")):
+        with pytest.raises(BoardError, match=said):
+            schedules.subscribe("hep-ml-papers", "bob", wrong)
+    with pytest.raises(NotFound):
+        schedules.subscribe("nothing", "bob", "bob@example.org")
+    schedules.subscribe("hep-ml-papers", "bob", None)
+    assert schedules.subscribed("bob") == {} and schedules.subscribers("hep-ml-papers") == ["me@example.org"]
+    assert Schedules(board, Opener(), lambda forum: None, set).subscribed(ME) == {"hep-ml-papers": "me@example.org"}
+
+
+def test_a_master_adds_and_removes_any_address(board):
+    schedules = Schedules(board, Opener(), lambda forum: None, set)
+    schedules.add(ME, FORM, set())
+    schedules.subscribe("hep-ml-papers", "bob", "bob@example.org")
+    assert schedules.add_address("hep-ml-papers", " list@example.org ") == "list@example.org"
+    schedules.add_address("hep-ml-papers", "list@example.org")  # once
+    schedules.add_address("hep-ml-papers", "bob@example.org")  # bob's too: one mail
+    assert schedules.subscribers("hep-ml-papers") == ["bob@example.org", "list@example.org"]
+    assert schedules.listing()[0]["subscribers"] == 2
+    assert schedules.details("hep-ml-papers", master=True)["addresses"] == [
+        {"address": "bob@example.org", "user": "bob"}, {"address": "list@example.org", "user": ""},
+    ]  # fmt: skip
+    for wrong, said in (("", "Give the email address"), ("list", "An email address")):
+        with pytest.raises(BoardError, match=said):
+            schedules.add_address("hep-ml-papers", wrong)
+    with pytest.raises(NotFound):
+        schedules.add_address("nothing", "list@example.org")
+    schedules.remove_address("hep-ml-papers", "bob@example.org")  # a user's subscription, and the master's address
+    assert schedules.subscribed("bob") == {} and schedules.subscribers("hep-ml-papers") == ["list@example.org"]
+    with pytest.raises(NotFound, match=r"go to no bob@example\.org"):
+        schedules.remove_address("hep-ml-papers", "bob@example.org")
+    schedules.remove_address("hep-ml-papers", "list@example.org")
+    kept = Schedules(board, Opener(), lambda forum: None, set)  # as the board keeps it
+    assert kept.subscribers("hep-ml-papers") == [] and kept.details("hep-ml-papers", master=True)["addresses"] == []
+
+
+class Server:
+    """An SMTP server of the tests: where it was reached, and the mails it took."""
+
+    sent: ClassVar[list] = []
+    reached: ClassVar[tuple] = ()
+
+    def __init__(self, host, port, timeout):
+        Server.reached = (host, port)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def send_message(self, message):
+        Server.sent.append(message)
+
+
+def test_a_final_report_goes_by_mail_as_its_markdown_and_as_html(board, monkeypatch):
+    forum = board.scope("hep-ml-papers-20261123-0600")
+    forum.set("goal_post", str(forum.post("admin", "goal", "New HEP ML papers", "Add them.", whole=True)))
+    report = (
+        "# HEP ML papers, **23** Nov &amp; more\n\n**4 new** <script>alert(1)</script>\n\n"
+        "- [A](https://arxiv.org/abs/2611.00001): why it matters\n- [bad](javascript:alert(1))\n\n"
+        "| Paper | Votes |\n|---|--:|\n| A | 3 |\n\n~~dropped~~"
+    )
+    forum.set("report_post", str(forum.post("admin", "report", "HEP ML papers", report, whole=True)))
+    subject, text = mail.report_mail(forum, "hep-ml-papers-20261123-0600")
+    assert subject == "HEP ML papers, 23 Nov & more"  # its heading, as plain text
+    assert text == report_text(forum, "hep-ml-papers-20261123-0600") == report  # what the channel gets, alone
+    plain = board.scope("plain")
+    plain.set("goal_post", str(plain.post("admin", "goal", "Find the bug", "Find it.", whole=True)))
+    plain.set("report_post", str(plain.post("admin", "report", "Final report", "It is in the loss.", whole=True)))
+    assert mail.report_mail(plain, "plain") == ("Find the bug", "**Find the bug**\n\nIt is in the loss.")
+    assert mail.report_mail(board.scope("bare"), "bare")[0] == "bare"  # no goal: the subforum's name
+    Server.sent = []
+    monkeypatch.setattr(mail.smtplib, "SMTP", Server)
+    mail.send(SwarmConfig(), "me@example.org", subject, text)
+    [message] = Server.sent
+    assert (message["To"], message["Subject"], Server.reached) == ("me@example.org", subject, ("localhost", 25))
+    assert message["From"].startswith("F9 AI <f9-ai@") and message.get_content_type() == "multipart/alternative"
+    plain_part, html_part = message.iter_parts()
+    assert plain_part.get_content_type() == "text/plain" and plain_part.get_content().rstrip("\n") == report
+    assert html_part.get_content_type() == "text/html"
+    page = html_part.get_content()
+    assert page.startswith("<!DOCTYPE html>") and "max-width: 760px" in page
+    assert "<h1>HEP ML papers, <strong>23</strong> Nov &amp; more</h1>" in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page and "<script>" not in page  # HTML of it shows as text
+    assert '<a href="https://arxiv.org/abs/2611.00001">A</a>: why it matters' in page
+    assert "[bad](javascript:alert(1))" in page and '<a href="javascript' not in page  # no link that runs a script
+    assert '<table style="border-collapse: collapse;' in page and "<s>dropped</s>" in page
+    assert '<td style="border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; text-align:right;">3</td>' in page
+    for useless in ("$", "GPU-hours", "subscriber", "board", "F9 AI's website"):
+        assert useless not in plain_part.get_content()  # the report alone
 
 
 class FakeMattermost(BaseHTTPRequestHandler):
@@ -447,14 +567,15 @@ def test_the_swarms_tab_shows_each_recurring_swarm_its_channel_and_its_owner_and
       const untilText = (when) => `at ${when}`;
       const forumLink = (forum) => `/f/${forum}/`;
       let front = {recurring: [{name: "hep-ml-papers", owner: "jang", title: "New HEP ML papers", when: "every day at 06:00",
-        paused: false, next: 99, last: "hep-ml-papers-20261122-0600", runs: 1, error: "", background: true,
+        paused: false, next: 99, last: "hep-ml-papers-20261122-0600", runs: 1, error: "", background: true, subscribers: 2,
         channel: "https://mattermost.web.cern.ch/ijs/channels/llm"}, {name: "quiet", owner: "ana", title: "Quiet", when: "every day at 07:00",
-        paused: true, next: null, last: "", runs: 0, error: "", background: false, channel: ""}]};
+        paused: true, next: null, last: "", runs: 0, error: "", background: false, channel: "", subscribers: 1}]};
     """
     )
     code = """(() => {
-      const card = (user, master) => { front = {...front, user, master}; return recurringCard(); };
-      return {ana: card("ana", false), owner: card("jang", false), master: card("carol", true)};
+      const card = (user, master, subscribed) => { front = {...front, user, master, subscribed}; return recurringCard(); };
+      return {ana: card("ana", false, {quiet: "ana@example.org"}), owner: card("jang", false, {}),
+        master: card("carol", true, undefined)};
     })()"""
     found = run_front(tmp_path, code, prelude=prelude)
     papers = {user: found[user].split('<div class="recurring">')[1] for user in found}  # hep-ml-papers, jang's
@@ -465,12 +586,19 @@ def test_the_swarms_tab_shows_each_recurring_swarm_its_channel_and_its_owner_and
     assert "every day at 06:00 &middot; next at 99 &middot; 1 run, the last" in papers["ana"]
     assert (
         ' &middot; reports to <a href="https://mattermost.web.cern.ch/ijs/channels/llm" target="_blank" '
-        'rel="noopener">~llm</a></div>' in papers["ana"]
+        'rel="noopener">~llm</a> &middot; 2 subscribers</div>' in papers["ana"]
     )
     assert (
         '<span class="pill">background</span>' in papers["ana"] and "reports to" not in found["ana"].split("Quiet")[1]
     )
-    assert "subscri" not in found["ana"] and "email" not in found["ana"]
+    assert "1 run, the last" in papers["ana"] and "~llm</a> &middot; 2 subscribers</div>" in papers["ana"]
+    assert (
+        'data-action="subscribe"' in papers["ana"] and 'type="email" placeholder="your email address"' in papers["ana"]
+    )
+    quiet = found["ana"].split("Quiet")[1]  # her own subscription, with her address alone
+    assert "Its reports go to ana@example.org" in quiet and 'data-action="unsubscribe"' in quiet
+    assert "1 subscriber</div>" in quiet and "ana@example.org" not in papers["ana"]
+    assert 'data-action="subscribe"' in found["master"].split("Quiet")[1]  # no subscription of theirs
     assert 'href="#/recurring/hep-ml-papers"' in papers["ana"]  # its page: its runs and goal, its owner's edit
 
 
@@ -481,13 +609,13 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     times = page[page.index("// A time of a recurring swarm") : page.index("// The times of the rows")]
     code = """(() => {
       const options = {title_chars: 300, budget_usd: 0, budget_gpu_hours: 0, time_limit_minutes: 0,
-        wrap_up_percent: 80, prompts: "config", runner: {host: "pc18"},
+        wrap_up_percent: 80, prompts: "config", runner: {host: "pc18"}, mail: true,
         mattermost: {url: "https://mattermost.web.cern.ch", team: "ijs"}};
       const values = {name: "hep-ml-papers", title: "New HEP ML papers", description: "Add <every> paper.", background: true,
         budget_usd: 2, time_limit_minutes: 120, times: [{day: "monday", at: "05:00"}, {day: "friday", at: "05:30"}],
         mattermost: "https://mattermost.web.cern.ch/ijs/channels/llm"};
       return {edit: swarmForm(options, values), fresh: swarmForm(options, null),
-        none: swarmForm({...options, mattermost: null}, null)};
+        none: swarmForm({...options, mattermost: null, mail: false}, null)};
     })()"""
     found = run_front(tmp_path, code, prelude=form + times)
     edit, fresh = found["edit"], found["fresh"]
@@ -497,12 +625,13 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     assert 'name="time_hours" type="number" min="0" step="0.25" value="2"' in edit
     assert '<option value="monday" selected>Every Monday</option>' in edit and 'value="05:30"' in edit
     assert 'name="repeat" checked disabled' in edit and "Save the changes" in edit
-    assert 'name="seat"' not in edit  # nobody plays its Admin
+    assert 'name="seat"' not in edit and 'name="email"' not in edit  # nobody plays its Admin; subscribers get mail
+    assert 'name="email" type="email" autocomplete="email"' in fresh and "subscribes you to the report" in fresh
     assert 'name="mattermost" type="url" value="https://mattermost.web.cern.ch/ijs/channels/llm"' in edit
     assert 'name="seat"' in fresh and "Open the subforum" in fresh and "readonly" not in fresh
     assert 'name="mattermost" type="url" value=""' in fresh and "a Mattermost channel of the team ijs" in fresh
     assert 'placeholder="https://mattermost.web.cern.ch/ijs/channels/name: empty for none"' in fresh
-    assert 'name="mattermost"' not in found["none"] and 'name="email"' not in fresh  # no account: no channel
+    assert 'name="mattermost"' not in found["none"] and 'name="email"' not in found["none"]  # no account, no mail
     assert '<div id="repeat-times" hidden>' in fresh
 
 
@@ -520,7 +649,8 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
       const swarmForm = (options, values) => `<form>${values.name} ${values.times.length}</form>`;
       const api = async (path) => path === "/api/new" ? {} : {name: "hep-ml-papers", owner: "jang", title: "New HEP ML papers",
         when: "every day at 06:00", paused: false, next: 99, runs: 0, channel: "https://mm/ijs/channels/llm", times: [{day: "day", at: "06:00"}],
-        form: {title: "New HEP ML papers", description: "Add <every> paper."}};
+        subscribers: 2, form: {title: "New HEP ML papers", description: "Add <every> paper."},
+        ...(front.master ? {addresses: [{address: "bob@example.org", user: "bob"}, {address: "list<x>@example.org", user: ""}]} : {})};
     """
     )
     code = """(async () => {
@@ -529,37 +659,64 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
     })()"""
     found = run_front(tmp_path, code, prelude=prelude)
     for user in ("owner", "master"):
-        assert "<form>hep-ml-papers 1</form>" in found[user][0] and found[user][1] == 1  # the form, mounted to save
+        assert "<form>hep-ml-papers 1</form>" in found[user][0] and found[user][1] == 2  # the form, mounted to save
     assert "You edit it as a master: its runs still open as jang" in found["master"][0]
     assert "as a master" not in found["owner"][0]
     assert "<form>" not in found["other"][0] and found["other"][1] == 0
     assert "Add &lt;every&gt; paper." in found["other"][0]  # its goal, read only
-    assert "0 runs reports to https://mm/ijs/channels/llm" in found["other"][0]
+    assert "0 runs reports to https://mm/ijs/channels/llm &middot; 2 subscribers" in found["other"][0]
+    master = found["master"][0]  # every address, to add or remove, which the owner and others do not see
+    assert "Its subscribers" in master and 'bob@example.org <span class="meta">bob\'s own</span>' in master
+    assert 'list&lt;x&gt;@example.org <span class="meta">added by a master</span>' in master
+    assert 'data-action="remove-address" data-address="bob@example.org"' in master
+    assert 'data-action="add-address"' in master
+    assert all("@example.org" not in found[user][0] for user in ("owner", "other"))
 
 
-def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, runner, mattermost, monkeypatch):  # noqa: F811
+def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner, mattermost, monkeypatch):  # noqa: F811
     daemon, _, url = swarm
     daemon.mattermost, server = mattermost  # F9 AI's webhook on a Mattermost of the tests, never the real one
+    sent = []  # and no mail server: the mails it would send
+    monkeypatch.setattr(daemon_module, "send", lambda settings, to, subject, text: sent.append((to, subject, text)))
     link = f"{server}/ijs/channels/llm"
     monkeypatch.setattr(hub_module, "WAKE_TIMEOUT", 1.0)  # a closing run waits that long for its Admin's wake
     token, bob = runner.token, daemon.board.user_token("bob")
     options = httpx.get(f"{url}/api/new", params={"token": token}).json()
-    assert options["mattermost"] == {"url": server, "team": "ijs"}
+    assert options["mattermost"] == {"url": server, "team": "ijs"} and options["mail"] is True
     times = [{"day": "thursday", "at": "12:00"}, {"day": "monday", "at": "13:00"}]
     long = f"{FORM['description']} {'Check each paper twice. ' * 900}".strip()  # a goal has no limit
-    data = {**FORM, "description": long, "times": times, "mattermost": link}
+    data = {**FORM, "description": long, "times": times, "mattermost": link, "email": "me@example.org"}
     made = httpx.post(f"{url}/api/recurring", params={"token": token}, json=data, timeout=60)
     assert made.status_code == 200, made.text
     assert made.json()["when"] == "every Thursday at 12:00 and every Monday at 13:00" and made.json()["channel"] == link
     front = httpx.get(f"{url}/api/front", params={"token": token}).json()
-    assert front["recurring"][0]["name"] == "hep-ml-papers" and "subscribed" not in front
-    for action, status in (("run", 403), ("pause", 403), ("delete", 403), ("subscribe", 404), ("fly", 404)):
+    assert front["recurring"][0]["name"] == "hep-ml-papers"
+    assert front["subscribed"] == {"hep-ml-papers": "me@example.org"}  # the form's address subscribes its owner
+    theirs = httpx.get(f"{url}/api/front", params={"token": bob}).json()
+    assert theirs["subscribed"] == {} and "me@example.org" not in json.dumps(theirs)  # nobody sees another's address
+    said = httpx.post(
+        f"{url}/api/recurring/hep-ml-papers/subscribe", params={"token": bob}, json={"email": "bob@example.org"}
+    )
+    assert said.status_code == 200, said.text
+    for action, status in (
+        ("run", 403), ("pause", 403), ("delete", 403), ("subscribe", 400), ("add-address", 403), ("fly", 404),
+    ):  # fmt: skip
         assert (
             httpx.post(f"{url}/api/recurring/hep-ml-papers/{action}", params={"token": bob}, json={}).status_code
             == status
         )
+    daemon.settings.masters = ["carol"]  # a master adds any address, which the masters' log keeps
+    carol = daemon.board.user_token("carol")
+    added = httpx.post(
+        f"{url}/api/recurring/hep-ml-papers/add-address", params={"token": carol}, json={"email": "list@example.org"}
+    )
+    assert added.status_code == 200 and {"address": "list@example.org", "user": ""} in added.json()["addresses"]
+    assert "F9 AI's master carol added list@example.org to the subscribers of the recurring swarm hep-ml-papers" in [
+        event["reason"] for event in daemon.board.events(limit=20)
+    ]
     for wrong, why in (
         ({"name": "Hep"}, "3 to 50"),
+        ({"name": "papers-4", "email": "me"}, "An email address"),
         ({"name": "papers-2", "mattermost": f"{server}/cern/channels/llm"}, "the channels of the team ijs alone"),
         ({"name": "papers-3", "mattermost": LINK}, "A channel's link is such as"),  # of another server
     ):
@@ -580,19 +737,30 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     assert [(item["background"], item["recurring"]) for item in listed if item["forum"] == run] == [
         (True, "hep-ml-papers")
     ]
+    assert "and mailed as it stands to the subscribers of this recurring swarm" in goal["body"]
     daemon.hubs[run].stop()
-    wait_for(lambda: len(FakeMattermost.posts) == 1, 30)
+    wait_for(lambda: len(FakeMattermost.posts) == 1 and len(sent) == 3, 30)
     [post] = FakeMattermost.posts
     assert post == {"channel": "llm", "text": "**New HEP ML papers**\n\nIt ended with no final report."}
     assert "The final report was posted to its Mattermost channel." in [
         event["reason"] for event in board.events_of(("mattermost",))
     ]
+    assert sorted(to for to, _, _ in sent) == ["bob@example.org", "list@example.org", "me@example.org"]  # one each
+    assert {(subject, text) for _, subject, text in sent} == {("New HEP ML papers", post["text"])}  # the same message
+    wait_for(lambda: board.events_of(("mail",)), 30)
+    assert [event["reason"] for event in board.events_of(("mail",))] == [
+        "The final report was mailed to 3 of 3 address(es)."
+    ]
     recurring = httpx.get(f"{url}/api/recurring", params={"token": token}).json()
     assert (recurring[0]["last"], recurring[0]["runs"]) == (run, 1)
     # A swarm that runs once posts its report to the channel its owner gave, and one without a channel nowhere.
     alone = {key: value for key, value in FORM.items() if key not in ("times", "seat")}
+    sent.clear()  # and mails it to the address its owner gave
     once = httpx.post(
-        f"{url}/api/forums", params={"token": token}, json={**alone, "name": "once", "mattermost": link}, timeout=60
+        f"{url}/api/forums",
+        params={"token": token},
+        json={**alone, "name": "once", "mattermost": link, "email": "me@example.org"},
+        timeout=60,
     )
     assert once.status_code == 200, once.text
     quiet = httpx.post(f"{url}/api/forums", params={"token": token}, json={**alone, "name": "quiet"}, timeout=60)
@@ -604,16 +772,27 @@ def test_a_recurring_swarm_of_the_website_posts_the_report_of_each_run(swarm, ru
     wait_for(lambda: "quiet" not in daemon.hubs, 30)
     assert FakeMattermost.posts[1]["text"].startswith("**New HEP ML papers**\n") and len(FakeMattermost.posts) == 2
     assert daemon.board.scope("quiet").events_of(("mattermost",)) == []
+    wait_for(lambda: len(sent) == 1, 30)
+    assert sent[0][0] == "me@example.org" and daemon.board.scope("quiet").events_of(("mail",)) == []
     details = httpx.get(f"{url}/api/recurring/hep-ml-papers", params={"token": bob}).json()  # its page
     assert details["form"]["title"] == "New HEP ML papers" and details["channel"] == link
+    assert details["subscribers"] == 3 and "@" not in json.dumps(details)  # but a master's view
+    theirs = httpx.get(f"{url}/api/recurring/hep-ml-papers", params={"token": carol}).json()
+    assert [each["address"] for each in theirs["addresses"]] == [
+        "bob@example.org",
+        "list@example.org",
+        "me@example.org",
+    ]
+    removed = httpx.post(
+        f"{url}/api/recurring/hep-ml-papers/remove-address", params={"token": carol}, json={"email": "bob@example.org"}
+    )
+    assert removed.status_code == 200 and daemon.schedules.subscribed("bob") == {}
     edit = {**data, "title": "HEP ML papers", "times": [{"day": "monday", "at": "05:00"}]}
     address = f"{url}/api/recurring/hep-ml-papers/edit"
     assert httpx.post(address, params={"token": bob}, json=edit).status_code == 403
     assert httpx.post(address, params={"token": token}, json={**edit, "times": []}).status_code == 400
     edited = httpx.post(address, params={"token": token}, json=edit, timeout=60)
     assert edited.status_code == 200 and edited.json()["when"] == "every Monday at 05:00"
-    daemon.settings.masters = ["carol"]  # a master edits anyone's, which stays its owner's
-    carol = daemon.board.user_token("carol")
     crew = {**CREW, "agents": [{"role": "worker", "model": "m", "count": 2}]}
     by_master = httpx.post(address, params={"token": carol}, json={**edit, "crew": crew}, timeout=60)
     assert by_master.status_code == 200 and by_master.json()["owner"] == edited.json()["owner"]

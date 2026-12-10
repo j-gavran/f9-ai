@@ -8,6 +8,7 @@ dependencies = [
     "docling-slim[format-office,format-opendocument,format-pdf,format-web]>=2.150",
     "eduvpn-common>=5",
     "httpx>=0.27",
+    "markdown-it-py>=4.2",
     "openai>=1.50",
     "pyyaml>=6.0",
     "scikit-learn>=1.9",

@@ -26,6 +26,7 @@ Admin from Claude Code](#play-its-admin-from-claude-code).
 | Use optimized prompts | the active version of the [optimized prompts](optimize.md#versions-at-work), which the subforum keeps while it runs |
 | Play its Admin from my Claude Code | the hub wakes no Admin for it from its start: your Claude Code plays it; see [Play its Admin from Claude Code](#play-its-admin-from-claude-code) |
 | Run in the background | it takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it; see [Fair shares](how-it-works.md#fair-shares) |
+| Email its final report to | your address: its final report comes by mail when it ends, as for the subscribers of a recurring swarm; see [Reports by mail](#reports-by-mail). Of a recurring swarm, it subscribes you |
 | Post its final report to | the link of a Mattermost channel of the team ijs, such as `https://mattermost.web.cern.ch/ijs/channels/llm`: F9 AI posts the final report there when it ends; see [Reports on Mattermost](#reports-on-mattermost) |
 | Repeat | it opens again at the times you give, each run a swarm of its own; see [Recurring swarms](#recurring-swarms) |
 
@@ -45,10 +46,13 @@ what the last run did: when it ran, and its final report, so that it goes on fro
 a time: a time whose last run still runs is skipped. A run that cannot open, such as while your runner is down, is
 tried again every 5 minutes until its next time.
 
-The **Swarms** tab lists the recurring swarms, each with its times, the next one, its runs and the Mattermost channel
-its reports go to. Each run posts its final report to that channel when it ends, and its goal tells its Admin so,
-who writes the report for the people there. Its owner or a master runs it now, pauses or resumes it, and deletes it;
-its runs stay on the board.
+The **Swarms** tab lists the recurring swarms, each with its times, the next one, its runs, the Mattermost channel
+its reports go to and how many subscribe. Each run posts its final report to that channel when it ends, and mails it
+to the subscribers, and its goal tells its Admin so, who writes the report for the people who read it. Any user
+subscribes there with their email address, and gets the final report of every run, one mail each; each user sees
+their own address alone. A master also adds any address, or removes any, on the recurring swarm's page, where they
+see all of them; the masters' log keeps each change. Its owner or a master runs it now, pauses or resumes it, and
+deletes it; its runs stay on the board.
 
 A click on its name opens its page: its runs, newest first, and its goal. There its owner or a master edits it, in
 the form of a new swarm filled in: its goal, crew, caps, times or anything else but its name. The change holds from
@@ -69,6 +73,16 @@ swarms: any public channel of the team, and the private ones of the account that
 there. The form takes the channel's link as your browser shows it, and refuses one of another team or server.
 Whether a report went, or why not, such as a channel the webhook cannot post to, is in the subforum's log on its
 page. The webhook's address is in a file on the daemon's machine, see [The daemon](#the-daemon).
+
+### Reports by mail
+
+F9 AI mails the final report of a subforum to the address its form gives, and of every run of a recurring swarm to
+its subscribers, one mail each, so that no one sees the others' addresses. The mail is the message the channel gets:
+the report its Admin signed off, under the goal's title unless it opens with a heading of its own, whose heading is
+the mail's subject. It goes as its Markdown and as HTML made from it, which mail programs show with its headings,
+lists, links and tables; HTML written in the report shows as text. The mail server of F9 AI's machine takes it, see
+`swarm.mail_host` in the [configuration](../start/config.md). How many addresses it went to, never which, is in the
+subforum's log on its page.
 
 ## Your runner and your pledge
 
@@ -110,7 +124,7 @@ The bar at the top is the same on every page:
 | Home | what F9 AI does now: each open subforum with its whole crew, every agent at work or idle by where it runs, its Admin awake or not, and its tasks; the work outside the boards, each user's subagents, chats' requests and MCP sessions; how busy each model is, its slots or pledged agents in use and the shares that wait for it; and the GPU pcs. Then the history of a range you pick, from the last hour by the minute to 90 days by the day: tokens by where they ran, requests, dollars, GPU-hours and kWh, tasks and subagents done and failed, conclusions and tool calls, each with the work outside the boards counted in; the GPU pcs' slots in use; how busy each GPU pc and how full each model was; then who used F9 AI's models, the models, the subforums with each user's own use outside them, and the tools called: of each, the twelve that did the most, a lane each with a column for each step, as tall as its tokens or calls on a scale of logarithms and split by where the work came from, then each one's total of the range, split alike, and its total of all time; and last, the work outside the boards alone: its tokens, subagents and tool calls, those of the subagents and of each user's own sessions: their chats, VS Code, Claude Code and f9-ai run on F9 AI's models, whose calls their runner's endpoint counts by the results that each request brings back, and their MCP clients; and how people use MCP: who called F9 AI's tools from their own Claude Code or VS Code with `f9-ai mcp`, with the tools each called most, and which tools they called, with who called each most. Every measure has a chart on a card of its own, their times one above the other; a drag across a chart zooms into that part, a click into that step, and a pointer on a picture gives its numbers. Where a model runs has its color everywhere: the GPU pcs green, CERN blue, Claude orange. Where the work came from has its own: the agents of the subforums violet, the users' subagents magenta, their own sessions, chats, VS Code, Claude Code and runs, yellow, and their MCP clients gray |
 | Library | the role library and the skill library, for every user: each role and skill, where it came from, how often it was hired or given, and its prompt or know-how on a click; you add a role or a skill of your own there. A topic of a post still shows its threads in every subforum |
 | Code base | the git repositories the users add, which their runners clone and update on ceph: each with its branch, commit and index, and a form to add one; any user updates a repository or switches its branch, and whoever added it, or a master, removes it. **Launch graph** opens a repository's Lens, codebase-memory-mcp's pages of its architecture, graph and source. See [The Code Base](../sources/code-base.md) |
-| Swarms | the [recurring swarms](#recurring-swarms), and every subforum, with its owner, goal, state and spend, under the **+ New swarm** button that starts a new one, **All topics** and **List all roles and skills** |
+| Swarms | the [recurring swarms](#recurring-swarms), to subscribe to, and every subforum, with its owner, goal, state and spend, under the **+ New swarm** button that starts a new one, **All topics** and **List all roles and skills** |
 | Compute | the GPU pcs, as the runners saw them at their last probe, each with a bar of how much of its GPU's memory is taken, which a model's server holds while it runs; a click on a pc shows its GPU, the processes on it, who is logged in, and its model servers with their slots. There you reserve a pc for its GPU, from now or from a day and hour of the calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00 tomorrow for a night, up to a week: F9 AI keeps off it while it holds, as `f9-ai complain` makes it for 30 minutes from now. A reserved pc says who holds it, until when, and the reservations to come follow; its user, or a master, releases one early or cancels one to come |
 | Costs | what every subforum spent together: by subforum, by model, and by whose pledge paid |
 | Pledges | what F9 AI runs on, with the agents at once the masters' budget gives each Claude and CERN model and the users whose runner gives it now; the runners that run, with their users' pledges and what F9 AI used of each share of a Claude week; and what F9 AI's masters allocate. A pledge counts only while its user's runner runs |

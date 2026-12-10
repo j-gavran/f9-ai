@@ -40,6 +40,9 @@ class SwarmConfig:
     mattermost_url: str = "https://mattermost.web.cern.ch"  # the server whose channels take final reports; "": none
     mattermost_team: str = "ijs"  # the team of F9 AI's incoming webhook there, whose channels it posts to; "": none
     mattermost_webhook_file: str = "mattermost.webhook"  # the file of the webhook's address, in the daemon's folder
+    mail_host: str = "localhost"  # the SMTP server that takes F9 AI's mail, such as the daemon pc's own; "": none
+    mail_port: int = 25
+    mail_from: str = ""  # the sender of F9 AI's mail; "" for f9-ai at the daemon's pc
     budget_usd: float = 0.0  # the default cap of a subforum's Claude spend: 0 for none
     budget_gpu_hours: float = 0.0  # the default cap of a subforum's GPU time: 0 for none
     notify_at: float = 0.8  # the share of a cap at which the Admin is told
@@ -109,6 +112,9 @@ class SwarmConfig:
             raise ValueError(f"swarm.mattermost_url is a server's https address, or empty, not {self.mattermost_url}.")
         self.mattermost_team = str(self.mattermost_team or "").strip()
         self.mattermost_webhook_file = str(self.mattermost_webhook_file or "").strip()
+        self.mail_host = str(self.mail_host or "").strip()
+        self.mail_port = int(self.mail_port)
+        self.mail_from = str(self.mail_from or "").strip()
         self.stall_minutes = float(self.stall_minutes)
         self.attempts = int(self.attempts)
         self.max_runs = int(self.max_runs)
