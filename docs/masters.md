@@ -39,6 +39,9 @@ alone. Its page shows, and refreshes as they change:
 - **Subscribers** of a recurring swarm: on its page, under Swarms, a master sees every address its reports are
   mailed to, those users subscribed with and those masters added, and adds or removes any, with no reason asked;
   the masters' log keeps each change. A user subscribes and unsubscribes themselves on the Swarms tab.
+- **Send again** the final report of a recurring swarm's last run, on its page: to the run's Mattermost channel, to
+  the swarm's subscribers of now, or both, as you tick; such as to mail a new subscriber the latest report without
+  posting it to the channel twice. The masters' log and the run's log keep it.
 - **Kill** a process: its runner kills it. The task it worked on goes to another agent, unless **Kill and cancel**
   cancelled it. A process of a subforum, or of a user's runner, can go all at once from the command line.
 - **Stop** a model server: a server runs as the user whose agent started it, so the daemon asks every runner that

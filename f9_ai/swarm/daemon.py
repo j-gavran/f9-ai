@@ -699,7 +699,8 @@ class Swarm:
     def recurring_action(self, user: str, name: str, action: str, data: dict[str, Any]) -> dict[str, Any]:
         """Do `action` to recurring swarm `name` for `user`: run it now, pause, resume, edit with the form `data` or
         delete it, which its owner or a master does; subscribe them, any user, with the address `data` gives, or
-        unsubscribe them; or, for a master, add or remove the address `data` gives, which the masters' log keeps.
+        unsubscribe them; or, for a master, add or remove the address `data` gives, or send the final report of its
+        last run again, to its channel or its subscribers as `data` says, which the masters' log keeps.
         """
         found: dict[str, Any]
         master = self.is_master(user)
@@ -728,9 +729,17 @@ class Swarm:
                 self.schedules.remove_address(name, address)
                 self.master.record(user, f"removed {address} from the subscribers of the recurring swarm {name}")
             found = {"recurring": name, "addresses": self.schedules.details(name, master=True)["addresses"]}
+        elif action == "send-again":
+            if not master:
+                raise Forbidden("Only a master sends the final report of a recurring swarm again.")
+            found = {
+                "recurring": name,
+                "said": self.send_again(name, user, bool(data.get("channel")), bool(data.get("mail"))),
+            }
         else:
             raise NotFound(
-                f"A recurring swarm runs now, pauses, resumes, is edited, deleted or subscribed to: not {action}."
+                f"A recurring swarm runs now, pauses, resumes, is edited, deleted, subscribed to or sent again: not "
+                f"{action}."
             )
         self.show_now()
         return found
@@ -759,14 +768,14 @@ class Swarm:
         self.post_report(forum)
         self.mail_report(forum)
 
-    def post_report(self, forum: str) -> None:
+    def post_report(self, forum: str) -> str:
         """Post the final report of subforum `forum`, which closed, to the Mattermost channel it was given, if any;
-        its log says whether it went.
+        its log says whether it went, as does what this returns: "" when it has no channel.
         """
         board = self.board.scope(forum)
         channel = board.get("mattermost")
         if not channel:
-            return
+            return ""
         try:
             count = self.mattermost.post(channel, report_text(board, forum))
         except (OSError, BoardError) as e:
@@ -778,10 +787,12 @@ class Swarm:
             )
             logger.info(f"Subforum {forum}: {said}")
         board.log("mattermost", "hub", "swarm", said)
+        return said
 
-    def mail_report(self, forum: str) -> None:
+    def mail_report(self, forum: str) -> str:
         """Mail the final report of subforum `forum`, which closed, to the address its owner gave it, and to the
-        subscribers of the recurring swarm it is a run of; its log says to how many it went, never to whom.
+        subscribers of the recurring swarm it is a run of; its log says to how many it went, never to whom, as does
+        what this returns: "" when it has no address, or F9 AI no mail server.
         """
         board = self.board.scope(forum)
         recurring = board.get("recurring")
@@ -789,7 +800,7 @@ class Swarm:
         if board.get("email"):
             addresses.add(board.get("email"))
         if not addresses or not self.config.swarm.mail_host:
-            return
+            return ""
         subject, text = report_mail(board, forum)
         sent = 0
         for address in sorted(addresses):  # one mail each: no subscriber sees the others' addresses
@@ -801,6 +812,27 @@ class Swarm:
         said = f"The final report was mailed to {sent} of {len(addresses)} address(es)."
         board.log("mail", "hub", "swarm", said)
         logger.info(f"Subforum {forum}: {said}")
+        return said
+
+    def send_again(self, name: str, master: str, channel: bool, mail: bool) -> list[str]:
+        """Post the final report of the last run of recurring swarm `name` to the run's channel again, if `channel`,
+        and mail it to the swarm's subscribers of now, if `mail`, as `master` asks; the masters' log keeps it. Return
+        what each did.
+        """
+        forum = str(self.schedules.details(name)["last"] or "")
+        if not forum or forum not in self.board.forums():
+            raise NotFound(f"Recurring swarm {name} has no run whose report could go again.")
+        if forum in self.open_forums():
+            raise BoardError(f"Its last run, {forum}, still runs: its report goes when it ends.")
+        if not channel and not mail:
+            raise BoardError("Say where the report goes again: to its channel, to its subscribers, or both.")
+        said = []
+        if channel:
+            said.append(self.post_report(forum) or "Its last run has no Mattermost channel.")
+        if mail:
+            said.append(self.mail_report(forum) or "It has no subscribers, or F9 AI no mail server.")
+        self.master.record(master, f"sent the final report of {forum} again", " ".join(said), forum)
+        return said
 
     def taken_names(self) -> set[str]:
         """Return the names no new subforum may have: those of the subforums the board has or had, and of the folders

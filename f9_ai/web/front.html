@@ -1451,12 +1451,13 @@ async function viewRecurring(name) {
   }
   const values = {...found.form, name: found.name, times: found.times};
   mounts.push(() => mountAddresses(name));
+  mounts.push(() => mountSendAgain(name));
   mounts.push(() => mountSwarmForm(options, values, async (body) => {
     await api(`/api/recurring/${encodeURIComponent(name)}/edit`, body);
     return `#/recurring/${encodeURIComponent(name)}`;
   }));
   const whose = mine ? "" : ` You edit it as a master: its runs still open as ${esc(found.owner)}, in their folder, on their runner.`;
-  return `${head}${addressesCard(found.addresses)}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.${whose}</div></div>
+  return `${head}${addressesCard(found.addresses)}${sendAgainCard(found)}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.${whose}</div></div>
     ${swarmForm(options, values)}`;
 }
 
@@ -1468,6 +1469,38 @@ function addressesCard(addresses) {
   return `<div class="card recurring-addresses"><h3>Its subscribers</h3><div class="meta">As a master, you see every address its reports are mailed to, and add or remove any; each user sees their own alone.</div>
     ${rows || '<div class="meta">None yet.</div>'}
     <div class="inline"><input type="email" placeholder="an email address" autocomplete="off"> <button type="button" data-action="add-address">Add</button> <span class="hint said"></span></div></div>`;
+}
+
+// The final report of its last run, sent again by a master: to the run's channel, to its subscribers of now, or both.
+function sendAgainCard(found) {
+  if (!found.addresses) return "";
+  if (!found.last) return `<div class="card send-again"><h3>Send its last report again</h3><div class="meta">It has no run yet.</div></div>`;
+  const where = [["channel", "to its channel", found.channel], ["mail", `to its ${plural(found.subscribers, "subscriber")}`, found.subscribers]]
+    .filter(([, , given]) => given)
+    .map(([key, label]) => `<label class="inline"><input type="checkbox" data-to="${key}"> ${label}</label>`).join(" ");
+  return `<div class="card send-again"><h3>Send its last report again</h3><div class="meta">The final report of ${esc(found.last)}, as it went when the run ended: mail it to a new subscriber without posting it twice.</div>
+    ${where ? `<div class="inline">${where} <button type="button" data-action="send-again">Send again</button> <span class="hint said"></span></div>` : '<div class="meta">It has no channel and no subscribers.</div>'}</div>`;
+}
+
+function mountSendAgain(name) {
+  const card = document.querySelector(".send-again");
+  const button = card && card.querySelector("button[data-action=send-again]");
+  if (!button) return;
+  for (const box of card.querySelectorAll("input[type=checkbox]")) box.addEventListener("change", () => { editing = true; });
+  button.addEventListener("click", async () => {
+    const to = (key) => Boolean(card.querySelector(`input[data-to=${key}]`)?.checked);
+    const said = card.querySelector(".said");
+    button.disabled = true;
+    try {
+      const answer = await api(`/api/recurring/${encodeURIComponent(name)}/send-again`, {channel: to("channel"), mail: to("mail")});
+      said.textContent = answer.said.join(" ");
+    } catch (error) {
+      said.innerHTML = `<span class="error">${esc(error.message)}</span>`;
+    } finally {
+      button.disabled = false;
+      editing = false;
+    }
+  });
 }
 
 function mountAddresses(name) {
