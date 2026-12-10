@@ -649,7 +649,7 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
       const swarmForm = (options, values) => `<form>${values.name} ${values.times.length}</form>`;
       const api = async (path) => path === "/api/new" ? {} : {name: "hep-ml-papers", owner: "jang", title: "New HEP ML papers",
         when: "every day at 06:00", paused: false, next: 99, runs: 0, channel: "https://mm/ijs/channels/llm", times: [{day: "day", at: "06:00"}],
-        subscribers: 2, form: {title: "New HEP ML papers", description: "Add <every> paper."},
+        subscribers: 2, last: "hep-ml-papers-20261123-0600", form: {title: "New HEP ML papers", description: "Add <every> paper."},
         ...(front.master ? {addresses: [{address: "bob@example.org", user: "bob"}, {address: "list<x>@example.org", user: ""}]} : {})};
     """
     )
@@ -658,8 +658,8 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
       return {owner: await page("jang", false), master: await page("carol", true), other: await page("ana", false)};
     })()"""
     found = run_front(tmp_path, code, prelude=prelude)
-    for user in ("owner", "master"):
-        assert "<form>hep-ml-papers 1</form>" in found[user][0] and found[user][1] == 2  # the form, mounted to save
+    for user, mounted in (("owner", 3), ("master", 3)):
+        assert "<form>hep-ml-papers 1</form>" in found[user][0] and found[user][1] == mounted  # the form, to save
     assert "You edit it as a master: its runs still open as jang" in found["master"][0]
     assert "as a master" not in found["owner"][0]
     assert "<form>" not in found["other"][0] and found["other"][1] == 0
@@ -671,6 +671,10 @@ def test_its_page_gives_its_owner_and_a_master_the_form_and_others_its_goal(tmp_
     assert 'data-action="remove-address" data-address="bob@example.org"' in master
     assert 'data-action="add-address"' in master
     assert all("@example.org" not in found[user][0] for user in ("owner", "other"))
+    assert "Send its last report again" in master and "The final report of hep-ml-papers-20261123-0600" in master
+    assert '<input type="checkbox" data-to="channel"> to its channel' in master
+    assert '<input type="checkbox" data-to="mail"> to its 2 subscribers' in master
+    assert 'data-action="send-again"' in master and "Send its last report again" not in found["owner"][0]
 
 
 def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner, mattermost, monkeypatch):  # noqa: F811
@@ -787,6 +791,27 @@ def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner,
         f"{url}/api/recurring/hep-ml-papers/remove-address", params={"token": carol}, json={"email": "bob@example.org"}
     )
     assert removed.status_code == 200 and daemon.schedules.subscribed("bob") == {}
+    # A master sends the last run's report again: to its channel, to its subscribers of now, or both.
+    again = f"{url}/api/recurring/hep-ml-papers/send-again"
+    posts, mails = len(FakeMattermost.posts), len(sent)
+    assert httpx.post(again, params={"token": bob}, json={"channel": True, "mail": True}).status_code == 403
+    assert httpx.post(again, params={"token": token}, json={"channel": True}).status_code == 403  # its owner too
+    nowhere = httpx.post(again, params={"token": carol}, json={})
+    assert nowhere.status_code == 400 and "Say where" in nowhere.json()["error"]
+    mailed = httpx.post(again, params={"token": carol}, json={"mail": True}, timeout=60)
+    assert mailed.status_code == 200 and mailed.json()["said"] == ["The final report was mailed to 2 of 2 address(es)."]
+    assert len(FakeMattermost.posts) == posts and sorted(to for to, _, _ in sent[mails:]) == [
+        "list@example.org", "me@example.org",
+    ]  # fmt: skip
+    posted = httpx.post(again, params={"token": carol}, json={"channel": True}, timeout=60)
+    assert posted.json()["said"] == ["The final report was posted to its Mattermost channel."]
+    assert FakeMattermost.posts[-1] == post and len(FakeMattermost.posts) == posts + 1 and len(sent) == mails + 2
+    told = f"F9 AI's master carol sent the final report of {run} again: The final report was posted"
+    assert any(event["reason"].startswith(told) for event in board.events(limit=20))  # in the run's log too
+    with monkeypatch.context() as patched:
+        patched.setattr(daemon, "open_forums", lambda: {run})
+        running = httpx.post(again, params={"token": carol}, json={"mail": True})
+    assert running.status_code == 400 and "still runs" in running.json()["error"]
     edit = {**data, "title": "HEP ML papers", "times": [{"day": "monday", "at": "05:00"}]}
     address = f"{url}/api/recurring/hep-ml-papers/edit"
     assert httpx.post(address, params={"token": bob}, json=edit).status_code == 403
