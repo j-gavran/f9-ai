@@ -19,7 +19,8 @@ not shown, and goes to the trash when the daemon starts, with a line in `log.jso
 
 ```
 knowledge_base/
-  INDEX.md                  one line per document: its folder, date, kind, title and first line
+  INDEX.md                  one line per document: its folder, date, kind, title and first line; written
+                            half a minute after a change, once for all the changes meanwhile
   log.jsonl                 who added, summarized or removed what, when, from which subforum, and why
   documents/<id>/
     meta.json               title, authors, abstract, year, date, source, address, the user who added it, its topics

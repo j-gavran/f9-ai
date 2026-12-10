@@ -1205,8 +1205,8 @@ def state_lines(crew: Crew) -> list[str]:
 
 
 def briefing(crew: Crew) -> str:
-    """Return the Admin's briefing, whole: nothing in it is cut. The hub's facts, which it writes itself: the goal
-    and the state; everything that waits for the Admin's decision, with the post, the check of its work and the
+    """Return the Admin's briefing. The hub's facts, which it writes itself: the goal, whole at the first wake and,
+    when long, its head after it, as read_post gives it whole; and the state; everything that waits for the Admin's decision, with the post, the check of its work and the
     title of every review; what the deputy accepted; its notes; and the crew, with the room to hire. What the agents
     wrote, the posts and reviews of the items and the deputy's reasons, the scribe summarizes before a wake; what it
     did not, the briefing holds whole. The roles it may hire are in it while the crew is empty; the crew tool lists
@@ -1216,7 +1216,11 @@ def briefing(crew: Crew) -> str:
     since = float(board.get("admin_handled", "0"))
     note = board.get("brief_note")
     covered = set(json.loads(board.get("brief_covers") or "[]")) if note else set()
-    lines = ["# Goal", board.get("goal"), "", "# State", *state_lines(crew)]
+    goal = board.get("goal")
+    limit = crew.settings.admin_body_chars
+    if board.get("admin_notes") and len(goal) > limit:  # read at the first wake: each wake costs what it reads
+        goal = f"{goal[:limit]} ... (the whole goal: read_post #{board.get('goal_post')})"
+    lines = ["# Goal", goal, "", "# State", *state_lines(crew)]
     work = briefing_lines(crew.graph(), crew.held())
     if work:
         lines += ["", "# The work, by area: graph_frontier gives all of it, graph_node a piece", *work]

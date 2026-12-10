@@ -6,6 +6,8 @@ import json
 import sqlite3
 import struct
 import tarfile
+import threading
+import time
 from urllib.parse import quote
 
 import httpx
@@ -134,6 +136,7 @@ def test_an_arxiv_paper_comes_with_its_tex_and_without_its_figures(kb, web):
     assert text.startswith("# Charm at the LHC\n\nA. Author, B. Author\n\n## Abstract")
     assert "charm Yukawa coupling." in text and "a comment" not in text and "secretmacros" not in text
     assert folder.stat().st_mode & 0o777 == 0o755 and (folder / "text.md").stat().st_mode & 0o777 == 0o644
+    kb.flush_index()  # written by itself out of the lock, a while after the change
     assert (
         "[arxiv-2401.00001](documents/arxiv-2401.00001/) 2024 (arxiv) Charm at the LHC"
         in (kb.folder / "INDEX.md").read_text()
@@ -674,6 +677,56 @@ def test_a_search_keeps_to_a_topic_and_a_find_to_the_passages_of_one_document(kb
     assert by_meaning and all(item["snippet"] for item in by_meaning)  # its own passages, by meaning alone
     with pytest.raises(KnowledgeError, match="No document"):
         kb.find("arxiv-9999.99999", "muons")
+
+
+def test_a_search_of_the_whole_base_by_meaning_waits_for_no_write_and_index_md_is_written_once_later(kb, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "INDEX_WAIT", 1.0)
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    owners = {chunk: doc for doc in (paper, other) for chunk in _chunks_of(kb, doc)}
+    directions = {paper: (1.0, 0.0, 0.0), other: (0.0, 1.0, 0.0)}
+    kb.store_vectors([(chunk, vector(*directions[owners[chunk]])) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert kb._db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"  # a reader reads beside the writer
+    held, done = threading.Event(), threading.Event()
+
+    def write():  # as a write that takes long, such as files on a slow shared disk
+        with kb._lock:
+            held.set()
+            done.wait(10)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    held.wait(5)
+    try:
+        start = time.monotonic()
+        near = kb._nearest(vector(1.0, 0.0, 0.0), 2)
+        assert time.monotonic() - start < 2 and [owners[chunk] for chunk in near] == [paper, paper]
+    finally:
+        done.set()
+        writer.join(5)
+    assert kb.search("", vector=vector(0.0, 1.0, 0.0))[0]["id"] == other  # the whole search, with its locked parts
+    # INDEX.md: written out of the lock, once for all the changes of a while.
+    kb.flush_index()
+    if kb._index_writer is not None:
+        kb._index_writer.join(10)
+    written = []
+    text_of = kb._index_text
+
+    def counted_text():
+        written.append(1)
+        return text_of()
+
+    monkeypatch.setattr(kb, "_index_text", counted_text)
+    kb.edit(paper, {"title": "Charm, again"}, "A test.", "jang")
+    kb.edit(other, {"title": "Bottom, again"}, "A test.", "jang")
+    assert "Charm, again" not in (kb.folder / "INDEX.md").read_text()  # not yet
+    assert kb._index_writer is not None
+    kb._index_writer.join(10)
+    index = (kb.folder / "INDEX.md").read_text()
+    assert "Charm, again" in index and "Bottom, again" in index and written == [1]
+    kb.edit(paper, {"title": "Charm, at last"}, "A test.", "jang")
+    kb.close()  # what lags is written as the base closes
+    assert "Charm, at last" in (kb.folder / "INDEX.md").read_text()
 
 
 def test_a_search_keeps_to_a_kind_and_a_time_lists_without_a_query_and_reranks_the_best_passages(kb):
@@ -1672,6 +1725,7 @@ def test_a_date_is_a_day_a_month_or_a_year_and_its_year_follows_it(kb, web, tmp_
     assert line["changes"] == {"date": [None, "2026-11-19"], "year": [None, "2026"]}
     [row] = kb.documents()["documents"]
     assert (row["date"], row["year"]) == ("2026-11-19", "2026")
+    kb.flush_index()
     assert f"[{doc}](documents/{doc}/) 2026-11-19 (web) TTree::Draw is slow" in (kb.folder / "INDEX.md").read_text()
     assert [hit["date"] for hit in kb.search("branch")] == ["2026-11-19"]
     assert [node.get("date") for node in kb.graph()["nodes"] if node["id"] == doc] == ["2026-11-19"]

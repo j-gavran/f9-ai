@@ -18,6 +18,7 @@ import io
 import ipaddress
 import json
 import os
+import queue
 import re
 import shutil
 import socket
@@ -28,8 +29,9 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,7 @@ from f9_ai.compute import docling
 from f9_ai.indico import ACCESS_KEY, SSO_HOSTS, IndicoConfig, event_of, talks_of
 from f9_ai.log import logger
 from f9_ai.swarm import layout
+from f9_ai.swarm.watched import WatchedRLock
 
 ARXIV_API = "https://export.arxiv.org/api/query"
 ARXIV_SOURCE = "https://arxiv.org/e-print/{id}"
@@ -100,6 +103,7 @@ FUSION = 60  # the constant of reciprocal rank fusion
 NEAREST = 4096  # passages the vector index gives at most: the nearest of the whole base, of which a topic keeps its own
 EXACT_DOCS = 30  # a topic of at most this many documents has each of its passages measured against the query
 FIND = 5  # passages of one document that a find gives
+INDEX_WAIT = 30.0  # seconds from a change of the documents to the write of INDEX.md, for all changes meanwhile
 RERANK_DOCS = 20  # documents a search finds whose passages the reranking model scores, the best of the two ways first
 SEARCH_KINDS = (*KINDS, "talk")  # of the documents a search keeps: a talk is one of an Indico, of any kind
 SEARCH_SORTS = ("relevance", "newest", "added")  # how a search orders the documents it gives
@@ -985,7 +989,7 @@ class Knowledge:
         self.through_indico = through_indico
         self.indico = indico  # the Indico whose events' addresses add every talk of them
         self.imports: dict[str, threading.Thread] = {}  # the events of Indico whose talks are being added, by number
-        self._lock = threading.RLock()
+        self._lock = WatchedRLock("the knowledge base")  # the log names a long hold of it, or a long wait
         self._arxiv_lock = threading.Lock()
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
@@ -997,10 +1001,19 @@ class Knowledge:
         self.owner_of = owner_of  # the user who owns a subforum: what its agents add, they add for that user
         self.uses_docling = uses_docling  # whether Docling writes the text of the documents without a TeX source
         self.version = 0
+        self._path = index
         self._db = sqlite3.connect(index, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         index.chmod(0o600)
+        # Connections that only read, for the search of the whole base by meaning, which takes seconds: it runs
+        # beside the writes and the other reads, without the lock, as the index keeps a log of its writes (WAL).
+        self._readers: queue.SimpleQueue[sqlite3.Connection] = queue.SimpleQueue()
+        self._index_stale = False  # INDEX.md lags the index: its writer writes it, out of the lock
+        self._index_writer: threading.Thread | None = None
+        self._index_file_lock = threading.Lock()  # one write of INDEX.md at a time
+        self._closed = threading.Event()  # wakes the writer of INDEX.md, to end
         with self._lock:
+            self._db.execute("PRAGMA journal_mode = WAL")
             self._db.executescript(SCHEMA)
             columns = {row[1] for row in self._db.execute("PRAGMA table_info(documents)")}
             if "user" not in columns:  # an index from before the users were kept: fill_users names them
@@ -1025,9 +1038,35 @@ class Knowledge:
         return True
 
     def close(self) -> None:
-        """Close the index."""
+        """Write INDEX.md if it lags, and close the index."""
+        self._closed.set()
+        self.flush_index()
         with self._lock:
+            while True:
+                try:
+                    self._readers.get_nowait().close()
+                except queue.Empty:
+                    break
             self._db.close()
+
+    @contextmanager
+    def _reader(self) -> Iterator[sqlite3.Connection]:
+        """Lend a connection that only reads the index, with its vectors, to one thread: one that waits, or a new one."""
+        try:
+            db = self._readers.get_nowait()
+        except queue.Empty:
+            db = sqlite3.connect(f"file:{self._path}?mode=ro", uri=True, check_same_thread=False)
+            db.row_factory = sqlite3.Row
+            if self.vectors:
+                import sqlite_vec  # loaded already: the index has its vectors
+
+                db.enable_load_extension(True)
+                sqlite_vec.load(db)
+                db.enable_load_extension(False)
+        try:
+            yield db
+        finally:
+            self._readers.put(db)
 
     # Adding, summarizing and removing: the folder first, then the index, and the log of who did what.
 
@@ -1656,7 +1695,7 @@ class Knowledge:
                 )
             else:
                 self._db.execute("DELETE FROM reading WHERE doc = ?", (doc,))  # such as one that has its TeX now
-            self._write_index()
+            self._index_changed()
             return self.get(doc)
 
     # Docling, of which the daemon has a runner use the model on the PDFs and images without a TeX source.
@@ -1711,7 +1750,7 @@ class Knowledge:
                 else:
                     self._settle(doc, meta, "page")
         if written:
-            self._write_index()
+            self._index_changed()
         return written
 
     def original(self, doc: str) -> Path | None:
@@ -1746,7 +1785,7 @@ class Knowledge:
                 meta["title"] = named
                 del meta["untitled"]
             self._rewrite(doc, meta, document_text({**meta, "title": ""} if meta.get("untitled") else meta, "", body))
-            self._write_index()
+            self._index_changed()
             self._log("read", doc, "docling", "", "Docling read it: its text has its tables and formulas now.")
             return True
 
@@ -1856,7 +1895,7 @@ class Knowledge:
             _write(folder / "meta.json", json.dumps(meta, indent=1, sort_keys=True))
             self._log("summarize", doc, who, forum)
             self._index(doc)
-            self._write_index()
+            self._index_changed()
             return self.get(doc)
 
     def tag(
@@ -1937,7 +1976,7 @@ class Knowledge:
             _write(folder / "meta.json", json.dumps(edited, indent=1, sort_keys=True))
             self._log("edit", doc, who, forum, reason.strip(), done)
             self._index(doc)
-            self._write_index()
+            self._index_changed()
             return self.get(doc)
 
     def remove(self, doc: str, reason: str, who: str, forum: str = "") -> str:
@@ -1950,7 +1989,7 @@ class Knowledge:
             os.replace(folder, gone)
             self._log("remove", doc, who, forum, reason.strip())
             self._drop(doc)
-            self._write_index()
+            self._index_changed()
             return f"{doc} went to {gone.relative_to(self.folder)}, where it can be taken back by hand."
 
     def user_of(self, doc: str) -> str:
@@ -2201,7 +2240,7 @@ class Knowledge:
                 self._drop(doc)
                 changed += 1
             if changed:
-                self._write_index()
+                self._index_changed()
         return changed
 
     def _index(self, doc: str, ids: list[int] | None = None) -> None:
@@ -2369,8 +2408,39 @@ class Knowledge:
                 self._db.execute("DELETE FROM places WHERE doc = ?", (doc,))
             self.version += 1
 
-    def _write_index(self) -> None:
-        """Write INDEX.md, a line per document, for people who browse or grep the folder."""
+    def _index_changed(self) -> None:
+        """Have INDEX.md written anew, INDEX_WAIT seconds from now, out of the lock: of the documents as they are then,
+        once for all the changes that came meanwhile.
+        """
+        with self._lock:
+            self._index_stale = True
+            if self._index_writer is None or not self._index_writer.is_alive():
+                self._index_writer = threading.Thread(target=self._index_loop, name="INDEX.md", daemon=True)
+                self._index_writer.start()
+
+    def _index_loop(self) -> None:
+        while not self._closed.wait(INDEX_WAIT):
+            with self._lock:  # a change made now starts a writer of its own once this one ends
+                if not self._index_stale:
+                    self._index_writer = None
+                    return
+            self.flush_index()
+
+    def flush_index(self) -> bool:
+        """Write INDEX.md now, if it lags the index, and return whether it did: its lines are read under the lock,
+        and the file, on a shared disk that may be slow, is written out of it.
+        """
+        with self._index_file_lock:
+            with self._lock:
+                if not self._index_stale:
+                    return False
+                self._index_stale = False
+                text = self._index_text()
+            _write(self.folder / "INDEX.md", text)
+            return True
+
+    def _index_text(self) -> str:
+        """Return INDEX.md, a line per document, for people who browse or grep the folder."""
         lines = [
             "# The knowledge base of the F9 AI",
             "",
@@ -2382,7 +2452,7 @@ class Knowledge:
             year = f" {row['date'] or row['year']}" if row["date"] or row["year"] else ""
             line = f" — {row['line']}" if row["line"] else ""
             lines.append(f"- [{row['id']}](documents/{row['id']}/){year} ({row['kind']}) {row['title']}{line}")
-        _write(self.folder / "INDEX.md", "\n".join(lines) + "\n")
+        return "\n".join(lines) + "\n"
 
     # Vectors, which the daemon's embedder makes through a runner, as for the board.
 
@@ -2580,6 +2650,7 @@ class Knowledge:
             raise KnowledgeError(f"No order {sort}: {', '.join(SEARCH_SORTS)}.")
         words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
+        near: list[int] = []  # of the whole base, by meaning
         with self._lock:
             docs = self._of_topic(topic) if topic.strip() else None
             if since or until or kind:
@@ -2588,8 +2659,14 @@ class Knowledge:
                 return self._listed(docs, k, sort)
             if words:
                 lists.append(self._by_words(words, docs, HITS))
-            if vector is not None:
+            whole = vector is not None and self._has_vectors() and (docs is None or len(docs) > EXACT_DOCS)
+            if vector is not None and not whole:
                 lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, HITS)])
+        if whole and vector is not None:  # seconds: out of the lock, beside the other searches and the writes
+            near = self._nearest(vector, HITS if docs is None else NEAREST)
+        with self._lock:
+            if whole:
+                lists.append([(chunk, "") for chunk in self._of_docs(near, docs, HITS)])
             ids = {chunk for found in lists for chunk, _ in found}
             if not ids:
                 return []
@@ -2783,25 +2860,37 @@ class Knowledge:
         """
         if not self._has_vectors() or (docs is not None and not docs):
             return []
-        try:
-            if docs is not None and len(docs) <= EXACT_DOCS:
+        if docs is not None and len(docs) <= EXACT_DOCS:
+            try:
                 rows = self._db.execute(
                     "SELECT v.rowid, vec_distance_cosine(v.embedding, ?) AS distance FROM vec_chunks v WHERE v.rowid IN "  # noqa: S608  marks only
                     f"(SELECT rowid FROM chunks WHERE doc IN ({','.join('?' * len(docs))})) ORDER BY distance LIMIT ?",
                     (vector, *docs, limit),
                 ).fetchall()
-                return [int(row["rowid"]) for row in rows]
-            near = [
-                int(row["rowid"])
-                for row in self._db.execute(
-                    "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?",
-                    (vector, limit if docs is None else NEAREST),
-                )
-            ]
+            except sqlite3.OperationalError:
+                return []  # a vector of another size, from another model
+            return [int(row["rowid"]) for row in rows]
+        return self._of_docs(self._nearest(vector, limit if docs is None else NEAREST), docs, limit)
+
+    def _nearest(self, vector: bytes, count: int) -> list[int]:
+        """Return the `count` passages of the whole base nearest in meaning to `vector`, the nearest first: on a
+        connection of its own, which needs no lock and reads the index as its last write left it.
+        """
+        try:
+            with self._reader() as db:
+                return [
+                    int(row["rowid"])
+                    for row in db.execute(
+                        "SELECT rowid, distance FROM vec_chunks WHERE embedding MATCH ? AND k = ?", (vector, count)
+                    )
+                ]
         except sqlite3.OperationalError:
             return []  # a vector of another size, from another model
+
+    def _of_docs(self, near: list[int], docs: list[str] | None, limit: int) -> list[int]:
+        """Return the passages `near` of documents `docs` alone, if given, in their order, `limit` at most."""
         if docs is None or not near:
-            return near
+            return near[:limit]
         mine = set(docs)
         owners = {
             int(row["rowid"]): str(row["doc"])
