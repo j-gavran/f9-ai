@@ -596,6 +596,7 @@ indico:
   daily_skip: [National and institute meetings]
   daily_swarm: new-in-atlas
   daily_topics: [atlas]      # every talk it adds is filed under these, besides what its summary gives it
+  daily_home: [Jozef Stefan Institute]  # the talks of its speakers are marked with a party popper and listed first
 
 # CERN's GitLab, read only, as each user sees it: a user who adds a personal access token at `f9-ai login`, of the
 # scope read_api alone, made at `tokens`, keeps it in cern.private_dir. Their agents read, with the gitlab_ tools,

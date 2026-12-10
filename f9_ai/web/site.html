@@ -60,7 +60,12 @@ const linkify = (text) => esc(text)
 
 // Markdown, in the texts of posts, messages and runs. Every text is escaped first, so the only tags are those made
 // here, and links go only to the web or to the board's own pages.
-const INLINE = /(`[^`\n]+`)|\[([^\]\n]+)\]\(((?:https?:\/\/|#\/)[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])/g;
+// Code, a link, an address, or an image of the knowledge base, ![its caption](kb:DOCUMENT/FILE), which shows.
+const INLINE = /(`[^`\n]+`)|\[([^\]\n]+)\]\(((?:https?:\/\/|#\/)[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])|!\[([^\]\n]*)\]\(kb:(\w[\w.-]*)\/([\w.\/-]+)\)/g;
+const kbImage = (caption, doc, file) => {
+  const url = `/api/knowledge/documents/${encodeURIComponent(doc)}/raw?${new URLSearchParams({file, token})}`;
+  return `<a href="${esc(url)}" target="_blank" rel="noopener"><img class="kb-image" src="${esc(url)}" alt="${esc(caption)}" title="${esc(caption)}"></a>`;
+};
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
@@ -74,8 +79,9 @@ function inline(text) {
   const keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
   const source = mathParts(String(text).replace(/\u0000/g, "")).map(([math, part, display, written]) =>
     (math ? keep(mathTex(part, display, written)) : part.replace(/\\\$/g, "$"))).join("");
-  const marked = source.replace(INLINE, (m, code, label, url, bare) => {
+  const marked = source.replace(INLINE, (m, code, label, url, bare, caption, doc, file) => {
     if (code) return keep(`<code>${esc(code.slice(1, -1))}</code>`);
+    if (doc) return keep(kbImage(caption, doc, file));
     const target = (url || bare).startsWith("#") ? "" : ' target="_blank" rel="noopener"';
     return keep(`<a href="${esc(url || bare)}"${target}>${esc(label || bare)}</a>`);
   });

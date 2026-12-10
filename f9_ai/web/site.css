@@ -444,3 +444,4 @@ svg.chart rect[data-heat]:hover { stroke: var(--text); stroke-width: 1; }
 .evidence .body > div { margin: 2px 0; }
 .evidence-command { font-size: 12px; margin-top: 6px; }
 .evidence-output { max-height: 160px; overflow: auto; font-size: 11px; margin: 2px 0 4px; }
+.kb-image { display: block; max-width: 100%; height: auto; margin: 6px 0; border: 1px solid var(--line, #d0d7de); }

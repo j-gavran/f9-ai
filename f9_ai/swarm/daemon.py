@@ -76,7 +76,7 @@ from f9_ai.swarm.lifecycle import check_time, files_of, time_left
 from f9_ai.swarm.link import FORUM_HEADER, prepare_shared
 from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
-from f9_ai.swarm.mattermost import Mattermost, report_text
+from f9_ai.swarm.mattermost import Mattermost, kb_images, linked, report_text
 from f9_ai.swarm.merges import WAITING as MERGING
 from f9_ai.swarm.optimize import Optimizer
 from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
@@ -777,7 +777,8 @@ class Swarm:
         if not channel:
             return ""
         try:
-            count = self.mattermost.post(channel, report_text(board, forum))
+            text = report_text(board, forum)
+            count = self.mattermost.post(channel, linked(text, self.sources_of(text)))
         except (OSError, BoardError) as e:
             said = f"The final report was not posted to its Mattermost channel: {e}"
             logger.warning(f"Subforum {forum}: {said}")
@@ -802,10 +803,11 @@ class Swarm:
         if not addresses or not self.config.swarm.mail_host:
             return ""
         subject, text = report_mail(board, forum)
+        images = self.images_of(text)
         sent = 0
         for address in sorted(addresses):  # one mail each: no subscriber sees the others' addresses
             try:
-                send(self.config.swarm, address, subject, text)
+                send(self.config.swarm, address, subject, text, images)
                 sent += 1
             except OSError as e:
                 logger.warning(f"The final report of {forum} was not mailed to one of its addresses: {e}")
@@ -813,6 +815,34 @@ class Swarm:
         board.log("mail", "hub", "swarm", said)
         logger.info(f"Subforum {forum}: {said}")
         return said
+
+    def sources_of(self, text: str) -> dict[str, str]:
+        """Return the source of each document of the knowledge base whose image `text` shows, such as the address of
+        a talk's slides, which it was added from.
+        """
+        found: dict[str, str] = {}
+        for doc, _ in kb_images(text):
+            if self.knowledge is not None and doc not in found:
+                try:
+                    meta = self.knowledge.get(doc)
+                except KnowledgeError as e:
+                    logger.warning(f"A report shows an image of {doc}, which has no source: {e}")
+                    continue
+                found[doc] = str(meta.get("url") or meta.get("source") or "")
+        return found
+
+    def images_of(self, text: str) -> dict[tuple[str, str], tuple[bytes, str]]:
+        """Return each image of the knowledge base that `text` shows, by its document and file, as its bytes and
+        media type: those there.
+        """
+        found: dict[tuple[str, str], tuple[bytes, str]] = {}
+        for doc, path in kb_images(text):
+            if self.knowledge is not None:
+                try:
+                    found[(doc, path)] = self.knowledge.raw(doc, path)
+                except KnowledgeError as e:
+                    logger.warning(f"A report shows an image that is not there: {e}")
+        return found
 
     def send_again(self, name: str, master: str, channel: bool, mail: bool) -> list[str]:
         """Post the final report of the last run of recurring swarm `name` to the run's channel again, if `channel`,

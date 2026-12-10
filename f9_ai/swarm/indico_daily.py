@@ -8,11 +8,12 @@ each talk with the document it became.
 import json
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from datetime import date
 from typing import Any
 
-from f9_ai.indico import IndicoConfig, talks_of
+from f9_ai.indico import CANCELLED, IndicoConfig, name_of, talks_of
 from f9_ai.log import logger
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.knowledge import Knowledge, KnowledgeError, Page
@@ -147,6 +148,50 @@ class IndicoDaily:
         return [str(step["title"]) for step in path[below:]]
 
 
+HOME = "\N{PARTY POPPER}"  # the mark of a talk with a speaker of the group's own institute
+
+
+def plain(name: str) -> str:
+    """Return `name` without accents, in lower case, its words split by one space: a name as people write it."""
+    letters = unicodedata.normalize("NFKD", name)
+    return " ".join("".join(letter for letter in letters if not unicodedata.combining(letter)).lower().split())
+
+
+def is_home(affiliations: list[str], settings: IndicoConfig) -> bool:
+    """Return whether one of `affiliations`, a talk's speakers', is one of `settings.daily_home`."""
+    for affiliation in affiliations:
+        for home in settings.daily_home:
+            if plain(home) in plain(affiliation):
+                return True
+    return False
+
+
+def home_talks(day: str, settings: IndicoConfig, meetings: list[Meeting]) -> list[str]:
+    """Return a line for each talk of `day` in `meetings` with a speaker of `settings.daily_home`, with slides or
+    without: its title, speakers, meeting and address.
+    """
+    found = []
+    for _, event, _ in meetings:
+        meeting = " ".join(str(event.get("title") or "").split())
+        start = str((event.get("startDate") or {}).get("date") or "")[:10]
+        for talk in event.get("contributions") or []:
+            if not isinstance(talk, dict):
+                continue
+            title = " ".join(str(talk.get("title") or "").split())
+            on = str((talk.get("startDate") or {}).get("date") or "")[:10] or start
+            people = [
+                person
+                for person in talk.get("speakers") or talk.get("primaryauthors") or []
+                if isinstance(person, dict)
+            ]
+            affiliations = [str(person.get("affiliation") or "") for person in people]
+            if on != day or CANCELLED.search(title) or not is_home(affiliations, settings):
+                continue
+            names = ", ".join(name_of(person) for person in people)
+            found.append(f"- {title} ({names}), at {meeting}, {talk.get('url') or event.get('url') or ''}")
+    return found
+
+
 def index_text(
     day: str,
     title: str,
@@ -155,7 +200,8 @@ def index_text(
     ids: dict[str, str],
 ) -> str:
     """Return the list of `meetings` of `day` in category `title`, for a run's goal: by branch, each meeting with its
-    time and address, each talk of the day with a file with its speakers and the document `ids` gives it.
+    time and address, each talk of the day with a file with its speakers and the document `ids` gives it; the talks
+    of a speaker of the group's own institute marked HOME, and listed first too.
     """
     when = date.fromisoformat(day)
     files = sum(len(items) for _, _, items in meetings)
@@ -167,6 +213,12 @@ def index_text(
         f"{len(meetings)} meetings with {files} files of talks of that day. {len(ids)} of the files are in the "
         "knowledge base, as the documents named here; the others did not come.",
     ]
+    homes = home_talks(day, settings, meetings)
+    if homes:
+        lines += [
+            "", f"### Talks of speakers of {', '.join(settings.daily_home)} {HOME}", "",
+            f"The group's own, with slides or not; those with slides are marked {HOME} in the list too.", *homes,
+        ]  # fmt: skip
     branch = None
     for found, event, items in meetings:
         if found != branch:
@@ -177,7 +229,8 @@ def index_text(
         lines += ["", f"**{' '.join(str(event.get('title') or '').split())}**, {at}, {event.get('url') or ''}"]
         for item in items:
             speakers = f" ({', '.join(item['authors'])})" if item["authors"] else ""
-            lines.append(f"- {item['title']}{speakers}: {ids.get(item['url'], 'not in the knowledge base')}")
+            mark = f" {HOME}" if is_home(item["affiliations"], settings) else ""
+            lines.append(f"- {item['title']}{speakers}{mark}: {ids.get(item['url'], 'not in the knowledge base')}")
         if not items:
             lines.append("- no files")
     return "\n".join(lines)

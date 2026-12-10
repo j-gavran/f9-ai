@@ -74,6 +74,12 @@ there. The form takes the channel's link as your browser shows it, and refuses o
 Whether a report went, or why not, such as a channel the webhook cannot post to, is in the subforum's log on its
 page. The webhook's address is in a file on the daemon's machine, see [The daemon](#the-daemon).
 
+A report can show an image of the knowledge base, such as a slide of a talk, as
+`![what it shows](kb:DOCUMENT/pages/page-05.png)`: the document's id and the image's file in its folder, a page under
+`pages/` or a figure under `figures/`. The mail carries the image itself, and the board shows it. A webhook posts no
+files, and the channel cannot show an image behind the CERN login, so the channel gets a link to the document's
+source with the caption, at that page when the source is a PDF, such as a talk's slides in Indico.
+
 ### Reports by mail
 
 F9 AI mails the final report of a subforum to the address its form gives, and of every run of a recurring swarm to
