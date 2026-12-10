@@ -78,7 +78,10 @@ EVENTS = [
         talk(1739400, "Opening", "2026-12-07", "15:00:00", "old.pdf"),
         talk(1739400, "Top quark summary", DAY, "09:00:00", "top.pdf", "Roe, Bob", "Jo\u017eef  Stefan Institute (SI)"),
     ]),
-    meeting(1700000, 2636, "ATLAS Weekly", DAY, "14:00:00", [talk(1700000, "Management news", DAY, "14:00:00")]),
+    meeting(1700000, 2636, "ATLAS Weekly", DAY, "14:00:00", [
+        talk(1700000, "Management news", DAY, "14:00:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
+        talk(1700000, "Old news (CANCELLED)", DAY, "14:30:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
+    ]),
     meeting(1639365, 18714, "L1CT Weekly Meetings 2026", "2026-01-01", "08:00:00", [
         talk(1639365, "Week 49", "2026-12-01", "08:00:00", "w49.pdf"),
     ]),
@@ -153,8 +156,9 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
         "",
         "### Talks of speakers of Jozef Stefan Institute \N{PARTY POPPER}",
         "",
-        "The group's own: each is marked \N{PARTY POPPER} in the list too.",
+        "The group's own, with slides or not; those with slides are marked \N{PARTY POPPER} in the list too.",
         "- Top quark summary (Bob Roe), at End-of-the-year physics workshop, https://indico.cern.ch/event/1739400/",
+        "- Management news (Igor Mandi\u0107), at ATLAS Weekly, https://indico.cern.ch/event/1700000/",
         "",
         "### ATLAS Collaboration Weeks",
         "",

@@ -72,9 +72,9 @@ daemon:
    workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`;
 3. opens the run, whose goal lists the meetings by branch, each with its time and address, and each talk with a file
    with its speakers and the document it became, or that it did not come. A talk with a speaker of the group's own
-   institute, `indico.daily_home` (Jozef Stefan Institute in F9 AI's config), is marked 🎉, and such talks are
-   listed first too, so that the run's message names every one of them. Indico gives each speaker's affiliation;
-   accents and case do not matter.
+   institute, `indico.daily_home` (Jozef Stefan Institute in F9 AI's config), is marked 🎉, and all such talks of
+   the day are listed first too, with slides or not, so that the run's message names every one of them. Indico
+   gives each speaker's affiliation; accents and case do not matter.
 
 It runs as the master who turned it on, on the [Master page](../masters.md): the list and the files come through
 their runner, with their token, so their runner must run then. While it is off, the swarm's runs do not open, and the
