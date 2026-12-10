@@ -25,9 +25,11 @@ try { const theme = localStorage.getItem("f9-ai-theme"); if (theme === "light" |
 .code-repo .acts select { font: inherit; font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
 .acts a { margin-right: 10px; font-size: 12px; white-space: nowrap; }
 .event { padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-/* The recurring swarms of the Swarms tab: each with its times, its channel and its owner's actions. */
+/* The recurring swarms of the Swarms tab: each with its times, its channel, a subscription and its owner's actions. */
 .recurring { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .recurring .inline { margin-top: 4px; }
+.recurring input[type=email], .recurring-addresses input[type=email] { font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); color: var(--text); width: 240px; max-width: 100%; }
 /* The knowledge base: its search, its graph, and the document chosen. */
 .kb-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .kb-tools input[type=search], .kb-tools input[type=text] { flex: 1 1 220px; padding: 6px 10px; border: 1px solid var(--line);
@@ -1097,13 +1099,18 @@ function recurringCard() {
   const items = front.recurring || [];
   if (!items.length) return "";
   mounts.push(() => {
+    for (const input of document.querySelectorAll(".recurring input[type=email]")) {
+      input.addEventListener("input", () => { editing = true; });  // not drawn again under the typing
+    }
     for (const button of document.querySelectorAll("[data-recurring]")) {
       button.addEventListener("click", async () => {
         const box = button.closest(".recurring");
         const {recurring, action} = button.dataset;
         if (action === "delete" && !confirm(`Delete the recurring swarm ${recurring}? No run opens any more; its runs stay.`)) return;
+        const input = box.querySelector("input[type=email]");
         try {
-          await api(`/api/recurring/${encodeURIComponent(recurring)}/${action}`, {});
+          await api(`/api/recurring/${encodeURIComponent(recurring)}/${action}`, action === "subscribe" ? {email: input.value.trim()} : {});
+          editing = false;
           refresh(true);
         } catch (error) {
           box.querySelector(".said").innerHTML = `<span class="error">${esc(error.message)}</span>`;
@@ -1114,15 +1121,19 @@ function recurringCard() {
   const button = (item, action, label) => `<button type="button" data-recurring="${esc(item.name)}" data-action="${action}">${label}</button>`;
   const rows = items.map((item) => {
     const manage = item.owner === front.user || front.master;  // its owner's actions, which a master has on anyone's
+    const address = (front.subscribed || {})[item.name];
     const next = item.paused ? "paused" : item.opening ? "a run opens now" : item.next ? `next ${untilText(item.next)}` : "no time ahead";
     const last = item.last ? `, the last <a href="${forumLink(item.last)}">${esc(item.last)}</a>` : "";
+    const subscription = address
+      ? `<span class="meta">Its reports go to ${esc(address)}</span> ${button(item, "unsubscribe", "Unsubscribe")}`
+      : `<input type="email" placeholder="your email address" autocomplete="email"> ${button(item, "subscribe", "Subscribe")}`;
     const owned = manage ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ${button(item, "delete", "Delete")}` : "";
     return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
-      <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last}${channelText(item.channel)}</div>
+      <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last}${channelText(item.channel)} &middot; ${plural(item.subscribers, "subscriber")}</div>
       ${item.error ? `<div class="meta error">${esc(item.error)}</div>` : ""}
-      ${owned ? `<div class="inline">${owned} <span class="hint said"></span></div>` : ""}</div>`;
+      <div class="inline">${subscription} ${owned} <span class="hint said"></span></div></div>`;
   }).join("");
-  return `<div class="card"><h3>Recurring swarms</h3><div class="meta">Each opens a run at its times, a swarm of its own, and may post the final report of every run to a Mattermost channel.</div>${rows}</div>`;
+  return `<div class="card"><h3>Recurring swarms</h3><div class="meta">Each opens a run at its times, a swarm of its own, and may post the final report of every run to a Mattermost channel. Subscribe with your email address to get it by mail too.</div>${rows}</div>`;
 }
 
 // The Mattermost channel a recurring swarm's runs post their final reports to, after its other facts; "" for none.
@@ -1337,6 +1348,8 @@ function swarmForm(options, values) {
         <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${pick("wrap_up_percent") || 80}" style="width:64px">% of it</label>
         <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox"${on(given.background)} name="background"> Run in the background</label>
+      ${options.mail && !existing ? `<label class="field">Email its final report to <input name="email" type="email" autocomplete="email" placeholder="your address: empty for none">
+        <span class="hint">When it ends. Of a recurring swarm, this address subscribes you to the report of every run; anyone subscribes on the Swarms tab.</span></label>` : ""}
       ${options.mattermost ? `<label class="field">Post its final report to <input name="mattermost" type="url" value="${esc(given.mattermost || "")}" placeholder="${esc(options.mattermost.url)}/${esc(options.mattermost.team)}/channels/name: empty for none">
         <span class="hint">The link of a Mattermost channel of the team ${esc(options.mattermost.team)}, as your browser shows it: a public channel, or a private one F9 AI's account is in. It posts there when it ends; of a recurring swarm, at the end of every run.</span></label>` : ""}
       <div class="section"><h3>Repeat</h3>
@@ -1394,6 +1407,7 @@ function mountSwarmForm(options, values, save) {
         external: field("external").checked, seat: !repeating && field("seat").checked,
         // Without F9 AI's webhook the form shows no channel, and an edit keeps the one it had.
         background: field("background").checked, mattermost: field("mattermost") ? field("mattermost").value.trim() : (values || {}).mattermost || "",
+        email: field("email") ? field("email").value.trim() : "",
       };
       if (repeating) body.times = repeatTimes(form);
       const target = await save(body, repeating);
@@ -1428,7 +1442,7 @@ async function viewRecurring(name) {
     `<div class="side-link"><a href="${forumLink(forum.forum)}">${esc(forum.forum)}</a><span>${statusPill(forum.status)} <span class="meta">${ago(forum.created)}</span></span></div>`).join("");
   const next = found.paused ? "paused" : found.opening ? "a run opens now" : found.next ? `next ${untilText(found.next)}` : "no time ahead";
   const head = `<div class="card goal"><div class="label"><a href="#/forums">Swarms</a> &rsaquo; Recurring swarm</div><h2>${esc(found.title)}</h2>
-    <div class="meta">${esc(found.name)} &middot; ${esc(found.owner)}'s &middot; ${esc(found.when)} &middot; ${next} &middot; ${plural(found.runs, "run")}${channelText(found.channel)}${found.background ? " &middot; in the background" : ""}</div>
+    <div class="meta">${esc(found.name)} &middot; ${esc(found.owner)}'s &middot; ${esc(found.when)} &middot; ${next} &middot; ${plural(found.runs, "run")}${channelText(found.channel)} &middot; ${plural(found.subscribers, "subscriber")}${found.background ? " &middot; in the background" : ""}</div>
     ${found.error ? `<div class="meta error">${esc(found.error)}</div>` : ""}</div>
     <div class="card"><h3>Its runs</h3>${runs || '<div class="meta">None yet.</div>'}</div>`;
   const mine = found.owner === front.user;
@@ -1436,13 +1450,43 @@ async function viewRecurring(name) {
     return `${head}<div class="card"><h3>Its goal</h3><div class="body report-text">${esc(found.form.description || "")}</div></div>`;
   }
   const values = {...found.form, name: found.name, times: found.times};
+  mounts.push(() => mountAddresses(name));
   mounts.push(() => mountSwarmForm(options, values, async (body) => {
     await api(`/api/recurring/${encodeURIComponent(name)}/edit`, body);
     return `#/recurring/${encodeURIComponent(name)}`;
   }));
   const whose = mine ? "" : ` You edit it as a master: its runs still open as ${esc(found.owner)}, in their folder, on their runner.`;
-  return `${head}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.${whose}</div></div>
+  return `${head}${addressesCard(found.addresses)}<div class="card"><h3>Edit it</h3><div class="meta">What you change holds from its next run on: a run that runs now keeps its goal.${whose}</div></div>
     ${swarmForm(options, values)}`;
+}
+
+// The addresses a recurring swarm's reports are mailed to, which a master alone sees, adds and removes; "" for others.
+function addressesCard(addresses) {
+  if (!addresses) return "";
+  const rows = addresses.map((each) => `<div class="inline">${esc(each.address)} <span class="meta">${each.user ? `${esc(each.user)}'s own` : "added by a master"}</span>
+    <button type="button" data-action="remove-address" data-address="${esc(each.address)}">Remove</button></div>`).join("");
+  return `<div class="card recurring-addresses"><h3>Its subscribers</h3><div class="meta">As a master, you see every address its reports are mailed to, and add or remove any; each user sees their own alone.</div>
+    ${rows || '<div class="meta">None yet.</div>'}
+    <div class="inline"><input type="email" placeholder="an email address" autocomplete="off"> <button type="button" data-action="add-address">Add</button> <span class="hint said"></span></div></div>`;
+}
+
+function mountAddresses(name) {
+  const card = document.querySelector(".recurring-addresses");
+  if (!card) return;
+  const input = card.querySelector("input[type=email]");
+  input.addEventListener("input", () => { editing = true; });  // not drawn again under the typing
+  for (const button of card.querySelectorAll("button[data-action]")) {
+    button.addEventListener("click", async () => {
+      const email = button.dataset.action === "add-address" ? input.value.trim() : button.dataset.address;
+      try {
+        await api(`/api/recurring/${encodeURIComponent(name)}/${button.dataset.action}`, {email});
+        editing = false;
+        refresh(true);
+      } catch (error) {
+        card.querySelector(".said").innerHTML = `<span class="error">${esc(error.message)}</span>`;
+      }
+    });
+  }
 }
 
 // The GPU pcs, as the runners' last probe saw them: F9 pledges their models. A pc opens, on a click, into its

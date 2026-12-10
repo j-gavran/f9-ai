@@ -333,6 +333,9 @@ How swarms run: these settings hold for every subforum. See [Running a swarm](..
 | `mattermost_url` | `https://mattermost.web.cern.ch` | the Mattermost server whose channels take the final reports of subforums, posted through F9 AI's incoming webhook there, to the channel each subforum's form gives; an https address, `""` for none |
 | `mattermost_team` | `ijs` | the webhook's team: the form takes the channels of this team alone, as the webhook posts to no other; `""` for none |
 | `mattermost_webhook_file` | `mattermost.webhook` | the file of the webhook's address, in the daemon's folder unless a full path, which only the daemon's user reads, as anyone with it posts; without it, the form offers no channel. See [The daemon](../swarm/running.md#the-daemon) |
+| `mail_host` | `localhost` | the SMTP server that takes F9 AI's mail: a subforum's final report for the address its owner gave, and every run's for the subscribers of a recurring swarm, as plain text and as HTML. The daemon pc's own Postfix delivers and retries it. `""`: no mail |
+| `mail_port` | `25` | its port |
+| `mail_from` | `""` | the sender of F9 AI's mail; `""` for f9-ai at the daemon's pc |
 | `budget_usd` | `0` | the default cap of a subforum's Claude spend, 0 for none; the New swarm form, or its owner's Change its caps, sets one. Each of its runs also keeps to `claude.run_usd` |
 | `budget_gpu_hours` | `0` | the default cap of a subforum's GPU time, 0 for none; the form, or its owner's Change its caps, sets one |
 | `notify_at` | `0.8` | the share of a cap at which the Admin is told; the subforum pauses at the cap |

@@ -115,9 +115,11 @@ class Master:
             "models": budget_models(swarm), "max_budget": MAX_BUDGET, "indico_daily": swarm.indico_daily.state(),
         }  # fmt: skip
 
-    def record(self, master: str, did: str, reason: str, forum: str = "") -> None:
-        """Keep in the masters' log that `master` `did` something, and why, and tell subforum `forum` on its log."""
-        text = f"F9 AI's master {master} {did}: {reason}"
+    def record(self, master: str, did: str, reason: str = "", forum: str = "") -> None:
+        """Keep in the masters' log that `master` `did` something, and why if they said, and tell subforum `forum` on
+        its log.
+        """
+        text = f"F9 AI's master {master} {did}" + (f": {reason}" if reason else "")
         self.swarm.board.log(KIND, master, forum or "swarm", text)
         logger.info(text)
         if forum and forum in self.swarm.board.forums():

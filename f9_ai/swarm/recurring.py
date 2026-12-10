@@ -1,6 +1,7 @@
 """Recurring swarms: a swarm that opens again at the times its owner gives, such as every day at 06:00 and every
 Thursday at 12:00. Each run is a subforum of its own, named by the time it is for, whose goal tells what the last run
-did; one runs at a time. The final report of every run may go to a Mattermost channel.
+did; one runs at a time. The final report of every run may go to a Mattermost channel, and by mail to its
+subscribers: users who subscribe with their own address, and the addresses a master adds.
 """
 
 import datetime as dt
@@ -9,7 +10,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from f9_ai.log import logger
@@ -23,6 +24,7 @@ DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 MAX_TIMES = 20  # times of one recurring swarm at most
 NAME = re.compile(r"[a-z][a-z0-9-]{1,48}[a-z0-9]")  # its runs add -YYYYMMDD-HHMM, within a subforum's 64 characters
 AT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 RETRY_SECONDS = 300.0  # between two tries to open a run that could not open, such as while its owner's runner is down
 REPORT_CHARS = 4000  # of the last run's final report in the goal of the next, at most
 LEAST_MINUTES = 30.0  # of the time limit of a run once what it starts with, such as the daily import, took its time
@@ -35,19 +37,29 @@ FORM_KEYS = (  # what of the form for a new swarm opens each run
 
 @dataclass
 class Recurring:
-    """A recurring swarm: what opens each of its runs, and when."""
+    """A recurring swarm: what opens each of its runs, when, and who gets their final reports by mail."""
 
     name: str
     owner: str
     times: list[dict[str, str]]  # each {"day": "day" for every day or a weekday, "at": "HH:MM"}, by the local clock
     form: dict[str, Any]  # what opens each run, as the form for a new swarm gives it, see FORM_KEYS
     created: float
+    subscribers: dict[str, str] = field(default_factory=dict)  # by user, the address their reports go to
+    addresses: list[str] = field(default_factory=list)  # the addresses masters added, of no user
     paused: bool = False
     slot: float = 0.0  # the time the last run was for, opened or skipped
     last: str = ""  # the subforum of the last run
     runs: int = 0
     error: str = ""  # why the last try to open a run failed, or why a time was skipped
     tried: float = 0.0  # when a run last failed to open
+
+
+def check_address(text: str) -> str:
+    """Return `text`, an email address, checked; "" for none."""
+    text = text.strip()
+    if text and not ADDRESS.fullmatch(text):
+        raise BoardError(f"An email address is such as name@example.org, not {text}.")
+    return text
 
 
 def check_times(times: Any) -> list[dict[str, str]]:
@@ -129,11 +141,20 @@ def run_goal(entry: Recurring, last: dict[str, Any] | None, material: str = "") 
         f"This is a run of the recurring swarm {entry.name}, which runs {times_text(entry.times)}: each run is a "
         "subforum of its own, which ends when its goal is met or its time is up.",
     ]
-    if entry.form.get("mattermost"):
+    posted = "it is posted as it stands to the group's chat channel on Mattermost, which renders Markdown"
+    mailed = "it is mailed as it stands to the subscribers of this recurring swarm, its Markdown made HTML"
+    if entry.form.get("mattermost") and (entry.subscribers or entry.addresses):
+        goes = f"{posted}, and {mailed.removeprefix('it is ')}"
+    elif entry.form.get("mattermost"):
+        goes = posted
+    elif entry.subscribers or entry.addresses:
+        goes = mailed
+    else:
+        goes = ""
+    if goes:
         lines.append(
-            "Its final report is its message to the group: it is posted as it stands to the group's chat channel on "
-            "Mattermost, which renders Markdown. Write it for the people there, who never see the board: open with a "
-            "heading, and leave out post and task numbers, costs and how the swarm worked."
+            f"Its final report is its message to the group: {goes}. Write it for the people who read it, who never "
+            "see the board: open with a heading, and leave out post and task numbers, costs and how the swarm worked."
         )
     report = ""
     if last is None:
@@ -165,8 +186,6 @@ def load(text: str) -> list[Recurring]:
         return []
     entries = []
     for item in found if isinstance(found, list) else []:
-        if isinstance(item, dict):
-            item.pop("subscribers", None)  # of the email subscriptions, which the Mattermost channels replaced
         try:
             entries.append(Recurring(**item))
         except TypeError:
@@ -175,7 +194,7 @@ def load(text: str) -> list[Recurring]:
 
 
 class Schedules:
-    """The recurring swarms of the board, which open their runs as their times come."""
+    """The recurring swarms of the board, which open their runs as their times come, and their subscribers."""
 
     def __init__(
         self,
@@ -209,8 +228,8 @@ class Schedules:
 
     def add(self, owner: str, form: dict[str, Any], taken: set[str]) -> dict[str, Any]:
         """Keep recurring swarm `form["name"]` of `owner`, whose run opens as `form` says at each of `form["times"]`,
-        the first at the next of them. Its name is no other recurring swarm's, nor a subforum's of `taken`. Return it
-        as the website lists it.
+        the first at the next of them; the address of `form["email"]`, if any, subscribes its owner. Its name is no
+        other recurring swarm's, nor a subforum's of `taken`. Return it as the website lists it.
         """
         name = str(form.get("name") or "").strip()
         if not NAME.fullmatch(name):
@@ -219,11 +238,12 @@ class Schedules:
                 f"ending with a letter or digit, such as hep-ml-papers: its runs add their day and hour. Not {name!r}."
             )
         times = check_times(form.get("times"))
+        email = check_address(str(form.get("email") or ""))
         kept = {key: form[key] for key in FORM_KEYS if key in form}
         with self._lock:
             if name in self.entries or name in taken:
                 raise BoardError(f"A swarm or a recurring swarm is called {name} already, or was: pick another name.")
-            entry = Recurring(name, owner, times, kept, time.time())
+            entry = Recurring(name, owner, times, kept, time.time(), {owner: email} if email else {})
             self.entries[name] = entry
             self._save()
         logger.info(f"{owner} made the recurring swarm {name}, which runs {times_text(times)}")
@@ -243,13 +263,24 @@ class Schedules:
             self._save()
             return self.listed(entry, time.time())
 
-    def details(self, name: str) -> dict[str, Any]:
-        """Return recurring swarm `name` for its page: as the website lists it, with what opens each run."""
+    def details(self, name: str, master: bool = False) -> dict[str, Any]:
+        """Return recurring swarm `name` for its page: as the website lists it, with what opens each run, and for a
+        `master` the addresses its reports go to, each with the user who subscribed with it, "" for one a master added.
+        """
         with self._lock:
             entry = self.entries.get(name)
             if entry is None:
                 raise NotFound(f"No recurring swarm {name}.")
-            return {**self.listed(entry, time.time()), "form": dict(entry.form)}
+            found = {**self.listed(entry, time.time()), "form": dict(entry.form)}
+            if master:
+                users: dict[str, str] = {}  # by address, the first user who subscribed with it
+                for user, address in sorted(entry.subscribers.items()):
+                    users.setdefault(address, user)
+                found["addresses"] = [
+                    {"address": address, "user": users.get(address, "")}
+                    for address in sorted({*entry.subscribers.values(), *entry.addresses})
+                ]
+            return found
 
     def remove(self, name: str, user: str, master: bool = False) -> None:
         """Remove recurring swarm `name` of `user`, or of anyone for a `master`: no run opens any more; its runs stay."""
@@ -267,6 +298,71 @@ class Schedules:
             if not paused:
                 entry.slot = max(entry.slot, time.time())  # the times it missed while paused do not run
             self._save()
+
+    def subscribe(self, name: str, user: str, email: str | None) -> None:
+        """Send the final report of every run of recurring swarm `name` to `email` for `user`, any user of F9 AI;
+        None unsubscribes them.
+        """
+        address = check_address(email) if email is not None else ""
+        if email is not None and not address:
+            raise BoardError("Give the email address that the final reports go to.")
+        with self._lock:
+            entry = self.entries.get(name)
+            if entry is None:
+                raise NotFound(f"No recurring swarm {name}.")
+            if address:
+                entry.subscribers[user] = address
+            else:
+                entry.subscribers.pop(user, None)
+            self._save()
+
+    def add_address(self, name: str, email: str) -> str:
+        """Send the final report of every run of recurring swarm `name` to `email` too, as a master asks; return it."""
+        address = check_address(email)
+        if not address:
+            raise BoardError("Give the email address that the final reports go to.")
+        with self._lock:
+            entry = self.entries.get(name)
+            if entry is None:
+                raise NotFound(f"No recurring swarm {name}.")
+            if address not in entry.addresses:
+                entry.addresses.append(address)
+                self._save()
+        return address
+
+    def remove_address(self, name: str, email: str) -> None:
+        """Send the final reports of recurring swarm `name` no more to `email`, as a master asks: whether a master
+        added it or a user subscribed with it.
+        """
+        address = email.strip()
+        with self._lock:
+            entry = self.entries.get(name)
+            if entry is None:
+                raise NotFound(f"No recurring swarm {name}.")
+            users = [user for user, theirs in entry.subscribers.items() if theirs == address]
+            if address not in entry.addresses and not users:
+                raise NotFound(f"The reports of {name} go to no {address}.")
+            entry.addresses = [kept for kept in entry.addresses if kept != address]
+            for user in users:
+                del entry.subscribers[user]
+            self._save()
+
+    def subscribers(self, name: str) -> list[str]:
+        """Return the addresses that the final reports of recurring swarm `name` go to, each once."""
+        with self._lock:
+            entry = self.entries.get(name)
+            if entry is None:
+                return []
+            return sorted({*entry.subscribers.values(), *entry.addresses})
+
+    def subscribed(self, user: str) -> dict[str, str]:
+        """Return the recurring swarms `user` subscribed to, with the address of each: what they alone see."""
+        with self._lock:
+            found = {}
+            for entry in self.entries.values():
+                if user in entry.subscribers:
+                    found[entry.name] = entry.subscribers[user]
+            return found
 
     def run_now(self, name: str, user: str, master: bool = False) -> str:
         """Open a run of recurring swarm `name` of `user`, or of anyone for a `master`, now, in the background, as its
@@ -348,12 +444,15 @@ class Schedules:
                 self._opening.discard(name)
 
     def listed(self, entry: Recurring, now: float) -> dict[str, Any]:
-        """Return `entry` as the website lists it, with the Mattermost channel its runs post their reports to."""
+        """Return `entry` as the website lists it, with the Mattermost channel its runs post their reports to and how
+        many addresses they are mailed to, without those addresses: each user sees their own alone.
+        """
         return {
             "name": entry.name, "owner": entry.owner, "title": str(entry.form.get("title") or ""),
             "times": entry.times, "when": times_text(entry.times), "paused": entry.paused,
             "next": None if entry.paused else upcoming(entry.times, max(now, entry.slot)), "last": entry.last,
             "runs": entry.runs, "error": entry.error, "channel": str(entry.form.get("mattermost") or ""),
+            "subscribers": len({*entry.subscribers.values(), *entry.addresses}),
             "background": bool(entry.form.get("background")), "created": entry.created,
             "opening": entry.name in self._opening,
         }  # fmt: skip
