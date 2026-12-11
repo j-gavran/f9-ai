@@ -45,6 +45,7 @@ PATHS = {
     "6848": [*ATLAS, {"id": 6848, "title": "ATLAS Collaboration Weeks"}],
     "2636": [*ATLAS, {"id": 2636, "title": "ATLAS Weekly"}],
 }
+HIDDEN = "4266"  # a category whose meetings Indico lists but whose page it hides, such as an institute's
 
 
 def slides(event, name):
@@ -94,15 +95,18 @@ class Indico:
     def __init__(self):
         self.asked: list[tuple[str, str]] = []
         self.down = False
+        self.events = EVENTS
 
     def __call__(self, url, user):
         self.asked.append((url, user))
         if self.down:
             raise KnowledgeError(f"Indico protects {url}, and {user} has no runner with an Indico API token now.")
         if url == LISTING:
-            return answer({"count": len(EVENTS), "results": EVENTS})
+            return answer({"count": len(self.events), "results": self.events})
         if url.startswith(f"{ROOT}/export/categ/6733.json?"):  # another day, such as today's for Run now: no meetings
             return answer({"count": 0, "results": []})
+        if url == f"{ROOT}/category/{HIDDEN}/info":
+            raise KnowledgeError(f"Indico protects {url}: {url} answered HTTP 403.")
         for number, path in PATHS.items():
             if url == f"{ROOT}/category/{number}/info":
                 return answer({"category": {"id": int(number), "path": path}})
@@ -194,6 +198,22 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
     assert again == text and asked.count(slides(1756494, "intro.pdf")) == 1
     assert [url for url, _ in indico.asked].count(slides(1756494, "intro.pdf")) == 1
     assert [url for url, _ in indico.asked].count(f"{ROOT}/category/18714/info") == 1  # the paths, kept
+
+
+def test_a_meeting_in_a_category_indico_hides_stays_out_and_the_import_goes_on(daily, kb, local):  # noqa: F811
+    imports, indico = daily
+    indico.events = [
+        *EVENTS,
+        meeting(1762000, HIDDEN, "OSU group meeting", DAY, "16:00:00", [talk(1762000, "Status", DAY, "16:00:00", "osu.pdf")]),
+    ]  # fmt: skip
+    imports.turn("ann", True)
+    text = imports.prepare("news", at("2026-12-09", 0, 30))
+    assert "3 meetings with 3 files" in text and "OSU" not in text
+    last = imports.state()["last"]
+    assert (last["meetings"], last["skipped"], last["kept"], last["error"]) == (3, 1, 2, "")
+    info = f"{ROOT}/category/{HIDDEN}/info"
+    assert last["failed"] == [f"OSU group meeting: Indico protects {info}: {info} answered HTTP 403."]  # on the page
+    assert not any(url.endswith("osu.pdf") for url, _ in indico.asked)
 
 
 def test_an_import_that_cannot_list_the_day_keeps_why_and_the_run_does_not_open(daily, board, local):  # noqa: F811
