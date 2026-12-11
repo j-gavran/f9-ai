@@ -562,6 +562,9 @@ def test_an_events_talks_come_with_their_titles_speakers_and_days():
         "Quantized nets (CANCELLED): cancelled",
         "[Canceled] Diffusion: cancelled",
     ]
+    files, without = talks_of(WORKSHOP, pages=False)  # files alone: a talk's page is no material
+    assert files == [item for item in items if item["title"] != "An abstract alone"]
+    assert "An abstract alone: no file" in without and "Nothing to read: no file" in without
     for url, number in (
         (f"{IML}/", "1691500"), (IML, "1691500"), ("https://indico.cern.ch/e/1691500", "1691500"),
         (f"{IML}/timetable/#20261110", "1691500"), (f"{IML}/overview", "1691500"), (f"{IML}/contributions/", "1691500"),

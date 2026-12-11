@@ -114,7 +114,7 @@ class IndicoDaily:
             if branch and branch[0] in self.settings.daily_skip:
                 skipped += 1
                 continue
-            items = [item for item in talks_of(event)[0] if item["date"] == day]
+            items = [item for item in talks_of(event, pages=False)[0] if item["date"] == day]  # material alone
             if items or str((event.get("startDate") or {}).get("date") or "") == day:
                 meetings.append((" / ".join(branch) or title, event, items))
         meetings.sort(key=lambda found: (found[0], str((found[1].get("startDate") or {}).get("time") or "")))
@@ -128,7 +128,7 @@ class IndicoDaily:
             if running is not None:
                 running.join()  # the same meeting, added by another
             try:
-                knowledge.add_event(number, user, "", self.settings.daily_topics, day=day)
+                knowledge.add_event(number, user, "", self.settings.daily_topics, day=day, pages=False)
             except KnowledgeError as e:
                 failed.append(f"{event.get('title')}: {e}")
                 continue

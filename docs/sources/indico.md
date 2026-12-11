@@ -69,7 +69,8 @@ daemon:
 
 1. lists the meetings of that day in the category and every branch below it, but those of `indico.daily_skip`;
 2. adds them to the knowledge base meeting by meeting, as a whole event above but only the talks of that day, so a
-   workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`;
+   workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`. It takes
+   only talks with a file, such as slides: a talk's page, which holds only its agenda entry, is no material;
 3. opens the run, whose goal lists the meetings by branch, each with its time and address, and each talk with a file
    with its speakers and the document it became, or that it did not come. A talk with a speaker of the group's own
    institute, `indico.daily_home` (Jozef Stefan Institute in F9 AI's config), is marked 🎉, and all such talks of

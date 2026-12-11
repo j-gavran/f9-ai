@@ -52,14 +52,21 @@ def slides(event, name):
     return f"{ROOT}/event/{event}/contributions/1/attachments/2/3/{name}"
 
 
-def talk(event, title, day, at, name="", speaker="", affiliation=""):
-    """Return a contribution as Indico exports it: of `day` at `at`, with the file `name` if given."""
+def talk(event, title, day, at, name="", speaker="", affiliation="", abstract=""):
+    """Return a contribution as Indico exports it: of `day` at `at`, with the file `name` and the abstract if given."""
     files = [{"type": "file", "filename": name, "content_type": "application/pdf", "download_url": slides(event, name)}]
     people = [{"fullName": speaker, "affiliation": affiliation}] if speaker else []
-    return {
+    found = {
         "title": title, "startDate": {"date": day, "time": at}, "speakers": people,
         "folders": [{"attachments": files}] if name else [],
     }  # fmt: skip
+    if abstract:
+        found.update({"description": abstract, "url": page_of(event)})
+    return found
+
+
+def page_of(event):
+    return f"{ROOT}/event/{event}/contributions/9/"
 
 
 def meeting(number, category, title, day, at, talks):
@@ -80,7 +87,8 @@ EVENTS = [
         talk(1739400, "Top quark summary", DAY, "09:00:00", "top.pdf", "Roe, Bob", "Jo\u017eef  Stefan Institute (SI)"),
     ]),
     meeting(1700000, 2636, "ATLAS Weekly", DAY, "14:00:00", [
-        talk(1700000, "Management news", DAY, "14:00:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
+        talk(1700000, "Management news", DAY, "14:00:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)",
+             "The news of the management."),
         talk(1700000, "Old news (CANCELLED)", DAY, "14:30:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
     ]),
     meeting(1639365, 18714, "L1CT Weekly Meetings 2026", "2026-01-01", "08:00:00", [
@@ -162,7 +170,7 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
         "",
         "The group's own, with slides or not; those with slides are marked \N{PARTY POPPER} in the list too.",
         "- Top quark summary (Bob Roe), at End-of-the-year physics workshop, https://indico.cern.ch/event/1739400/",
-        "- Management news (Igor Mandi\u0107), at ATLAS Weekly, https://indico.cern.ch/event/1700000/",
+        "- Management news (Igor Mandi\u0107), at ATLAS Weekly, https://indico.cern.ch/event/1700000/contributions/9/",
         "",
         "### ATLAS Collaboration Weeks",
         "",
@@ -187,6 +195,7 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
     asked = [url for url, _ in indico.asked]
     assert {user for _, user in indico.asked} == {"ann"}  # as the master who turned it on sees it
     assert not any(url.endswith(("a.pdf", "old.pdf", "w49.pdf")) for url in asked)  # left out, of another day
+    assert page_of(1700000) not in asked  # a talk without a file stays out, its abstract alone being no material
     assert EXPORT.format(id="1761684") not in asked and EXPORT.format(id="1700000") not in asked  # nothing to add
     last = imports.state()["last"]
     assert {key: last[key] for key in ("day", "by", "meetings", "skipped", "files", "kept", "failed", "error")} == {

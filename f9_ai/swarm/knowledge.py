@@ -1125,16 +1125,18 @@ class Knowledge:
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
 
-    def add_event(self, event: str, who: str, forum: str, topics: list[str], day: str = "") -> dict[str, Any]:
+    def add_event(
+        self, event: str, who: str, forum: str, topics: list[str], day: str = "", pages: bool = True
+    ) -> dict[str, Any]:
         """Add every talk of event `event` of Indico, by its number, for `who` of subforum `forum`, under `topics`, in
-        the background: its PDFs, else its other files, else its page when it has an abstract, each with the talk's
-        title, speakers and year; a talk that is there already, or cancelled, is left out, and with `day`, such as
-        2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is added for,
-        with their Indico API token. Return what it adds.
+        the background: its PDFs, else its other files, else, with `pages`, its page when it has an abstract, each
+        with the talk's title, speakers and year; a talk that is there already, or cancelled, is left out, and with
+        `day`, such as 2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is
+        added for, with their Indico API token. Return what it adds.
         """
         user = (self.owner_of(forum) if forum and self.owner_of else "") or who
         found = self._event(event, user)
-        items, left = talks_of(found)
+        items, left = talks_of(found, pages)
         if day:
             items = [item for item in items if item["date"] == day]
         adding = [item for item in items if not self._has(item["url"])]
