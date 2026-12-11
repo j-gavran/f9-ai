@@ -79,8 +79,10 @@ daemon:
 It runs as the master who turned it on, on the [Master page](../masters.md): the list and the files come through
 their runner, with their token, so their runner must run then. While it is off, the swarm's runs do not open, and the
 website says why. A run that could not list the day is tried again five minutes later, like any run that did not
-open; what came the first time is not fetched again. The Master page shows the last import: its day, how many
-meetings and files, how many of the files are in the knowledge base, and the meetings that did not come.
+open; what came the first time is not fetched again. A meeting whose category Indico hides from that master, such
+as an institute's own, stays out, since its branch is unknown, and the import goes on without it. The Master page
+shows the last import: its day, how many meetings and files, how many of the files are in the knowledge base, and
+the meetings that did not come, those of hidden categories included.
 
 The import's time counts in the run's time limit: a run at 23:30 with a limit of 5 hours ends at 04:30, however long
 the import took, a retry included, with at least 30 minutes left for its work.

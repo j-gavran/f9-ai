@@ -104,8 +104,13 @@ class IndicoDaily:
         title = str(self._path(category, user)[-1]["title"])
         meetings: list[Meeting] = []
         skipped = 0
+        failed: list[str] = []
         for event in events:
-            branch = self._branch(str(event.get("categoryId") or category), user)
+            try:
+                branch = self._branch(str(event.get("categoryId") or category), user)
+            except KnowledgeError as e:  # a category Indico hides, such as an institute's: its branch is unknown
+                failed.append(f"{event.get('title')}: {e}")
+                continue
             if branch and branch[0] in self.settings.daily_skip:
                 skipped += 1
                 continue
@@ -114,7 +119,6 @@ class IndicoDaily:
                 meetings.append((" / ".join(branch) or title, event, items))
         meetings.sort(key=lambda found: (found[0], str((found[1].get("startDate") or {}).get("time") or "")))
         last.update({"meetings": len(meetings), "skipped": skipped, "files": sum(len(found[2]) for found in meetings)})
-        failed: list[str] = []
         for done, (_, event, items) in enumerate(meetings):
             self.progress = {"day": day, "done": done, "meetings": len(meetings), "started": last["started"]}
             if not items:
