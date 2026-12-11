@@ -5,6 +5,7 @@ listed in the run's goal; a master turns it on and off on the Master page.
 
 import json
 import shutil
+import threading
 import time
 
 import pytest
@@ -225,6 +226,46 @@ def test_a_meeting_in_a_category_indico_hides_stays_out_and_the_import_goes_on(d
     assert not any(url.endswith("osu.pdf") for url, _ in indico.asked)
 
 
+def test_a_run_opens_once_docling_read_the_files_of_its_day(daily, kb, local):  # noqa: F811
+    imports, _ = daily
+    kb.uses_docling = True  # each PDF waits for Docling's model once it is in
+    imports.read_wait, imports.read_poll = 20.0, 0.02
+    seen = {}
+
+    def docling():  # reads both files once they wait, as a runner with the model would
+        for _ in range(1000):
+            with kb._lock:
+                waiting = [row[0] for row in kb._db.execute("SELECT doc FROM reading")]
+            if len(waiting) == 2 and imports.progress and imports.progress.get("reading"):
+                seen["progress"] = dict(imports.progress)
+                with kb._lock:
+                    kb._db.execute("DELETE FROM reading")
+                seen["read"] = time.time()
+                return
+            time.sleep(0.01)
+
+    reader = threading.Thread(target=docling)
+    reader.start()
+    imports.turn("ann", True)
+    started = time.time()
+    imports.prepare("news", at("2026-12-09", 0, 30))
+    reader.join()
+    assert seen["read"] <= time.time() and time.time() - started < 10  # it waited for Docling, and no longer
+    assert seen["progress"]["reading"] == 2 and seen["progress"]["day"] == DAY  # the Master page says so
+    assert imports.state()["last"]["unread"] == 0 and imports.progress is None
+
+
+def test_a_run_waits_for_docling_no_longer_than_its_limit(daily, kb, local):  # noqa: F811
+    imports, _ = daily
+    kb.uses_docling = True
+    imports.read_wait, imports.read_poll = 0.3, 0.02
+    imports.turn("ann", True)
+    started = time.time()
+    text = imports.prepare("news", at("2026-12-09", 0, 30))
+    assert time.time() - started >= 0.3 and "3 meetings with 3 files" in text  # it opens without Docling's text
+    assert imports.state()["last"]["unread"] == 2 and imports.progress is None
+
+
 def test_an_import_that_cannot_list_the_day_keeps_why_and_the_run_does_not_open(daily, board, local):  # noqa: F811
     imports, indico = daily
     imports.turn("ann", True)
@@ -310,6 +351,9 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
         failed: ["ATLAS Weekly: Indico shows no event 1700000"], error: ""}}, act),
       failed: indicoDailyCard({...daily, by: "jang", last: {day: "2026-12-08", started: 0, finished: 60,
         error: "The meetings of 2026-12-08 did not come: no runner"}}, act),
+      reading: indicoDailyCard({...daily, by: "jang", running: {day: "2026-12-08", done: 100, meetings: 100, started: 7,
+        reading: 12}, last: {day: "2026-12-07", started: 0, finished: 3600, meetings: 98, files: 180, kept: 177, unread: 3,
+        skipped: 0, failed: [], error: ""}}, act),
     })"""
     found = run_front(tmp_path, code, prelude=prelude)
     assert found["none"] == ""  # the config names no category
@@ -328,6 +372,12 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
     )
     assert "<summary>1 meeting did not come</summary>" in on and "Indico shows no event 1700000" in on
     assert "The last, of 2026-12-08, at 60: The meetings of 2026-12-08 did not come: no runner" in found["failed"]
+    reading = found["reading"]
+    assert "The meetings of 2026-12-08 are in; Docling still reads 12 files of them before the run opens" in reading
+    assert (
+        "177 of their 180 files in the knowledge base, 3 of them not yet read by Docling when the run opened."
+        in reading
+    )
 
 
 def test_what_a_run_starts_with_takes_its_time_off_the_runs_time_limit(board):  # noqa: F811

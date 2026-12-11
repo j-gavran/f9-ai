@@ -22,6 +22,8 @@ BY = "indico_daily_by"  # the board's setting: the master who turned the import 
 LAST = "indico_daily_last"  # the board's setting: how the last import went
 FAILED = 20  # failures the last import keeps for the Master page
 BACK = 12 * 3600  # a run's day is that of its time less this: its own in the evening, the day before after midnight
+READ_WAIT = 30 * 60.0  # the most a run waits, once the meetings are in, for Docling to read their files
+READ_POLL = 15.0  # seconds between two looks at the files Docling still reads
 Meeting = tuple[str, dict[str, Any], list[dict[str, Any]]]  # its branch, its event as Indico exports it, its talks
 
 
@@ -42,6 +44,7 @@ class IndicoDaily:
         self._lock = threading.Lock()  # one import at a time
         self._paths: dict[str, list[dict[str, Any]]] = {}  # the path of each category from Home, by its number
         self.progress: dict[str, Any] | None = None  # the import that runs now: its day and how far it is
+        self.read_wait, self.read_poll = READ_WAIT, READ_POLL  # of the wait for Docling, which tests shorten
 
     def state(self) -> dict[str, Any] | None:
         """Return the import for the Master page: what it takes, who turned it on, what runs now and how the last
@@ -134,7 +137,16 @@ class IndicoDaily:
                 continue
             knowledge.imports[number].join()
         ids = knowledge.ids_of([item["url"] for _, _, items in meetings for item in items])
-        last.update({"kept": len(ids), "failed": failed[:FAILED]})
+        waiting = knowledge.waiting_to_read(list(ids.values()))
+        until = time.time() + self.read_wait
+        while waiting and time.time() < until:  # the run reads Docling's text, with its tables, formulas and OCR
+            self.progress = {
+                "day": day, "done": len(meetings), "meetings": len(meetings), "started": last["started"],
+                "reading": len(waiting),
+            }  # fmt: skip
+            time.sleep(self.read_poll)
+            waiting = knowledge.waiting_to_read(waiting)
+        last.update({"kept": len(ids), "failed": failed[:FAILED], "unread": len(waiting)})
         return index_text(day, title, self.settings, meetings, ids)
 
     def _path(self, category: str, user: str) -> list[dict[str, Any]]:

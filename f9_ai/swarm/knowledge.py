@@ -1769,6 +1769,12 @@ class Knowledge:
             row = self._db.execute("SELECT doc, queued FROM reading ORDER BY queued LIMIT 1").fetchone()
         return (str(row[0]), float(row[1])) if row is not None else None
 
+    def waiting_to_read(self, docs: list[str]) -> list[str]:
+        """Return those of documents `docs` whose PDF or image waits for Docling."""
+        with self._lock:
+            waiting = {str(row[0]) for row in self._db.execute("SELECT doc FROM reading")}
+        return [doc for doc in docs if doc in waiting]
+
     def keep_reading(self, doc: str, queued: float, body: str) -> bool:
         """Keep `body`, Docling's text of the PDF or image of document `doc` queued at `queued`, as its text after
         its title, authors and abstract, and index it anew. Return whether it was kept: not for a document gone, or
