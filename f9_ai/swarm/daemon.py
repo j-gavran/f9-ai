@@ -105,8 +105,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 LISTED = (
-    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "admin_mode", "background", "recurring",
-    "freehand",
+    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "background", "recurring", "freehand",
 )  # what the list of the subforums shows of their settings  # fmt: skip
 # Of a subforum, for a runner's poll: its work goes back to its owner once it stopped and no merge waits.
 COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host", MERGING)
@@ -609,7 +608,6 @@ class Swarm:
                 ("time_limit_minutes", str(minutes)),
                 ("wrap_up_percent", str(percent)),
                 ("external", "1" if data.get("external") else ""),  # any user of F9 AI may message its Admin
-                ("admin_mode", "manual" if data.get("seat") else ""),  # its owner's Claude Code plays the Admin
                 ("phase", "wide"),
                 ("run_on", run_on),
                 # Opened without a folder of its owner's: its agents need nothing of theirs, and run sandboxed on the
@@ -668,6 +666,8 @@ class Swarm:
         """
         title = " ".join(str(data.get("title") or "").split())
         goal = str(data.get("description") or "").strip()
+        if data.get("seat"):  # asked by the swarm tool of an f9-ai mcp that started before the tool went
+            raise BoardError("Claude Code no longer plays the Admin of a subforum: open it on F9 AI's website.")
         if not title or len(title) > self.config.swarm.title_chars:
             raise BoardError(f"Give the subforum a title of at most {self.config.swarm.title_chars} characters.")
         if not goal:
@@ -677,8 +677,6 @@ class Swarm:
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
         settings, crew = check_crew(data.get("crew") or {}, self.config)
         if data.get("freehand"):
-            if data.get("seat"):
-                raise BoardError("A freehand Admin is a session of its own: your Claude Code takes no seat.")
             check_freehand(settings, crew, self.config)
             check_compact(data.get("compact_tokens"))
         check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
@@ -944,9 +942,8 @@ class Swarm:
                 "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": settings.get("run_on") or "any",
                 "crew": bool(settings.get("crew")), "closed": float(settings.get("closed") or 0),
-                "time": time_left(board), "seat": settings.get("admin_mode") == "manual",  # its owner's Claude Code plays it
-                "background": bool(settings.get("background")), "recurring": settings.get("recurring", ""),
-                "freehand": bool(settings.get("freehand")),
+                "time": time_left(board), "background": bool(settings.get("background")),
+                "recurring": settings.get("recurring", ""), "freehand": bool(settings.get("freehand")),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 

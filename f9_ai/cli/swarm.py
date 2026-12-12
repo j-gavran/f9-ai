@@ -194,7 +194,7 @@ def status(config: Config, directory: Path) -> int:
     woke = (
         f", last woke {_time(last['started'])} on {last['model']}: {last['status']}, ${last['usd']:g}" if last else ""
     )
-    _print(f"admin    {admin['mode']}{', awake' if admin['awake'] else ''}{woke}")
+    _print(f"admin    {'awake' if admin['awake'] else 'asleep'}{woke}")
     return 0
 
 

@@ -44,6 +44,8 @@ LIMIT_WORDS = re.compile(r"hit your limit|usage limit|limit reached", re.IGNOREC
 # Where the credential of a session comes from, as Claude Code's first event says, when it is a key of Anthropic's
 # API, which pays every token: not the subscription of a login.
 PAID_KEYS = ("ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key")
+# The token counts of a response's usage, which grow while it streams: an event may give one as null or not at all.
+TOKEN_COUNTS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 KEY = "key"  # what a session pays for, on such a key: every token
 
 
@@ -177,7 +179,9 @@ def session_command(
     command = [
         config.command, "-p",
         "--model", model.id,
-        "--output-format", "stream-json", "--verbose",
+        # Partial messages for the end of each response, which alone says how many tokens it wrote: its other
+        # events give the count at its start.
+        "--output-format", "stream-json", "--verbose", "--include-partial-messages",
         "--restricted", "--strict-mcp-config", "--no-session-persistence",
         *(["--add-dir", *dirs] if dirs else []),
         "--tools", tools,
@@ -227,6 +231,7 @@ class ClaudeSession:
         self._base = (0, 0, 0, 0.0)  # the run's tokens and dollars before this session
         self._base_extra = 0.0  # what the run paid on top of the subscription before this session
         self._usage: dict[str, dict[str, Any]] = {}  # the usage of each response of the session, by message id
+        self._response = ""  # the message id of the response that streams now
         self.before_turn = before_turn  # asked at every new turn; it can stop the session, not talk to it
         self._limit: tuple[str, float] | None = None  # the limit Anthropic refused it past, as Claude Code said
         # While what it uses is paid on top of the subscription: the limit spent, window and reset, or KEY.
@@ -239,6 +244,7 @@ class ClaudeSession:
         self._base = (run.prompt_tokens, run.cached_tokens, run.completion_tokens, run.cost_usd)
         self._base_extra = run.extra_usd
         self._usage = {}
+        self._response = ""
         self._limit = None
         self._paid = None
         self._paid_ids = set()
@@ -276,7 +282,9 @@ class ClaudeSession:
                 if event.get("type") == "result":
                     result = event
                     continue
-                if event.get("type") == "rate_limit_event":
+                if event.get("type") == "stream_event":
+                    self._stream(run, event.get("event") or {})
+                elif event.get("type") == "rate_limit_event":
                     self._limited(event)
                 elif event.get("type") == "system" and event.get("subtype") == "init":
                     if event.get("apiKeySource") in PAID_KEYS:
@@ -384,13 +392,7 @@ class ClaudeSession:
         """Add a stream event to the transcript, in the shape the local agent loop writes."""
         message = event.get("message") or {}
         if event.get("type") == "assistant" and message.get("id") and message.get("usage"):
-            # Metered as it goes, so that a session stopped before its result still counts.
-            if self._paid is not None and message["id"] not in self._usage:
-                self._paid_ids.add(message["id"])  # a response after Claude Code said that the requests are paid
-            self._usage[message["id"]] = message["usage"]
-            self._meter(run, list(self._usage.values()), None)
-            paid = sum(price(self.model, self._usage[found]) for found in self._paid_ids)
-            run.extra_usd = round(self._base_extra + paid, 6)
+            self._use(run, message["id"], message["usage"])
         if event.get("type") == "assistant":
             text = []
             calls = []
@@ -427,6 +429,30 @@ class ClaudeSession:
                     if block.get("is_error") and not output.startswith("Error"):
                         output = f"Error: {output}"
                     run.messages.append({"role": "tool", "tool_call_id": block.get("tool_use_id"), "content": output})
+
+    def _stream(self, run: Run, event: dict[str, Any]) -> None:
+        """Take in a partial-message event: the start of a response, or its end, which says how many tokens it wrote.
+        Its text comes whole in the events of its blocks.
+        """
+        if event.get("type") == "message_start":
+            self._response = str((event.get("message") or {}).get("id") or "")
+        elif event.get("type") == "message_delta" and self._response and event.get("usage"):
+            self._use(run, self._response, event["usage"])
+
+    def _use(self, run: Run, message_id: str, usage: dict[str, Any]) -> None:
+        """Meter `usage` of response `message_id` as it goes, so that a session stopped before its result counts too:
+        each count is the most any of its events gave, as only its end gives the tokens it wrote.
+        """
+        if self._paid is not None and message_id not in self._usage:
+            self._paid_ids.add(message_id)  # a response after Claude Code said that the requests are paid
+        before = self._usage.get(message_id) or {}
+        merged = {**before, **usage}
+        for key in TOKEN_COUNTS:
+            merged[key] = max(int(before.get(key) or 0), int(usage.get(key) or 0))
+        self._usage[message_id] = merged
+        self._meter(run, list(self._usage.values()), None)
+        paid = sum(price(self.model, self._usage[found]) for found in self._paid_ids)
+        run.extra_usd = round(self._base_extra + paid, 6)
 
     def _meter(self, run: Run, usages: list[dict[str, Any]], cost: float | None) -> None:
         """Set the run's tokens and dollars: those before this session, and those of `usages`, at `cost` dollars,

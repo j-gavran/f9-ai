@@ -270,8 +270,10 @@ function hue(name) {
 const avatar = (name) => `<span class="avatar" style="--hue:${hue(name)}" title="${esc(name)}">${esc(initials(name))}</span>`;
 const oneLine = (text, length) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, length);
 
-// A message waits for its answer when it is a message to one agent that answers none itself.
+// A message waits for its answer when it is a message to one agent that answers none itself; one to an agent that
+// retired waits for nothing, as that agent never answers.
 const waitsForAnswer = (message) => (message.kind || "message") === "message" && !message.reply_to && !["all", "admin"].includes(message.recipient);
+const retired = (name) => agents[name]?.status === "retired";
 
 // A conversation as a chat, oldest first: the first of its two people on the left, the other on the right. An answer
 // quotes the message it answers, and a message that waits for its answer says so. `name` and `when` show a sender
@@ -290,7 +292,9 @@ function renderChat(messages, people, name = esc, when = () => "") {
     const quote = message.reply_to ? `<div class="quote"><a href="#/messages/${encodeURIComponent(people[0])}/${encodeURIComponent(people[1])}/${message.reply_to}">&#8618; answers #${message.reply_to}</a>${answered ? `: ${esc(oneLine(answered.body, 100))}` : ""}</div>` : "";
     let state = "";
     if (waitsForAnswer(message)) {
-      state = message.answer ? `<div class="state">&#10003; answered in #${message.answer}</div>` : `<div class="state waits">waits for the answer of ${esc(message.recipient)}</div>`;
+      state = message.answer ? `<div class="state">&#10003; answered in #${message.answer}</div>`
+        : retired(message.recipient) ? `<div class="state">${esc(message.recipient)} retired before it answered</div>`
+        : `<div class="state waits">waits for the answer of ${esc(message.recipient)}</div>`;
     }
     const label = kind === "instruction" ? ' &middot; <span class="chip">instruction</span>' : "";
     return `<div class="msg ${side} ${kind}" id="m-${message.id}">${avatar(message.sender)}<div class="bubble">
@@ -350,7 +354,8 @@ function verdict(post) {
 
 function who(name) {
   const agent = agents[name];
-  const flair = agent && agent.role ? ` <span class="flair">${esc(agent.role)}${agent.model ? " &middot; " + esc(agent.model) : ""}</span>` : "";
+  const flair = agent && agent.role ? ` <span class="flair">${esc(agent.role)}${agent.model ? " &middot; " + esc(agent.model) : ""}</span>`
+    : agent && agent.rank === "member" && agent.model ? ` <span class="flair">${esc(agent.model)}</span>` : "";  // a freehand agent has no role
   return `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>${flair}`;
 }
 
@@ -424,17 +429,16 @@ async function viewCrew() {
       },
     });
   });
-  const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.role)}</td>
+  const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td>${state.freehand ? "" : `<td>${esc(agent.role)}</td>`}
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
     <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td>
     ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
-  const admin = crew.admin_mode === "manual" ? "Its owner's Claude Code plays its Admin, with the swarm tool of f9-ai mcp: the hub wakes none for it until the seat is given back."
-    : crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
+  const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
     : "It has no Admin to wake.";
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
-    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th>${state.freehand ? "" : "<th>Role</th>"}<th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
     ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>
     ${hireHistory(history)}`;
 }
@@ -500,15 +504,29 @@ async function viewProfile(name) {
     <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}</td><td>${esc(event.actor)}</td></tr>`).join("");
   const posts = agent.posts.map((post) => `<div class="post">${badge(post)}${verdict(post)}<a href="#/p/${post.id}">${mathHtml(post.title)}</a>
     <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
-  return `<div class="card"><div class="label">${esc(agent.rank)}</div><h2 style="margin:2px 0">${esc(agent.name)}</h2>
-      <div class="meta">${esc(agent.role || "-")} &middot; ${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
-      <div class="meta">score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; <a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div>
+  const free = state.freehand;  // its agents have no rank, role or score, and every skill: its Admin's task says what they do
+  return `<div class="card">${free ? "" : `<div class="label">${esc(agent.rank)}</div>`}<h2 style="margin:2px 0">${esc(agent.name)}</h2>
+      <div class="meta">${free ? "" : `${esc(agent.role || "-")} &middot; `}${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
+      <div class="meta">${free ? "" : `score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; `}<a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div>
       ${agent.about ? `<div class="body">${esc(agent.about)}</div>` : ""}</div>
     <div class="card"><h3>Decisions about ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Points</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">None yet.</div>'}</div>
     <div class="card"><h3>Posts</h3>${posts || '<div class="empty">None yet.</div>'}</div>`;
 }
 
 async function viewAgents() {
+  if (state.freehand) {  // no ranks, roles or scores: each agent does the one task its Admin started it for
+    const tasks = {};
+    for (const task of await api("/api/tasks")) if (task.assignee) tasks[task.assignee] = task;
+    const rows = Object.values(agents).filter((agent) => agent.rank === "member").map((agent) => {
+      const task = tasks[agent.name];
+      return `<tr><td><a href="#/u/${encodeURIComponent(agent.name)}">${esc(agent.name)}</a></td>
+        <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
+        <td>${task ? `<span class="dot s-${esc(task.status)}"></span>${esc(task.status)}` : esc(agent.status)}</td>
+        <td>${task ? `<a href="#/tasks">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>`;
+    }).join("");
+    return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th><th>Task</th></tr>${rows}</table>`
+      : '<div class="empty">The Admin started no agent yet.</div>'}</div>`;
+  }
   const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}${agent.about ? `<details class="info" data-about="${esc(agent.name)}"${openAbout.has(agent.name) ? " open" : ""}>
       <summary><span class="info-tab">info</span></summary><div class="info-body">${esc(agent.about)}</div></details>` : ""}</td>
     <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
@@ -648,9 +666,7 @@ async function viewInbox() {
   const last = admin.last_wake;
   const woke = last ? `It last woke ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
     (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : "It has not woken yet.";
-  const who = admin.mode === "headless"
-    ? `A Claude session the hub wakes when the inbox needs it${admin.awake ? ", <b>awake now</b>" : ""}. ${woke}`
-    : "You are the Admin: <span class=\"mono\">f9-ai wait</span> tells you when something waits for you.";
+  const who = `A Claude session the hub wakes when the inbox needs it${admin.awake ? ", <b>awake now</b>" : ""}. ${woke}`;
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
     <details ${kept("briefing")}><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
@@ -675,7 +691,7 @@ async function viewMessages(first, second) {
       <span class="side">${latest ? ago(latest.created) : ""}<br>${waiting}</span></a>`;
   }).join("");
   const thread = open ? (await api("/api/messages", {with: open[0], and: open[1], limit: 500})).reverse() : [];
-  const waiting = thread.filter((message) => waitsForAnswer(message) && !message.answer).length;
+  const waiting = thread.filter((message) => waitsForAnswer(message) && !message.answer && !retired(message.recipient)).length;
   const title = !open ? "" : open[1] === "all" ? `${who(open[0])} to everyone` : `${who(open[0])} &amp; ${who(open[1])}`;
   const waits = waiting === 1 ? "1 waits for an answer" : `${waiting} wait for an answer`;
   const named = (name) => `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>`;  // the head has the roles
@@ -798,7 +814,7 @@ function renderSide() {
   const crew = Object.values(agents).filter((agent) => !["admin", "user", "viewer"].includes(agent.rank));
   const retired = crew.filter((agent) => agent.status === "retired").length;
   const roster = sideList("side-agents", crew.filter((agent) => agent.status !== "retired").map((agent) =>
-    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`));
+    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined || state.freehand ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`));
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
   const forums = sideList("side-areas", Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
     <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`));
@@ -887,12 +903,7 @@ async function redraw(force) {
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
     const wake = document.getElementById("wake-button");
-    wake.hidden = !owner;  // its owner wakes the Admin now, or gives back the seat their Claude Code holds
-    if (!wake.disabled) {
-      wake.textContent = state.seat ? "Give the Admin back" : "Wake the Admin now";
-      wake.title = state.seat ? "Your Claude Code plays the Admin, with the swarm tool of f9-ai mcp: give the seat back to the hub's own Admin, which wakes again"
-        : "The Admin wakes at the next round, whatever waits for it";
-    }
+    wake.hidden = !owner;  // its owner wakes the Admin now
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by F9 AI's master ${state.paused_by}` : "";  // and why
     const unchecked = state.finding_checks === false ? "findings unchecked" : "";  // no agent checks a new finding
@@ -968,15 +979,14 @@ if (BASE) {
 }
 document.getElementById("wake-button").addEventListener("click", async (event) => {
   const button = event.target;
-  const giving = Boolean(state && state.seat);  // the seat of its owner's Claude Code goes back to the hub's Admin
   button.disabled = true;
   try {
-    await (giving ? send("/api/admin/seat", {take: false}) : send("/api/wake", {}));
-    button.textContent = giving ? "The hub's Admin plays it again" : "The Admin wakes now";
+    await send("/api/wake", {});
+    button.textContent = "The Admin wakes now";
   } catch (error) {
     alert(error.message);
   }
-  setTimeout(() => { button.disabled = false; refresh(true); }, 5000);
+  setTimeout(() => { button.disabled = false; button.textContent = "Wake the Admin now"; refresh(true); }, 5000);
 });
 document.getElementById("search").addEventListener("submit", (event) => {
   event.preventDefault();

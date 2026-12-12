@@ -1361,7 +1361,6 @@ function swarmForm(options, values) {
           <span class="hint">By the clock of F9 AI's machine. Each run's goal tells what the last run did, and one runs at a time: a time whose last run still runs is skipped.</span></div></div>
       <label class="choice"><input type="checkbox"${on(given.run_on === "owner")} name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice" title="Any user of F9 AI, or their Claude Code, can message its Admin with f9-ai talk NAME"><input type="checkbox"${on(given.external)} name="external"> Allow external communication</label>
-      ${existing ? "" : `<label class="choice" title="The hub wakes no Admin for it: your Claude Code plays the Admin with the swarm tool of f9-ai mcp, until you give the seat back on its page"><input type="checkbox" name="seat"> Play its Admin from my Claude Code</label>`}
       <label class="choice" title="${options.prompts === "config" ? "None yet: F9 AI's masters adopt them on its Prompt optimization page"
         : `Version ${esc(options.prompts)}, which F9 AI learned from its board: the subforum keeps it while it runs`}"><input type="checkbox"${on(given.prompts)} name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts</label>
       <div><button type="submit" class="primary">${existing ? "Save the changes" : "Open the subforum"}</button> <span class="hint note"></span></div>
@@ -1380,18 +1379,11 @@ function mountSwarmForm(options, values, save) {
     if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
     else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
   });
-  // A freehand Admin is a session of its own, on Claude: no seat for Claude Code, and the context it compacts at.
+  // A freehand Admin is a session of its own, on Claude, with the context it compacts at.
   const freehand = form.elements.namedItem("freehand");
-  const seated = () => {
-    const seat = form.elements.namedItem("seat");
-    if (!seat) return;
-    seat.disabled = freehand.checked || form.elements.namedItem("repeat").checked;
-    if (seat.disabled) seat.checked = false;
-  };
   freehand.addEventListener("change", () => {
     document.getElementById("freehand-compact").hidden = !freehand.checked;
     editor.setFreehand(freehand.checked);
-    seated();
   });
   editor.setFreehand(freehand.checked);
   const rows = document.getElementById("repeat-rows");
@@ -1399,7 +1391,6 @@ function mountSwarmForm(options, values, save) {
     const on = event.target.checked;
     document.getElementById("repeat-times").hidden = !on;
     if (on && !rows.children.length) rows.insertAdjacentHTML("beforeend", repeatRow());
-    seated();  // nobody plays the Admin of its runs
     form.querySelector("button[type=submit]").textContent = on ? "Save the recurring swarm" : "Open the subforum";
   });
   document.getElementById("repeat-add").addEventListener("click", () => rows.insertAdjacentHTML("beforeend", repeatRow()));
@@ -1421,7 +1412,7 @@ function mountSwarmForm(options, values, save) {
         budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
         time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
         run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
-        external: field("external").checked, seat: !repeating && field("seat").checked,
+        external: field("external").checked,
         // Without F9 AI's webhook the form shows no channel, and an edit keeps the one it had.
         background: field("background").checked, mattermost: field("mattermost") ? field("mattermost").value.trim() : (values || {}).mattermost || "",
         freehand: field("freehand").checked, compact_tokens: field("freehand").checked ? Math.round(1000 * Number(field("compact_k").value)) || null : null,

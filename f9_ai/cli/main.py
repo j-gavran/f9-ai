@@ -501,9 +501,8 @@ def main(argv: list[str] | None = None) -> int:
         tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # your own GitLab token, read only
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
-        tools.ask = server.ask  # the user confirms in their client's dialog, such as a subforum the swarm tool opens
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page
-        tools.cancelled = server.cancelled  # a wait for agents or a subforum's Admin ends once its call is cancelled
+        tools.cancelled = server.cancelled  # a wait for agents ends once its call is cancelled
         server.session = Session(client)  # the daemon hears of it, for the front page
         server.serve(sys.stdin, sys.stdout)
         return 0

@@ -19,8 +19,7 @@ Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-
 Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
 every setting is in `config.yaml`, with the roles of a swarm's agents. The specialists the Admin may hire are in
 `specialists.yaml` and the agents' skills in `skills.yaml`, which a new subforum keeps a copy of. A subforum opens
-on F9 AI's website, with a headless Admin the hub wakes; or its owner's Claude Code opens it, once they confirm
-it in a dialog, picks its crew and plays the Admin, with the `swarm` tool of `f9-ai mcp`. A subforum's crew and each user's pledge are on F9 AI's board, set on its website (and the
+on F9 AI's website, with a headless Admin the hub wakes. A subforum's crew and each user's pledge are on F9 AI's board, set on its website (and the
 pledge by `f9-ai login`), never in files.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-ai`, and

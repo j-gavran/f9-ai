@@ -34,7 +34,7 @@ Models, sources and agents in your own Claude Code.
 
 | | What it does |
 |---|---|
-| **Your Claude Code**, with `f9-ai mcp` | searches the knowledge base, the code base, ATLAS Search, Indico and GitLab; hires agents on F9 AI's models; reads a PDF of yours with OCR into Markdown; keeps F9 AI off a GPU pc you need; opens a swarm and plays its Admin |
+| **Your Claude Code**, with `f9-ai mcp` | searches the knowledge base, the code base, ATLAS Search, Indico and GitLab; hires agents on F9 AI's models; reads a PDF of yours with OCR into Markdown; keeps F9 AI off a GPU pc you need |
 | `f9-ai chat` | Claude Code's chat on any model of F9 AI: a local one, a CERN one or Claude |
 | `f9-ai endpoint` | F9 AI's models in VS Code's chat |
 | `f9-ai board` | the website, for watching: what runs, the GPU pcs, costs, pledges and the swarms. You can open a swarm there too |

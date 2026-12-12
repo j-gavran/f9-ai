@@ -4,8 +4,8 @@ that ends with its report on the board, and waits for what comes in, within the 
 No crew to pick, roles, plan, reviews or rounds: the hub meters, keeps the caps and runs the agents it starts.
 
 The hub starts the session as the Admin's wake (`wake.py`), on the runner of the swarm's owner; and again when one
-ended while something new waits, or failed, or a restart of the daemon ended it. Its tools, served by MCP
-(`mcp.py`), each end with the meter.
+ended while something new waits, or failed, or a restart of the daemon ended it. Its tools are served by MCP
+(`mcp.py`); the answers of wait and agents end with the meter.
 """
 
 import json
@@ -16,10 +16,10 @@ from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.tools import ToolError, ToolsConfig, truncate
 from f9_ai.config import Model
 from f9_ai.swarm.admin import OUTPUT_CHARS, SPECS, WAKE, AdminDesk, AdminTools, task_line
-from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.crew import Crew, efforts_of
 from f9_ai.swarm.lifecycle import time_left
+from f9_ai.swarm.timeline import tier
 from f9_ai.swarm.tools import SPECS as AGENT_SPECS
 from f9_ai.swarm.tools import SourceTools
 
@@ -27,30 +27,47 @@ PROMPT = "You are the Admin of a swarm of AI agents that share a board. Guide th
 SERVER = "freehand"  # what the MCP server of its tools is started with, in the place of a task
 WAIT_MOST = 600.0  # seconds that wait waits at most
 WAIT_POLL = 5.0  # seconds between its looks at what came in
+GATHER = 60.0  # seconds wait goes on after the first thing came in, so that one answer takes in what comes close by
+REPORT_CHARS = 1500  # of a report in what came in: read_post gives the rest, the session need not keep it all
+METERED = ("wait", "agents")  # the tools whose answers end with the meter
 REPORTS = 5  # the latest reports that the briefing of a session that starts again names
 AT_WORK = ("open", "assigned", "working")  # a task an agent works on, or is about to
+# Where a model of the pool runs, in the order the Admin gives the pool its work.
+TIERS = {"local": "local", "cern": "CERN", "claude": "Claude"}
 
 TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "start": (
-        "Start an agent of the pool on a task you write. It works on it alone, with its own tools: files, a shell, "
-        "the web, the knowledge base, and the board, where it reads what the others post, posts what they should "
-        "know and messages them. It ends with a report on the board, which comes to you. model: one of the pool, as "
-        "the meter shows its free agents; effort: one of the model's, empty for its own.",
+        "Start an agent of the pool on a task you write, under a name you give it. It works on it alone, with its "
+        "own tools and skills: files, a shell, the web, the knowledge base, and the board, where it reads what the "
+        "others post, posts what they should know and messages them. It ends with a report on the board, which comes "
+        "to you. name: a word or two for what it does, such as nan-hunter, by which the others message it; model: "
+        "one of the pool, as the meter shows its free agents; effort: one of the model's, empty for its own; turns, "
+        "tokens and minutes: how far its task may go, more for a long one, fewer for a short one, each empty for the "
+        "crew's own, as your briefing gives them. To start several agents, call start for each in the same turn.",
         {
+            "name": {
+                "type": "string",
+                "description": "Up to 32 letters, digits, - and _: a name no agent of the swarm had",
+            },
             "title": {"type": "string", "description": "The task in a line"},
             "task": {"type": "string", "description": "What to do and what to report: the agent sees nothing else"},
             "model": {"type": "string"},
             "effort": {"type": "string"},
+            "turns": {"type": "integer", "description": "The most model turns it takes"},
+            "tokens": {"type": "integer", "description": "The most tokens it uses, cache hits not counted"},
+            "minutes": {"type": "integer", "description": "The most minutes it works"},
         },
-        ["title", "task", "model"],
+        ["name", "title", "task", "model"],
     ),
     "wait": (
         f"Wait up to seconds, {WAIT_MOST:.0f} at most, for what comes in for you: the agents' reports, their posts and "
-        "messages to you, and the hub's notices. It returns as soon as something comes, or when no agent works.",
+        f"messages to you, and the hub's notices. Once something comes, it goes on for {GATHER:.0f} seconds more and "
+        "gives all that came; it returns at once when no agent works. A long report comes cut short, which read_post "
+        "gives whole. It ends with the meter.",
         {"seconds": {"type": "number"}},
         ["seconds"],
     ),
-    "agents": ("The agents' tasks: who works on what, and those that ended.", {}, []),
+    "agents": ("The agents' tasks: who works on what, and those that ended. It ends with the meter.", {}, []),
     "stop_agent": (
         "Stop the task of an agent, such as t12: it ends before its next turn, without a report.",
         {"task": {"type": "string"}, "reason": {"type": "string"}},
@@ -64,7 +81,7 @@ TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_read": AGENT_SPECS["knowledge_read"],
     "accept": (
         "Accept results of agents, by their posts: the changes their work made merge into the subforum's branch, "
-        "which its owner gets.",
+        "which its owner gets. Give all the posts you accept in one call.",
         {"posts": {"type": "array", "items": {"type": "integer"}}, "reason": {"type": "string"}},
         ["posts", "reason"],
     ),
@@ -92,7 +109,9 @@ def meter_text(found: dict[str, Any]) -> str:
     work, and the free agents of the pool.
     """
     parts = [
-        f"${found['usd']:.2f}" + (f" of ${found['usd_cap']:g}" if found["usd_cap"] else ""),
+        f"${found['usd']:.2f}"
+        + (f" of ${found['usd_cap']:g}" if found["usd_cap"] else "")
+        + f" (you ${found['admin_usd']:.2f})",
         f"{found['gpu_hours']:.2f}" + (f" of {found['gpu_cap']:g}" if found["gpu_cap"] else "") + " GPU-hours",
         f"{found['minutes']:.0f}" + (f" of {found['limit']:g}" if found["limit"] else "") + " minutes",
     ]
@@ -109,12 +128,17 @@ def meter_text(found: dict[str, Any]) -> str:
 
 
 def news_text(items: list[dict[str, Any]]) -> str:
-    """Return what came in for the Admin, `items` as `FreehandDesk.told` gives them, each with its whole text."""
+    """Return what came in for the Admin, `items` as `FreehandDesk.told` gives them, each with its text: that of a
+    post cut at REPORT_CHARS, as read_post gives it whole.
+    """
     lines = []
     for item in items:
         lines.append(f"[{item['kind']}] {item['subject']}" + (f" (#{item['post']})" if item["post"] else ""))
-        if item["text"]:
-            lines.append(f"{item['text']}\n")
+        text = item["text"]
+        if item["post"] and len(text) > REPORT_CHARS:
+            text = f"{text[:REPORT_CHARS].rstrip()} ... [cut: read_post {item['post']} gives all of it]"
+        if text:
+            lines.append(f"{text}\n")
     return "\n".join(lines).rstrip()
 
 
@@ -125,15 +149,24 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
     """
     board = crew.board
     pool = []
-    for offer in crew.offers():  # as its owner picked them: at most so many at once, at an effort of the model
-        line = f"- {offer.model}" + (f", at most {offer.agents} at once" if offer.agents is not None else "")
+    order = list(TIERS)  # each tier as its owner picked its models: at most so many at once, at an effort of the model
+    for offer in sorted(crew.offers(), key=lambda offer: order.index(tier(crew.config, offer.model))):
+        line = f"- {offer.model}, {TIERS[tier(crew.config, offer.model)]}"
+        line += f", at most {offer.agents} at once" if offer.agents is not None else ""
         efforts = [offer.effort] if offer.effort else efforts_of(crew.config.models[offer.model])
         if efforts:
             line += f", effort {efforts[0]}" if offer.effort else f", efforts {', '.join(efforts)}"
         pool.append(line)
+    role = crew.freehand_role()
     parts = [
         f"# Goal\n{board.get('goal')}",
-        "# The pool\nThe models you may start agents on:\n" + "\n".join(pool),
+        "# The pool\nThe models you may start agents on:\n"
+        + "\n".join(pool)
+        + "\nUse the whole pool, and keep each of its free agents at work. Start agents on the local models first, "
+        "then on the CERN ones, then on Claude, so that most of the work goes in that order. This is an order of "
+        "preference, not a limit: Claude agents take part too.\n"
+        f"An agent takes at most {role.max_turns} turns, {role.task_tokens} tokens and {role.task_minutes:g} minutes "
+        "for its task, unless you give it others as you start it.",
         f"# Caps\n{meter_text(meter)} The run ends when you stop the swarm, or when its time is up.",
     ]
     if again:
@@ -157,16 +190,10 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
 
 class FreehandDesk(AdminDesk):
     """The desk of a freehand Admin: one session for the run, started at once; again when one ended while something
-    new waits, after one that failed, or after a restart of the daemon ended it. No scribe's briefing, no Claude Code
-    of its owner in its seat.
+    new waits, after one that failed, or after a restart of the daemon ended it. No scribe's briefing.
     """
 
     _briefed = 0.0  # when the briefing of the latest session was made, with what came in until then
-
-    def seat(self, by: str, take: bool) -> None:
-        """Refuse the seat: the session is the Admin."""
-        if take:
-            raise BoardError("The Admin of a freehand subforum is a session of its own: no Claude Code takes its seat.")
 
     def due(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether to start a session now: the first; after one that ended well, as soon as something new
@@ -264,7 +291,8 @@ class FreehandDesk(AdminDesk):
                     count = int(found.get("free") or 0)
                     free[model] = count if room < 0 else min(count, room)
         return {
-            "usd": spend["usd"], "usd_cap": float(self.board.get("budget_usd") or 0), "gpu_hours": spend["gpu_hours"],
+            "usd": spend["usd"], "usd_cap": float(self.board.get("budget_usd") or 0),
+            "admin_usd": self.board.spent_by("admin"), "gpu_hours": spend["gpu_hours"],
             "gpu_cap": float(self.board.get("budget_gpu_hours") or 0), "minutes": timing["used"],
             "limit": timing["limit"], "status": self.board.get("status"), "working": working, "free": free,
         }  # fmt: skip
@@ -308,7 +336,9 @@ class FreehandDesk(AdminDesk):
 
 
 class FreehandTools(AdminTools, SourceTools):
-    """The tools of a freehand Admin, called through the hub with the Admin's token, each answer with the meter."""
+    """The tools of a freehand Admin, called through the hub with the Admin's token: the answers of wait and agents
+    with the meter.
+    """
 
     upfront: tuple[str, ...] = ("start", "wait", "post", "message")
 
@@ -333,7 +363,7 @@ class FreehandTools(AdminTools, SourceTools):
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name` with JSON `arguments`, and return what happened, or the error, with the meter."""
+        """Run tool `name` with JSON `arguments`, and return what happened, or the error; of METERED, with the meter."""
         if name not in TOOLS:
             return f"Error: there is no tool {name}."
         try:
@@ -348,24 +378,47 @@ class FreehandTools(AdminTools, SourceTools):
             text = f"Error: {e}"
         except (TypeError, ValueError) as e:
             text = f"Error: wrong arguments for {name}: {e}"
+        if name not in METERED:
+            return text
         try:
             return f"{text}\n\n{meter_text(self.client.get('/api/meter'))}"
         except HubError as e:
             return f"{text}\n\n[meter] unknown now: {e}"
 
-    def _start(self, title: str, task: str, model: str, effort: str = "") -> str:
-        started = self.client.post("/api/start", {"title": title, "task": task, "model": model, "effort": effort})
-        return f"Started {started['agent']} on task t{started['task']}."
+    def _start(
+        self,
+        name: str,
+        title: str,
+        task: str,
+        model: str,
+        effort: str = "",
+        turns: int | None = None,
+        tokens: int | None = None,
+        minutes: int | None = None,
+    ) -> str:
+        data = {
+            "name": name, "title": title, "task": task, "model": model, "effort": effort, "turns": turns,
+            "tokens": tokens, "minutes": minutes,
+        }  # fmt: skip
+        started = self.client.post("/api/start", data)
+        return (
+            f"Started {started['agent']} on task t{started['task']}: at most {started['turns']} turns, "
+            f"{started['tokens']} tokens and {started['minutes']:g} minutes."
+        )
 
     def _wait(self, seconds: float) -> str:
         seconds = float(seconds)
         if not 0 < seconds <= WAIT_MOST:
             raise ToolError(f"Wait more than 0 and at most {WAIT_MOST:.0f} seconds, not {seconds:g}.")
         deadline = time.monotonic() + seconds
+        gathering = False
         while True:
             news = self.client.get("/api/admin/news")
-            if news["items"] or not news["working"] or time.monotonic() >= deadline:
+            if not news["working"] or time.monotonic() >= deadline:
                 break
+            if news["items"] and not gathering:  # what comes close by comes in the same answer: fewer turns
+                gathering = True
+                deadline = min(deadline, time.monotonic() + GATHER)
             time.sleep(max(0.0, min(WAIT_POLL, deadline - time.monotonic())))
         if not news["items"]:
             if not news["working"]:

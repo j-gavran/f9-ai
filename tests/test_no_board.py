@@ -42,7 +42,7 @@ from f9_ai.swarm.board import Board, BoardError, client_name
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
 from f9_ai.swarm.hub import NotFound
-from f9_ai.swarm.mcp import BoardServer, Session
+from f9_ai.swarm.mcp import PROTOCOL, BoardServer, Session, spoken
 from f9_ai.swarm.pool import LOCAL, ROUTE_WAIT, Pool
 from f9_ai.swarm.powers import Forbidden
 from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT
@@ -51,7 +51,6 @@ from f9_ai.swarm.resources import (
     AGENTS_GUIDE,
     ATLAS_GUIDE,
     OCR_GUIDE,
-    SWARM_GUIDE,
     USER_STEPS_GUIDE,
     AssistantTools,
     ResourceTools,
@@ -647,8 +646,9 @@ def test_your_claude_starts_agents_from_the_swarms_pledge_and_waits_for_their_re
     )
     told = hello["result"]["instructions"] if hello is not None else ""  # what Claude Code shows at a session's start
     assert told.startswith("F9 AI: the group's shared sources, models and agents") and told.endswith(
-        f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{SWARM_GUIDE}\n\n{USER_STEPS_GUIDE}"
+        f"{AGENTS_GUIDE}\n\n{OCR_GUIDE}\n\n{USER_STEPS_GUIDE}"
     )  # last, that Claude Code tells its user what only they can do
+    assert "subforum" not in told and "swarm" not in [tool["name"] for tool in served["result"]["tools"]]
     assert KNOWLEDGE_GUIDE in told and CODE_GUIDE in told and ATLAS_GUIDE not in told  # no ATLAS token here
     assert "arxiv" not in told.lower()  # your Claude Code searches the web itself
     sources = ResourceTools(tmp_path, "none", ToolsConfig(), tools.client).instructions()  # a Claude subagent's
@@ -1738,6 +1738,39 @@ def test_vs_codes_workspace_folder_is_the_agents_folder(config, tmp_path, monkey
     plain = AssistantTools(config, tmp_path / "config.yaml", Daemon())
     said = plain.call("hire_agent", json.dumps({"task": "Read a.py", "mode": "read"}))
     assert said.startswith(f"Error: {tmp_path} holds your home folder") and len(started) == 2  # nothing copied
+
+
+def test_the_mcp_server_speaks_a_revision_it_knows_and_never_answers_a_call_cancelled_while_it_asks_its_client():
+    assert (spoken(None), spoken("2025-03-26"), spoken("2026-07-28")) == (PROTOCOL, "2025-03-26", "2025-11-25")
+
+    class Tools:  # a tool that asks the client for its roots, as the agents' default folder does
+        upfront: tuple[str, ...] = ()
+        server: BoardServer | None = None
+
+        def schemas(self) -> list[dict[str, Any]]:
+            return []
+
+        def call(self, name: str, arguments: str) -> str:
+            assert self.server is not None
+            return json.dumps([str(path) for path in self.server.roots()])
+
+        def instructions(self) -> str:
+            return ""
+
+    tools = Tools()
+    server = BoardServer(tools)
+    tools.server = server
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2026-07-28", "capabilities": {"roots": {}}}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "where", "arguments": {}}},
+        {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}},
+    ]  # fmt: skip
+    out = io.StringIO()
+    server.serve(io.StringIO("".join(json.dumps(message) + "\n" for message in messages)), out)
+    sent = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert sent[0]["result"]["protocolVersion"] == "2025-11-25"  # before servers asked their clients no more
+    assert [message.get("id") for message in sent] == [1, "f9-ai-roots-1"]  # a cancelled call is never answered
 
 
 def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_names_alone(

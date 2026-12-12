@@ -271,10 +271,6 @@ def test_the_admin_wakes_at_once_for_high_stakes_and_waits_for_the_rest(hub):
     assert hub.desk.due(hub.desk.waiting())  # however many wakes the hour had
     hub.board.record_usage("admin", "claude", "admin", usd=1.0)
     assert not hub.desk.due(hub.desk.waiting())  # at the cap, more money is the user's decision
-    hub.board.set("admin_mode", "manual")
-    hub.board.set("budget_usd", "5")
-    hub.desk.tick()
-    assert not hub.desk.awake  # you are the Admin
 
 
 def test_ten_items_unread_wake_the_admin_at_once_however_recent(hub):
@@ -552,7 +548,7 @@ def test_the_admin_tools_act_through_the_hub_with_its_powers(running):
             worker.post(path, data)
     viewer = HubClient(admin.port, (directory / "viewer.token").read_text())
     shown = viewer.get("/api/admin")
-    assert (shown["mode"], shown["awake"], shown["last_wake"]) == ("headless", False, None)
+    assert (shown["awake"], shown["last_wake"]) == (False, None)
     assert "# Your notes from your last wake\nCheck the clamp." in shown["briefing"]
     with pytest.raises(HubError, match="Only the Admin and the viewer"):
         worker.get("/api/admin")
@@ -674,9 +670,6 @@ def test_its_owner_or_a_master_wakes_the_admin_now_whatever_waits_but_not_past_i
     with pytest.raises(BoardError, match="cap of dollars"):
         hub.desk.ask_wake("jang")
     hub.board.set("budget_usd", "0")
-    hub.board.set("admin_mode", "manual")  # its owner's Claude Code plays the Admin, which no wake needs
-    with pytest.raises(BoardError, match="give its seat back first"):
-        hub.desk.ask_wake("jang")
 
 
 def test_the_admin_lists_the_files_of_the_repository_to_see_what_the_goal_builds_on(running, tmp_path):
@@ -740,13 +733,13 @@ def test_the_manual_is_plain_and_starts_the_admin_on_a_wide_course():
         assert tool in SPECS and re.search(rf"\b{tool}\b", manual), tool  # it names the tools it has, and no other
 
 
-def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_act_as_one_for_its_owner_alone(
+def test_every_admin_follows_the_one_manual_and_claude_sessions_outside_read_subforums_and_play_no_admin(
     capsys, monkeypatch
 ):
     monkeypatch.setattr(forums, "current", lambda config: None)  # the swarm's manual, not that of your last subforum
     guide = (Path(__file__).resolve().parents[1] / "instructions" / "f9_ai.md").read_text()
-    assert "You act for a subforum only when its owner, your user, asks you\nto: with the `swarm` tool" in guide
-    assert "which opens one for them once they confirm it in a dialog it shows them" in guide
+    assert "You do not run a subforum or play its Admin: you read it, and\ntalk to its Admin" in guide
+    assert "`swarm` tool" not in guide
     assert "f9-ai talk NAME" in guide and "f9-ai hire" not in guide
     assert cli.main(["manual"]) == 0  # the manual every Admin follows, with its skills: no commands of an Admin
     out = capsys.readouterr().out

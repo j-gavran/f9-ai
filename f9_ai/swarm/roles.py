@@ -223,15 +223,19 @@ class CrewAgent:
 
 
 def spec_of(roles: dict[str, Role], actor: dict[str, Any]) -> CrewAgent:
-    """Return the settings of agent `actor` of the board: its role, with the prompt of a role the Admin made."""
+    """Return the settings of agent `actor` of the board: its role, with the prompt of a role the Admin made and the
+    limits the Admin of a freehand subforum gave it.
+    """
     base = roles.get(actor["spec"])
     if base is None:
         raise ValueError(f"{actor['name']} plays {actor['spec'] or 'nothing'}, which is not a role of the config.")
     prompt = f"{base.prompt}\n\n{actor['prompt']}".strip() if actor["prompt"] else base.prompt
+    limits = actor.get("limits") or {}  # of an agent the Admin of a freehand subforum sized
     return CrewAgent(
         name=actor["name"], role=actor["role"], model=actor["model"], effort=actor["effort"], kinds=base.kinds,
-        mode=base.mode, max_turns=base.max_turns, task_tokens=base.task_tokens, task_minutes=base.task_minutes,
-        prompt=prompt,
+        mode=base.mode, max_turns=int(limits.get("max_turns", base.max_turns)),
+        task_tokens=int(limits.get("task_tokens", base.task_tokens)),
+        task_minutes=float(limits.get("task_minutes", base.task_minutes)), prompt=prompt,
     )  # fmt: skip
 
 

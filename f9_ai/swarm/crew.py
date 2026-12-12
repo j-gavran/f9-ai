@@ -111,6 +111,7 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 NEIGHBOURS = 10  # tasks of each side a digest names next to the task
 UNFINISHED = "Unfinished, its next run goes on"  # the title of the report of a run that stopped unfinished
+FAILING_SECONDS = 3600.0  # a model whose runs stop twice in this time keeps failing: the Admin hears so once in it
 NOTES = 50  # the latest messages to a task, of those it reads in its digest
 NOTE_CHARS = 600  # of each
 TEND_CHECK_SECONDS = 30.0  # how often the hub looks whether something new calls for the gardener, once it may tend
@@ -338,6 +339,10 @@ class Crew:
         self._held_at = 0.0
         self._held_saved = 0.0
         self._tend_checked = 0.0  # when the hub last looked whether something new calls for the gardener
+        # Of each model of the gateway whose server failed runs of a freehand subforum: when they stopped, in the last
+        # FAILING_SECONDS, and when the Admin last heard of it.
+        self._failing: dict[str, list[float]] = {}
+        self._failing_told: dict[str, float] = {}
         # A lock per task for its report: one sent again while its first waits, such as on a slow board, gets its post.
         self._reports = threading.Lock()
         self._reporting: dict[int, threading.Lock] = {}
@@ -427,6 +432,15 @@ class Crew:
             return spec_of(self.config.roles, actor)
         except ValueError as e:
             raise BoardError(str(e)) from e
+
+    def freehand_role(self) -> Role:
+        """Return the role of the config whose limits the agents of a freehand subforum have, unless its Admin gives
+        them others: the first whose agents work, as members. Not its name or its prompt.
+        """
+        for role in self.config.roles.values():
+            if "work" in role.kinds and role.rank == "member":
+                return role
+        raise BoardError("The config has no role whose agents work.")
 
     def owner_atlas(self) -> bool:
         """Return whether the owner of the swarm added ATLAS Search: as its runner says, or on a swarm of your own,
@@ -650,12 +664,15 @@ class Crew:
         like: str = "",
         prompt: str = "",
         skills: list[str] | None = None,
+        limits: dict[str, float] | None = None,
     ) -> list[str]:
         """Hire `count` agents of `role` on `model`, and return their names.
 
         A specialist runs on its models only. A new role is made like role `like` of the config, with `prompt` added
         to its instructions: a special job, whose tasks go to its agents alone. The agents have the skills of the
-        skills file for their role, and `skills` besides.
+        skills file for their role, and `skills` besides. An agent of a freehand subforum has no role, as the task
+        its Admin writes says what it does, and every skill but the Admin's; `limits` replace those of its role's
+        turns, tokens and minutes that its Admin changed.
         """
         if count < 1:
             raise BoardError("Hire at least one agent.")
@@ -672,7 +689,7 @@ class Crew:
             self.take_skill(wanted)  # of the subforum's skills file, or of the skill library
         has = []
         for skill in self.config.skills.values():
-            if role in skill.agents or skill.name in (skills or []):
+            if role in skill.agents or skill.name in (skills or []) or (self.freehand and "admin" not in skill.agents):
                 has.append(skill.name)
         effort = self.seat(model, effort, count)
         taken = set()
@@ -681,7 +698,7 @@ class Crew:
         names = []
         if name:
             if not NAME.match(name) or name in RESERVED or name in taken:
-                raise BoardError(f"An agent needs a new name of letters, digits, - and _, not {name!r}.")
+                raise BoardError(f"An agent needs a new name of up to 32 letters, digits, - and _, not {name!r}.")
             names.append(name)
         number = 0
         while len(names) < count:
@@ -690,12 +707,13 @@ class Crew:
                 names.append(f"{role}-{number}")
         at = f" at {effort} effort" if effort else ""
         known = f", with skills {', '.join(has)}" if has else ""
+        said = f"Started on {model}{at}." if self.freehand else f"Hired as {role} on {model}{at}{known}."
         for new in names:
             self.board.add_actor(
-                new, self.config.roles[spec].rank, role=role, model=model, effort=effort, spec=spec, prompt=own,
-                skills=has,
+                new, self.config.roles[spec].rank, role="" if self.freehand else role, model=model, effort=effort,
+                spec=spec, prompt=own, skills=has, limits=limits,
             )  # fmt: skip
-            self.board.log("hire", by, new, f"Hired as {role} on {model}{at}{known}.")
+            self.board.log("hire", by, new, said)
         for item in self.board.inbox("admin"):
             if item["kind"] == "crew":
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
@@ -706,7 +724,7 @@ class Crew:
                     self.board.get("owner"),
                 )  # fmt: skip
             self.library.hired(role, len(names))
-        if self.library is not None:
+        if self.library is not None and not self.freehand:  # a freehand agent has every skill, chosen by nobody
             for given in has:
                 self.library.used(given, len(names))
         return names
@@ -3816,6 +3834,8 @@ class Crew:
         }  # fmt: skip
         post_id = post(actor, report)
         self.said_evidence(post_id, data)
+        if stopped and data.get("failing"):
+            self.model_failing(str(data["failing"]), task)
         raised = any(item["post"] == post_id for item in self.board.inbox("admin"))  # such as a blocker to @admin
         if status != "assigned" and not raised:
             what = {"conclusion": "done", "blocker": "blocked", "finding": "failed"}[kind]
@@ -3823,6 +3843,22 @@ class Crew:
             self.board.raise_item("admin", {"done": "conclusion", "blocked": "blocker"}.get(what, "failed"), subject,
                                   stakes=2, post=post_id)  # fmt: skip
         return post_id, status
+
+    def model_failing(self, model: str, task: dict[str, Any]) -> None:
+        """Count a run of `task` that stopped as CERN's server of `model` failed its requests, while the gateway
+        answered; and tell the Admin of a model that keeps failing, once in FAILING_SECONDS.
+        """
+        now = time.time()
+        stops = [at for at in self._failing.get(model, []) if now - at < FAILING_SECONDS] + [now]
+        self._failing[model] = stops
+        if len(stops) < 2 or now - self._failing_told.get(model, 0.0) < FAILING_SECONDS:
+            return
+        self._failing_told[model] = now
+        subject = (
+            f"{model} keeps failing: {len(stops)} runs stopped in the last hour as CERN's server of the model failed "
+            f"their requests, the latest of task {task_ref(task['id'])}. Their agents go on with it in their next runs."
+        )
+        self.board.raise_item("admin", "crew", subject, stakes=2)
 
     def lacking_tools(self, name: str, given: Any, text: str) -> list[str]:
         """Return the tools that agent `name` lacks of those its blocked report names: in `given`, its tools field,
