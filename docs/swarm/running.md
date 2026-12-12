@@ -26,6 +26,7 @@ Admin from Claude Code](#play-its-admin-from-claude-code).
 | Use optimized prompts | the active version of the [optimized prompts](optimize.md#versions-at-work), which the subforum keeps while it runs |
 | Play its Admin from my Claude Code | the hub wakes no Admin for it from its start: your Claude Code plays it; see [Play its Admin from Claude Code](#play-its-admin-from-claude-code) |
 | Run in the background | it takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it; see [Fair shares](how-it-works.md#fair-shares) |
+| Freehand | its Admin is one Claude Code session for the whole run, which starts agents on the tasks it writes, with no planner, roles or reviews; and the context at which that session compacts, 400k tokens by default; see [Freehand swarms](freehand.md) |
 | Email its final report to | your address: its final report comes by mail when it ends, as for the subscribers of a recurring swarm; see [Reports by mail](#reports-by-mail). Of a recurring swarm, it subscribes you |
 | Post its final report to | the link of a Mattermost channel of the team ijs, such as `https://mattermost.web.cern.ch/ijs/channels/llm`: F9 AI posts the final report there when it ends; see [Reports on Mattermost](#reports-on-mattermost) |
 | Repeat | it opens again at the times you give, each run a swarm of its own; see [Recurring swarms](#recurring-swarms) |

@@ -29,6 +29,7 @@ from f9_ai.agents.tools import Tools, ToolsConfig
 from f9_ai.log import logger
 from f9_ai.swarm.admin import AdminTools
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError, api_client
+from f9_ai.swarm.freehand import SERVER, FreehandTools
 from f9_ai.swarm.member import Changes
 from f9_ai.swarm.resources import ResourceTools
 from f9_ai.swarm.services import relayed
@@ -381,8 +382,9 @@ class BoardServer:
 
 
 def main(argv: list[str]) -> int:
-    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools; or with
-    `sources` alone, the shared sources of a user's subagent, with its token, through its runner.
+    """Serve the board tools of task `argv[1]` of the swarm in directory `argv[0]`, or the Admin's tools, of a freehand
+    subforum's Admin with `freehand`; or with `sources` alone, the shared sources of a user's subagent, with its token,
+    through its runner.
     """
     if argv[:1] == ["sources"]:
         client = HubClient(0, os.environ["F9_AI_TOKEN"], base=os.environ[API_VARIABLE])
@@ -407,11 +409,13 @@ def sources_of(client: Any) -> ResourceTools:
 
 
 def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | AdminTools:
-    """Return the tools to serve: the Admin's, or those of task `which[0]`. With its worktree and branch after
-    it, the work there is committed before each post and the report, as for a local agent.
+    """Return the tools to serve: the Admin's, of a freehand subforum's Admin, or those of task `which[0]`. With its
+    worktree and branch after it, the work there is committed before each post and the report, as for a local agent.
     """
     if which[0] == "admin":
         return AdminTools(client)
+    if which[0] == SERVER:
+        return FreehandTools(client)
     task = client.get(f"/api/tasks/{int(which[0])}")
     checkout = Path(client.get("/api/state")["workdir"])
     reads, indico, gitlab = relayed(client)  # as the owner of its subforum sees them, on their runner, with their token

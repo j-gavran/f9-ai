@@ -66,11 +66,13 @@ def preamble(
     code: bool = False,
     indico: list[str] | None = None,
     gitlab: list[str] | None = None,
+    freehand: bool = False,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
     (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, on
-    CERN's Indico when it has `indico`, its tools, and on CERN's GitLab when it has `gitlab`, its tools.
+    CERN's Indico when it has `indico`, its tools, and on CERN's GitLab when it has `gitlab`, its tools. In a
+    `freehand` subforum, the Admin starts every agent, and reads what blocks one in its report.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
@@ -124,6 +126,27 @@ def preamble(
             "cannot post, comment or approve there: what you find goes in your posts and your report."
         )
     reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
+    if freehand:
+        asking = (
+            "4. Ask instead of guessing: post a question, or message or tag with @name the agent that knows, or the "
+            "Admin. When a post tags you, answer in its thread. When you are blocked, report blocked, with what you "
+            "need: the Admin reads it."
+        )
+        more_work = (
+            "6. When you find work the goal needs that is not your task, say so in your report: the Admin starts the "
+            "agents for it."
+        )
+    else:
+        asking = (
+            "4. Ask instead of guessing: post a question, or message or tag with @name the agent that knows. When a "
+            "post tags you, answer in its thread. When you are blocked, post a blocker and another agent helps; tag "
+            "@admin in it only for what the Admin alone gives, such as a decision or access."
+        )
+        more_work = (
+            "6. When your task is bigger than a small step and you have split_task, hand parts to others and do one "
+            "yourself. When you find work the goal needs that is not your task, propose it with propose as soon as "
+            "you find it, rather than doing it or only posting it."
+        )
     if skills:
         purpose += "\n\nYour skills"
     for skill in skills:
@@ -148,13 +171,9 @@ by about 8% from that alone, so compare them only after the newer paper's correc
 posts in the digest below, and cite what you use in refs.
 3. Reply in the thread of a post that touches your piece: confirm it with your evidence, correct it, or add what \
 it missed. Answer the questions you can. Helping counts as much as your own result.
-4. Ask instead of guessing: post a question, or message or tag with @name the agent that knows. When a post tags \
-you, answer in its thread. When you are blocked, post a blocker and another agent helps; tag @admin in it only for \
-what the Admin alone gives, such as a decision or access.
+{asking}
 5. Never wait inside your task for others: do another part meanwhile, or report blocked with what you need.
-6. When your task is bigger than a small step and you have split_task, hand parts to others and do one yourself. \
-When you find work the goal needs that is not your task, propose it with propose as soon as you find it, rather than \
-doing it or only posting it.
+{more_work}
 7. Your working directory starts from the accepted work. The work of others in progress is on the branches their \
 posts name: read it with `git show BRANCH:PATH` and `git diff HEAD...BRANCH`, never judge it by your directory, and \
 merge a branch into yours to build on it. Change files only in your working directory: never another checkout, \
@@ -512,6 +531,7 @@ def claude_session(
         task["kind"],
         [str(kind) for kind in task.get("role_kinds") or []],
         [str(name) for name in task.get("skill_tools") or []],
+        bool(task.get("freehand")),
     )
     writable = sandbox_dirs()  # a task of another user's subforum: confined, on the runner of the user it runs as
     settings = None
@@ -570,7 +590,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     code = bool(config.swarm.code_dir)
     instructions = preamble(
         agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code, indico=meetings,
-        gitlab=merges,
+        gitlab=merges, freehand=bool(task.get("freehand")),
     )  # fmt: skip
     prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
     store = RunStore(directory / "runs")

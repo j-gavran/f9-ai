@@ -139,7 +139,7 @@ def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkey
     monkeypatch.setattr(member, "relayed", lambda client: (None, indico, None))
     task = add_task(team, "Make x two")
     work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
-    said = {"knowledge": True, "code": False, "indico": list(INDICO_SPECS), "gitlab": []}
+    said = {"knowledge": True, "code": False, "indico": list(INDICO_SPECS), "gitlab": [], "freehand": False}
     assert heard == [(local, said)]  # and that it has a knowledge base and Indico: a rule says so of each
 
 

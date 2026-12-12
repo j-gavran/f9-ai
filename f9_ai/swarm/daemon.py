@@ -66,13 +66,13 @@ from f9_ai.swarm.client import HubError
 from f9_ai.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_ai.swarm.crew import capacity_of
 from f9_ai.swarm.executor import task_key
-from f9_ai.swarm.hub import Hub, NotFound, check_crew, check_running, crew_options, route
+from f9_ai.swarm.hub import Hub, NotFound, check_crew, check_freehand, check_running, crew_options, route
 from f9_ai.swarm.indico import SPECS as INDICO_SPECS
 from f9_ai.swarm.indico_daily import IndicoDaily
 from f9_ai.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_ai.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
 from f9_ai.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
-from f9_ai.swarm.lifecycle import check_time, files_of, time_left
+from f9_ai.swarm.lifecycle import COMPACT_LEAST, check_time, files_of, time_left
 from f9_ai.swarm.link import FORUM_HEADER, prepare_shared
 from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
@@ -106,6 +106,7 @@ SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, ar
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 LISTED = (
     "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "admin_mode", "background", "recurring",
+    "freehand",
 )  # what the list of the subforums shows of their settings  # fmt: skip
 # Of a subforum, for a runner's poll: its work goes back to its owner once it stopped and no merge waits.
 COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host", MERGING)
@@ -135,6 +136,21 @@ LEASE_WAIT = 3.0  # seconds a runner waits to ask again for a lease of a slot, i
 def listed(value: Any) -> list[str]:
     """Return `value` of a request, a list, as a list of texts; anything else as an empty list."""
     return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def check_compact(value: Any) -> str:
+    """Return the context at which a freehand Admin's session compacts, as the form gives it in tokens, for the
+    board: empty for the config's own.
+    """
+    if value in (None, ""):
+        return ""
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError):
+        raise BoardError(f"The context at which the Admin compacts is a number of tokens, not {value!r}.") from None
+    if tokens < COMPACT_LEAST:
+        raise BoardError(f"The Admin compacts at {COMPACT_LEAST} tokens of context or more, not {tokens}.")
+    return str(tokens)
 
 
 def owner_actor(board: Board) -> str:
@@ -600,6 +616,9 @@ class Swarm:
                 # owner's runner too, as on any other.
                 ("confined", "" if data.get("source") else "1"),
                 ("background", "1" if data.get("background") else ""),  # it takes what no other swarm waits for
+                # Its Admin is one Claude Code session, which starts the agents of the pool, see `freehand.py`.
+                ("freehand", "1" if data.get("freehand") else ""),
+                ("compact_tokens", check_compact(data.get("compact_tokens"))),
                 ("mattermost", channel),  # the Mattermost channel its final report is posted to when it closes
                 ("email", email),  # and the address it is mailed to
                 ("recurring", str(data.get("recurring") or "")),  # the recurring swarm it is a run of
@@ -637,7 +656,7 @@ class Swarm:
             "runner": next((found for found in self.pool.listing() if found["user"] == user), None),
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
-            "title_chars": settings.title_chars,
+            "title_chars": settings.title_chars, "compact_tokens": settings.compact_tokens,
             "prompts": self.library.active(), "mail": bool(settings.mail_host),
             # The channels of the team of F9 AI's webhook on Mattermost take the final reports
             "mattermost": {"url": self.mattermost.url, "team": self.mattermost.team} if self.mattermost.ready() else None,
@@ -656,7 +675,12 @@ class Swarm:
         workdir = str(data.get("workdir") or "").strip()
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
-        settings, _ = check_crew(data.get("crew") or {}, self.config)
+        settings, crew = check_crew(data.get("crew") or {}, self.config)
+        if data.get("freehand"):
+            if data.get("seat"):
+                raise BoardError("A freehand Admin is a session of its own: your Claude Code takes no seat.")
+            check_freehand(settings, crew, self.config)
+            check_compact(data.get("compact_tokens"))
         check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
         self.mattermost.check(str(data.get("mattermost") or ""))
         check_address(str(data.get("email") or ""))
@@ -887,6 +911,7 @@ class Swarm:
             self._views.pop(forum, None)
         if hub is not None:
             hub.checker.stop(5)
+            hub.jobs.stop(5)  # else its watch goes on, over a board that has no part of it
             for key in hub.crew.executor.keys():
                 hub.crew.executor.kill(key)
                 hub.crew.executor.forget(key)
@@ -921,6 +946,7 @@ class Swarm:
                 "crew": bool(settings.get("crew")), "closed": float(settings.get("closed") or 0),
                 "time": time_left(board), "seat": settings.get("admin_mode") == "manual",  # its owner's Claude Code plays it
                 "background": bool(settings.get("background")), "recurring": settings.get("recurring", ""),
+                "freehand": bool(settings.get("freehand")),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -2000,6 +2026,7 @@ class Swarm:
             server.server_close()
             for hub in list(self.hubs.values()):
                 hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
+                hub.jobs.stop(5)  # before the board closes under their watch
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
             if self.code is not None:

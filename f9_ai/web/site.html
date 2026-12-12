@@ -848,7 +848,7 @@ async function route() {
   if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "messages") return viewMessages(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
   const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, crew: viewCrew, leaders: viewLeaders, inbox: viewInbox, compute: viewCompute, costs: viewCosts,
-    report: viewReport};
+    report: viewReport, timeline: viewTimeline};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
@@ -876,6 +876,11 @@ async function redraw(force) {
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
     document.getElementById("round").textContent = `Round: ${state.round || 0}`;
+    document.getElementById("round").hidden = state.freehand;  // its Admin is one session: no rounds
+    for (const tab of ["#/forums", "#/graph", "#/leaders"]) {  // a freehand subforum has no areas, plan or scores
+      document.querySelector(`#tabs a[href="${tab}"]`).hidden = state.freehand;
+    }
+    document.querySelector('#tabs a[href="#/timeline"]').hidden = !state.freehand;  // but a timeline
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
     const owner = me && me.rank === "user";  // its owner picks the crew; the others read it
     const crewButton = document.getElementById("crew-button");
@@ -946,7 +951,7 @@ document.getElementById("subbar").innerHTML = `<div class="bar">
     <a class="button quiet" id="crew-button" href="#/crew">Crew</a>
     <button class="button quiet" id="wake-button" type="button" hidden title="The Admin wakes at the next round, whatever waits for it">Wake the Admin now</button>
     <span class="meta forum-goal" id="forum-goal"></span></div>
-  <nav id="tabs"><a href="#/">Board</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a><a href="#/report">Final report</a></nav>
+  <nav id="tabs"><a href="#/">Board</a><a href="#/timeline" hidden>Timeline</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a><a href="#/report">Final report</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
   for (const link of document.querySelectorAll("#nav a, #user-menu a, #brand")) {

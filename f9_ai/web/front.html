@@ -1075,7 +1075,7 @@ function forumCard(forum) {
   const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
   const crew = forum.crew || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
   return `<div class="card">
-    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${forum.background ? ' <span class="pill">background</span>' : ""}${forum.recurring ? ` <span class="meta">a run of ${esc(forum.recurring)}</span>` : ""}</div>
+    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${forum.background ? ' <span class="pill">background</span>' : ""}${forum.freehand ? ' <span class="pill">freehand</span>' : ""}${forum.recurring ? ` <span class="meta">a run of ${esc(forum.recurring)}</span>` : ""}</div>
     <div class="goal-line">${esc(forum.goal)}</div>
     <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
       &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
@@ -1128,7 +1128,7 @@ function recurringCard() {
       ? `<span class="meta">Its reports go to ${esc(address)}</span> ${button(item, "unsubscribe", "Unsubscribe")}`
       : `<input type="email" placeholder="your email address" autocomplete="email"> ${button(item, "subscribe", "Subscribe")}`;
     const owned = manage ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ${button(item, "delete", "Delete")}` : "";
-    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
+    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}${item.freehand ? ' <span class="pill">freehand</span>' : ""}</div>
       <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last}${channelText(item.channel)} &middot; ${plural(item.subscribers, "subscriber")}</div>
       ${item.error ? `<div class="meta error">${esc(item.error)}</div>` : ""}
       <div class="inline">${subscription} ${owned} <span class="hint said"></span></div></div>`;
@@ -1348,6 +1348,9 @@ function swarmForm(options, values) {
         <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${pick("wrap_up_percent") || 80}" style="width:64px">% of it</label>
         <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
       <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox"${on(given.background)} name="background"> Run in the background</label>
+      <label class="choice" title="One Claude Code session is its Admin for the whole run: it starts agents on every model of F9 AI for the tasks it writes, within the caps and the time, with no roles, plan or reviews of the hub's"><input type="checkbox"${on(given.freehand)} name="freehand"> Freehand: its Admin runs it as one session</label>
+      <div class="inline" id="freehand-compact"${given.freehand ? "" : " hidden"}>Its Admin compacts at <label class="inline"><input name="compact_k" type="number" min="100" step="50" value="${Math.round((given.compact_tokens || options.compact_tokens) / 1000)}" style="width:80px">k tokens of context</label>
+        <span class="hint">Claude Code summarizes the session as its context nears this, or the model's whole window when that is smaller: more keeps more of the run in mind, and costs more.</span></div>
       ${options.mail && !existing ? `<label class="field">Email its final report to <input name="email" type="email" autocomplete="email" placeholder="your address: empty for none">
         <span class="hint">When it ends. Of a recurring swarm, this address subscribes you to the report of every run; anyone subscribes on the Swarms tab.</span></label>` : ""}
       ${options.mattermost ? `<label class="field">Post its final report to <input name="mattermost" type="url" value="${esc(given.mattermost || "")}" placeholder="${esc(options.mattermost.url)}/${esc(options.mattermost.team)}/channels/name: empty for none">
@@ -1377,12 +1380,26 @@ function mountSwarmForm(options, values, save) {
     if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
     else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
   });
+  // A freehand Admin is a session of its own, on Claude: no seat for Claude Code, and the context it compacts at.
+  const freehand = form.elements.namedItem("freehand");
+  const seated = () => {
+    const seat = form.elements.namedItem("seat");
+    if (!seat) return;
+    seat.disabled = freehand.checked || form.elements.namedItem("repeat").checked;
+    if (seat.disabled) seat.checked = false;
+  };
+  freehand.addEventListener("change", () => {
+    document.getElementById("freehand-compact").hidden = !freehand.checked;
+    editor.setFreehand(freehand.checked);
+    seated();
+  });
+  editor.setFreehand(freehand.checked);
   const rows = document.getElementById("repeat-rows");
   form.elements.namedItem("repeat").addEventListener("change", (event) => {
     const on = event.target.checked;
     document.getElementById("repeat-times").hidden = !on;
     if (on && !rows.children.length) rows.insertAdjacentHTML("beforeend", repeatRow());
-    form.elements.namedItem("seat").disabled = on;  // nobody plays the Admin of its runs
+    seated();  // nobody plays the Admin of its runs
     form.querySelector("button[type=submit]").textContent = on ? "Save the recurring swarm" : "Open the subforum";
   });
   document.getElementById("repeat-add").addEventListener("click", () => rows.insertAdjacentHTML("beforeend", repeatRow()));
@@ -1407,6 +1424,7 @@ function mountSwarmForm(options, values, save) {
         external: field("external").checked, seat: !repeating && field("seat").checked,
         // Without F9 AI's webhook the form shows no channel, and an edit keeps the one it had.
         background: field("background").checked, mattermost: field("mattermost") ? field("mattermost").value.trim() : (values || {}).mattermost || "",
+        freehand: field("freehand").checked, compact_tokens: field("freehand").checked ? Math.round(1000 * Number(field("compact_k").value)) || null : null,
         email: field("email") ? field("email").value.trim() : "",
       };
       if (repeating) body.times = repeatTimes(form);

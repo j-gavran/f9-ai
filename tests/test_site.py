@@ -221,7 +221,8 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
 def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_without_one():
     editor = (SITE.parent / "crew.js").read_text()
     admin = editor[editor.index("function adminPart(") : editor.index("// Show the editor in")]
-    assert 'item.backend === "claude"' not in admin and "const models = [...options.models]" in admin
+    # Every model, but Claude alone for the Admin of a freehand subforum, which is a Claude Code session
+    assert 'const models = [...options.models].filter((item) => !freehand || item.backend === "claude")' in admin
     assert '<select data-field="admin-model"' in admin and '<select data-field="admin-high"' in admin  # lists
     assert '<div class="hint error">A Claude model is recommended for the Admin role.</div>' in admin
     assert "{models: [...state.admin.models], efforts: {...state.admin.efforts}}" in editor  # in the order picked

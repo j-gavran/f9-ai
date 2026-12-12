@@ -64,6 +64,7 @@ WAKE = "wake"  # the key of the Admin's wake among the processes of the executor
 WAKE_RETRY = 60.0  # seconds after a wake that failed, or could not start, before the next: twice as long after
 WAKE_RETRY_MAX = 900.0  # each failure in a row, up to a quarter of an hour
 SHARED = 0o640  # the files of a wake: the daemon writes its order, the runner of the swarm's owner its result
+USAGE_NONE = (0, 0, 0, 0.0, 0, 0.0)  # a wake's tokens in, cached and out, its dollars, requests and extra dollars
 CODE_BASE = (
     "The swarm has a code base: git repositories the users added, such as the group's analysis code, each indexed by "
     "codebase-memory-mcp, which you and every agent read. When the goal concerns one of them, see what is there with "
@@ -103,6 +104,15 @@ def order_file(directory: Path, stamp: str) -> Path:
 def result_file(directory: Path, stamp: str) -> Path:
     """Return the file of how wake `stamp` went, which its process writes."""
     return directory / "logs" / f"wake-{stamp}-result.json"
+
+
+def usage_of(found: dict[str, Any]) -> tuple[int, int, int, float, int, float]:
+    """Return what a wake used, as its result or a report of it as it goes gives it, in the order of USAGE_NONE."""
+    return (
+        int(found.get("input_tokens") or 0), int(found.get("cached_tokens") or 0),
+        int(found.get("output_tokens") or 0), float(found.get("usd") or 0.0), int(found.get("turns") or 0),
+        float(found.get("extra_usd") or 0.0),
+    )  # fmt: skip
 
 
 def write_private(path: Path, text: str, mode: int = 0o600) -> None:
@@ -1307,6 +1317,7 @@ class AdminDesk:
         self.executor = crew.executor  # a wake is a process of its own, on the machine of the swarm's owner
         # The stamp of the wake that runs, when it started, and whether on its owner's own account, else a pledge's.
         self._wake: tuple[str, float, bool] | None = None
+        self._metered = USAGE_NONE  # what the board has of the wake that runs, from its reports as it goes
 
     @property
     def role(self) -> DeskModels | None:
@@ -1457,21 +1468,11 @@ class AdminDesk:
             if task is not None and task["status"] in ("open", "assigned", "working"):
                 self.crew.cancel(task["id"], "hub", "The Admin woke before the briefing was done.")
             self.board.set("brief_task", "")
-        text = briefing(self.crew)
+        order = self.order(model)
         self.board.set("brief_note", "")
         self.board.set("brief_covers", "")
-        budget = self.config.claude.run_usd  # 0: no cap of its own
-        cap = float(self.board.get("budget_usd", "0"))  # 0 for none
-        if cap > 0:  # what is left of it, at most
-            left = max(cap - self.board.spend()["usd"], 0.01)
-            budget = min(budget, left) if budget > 0 else left
         started = time.time()
         stamp = f"{started:.6f}"
-        effort = (self.role.effort_of(model.name) if self.role is not None else None) or model.effort
-        order = {
-            "briefing": text, "model": model.name, "effort": effort, "budget": budget,
-            "config": str(self.crew.config_file),
-        }  # fmt: skip
         write_private(order_file(self.directory, stamp), json.dumps(order), SHARED)
         token = self.board.token("admin")
         args, env, log = [str(self.directory), stamp], {"F9_AI_TOKEN": token}, self.directory / "logs" / "wake.log"
@@ -1486,16 +1487,57 @@ class AdminDesk:
                 except RuntimeError as e:
                     raise RuntimeError(f"{mine} Nor on a pledge: {e}") from e
         except RuntimeError as e:  # a later round tries again
-            why = f"The Admin cannot wake on {model.name} now: {e}"
-            if self.board.get("wake_blocked") != why:
-                self.board.set("wake_blocked", why)
-                self.board.log("wake-failed", "hub", "swarm", why)
-            self.put_off()
+            self.blocked(f"The Admin cannot wake on {model.name} now: {e}")
             return
         self.board.set("wake_blocked", "")
         self._wake = (stamp, started, own)
         why = f", as {asked} asked" if asked else ""
         self.board.log("wake", "hub", "swarm", f"The Admin wakes on {model.name} for {len(waiting)} new item(s){why}.")
+
+    def order(self, model: Model) -> dict[str, Any]:
+        """Return what a wake on `model` does: the briefing, its model and effort, and at most what is left of the
+        budget, or the cap of a run when that is less.
+        """
+        text = briefing(self.crew)
+        budget = self.config.claude.run_usd  # 0: no cap of its own
+        cap = float(self.board.get("budget_usd", "0"))  # 0 for none
+        if cap > 0:  # what is left of it, at most
+            left = max(cap - self.board.spend()["usd"], 0.01)
+            budget = min(budget, left) if budget > 0 else left
+        effort = (self.role.effort_of(model.name) if self.role is not None else None) or model.effort
+        return {
+            "briefing": text, "model": model.name, "effort": effort, "budget": budget,
+            "config": str(self.crew.config_file),
+        }  # fmt: skip
+
+    def blocked(self, why: str) -> None:
+        """Say once why the Admin cannot wake now, and try again later."""
+        if self.board.get("wake_blocked") != why:
+            self.board.set("wake_blocked", why)
+            self.board.log("wake-failed", "hub", "swarm", why)
+        self.put_off()
+
+    def handled(self, started: float) -> None:
+        """Mark what came in before the wake that started at `started`, and went well, as handled."""
+        self.board.set("admin_handled", str(started))
+
+    def take_usage(self, stamp: str, data: dict[str, Any]) -> None:
+        """Record what the wake of `stamp` used since its last report, from its counts so far in `data`: a long
+        session reports as it goes, so that the caps hold while it runs. A report of a wake that is over is too late.
+        """
+        if self._wake is None or self._wake[0] != stamp:
+            raise BoardError("That wake is over: its usage comes with its result.")
+        counts = usage_of(data)
+        last = self._metered
+        if counts == last:
+            return
+        model = str(data.get("model") or "")
+        self.board.record_usage(
+            "admin", model, "admin", input_tokens=counts[0] - last[0], cached_tokens=counts[1] - last[1],
+            output_tokens=counts[2] - last[2], usd=counts[3] - last[3], role="admin", runner=self.executor.where(WAKE),
+            requests=max(counts[4] - last[4], 0), extra_usd=max(counts[5] - last[5], 0.0),
+        )  # fmt: skip
+        self._metered = counts
 
     def collect(self) -> None:
         """Take in the wake that ended: what it used and how it went, and, when it went well, that the items before
@@ -1521,16 +1563,18 @@ class AdminDesk:
             error = str(result.get("error") or "unknown")
             logger.warning(f"The Admin's wake failed: {error}")
             self.board.log("error", "hub", "swarm", f"The Admin's wake failed: {error[:300]}")
-        if model:
+        metered, self._metered = self._metered, USAGE_NONE
+        if model:  # what its reports as it went did not record
+            counts = usage_of(result)
             self.board.record_usage(
-                "admin", model, "admin", input_tokens=int(result.get("input_tokens") or 0),
-                cached_tokens=int(result.get("cached_tokens") or 0), output_tokens=int(result.get("output_tokens") or 0),
-                usd=float(result.get("usd") or 0.0), seconds=float(result.get("seconds") or 0.0), role="admin",
-                runner=runner, requests=int(result.get("turns") or 0), extra_usd=float(result.get("extra_usd") or 0.0),
+                "admin", model, "admin", input_tokens=counts[0] - metered[0], cached_tokens=counts[1] - metered[1],
+                output_tokens=counts[2] - metered[2], usd=counts[3] - metered[3],
+                seconds=float(result.get("seconds") or 0.0), role="admin", runner=runner,
+                requests=max(counts[4] - metered[4], 0), extra_usd=max(counts[5] - metered[5], 0.0),
             )  # fmt: skip
             self.board.record_tools("admin", tool_counts(result.get("tools")), "board")
         if result.get("status") == "done":
-            self.board.set("admin_handled", str(started))
+            self.handled(started)
             self.board.set("wake_failures", "")
             self.board.set("wake_retry", "")
         elif not result.get("limited"):  # at its login's limit, the next round wakes it on a pledge, if one has room
