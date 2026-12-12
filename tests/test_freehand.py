@@ -272,6 +272,35 @@ def test_its_owner_changes_its_models_on_the_crew_page_and_its_admin_hears_no_ad
         route(free, owner, "POST", "/api/crew/settings", {}, {**crew, "admin": {"models": ["m"]}})
 
 
+def test_its_crew_holds_the_admin_to_its_models_so_many_at_once_at_their_efforts_as_its_briefing_and_meter_say(
+    free, monkeypatch
+):
+    owner = Actor(free.board.get("owner"), "user")
+    models = [{"model": "m", "agents": 1}, {"model": "claude", "agents": 2, "effort": "high"}]
+    route(
+        free,
+        owner,
+        "POST",
+        "/api/crew/settings",
+        {},
+        {"mode": "quota", "admin": {"models": ["claude"]}, "agents": [], "models": models},
+    )
+    briefing = free.desk.order(free.config.models["claude"])["briefing"]
+    pool = "- m, at most 1 at once\n- claude, at most 2 at once, effort high\n\n# Caps"
+    assert f"The models you may start agents on:\n{pool}" in briefing
+    with pytest.raises(BoardError, match="The crew may not run on small, only on m, claude"):
+        start(free, model="small")
+    with pytest.raises(BoardError, match="Agents on claude work at high effort; name one, not low"):
+        start(free, model="claude", effort="low")
+    assert start(free, model="m") == 1
+    with pytest.raises(BoardError, match=r"1 agent\(s\) on m, and has 1: start one once one of them is done, or stop"):
+        start(free, title="Another", model="m")
+    assert start(free, title="On Claude", model="claude") == 2 and free.board.actor("worker-2")["effort"] == "high"
+    supply = {"m": {"free": 3}, "small": {"free": 4}, "claude": {"free": 5}}
+    monkeypatch.setattr(free.crew.executor, "supply", lambda: supply)
+    assert free.desk.meter()["free"] == {"m": 0, "claude": 1}  # what its crew takes more, of what is free
+
+
 def test_a_new_session_starts_only_for_what_comes_in_after_one_that_ended_well_and_never_past_the_cap(free):
     desk = free.desk
     assert isinstance(desk, FreehandDesk) and desk.due([])  # the first, at once
@@ -544,13 +573,11 @@ const api = async (path) => { if (path !== "/api/timeline") throw new Error(path
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_crew_editor_of_a_freehand_subforum_picks_the_admins_claude_model_alone(tmp_path):
+def test_the_crew_editor_of_a_freehand_subforum_picks_the_admins_claude_model_and_its_agents_models(tmp_path):
     script = tmp_path / "crew.js"
     script.write_text(
         (SITE.parent / "crew.js").read_text()
         + """
-const handlers = {};
-const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler) => { handlers[type] = handler; }};
 const claude = ["low", "high", "max"];
 const options = {roles: [{name: "worker", kinds: ["work"]}], specialists: [], models: [
   {name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
@@ -558,27 +585,48 @@ const options = {roles: [{name: "worker", kinds: ["work"]}], specialists: [], mo
   {name: "glm", backend: "cern", efforts: ["low", "high"], effort: "high"},
   {name: "gemma", backend: "local", efforts: [], effort: null}],
   suggested: {mode: "quota", admin: {models: ["gemma", "glm"], effort: null}, agents: [], models: [{model: "local"}]}};
-const editor = CrewEditor.mount(root, options, {settings: null, editable: true});
-const pick = (field, value) => handlers.change({target: {dataset: {field}, value, type: "select-one", name: ""}});
+function make(settings) {
+  const handlers = {};
+  const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler) => { handlers[type] = handler; }};
+  return {root, handlers, editor: CrewEditor.mount(root, options, {settings, editable: true})};
+}
+const pick = (handlers, field, value) => handlers.change({target: {dataset: {field}, value, type: "select-one", name: ""}});
+const row = (index, field, value, type) => ({target: {dataset: {field}, value, type, name: "",
+  closest: () => ({dataset: {kind: "models", index: String(index)}})}});
 const steps = [];
-editor.setFreehand(true); steps.push(editor.value());
-const html = root.innerHTML;
-pick("admin-model", "opus"); steps.push(editor.value());
-pick("admin-effort", "low"); steps.push(editor.value());
-editor.setFreehand(false); steps.push(editor.value().mode);
+const suggested = make(null);
+suggested.editor.setFreehand(true); steps.push(suggested.editor.value());
+const html = suggested.root.innerHTML;
+pick(suggested.handlers, "admin-model", "opus"); steps.push(suggested.editor.value());
+pick(suggested.handlers, "admin-effort", "low"); steps.push(suggested.editor.value());
+suggested.handlers.change(row(0, "model", "glm", "select-one"));
+suggested.handlers.input(row(0, "agents", "2", "number")); steps.push(suggested.editor.value().models);
+suggested.editor.setFreehand(false); steps.push(suggested.editor.value().mode);
+const picked = make({mode: "explicit", admin: {models: ["glm"]}, models: [], agents: [
+  {role: "worker", model: "glm", effort: "high", count: 2}, {role: "worker", model: "gemma", count: 1}]});
+picked.editor.setFreehand(true); steps.push(picked.editor.value());
+const none = make({mode: "quota", admin: {models: ["opus"]}, agents: [], models: []});
+none.editor.setFreehand(true); steps.push(none.editor.value().models);
 process.stdout.write(JSON.stringify({steps, html}));
 """
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     found = json.loads(done.stdout)
-    quota = {"mode": "quota", "agents": [], "models": ["all"]}
+    fable = {"models": ["fable"], "efforts": {}}  # the most expensive Claude model, for a local or CERN one
     assert found["steps"] == [
-        {**quota, "admin": {"models": ["fable"], "efforts": {}}},  # the most expensive Claude model, for a local one
-        {**quota, "admin": {"models": ["opus"], "efforts": {}}},
-        {**quota, "admin": {"models": ["opus"], "efforts": {"opus": "low"}}},
+        {"mode": "quota", "admin": fable, "agents": [], "models": ["local"]},  # the models the crew had
+        {"mode": "quota", "admin": {"models": ["opus"], "efforts": {}}, "agents": [], "models": ["local"]},
+        {"mode": "quota", "admin": {"models": ["opus"], "efforts": {"opus": "low"}}, "agents": [], "models": ["local"]},
+        [{"model": "glm", "agents": 2}],  # at most 2 agents at once on glm
         "quota",
-    ]
+        {"mode": "quota", "admin": fable, "agents": [], "models": [  # those of the agents picked one by one
+            {"model": "glm", "agents": 2, "effort": "high"}, {"model": "gemma", "agents": 1}]},
+        ["all"],  # a crew of none: every model of F9 AI
+    ]  # fmt: skip
     html = found["html"]
-    assert "<option>fable</option>" in html or ">fable" in html
-    assert "glm" not in html and "gemma" not in html and 'data-field="admin-high"' not in html
-    assert "Freehand: its Admin starts agents on every model of F9 AI" in html
+    admin = html[html.index("<h3>Admin</h3>") :]
+    assert ">fable" in admin and "glm" not in admin and "gemma" not in admin and 'data-field="admin-high"' not in admin
+    assert '<div class="crew-row quota crew-head"><span>Model</span><span>At most</span>' in html
+    assert 'data-kind="models" data-index="0"' in html and "+ Add a model" in html
+    assert 'name="crew-mode"' not in html  # no agents one by one: its Admin starts them
+    assert "Freehand: its Admin starts agents on these models for the tasks it writes, at most as many at once" in html
