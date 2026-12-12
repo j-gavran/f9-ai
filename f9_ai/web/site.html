@@ -270,8 +270,10 @@ function hue(name) {
 const avatar = (name) => `<span class="avatar" style="--hue:${hue(name)}" title="${esc(name)}">${esc(initials(name))}</span>`;
 const oneLine = (text, length) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, length);
 
-// A message waits for its answer when it is a message to one agent that answers none itself.
+// A message waits for its answer when it is a message to one agent that answers none itself; one to an agent that
+// retired waits for nothing, as that agent never answers.
 const waitsForAnswer = (message) => (message.kind || "message") === "message" && !message.reply_to && !["all", "admin"].includes(message.recipient);
+const retired = (name) => agents[name]?.status === "retired";
 
 // A conversation as a chat, oldest first: the first of its two people on the left, the other on the right. An answer
 // quotes the message it answers, and a message that waits for its answer says so. `name` and `when` show a sender
@@ -290,7 +292,9 @@ function renderChat(messages, people, name = esc, when = () => "") {
     const quote = message.reply_to ? `<div class="quote"><a href="#/messages/${encodeURIComponent(people[0])}/${encodeURIComponent(people[1])}/${message.reply_to}">&#8618; answers #${message.reply_to}</a>${answered ? `: ${esc(oneLine(answered.body, 100))}` : ""}</div>` : "";
     let state = "";
     if (waitsForAnswer(message)) {
-      state = message.answer ? `<div class="state">&#10003; answered in #${message.answer}</div>` : `<div class="state waits">waits for the answer of ${esc(message.recipient)}</div>`;
+      state = message.answer ? `<div class="state">&#10003; answered in #${message.answer}</div>`
+        : retired(message.recipient) ? `<div class="state">${esc(message.recipient)} retired before it answered</div>`
+        : `<div class="state waits">waits for the answer of ${esc(message.recipient)}</div>`;
     }
     const label = kind === "instruction" ? ' &middot; <span class="chip">instruction</span>' : "";
     return `<div class="msg ${side} ${kind}" id="m-${message.id}">${avatar(message.sender)}<div class="bubble">
@@ -690,7 +694,7 @@ async function viewMessages(first, second) {
       <span class="side">${latest ? ago(latest.created) : ""}<br>${waiting}</span></a>`;
   }).join("");
   const thread = open ? (await api("/api/messages", {with: open[0], and: open[1], limit: 500})).reverse() : [];
-  const waiting = thread.filter((message) => waitsForAnswer(message) && !message.answer).length;
+  const waiting = thread.filter((message) => waitsForAnswer(message) && !message.answer && !retired(message.recipient)).length;
   const title = !open ? "" : open[1] === "all" ? `${who(open[0])} to everyone` : `${who(open[0])} &amp; ${who(open[1])}`;
   const waits = waiting === 1 ? "1 waits for an answer" : `${waiting} wait for an answer`;
   const named = (name) => `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>`;  // the head has the roles

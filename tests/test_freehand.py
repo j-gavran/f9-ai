@@ -17,6 +17,7 @@ from test_daemon import repository, runner, swarm  # noqa: F401  the fixtures
 from test_site import SITE
 from test_teamwork import Direct
 
+from f9_ai.cern.gateway import CernModel
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
 from f9_ai.config import load_config
@@ -215,7 +216,9 @@ def test_the_admin_waits_for_what_comes_in_reads_it_whole_and_every_answer_ends_
     found = {"name": "nan-hunter", "title": "Find the NaN", "task": "Find it.", "model": "claude"}
     assert "Name the agent: a word or two" in tools.call("start", json.dumps({**found, "name": ""}))
     started = tools.call("start", json.dumps(found))
-    assert started.startswith("Started nan-hunter on task t1.\n\n[meter]")
+    assert started.startswith(
+        "Started nan-hunter on task t1: at most 40 turns, 300000 tokens and 30 minutes.\n\n[meter]"
+    )
     free.crew.schedule()
     assert tools.call("wait", json.dumps({"seconds": 0.2})).startswith("Nothing new in 0 s: 1 agent(s) work.")
     long = "The loss turns NaN at step 312, where p is 0 and log(p) is -inf. " * 8
@@ -321,7 +324,7 @@ def test_its_crew_holds_the_admin_to_its_models_so_many_at_once_at_their_efforts
         {"mode": "quota", "admin": {"models": ["claude"]}, "agents": [], "models": models},
     )
     briefing = free.desk.order(free.config.models["claude"])["briefing"]
-    pool = "- m, at most 1 at once\n- claude, at most 2 at once, effort high\n\n# Caps"
+    pool = "- m, local, at most 1 at once\n- claude, Claude, at most 2 at once, effort high\nUse the whole pool"
     assert f"The models you may start agents on:\n{pool}" in briefing
     with pytest.raises(BoardError, match="The crew may not run on small, only on m, claude"):
         start(free, model="small")
@@ -334,6 +337,46 @@ def test_its_crew_holds_the_admin_to_its_models_so_many_at_once_at_their_efforts
     supply = {"m": {"free": 3}, "small": {"free": 4}, "claude": {"free": 5}}
     monkeypatch.setattr(free.crew.executor, "supply", lambda: supply)
     assert free.desk.meter()["free"] == {"m": 0, "claude": 1}  # what its crew takes more, of what is free
+
+
+def test_its_briefing_lists_the_pool_local_then_cern_then_claude_an_order_of_preference_and_not_a_limit(free):
+    free.config.models["glm"] = CernModel(name="glm", family="glm", id="glm-x", context=32768)
+    owner = Actor(free.board.get("owner"), "user")
+    models = [{"model": "claude", "agents": 2}, {"model": "glm", "agents": 3}, {"model": "m", "agents": 1}]
+    settings = {"mode": "quota", "admin": {"models": ["claude"]}, "agents": [], "models": models}
+    route(free, owner, "POST", "/api/crew/settings", {}, settings)  # Claude first, as its owner picked them
+    briefing = free.desk.order(free.config.models["claude"])["briefing"]
+    pool = briefing.split("# The pool\n")[1].split("\n\n# Caps")[0].splitlines()
+    assert pool[1:4] == [
+        "- m, local, at most 1 at once",
+        "- glm, CERN, at most 3 at once",
+        "- claude, Claude, at most 2 at once, efforts low, medium, high, xhigh, max",
+    ]
+    assert pool[4] == (
+        "Use the whole pool, and keep each of its free agents at work. Start agents on the local models first, then "
+        "on the CERN ones, then on Claude, so that most of the work goes in that order. This is an order of "
+        "preference, not a limit: Claude agents take part too."
+    )
+    assert start(free, model="claude") == 1  # which it may start at any time
+
+
+def test_the_admin_gives_an_agent_more_or_fewer_turns_tokens_and_minutes_than_the_crews(free):
+    tools = FreehandTools(Direct(free, ADMIN))
+    found = {"name": "long-reader", "title": "Read the repository", "task": "Read all of it.", "model": "claude"}
+    started = tools.call("start", json.dumps({**found, "turns": 200, "tokens": 2000000, "minutes": 120}))
+    assert started.startswith("Started long-reader on task t1: at most 200 turns, 2000000 tokens and 120 minutes.")
+    me = route(free, Actor("long-reader", "member"), "GET", "/api/me", {}, {})
+    spec = spec_of(free.config.roles, me)  # as its runner reads it
+    assert (spec.max_turns, spec.task_tokens, spec.task_minutes) == (200, 2000000, 120.0)
+    assert member.max_turns(free.board.get_task(1), spec) == 200
+    assert free.crew.budget("long-reader") == {"tokens": 2000000, "minutes": 120.0}  # which the hub holds it to
+    quick = tools.call("start", json.dumps({**found, "name": "quick-look", "title": "Look", "turns": 5}))
+    assert quick.startswith("Started quick-look on task t2: at most 5 turns, 300000 tokens and 30 minutes.")
+    assert free.crew.budget("quick-look") == {"tokens": 300000, "minutes": 30.0}  # the crew's, as it gave none
+    assert "turns must be at least 1, got 0" in tools.call("start", json.dumps({**found, "name": "none", "turns": 0}))
+    wrong = tools.call("start", json.dumps({**found, "name": "many", "tokens": "many"}))
+    assert "tokens must be a number, got 'many'" in wrong
+    assert free.board.actor("none") is None and free.board.actor("many") is None  # nobody started
 
 
 def test_a_new_session_starts_only_for_what_comes_in_after_one_that_ended_well_and_never_past_the_cap(free):
@@ -359,8 +402,10 @@ def test_the_first_session_reads_the_goal_the_pool_and_the_caps_and_one_that_sta
     assert (order["model"], order["budget"], order["freehand"]) == ("claude", 5.0, True)  # what is left of its cap
     assert order["compact_tokens"] == 400000  # the config's, as the form gave none
     text = order["briefing"]
-    pool = "- m\n- small\n- claude, efforts low, medium, high, xhigh, max\n\n# Caps\n"
+    pool = "- m, local\n- small, local\n- claude, Claude, efforts low, medium, high, xhigh, max\nUse the whole pool"
     assert text.startswith(f"# Goal\nFind the NaN\n\n# The pool\nThe models you may start agents on:\n{pool}")
+    limits = "An agent takes at most 40 turns, 300000 tokens and 30 minutes for its task, unless you give it others"
+    assert f"{limits} as you start it.\n\n# Caps\n" in text  # the crew's, which the Admin may change
     assert "# Caps\n[meter] $0.00 of $5 | 0.00 of 10 GPU-hours |" in text and "Where it stands" not in text
     for word in ("planner", "review", "role", "area", "crew", "hire"):
         assert word not in text.lower()  # nothing of how to organize the work

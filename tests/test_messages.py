@@ -83,10 +83,47 @@ def test_the_next_message_back_answers_and_an_answer_is_checked(team):
     assert [found["id"] for found in team.crew.unanswered(agent.name)] == [asked]  # an instruction waits for nothing
     assert told not in [found["id"] for found in team.board.waiting_messages()]
     team.retire(ADMIN, other.name, "Done.")
-    assert [found["id"] for found in team.crew.unanswered(other.name)] == [again]
+    assert team.crew.unanswered(other.name) == []  # a retired agent never answers: nothing waits for it
     late = team.message(third, {"to": agent.name, "body": "Can you share the log?"})
     team.retire(ADMIN, third.name, "Done.")
     assert late not in [found["id"] for found in team.crew.unanswered(agent.name)]  # its sender is gone
+
+
+def test_a_retired_agent_gets_no_messages_and_the_senders_of_those_that_waited_for_it_hear_so(team):
+    task, agent, other = at_work(team)
+    asked = team.message(ADMIN, {"to": agent.name, "body": "Which loss?"})
+    later = team.message(other, {"to": agent.name, "body": "And the epoch?"})
+    third = Actor(
+        next(name for name in ("worker-1", "worker-2", "worker-3") if name not in (agent.name, other.name)), "member"
+    )
+    team.message(third, {"to": agent.name, "body": "Which batch?"})
+    team.retire(ADMIN, third.name, "Done.")  # which hears of nothing, as it is gone too
+    viewer = Actor("viewer", "viewer")
+    assert route(team, viewer, "GET", "/api/state", {}, {})["messages_waiting"] == 3
+    team._retire("hub", agent.name, "Its model left F9 AI's config.")  # not by the Admin, which hears it then
+    assert route(team, viewer, "GET", "/api/state", {}, {})["messages_waiting"] == 0  # no mark of waiting on the site
+    conversations = route(team, viewer, "GET", "/api/conversations", {}, {})
+    assert [entry["waiting"] for entry in conversations if agent.name in entry["people"]] == [0, 0, 0]
+    assert team.board.waiting_messages() == [] and team.crew.unanswered(agent.name) == []
+    told = {found["recipient"]: found for found in team.board.messages("hub") if found["sender"] == "hub"}
+    assert told[other.name]["kind"] == "notice" and told[other.name]["body"] == (
+        f"{agent.name} retired before it answered your message #{later}: it no longer exists."
+    )
+    assert (
+        told["admin"]["body"] == f"{agent.name} retired before it answered your message #{asked}: it no longer exists."
+    )
+    [item] = [item for item in team.board.inbox("admin") if item["kind"] == "crew"]
+    assert item["subject"] == told["admin"]["body"] and item["agent"] == agent.name
+    assert told[other.name]["id"] in [found["id"] for found in team.board.unseen(other.name)[0]]  # in its news
+    assert third.name not in told
+    for sender, to in ((other, agent.name), (ADMIN, agent.name), (ADMIN, f"t{task}")):
+        with pytest.raises(BoardError, match=f"{agent.name} is retired and no longer exists: no message reaches it"):
+            team.message(sender, {"to": to, "body": "Still there?"})
+    done = team.message(ADMIN, {"to": other.name, "body": "Done?"})
+    team.retire(ADMIN, other.name, "Done.")  # by the Admin, which knows it: a notice, and nothing in its inbox
+    notice = f"{other.name} retired before it answered your message #{done}: it no longer exists."
+    assert team.board.messages("hub")[0]["body"] == notice
+    assert [item["agent"] for item in team.board.inbox("admin") if item["kind"] == "crew"] == [agent.name]
 
 
 def test_an_agent_hears_its_messages_and_is_reminded_of_those_that_wait(team):

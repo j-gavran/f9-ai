@@ -20,6 +20,7 @@ from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.crew import Crew, efforts_of
 from f9_ai.swarm.lifecycle import time_left
+from f9_ai.swarm.timeline import tier
 from f9_ai.swarm.tools import SPECS as AGENT_SPECS
 from f9_ai.swarm.tools import SourceTools
 
@@ -29,6 +30,8 @@ WAIT_MOST = 600.0  # seconds that wait waits at most
 WAIT_POLL = 5.0  # seconds between its looks at what came in
 REPORTS = 5  # the latest reports that the briefing of a session that starts again names
 AT_WORK = ("open", "assigned", "working")  # a task an agent works on, or is about to
+# Where a model of the pool runs, in the order the Admin gives the pool its work.
+TIERS = {"local": "local", "cern": "CERN", "claude": "Claude"}
 
 TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "start": (
@@ -36,7 +39,9 @@ TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "own tools and skills: files, a shell, the web, the knowledge base, and the board, where it reads what the "
         "others post, posts what they should know and messages them. It ends with a report on the board, which comes "
         "to you. name: a word or two for what it does, such as nan-hunter, by which the others message it; model: "
-        "one of the pool, as the meter shows its free agents; effort: one of the model's, empty for its own.",
+        "one of the pool, as the meter shows its free agents; effort: one of the model's, empty for its own; turns, "
+        "tokens and minutes: how far its task may go, more for a long one, fewer for a short one, each empty for the "
+        "crew's own, as your briefing gives them.",
         {
             "name": {
                 "type": "string",
@@ -46,6 +51,9 @@ TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "task": {"type": "string", "description": "What to do and what to report: the agent sees nothing else"},
             "model": {"type": "string"},
             "effort": {"type": "string"},
+            "turns": {"type": "integer", "description": "The most model turns it takes"},
+            "tokens": {"type": "integer", "description": "The most tokens it uses, cache hits not counted"},
+            "minutes": {"type": "integer", "description": "The most minutes it works"},
         },
         ["name", "title", "task", "model"],
     ),
@@ -130,15 +138,24 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
     """
     board = crew.board
     pool = []
-    for offer in crew.offers():  # as its owner picked them: at most so many at once, at an effort of the model
-        line = f"- {offer.model}" + (f", at most {offer.agents} at once" if offer.agents is not None else "")
+    order = list(TIERS)  # each tier as its owner picked its models: at most so many at once, at an effort of the model
+    for offer in sorted(crew.offers(), key=lambda offer: order.index(tier(crew.config, offer.model))):
+        line = f"- {offer.model}, {TIERS[tier(crew.config, offer.model)]}"
+        line += f", at most {offer.agents} at once" if offer.agents is not None else ""
         efforts = [offer.effort] if offer.effort else efforts_of(crew.config.models[offer.model])
         if efforts:
             line += f", effort {efforts[0]}" if offer.effort else f", efforts {', '.join(efforts)}"
         pool.append(line)
+    role = crew.freehand_role()
     parts = [
         f"# Goal\n{board.get('goal')}",
-        "# The pool\nThe models you may start agents on:\n" + "\n".join(pool),
+        "# The pool\nThe models you may start agents on:\n"
+        + "\n".join(pool)
+        + "\nUse the whole pool, and keep each of its free agents at work. Start agents on the local models first, "
+        "then on the CERN ones, then on Claude, so that most of the work goes in that order. This is an order of "
+        "preference, not a limit: Claude agents take part too.\n"
+        f"An agent takes at most {role.max_turns} turns, {role.task_tokens} tokens and {role.task_minutes:g} minutes "
+        "for its task, unless you give it others as you start it.",
         f"# Caps\n{meter_text(meter)} The run ends when you stop the swarm, or when its time is up.",
     ]
     if again:
@@ -358,10 +375,26 @@ class FreehandTools(AdminTools, SourceTools):
         except HubError as e:
             return f"{text}\n\n[meter] unknown now: {e}"
 
-    def _start(self, name: str, title: str, task: str, model: str, effort: str = "") -> str:
-        data = {"name": name, "title": title, "task": task, "model": model, "effort": effort}
+    def _start(
+        self,
+        name: str,
+        title: str,
+        task: str,
+        model: str,
+        effort: str = "",
+        turns: int | None = None,
+        tokens: int | None = None,
+        minutes: int | None = None,
+    ) -> str:
+        data = {
+            "name": name, "title": title, "task": task, "model": model, "effort": effort, "turns": turns,
+            "tokens": tokens, "minutes": minutes,
+        }  # fmt: skip
         started = self.client.post("/api/start", data)
-        return f"Started {started['agent']} on task t{started['task']}."
+        return (
+            f"Started {started['agent']} on task t{started['task']}: at most {started['turns']} turns, "
+            f"{started['tokens']} tokens and {started['minutes']:g} minutes."
+        )
 
     def _wait(self, seconds: float) -> str:
         seconds = float(seconds)

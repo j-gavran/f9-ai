@@ -38,8 +38,13 @@ TASK_STATES = ("proposed", "open", "assigned", "working", "review", "done", "fai
 # address is none.
 MENTION = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})")
 MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes from staff; a notice says what was done
-# A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet.
-WAITING = "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin')"
+# A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet, by an
+# agent that is not retired: a retired one never answers.
+WAITING = (
+    "kind = 'message' AND reply_to IS NULL AND answer IS NULL AND recipient NOT IN ('all', 'admin') AND NOT EXISTS "
+    "(SELECT 1 FROM actors WHERE actors.forum = messages.forum AND actors.name = messages.recipient"
+    " AND actors.status = 'retired')"
+)
 EVERYWHERE = "*"  # the meta rows of the whole board, such as its version, under this name of no subforum
 YOURS = "~"  # the share of a user's own use without a board, by its name: ~jang, beside their subforums
 FORMER = "former_forums"  # the names of the deleted subforums, kept when the books are cleared: none is used again
@@ -70,6 +75,7 @@ ADDED = (
     ("pledges", "extra_usd", "REAL NOT NULL DEFAULT 0"),
     ("usage", "extra_usd", "REAL NOT NULL DEFAULT 0"),
     ("pledges", "cern", "INTEGER NOT NULL DEFAULT 0"),
+    ("actors", "limits", "TEXT NOT NULL DEFAULT '{}'"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column. What its owner
 # said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too.
@@ -116,7 +122,7 @@ CREATE TABLE IF NOT EXISTS actors (
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
     task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL,
     effort TEXT, spec TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', score REAL NOT NULL DEFAULT 0,
-    skills TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (forum, name)
+    skills TEXT NOT NULL DEFAULT '[]', limits TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (forum, name)
 );
 CREATE TABLE IF NOT EXISTS posts (
     key INTEGER PRIMARY KEY, id INTEGER NOT NULL, forum TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
@@ -293,6 +299,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "topics",
         "tools",
         "evidence",
+        "limits",
     ):
         if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
@@ -872,9 +879,11 @@ class Board:
         spec: str = "",
         prompt: str = "",
         skills: list[str] | None = None,
+        limits: dict[str, float] | None = None,
     ) -> str:
         """Register `name`, with its model and effort, the role of the config it follows, the prompt of a role the
-        Admin made or of a specialist, and its skills, and return its new token.
+        Admin made or of a specialist, its skills, and the limits of its role that the Admin changed, and return its
+        new token.
         """
         token = secrets.token_urlsafe(24)
         listed = json.dumps(skills or [])
@@ -882,9 +891,12 @@ class Board:
             try:
                 db.execute(
                     "INSERT INTO actors (forum, name, rank, role, model, token, created, expires, effort, spec, prompt,"
-                    " skills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (self.forum, name, rank, role, model, token, time.time(), expires, effort, spec, prompt, listed),
-                )
+                    " skills, limits) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        self.forum, name, rank, role, model, token, time.time(), expires, effort, spec, prompt, listed,
+                        json.dumps(limits or {}),
+                    ),
+                )  # fmt: skip
             except sqlite3.IntegrityError as e:
                 raise BoardError(f"An actor called {name} already exists.") from e
         return token
@@ -892,7 +904,7 @@ class Board:
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
         return self._one(
-            "SELECT name, rank, role, model, effort, spec, prompt, skills, score, status, created, expires, task"
+            "SELECT name, rank, role, model, effort, spec, prompt, skills, limits, score, status, created, expires, task"
             " FROM actors"
             " WHERE forum = ? AND name = ?",
             self.forum,

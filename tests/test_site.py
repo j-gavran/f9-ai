@@ -531,21 +531,49 @@ def test_a_conversation_shows_as_a_chat(tmp_path):
         {**message, "id": 3, "sender": "worker-2", "recipient": "worker-1", "body": "Did it help?"},
         {**message, "id": 4, "sender": "worker-1", "body": "Merge it first.", "kind": "instruction"},
         {**message, "id": 5, "sender": "worker-1", "body": "I hid #9.", "kind": "notice"},
+        {**message, "id": 6, "sender": "worker-1", "body": "And the epoch?"},  # to worker-2, which retired
     ]
-    html = run_page(tmp_path, f"renderChat({json.dumps(messages)}, ['worker-1', 'worker-2'])")
+    retired = 'const agents = {"worker-1": {"status": "active"}, "worker-2": {"status": "retired"}};'
+    html = run_page(tmp_path, f"renderChat({json.dumps(messages)}, ['worker-1', 'worker-2'])", retired)
     parts = html.split('<div class="msg ')[1:]
     sides = [part.split('"')[0] for part in parts]
-    assert sides == ["left message", "right message", "right message", "left instruction", "notice"]
+    assert sides == ["left message", "right message", "right message", "left instruction", "notice", "left message"]
     assert "<p>Which &lt;loss&gt;?</p>" in parts[0] and "&#10003; answered in #2" in parts[0]
     assert (
         "&#8618; answers #1</a>: Which &lt;loss&gt;?" in parts[1] and "waits" not in parts[1]
     )  # an answer waits for none
     assert "waits for the answer of worker-1" in parts[2]
     assert '<span class="chip">instruction</span>' in parts[3] and "waits" not in parts[3]
+    assert "worker-2 retired before it answered" in parts[5] and "waits" not in parts[5]  # it never answers
     found = run_page(
         tmp_path, "[initials('worker-12'), initials('deep-inspector-2'), initials('admin'), hue('a') === hue('a')]"
     )
     assert found == ["W12", "D2", "A", True]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_message_to_a_retired_agent_waits_for_nothing_in_the_chat_head(tmp_path):
+    page = SITE.read_text()
+    helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
+    view = page[page.index("async function viewMessages(") : page.index("async function viewCompute(")]
+    message = {"kind": "message", "reply_to": None, "answer": None, "created": 1}
+    thread = [  # newest first, as the hub gives them
+        {**message, "id": 2, "sender": "worker-1", "recipient": "worker-2", "body": "And the epoch?"},
+        {**message, "id": 1, "sender": "worker-2", "recipient": "worker-1", "body": "Which loss?"},
+    ]
+    conversations = [{"people": ["worker-1", "worker-2"], "count": 2, "waiting": 1, "latest": thread[0]}]
+    stubs = (
+        'let agents = {"worker-1": {"status": "active"}, "worker-2": {"status": "retired"}};\n'
+        f"const answers = [{json.dumps(conversations)}, {json.dumps(thread)}];\n"
+        'const api = async () => answers.shift();\nconst who = (name) => name;\nconst ago = () => "now";\n'
+    )
+    run = "(async () => process.stdout.write(JSON.stringify(await viewMessages('worker-1', 'worker-2'))))();"
+    script = tmp_path / "messages.js"
+    script.write_text(f"{(SITE.parent / 'math.js').read_text()}\n{helpers}\n{stubs}\n{view}\n{run}\n")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    html = json.loads(done.stdout)
+    assert '2 message(s) &middot; <b style="color:var(--orange)">1 waits for an answer</b>' in html  # of worker-1
+    assert "worker-2 retired before it answered" in html
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

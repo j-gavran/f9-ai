@@ -725,8 +725,11 @@ class Hub:
             return self.message_task(actor, int(number.group(1)), data)
         if "@" in recipient:
             return self.message_across(actor, recipient, str(data.get("body", "")))
-        if recipient != "all" and recipient != "admin" and self.board.actor(recipient) is None:
+        found = None if recipient in ("all", "admin") else self.board.actor(recipient)
+        if recipient not in ("all", "admin") and found is None:
             raise BoardError(f"There is no agent called {recipient or 'nobody'}.")
+        if found is not None and found["status"] == "retired":  # it reads none: its sender hears so at once
+            raise BoardError(f"{recipient} is retired and no longer exists: no message reaches it.")
         if recipient == actor.name:
             raise BoardError("A message goes to another agent.")
         kind = str(data.get("kind") or "message")
@@ -1766,8 +1769,9 @@ class Hub:
 
     def start_agent(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Start an agent on a task of the Admin of a freehand subforum, on a model of the pool at an effort of its,
-        and return the agent and the task: a new agent for each task, under the name the Admin gives it, which
-        retires once the task is over.
+        and return the agent, the task and the agent's turns, tokens and minutes: a new agent for each task, under the
+        name the Admin gives it, which retires once the task is over. Its limits are those of the crew's role, but
+        those the Admin gives it.
         """
         if actor.rank != "admin":
             raise Forbidden("Only the Admin starts agents.")
@@ -1782,17 +1786,23 @@ class Hub:
             raise BoardError("Name the agent: a word or two for what it does, such as nan-hunter.")
         if len(title) > self.settings.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
-        role = ""  # of the config, the first whose agents work, as members: its limits, not its name or prompt
-        for found in self.config.roles.values():
-            if "work" in found.kinds and found.rank == "member":
-                role = found.name
-                break
-        if not role:
-            raise BoardError("The config has no role whose agents work.")
+        limits: dict[str, float] = {}  # those of its role's that the Admin changed
+        for key, field in (("turns", "max_turns"), ("tokens", "task_tokens"), ("minutes", "task_minutes")):
+            if data.get(key) in (None, ""):
+                continue
+            limits[field] = _int(data[key], key)
+            if limits[field] < 1:
+                raise BoardError(f"{key} must be at least 1, got {data[key]!r}.")
+        role = self.crew.freehand_role().name
         effort = str(data.get("effort") or "").strip() or None
-        name = self.crew.hire(actor.name, role, str(data.get("model", "")).strip(), effort, name=named)[0]
+        model = str(data.get("model", "")).strip()
+        name = self.crew.hire(actor.name, role, model, effort, name=named, limits=limits)[0]
         task = self.board.add_task(actor.name, title, detail, assignee=name)
-        return {"agent": name, "task": task}
+        spec = self.crew.spec_of(name)
+        return {
+            "agent": name, "task": task, "turns": spec.max_turns, "tokens": spec.task_tokens,
+            "minutes": spec.task_minutes,
+        }  # fmt: skip
 
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
         """Retire agent `name` for the owner of the subforum, from its website: with agents picked one by one, the
@@ -1831,11 +1841,20 @@ class Hub:
         # Not one cancelled already, such as a briefing the Admin woke before: its agent's process winds down.
         if task is not None and task["status"] not in ("done", "failed", "cancelled"):
             self.crew.cancel(task["id"], by, f"{name} retires.")
+        waiting = self.board.waiting_messages(name)  # which wait for nothing once it retires: their senders hear so
         self.board.set_status(name, "retired")
         self.board.log("retire", by, name, reason)
         for item in self.board.inbox():
             if item["kind"] == "retire" and item["agent"] == name:
                 self.board.resolve(item["id"], f"retired by {by}")
+        for message in waiting:
+            sender = self.board.actor(str(message["sender"]))
+            if sender is None or sender["status"] == "retired":
+                continue
+            text = f"{name} retired before it answered your message #{message['id']}: it no longer exists."
+            self.board.message("hub", str(message["sender"]), text, "notice")
+            if sender["rank"] == "admin" and by != "admin":  # which hears through its inbox what it did not do
+                self.board.raise_item("admin", "crew", text, agent=name)
 
     def promote(
         self, actor: Actor, name: str, reason: str, rank: str | None, model: str | None, effort: str | None = None

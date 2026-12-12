@@ -428,6 +428,15 @@ class Crew:
         except ValueError as e:
             raise BoardError(str(e)) from e
 
+    def freehand_role(self) -> Role:
+        """Return the role of the config whose limits the agents of a freehand subforum have, unless its Admin gives
+        them others: the first whose agents work, as members. Not its name or its prompt.
+        """
+        for role in self.config.roles.values():
+            if "work" in role.kinds and role.rank == "member":
+                return role
+        raise BoardError("The config has no role whose agents work.")
+
     def owner_atlas(self) -> bool:
         """Return whether the owner of the swarm added ATLAS Search: as its runner says, or on a swarm of your own,
         whose hub runs as its owner, by the token.
@@ -650,13 +659,15 @@ class Crew:
         like: str = "",
         prompt: str = "",
         skills: list[str] | None = None,
+        limits: dict[str, float] | None = None,
     ) -> list[str]:
         """Hire `count` agents of `role` on `model`, and return their names.
 
         A specialist runs on its models only. A new role is made like role `like` of the config, with `prompt` added
         to its instructions: a special job, whose tasks go to its agents alone. The agents have the skills of the
         skills file for their role, and `skills` besides. An agent of a freehand subforum has no role, as the task
-        its Admin writes says what it does, and every skill but the Admin's.
+        its Admin writes says what it does, and every skill but the Admin's; `limits` replace those of its role's
+        turns, tokens and minutes that its Admin changed.
         """
         if count < 1:
             raise BoardError("Hire at least one agent.")
@@ -695,7 +706,7 @@ class Crew:
         for new in names:
             self.board.add_actor(
                 new, self.config.roles[spec].rank, role="" if self.freehand else role, model=model, effort=effort,
-                spec=spec, prompt=own, skills=has,
+                spec=spec, prompt=own, skills=has, limits=limits,
             )  # fmt: skip
             self.board.log("hire", by, new, said)
         for item in self.board.inbox("admin"):

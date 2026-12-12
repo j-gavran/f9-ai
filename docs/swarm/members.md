@@ -429,7 +429,9 @@ An agent hears a message between its turns, with its id and how to answer it, an
 five turns. An agent that works on nothing gets a short task to answer its messages: `Answer your messages`, at
 a quarter of its role's budget, which reads only. The deputy's answers may act, with its moderation tools. When
 the run of a task ends without the agent's own report, the hub reports for it all the same, and the messages
-wait for its next task, whose digest lists them. Messages from an agent that retired wait for nobody.
+wait for its next task, whose digest lists them. Messages from an agent that retired wait for nobody. Nor do
+messages to one: the hub refuses a new message to a retired agent, and tells the sender of each message that
+waited for its answer that it retired, the Admin also through its inbox when it did not retire the agent itself.
 
 This is also how a case goes up: the deputy messages the Admin about an agent whose conduct needs more than it
 may do, as in [Reputation](reputation.md#who-acts-on-it).
