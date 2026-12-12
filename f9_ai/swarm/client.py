@@ -42,9 +42,11 @@ class HubClient:
         found.token, found.headers = token, headers
         return found
 
-    def get(self, path: str, /, **params: Any) -> Any:
-        """Return the answer to GET `path`, with the query `params`: one named path too, as code_grep's folder."""
-        return self._call("GET", path, params=params)
+    def get(self, path: str, /, *, timeout: float = TIMEOUT, **params: Any) -> Any:
+        """Return the answer to GET `path` within `timeout` seconds, with the query `params`: one named path too, as
+        code_grep's folder.
+        """
+        return self._call("GET", path, params=params, timeout=timeout)
 
     def post(self, path: str, data: dict[str, Any], timeout: float = TIMEOUT) -> Any:
         """Return the answer to POST `path` with `data`, within `timeout` seconds."""

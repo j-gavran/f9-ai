@@ -7,7 +7,7 @@ server:
   # A portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s (sm_75).
   binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
   env: {}                    # extra environment variables for the servers
-  idle_timeout: 600          # seconds without a connected client before a server stops
+  idle_timeout: 600          # seconds without a connected client, or a run that keeps it, before a server stops
   startup_timeout: 600       # seconds for a model to load, a cold read from ceph on a busy pc is slow
   poll_interval: 10          # seconds between the supervisor's checks
   yield_to_others: true      # stop an idle server as soon as someone else's job uses the GPU

@@ -5,6 +5,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -406,6 +407,52 @@ def test_idle_time_counts_only_once_the_model_has_loaded(tmp_path):
     log = (tmp_path / "remote" / f"server-{port}.log").read_text()
     assert "The server is ready" in log
     assert "Stopped the server: idle for" in log
+
+
+def test_a_server_kept_by_a_run_stays_up_without_a_client_until_its_keep_file_is_old(tmp_path):
+    port = free_port()
+    settings = fake_settings(tmp_path, port, idle_timeout=1.0)
+    server = settings["servers"][0]
+    keep = remote._path(settings, server, "keep")
+    supervisor = subprocess.Popen([sys.executable, remote.__file__, "supervise", remote.encode(settings)])
+    try:
+        assert wait_for(lambda: remote.read_state(settings, server) is not None and _accepts(port), 5)
+        keep.touch()  # by a run that waits on a long tool call, with no connection open
+        time.sleep(2.5)  # well past the idle timeout
+        assert supervisor.poll() is None
+        old = time.time() - remote.KEPT_SECONDS - 1
+        os.utime(keep, (old, old))  # its run has ended: no touch for minutes
+        supervisor.wait(timeout=10)
+    finally:
+        supervisor.kill()
+    assert "Stopped the server: idle for" in remote._path(settings, server, "log").read_text()
+
+
+def test_a_kept_server_still_gives_the_gpu_up_to_the_jobs_of_others(tmp_path, monkeypatch):
+    settings = fake_settings(tmp_path, free_port())
+    server = {**settings["servers"][0], "poll_interval": 0, "yield_to_others": True}
+    keep = remote._path(settings, server, "keep")
+    keep.parent.mkdir(parents=True)
+    keep.touch()
+    job = {"pid": 4242, "user": "ana", "name": "python", "used_mib": 9000, "swarm": False}
+    monkeypatch.setattr(remote, "healthy", lambda port: True)
+    monkeypatch.setattr(remote, "connections", lambda port: 0)
+    monkeypatch.setattr(remote, "gpu_state", lambda programs: ([], [job], None))
+    found = []
+    process = SimpleNamespace(pid=1, poll=lambda: None)
+    watching = threading.Thread(target=lambda: found.append(remote._watch(process, settings, server)), daemon=True)
+    watching.start()
+    watching.join(5)
+    assert found == ["yielding the GPU to ana (pid 4242, python, 9000 MiB)"]  # at once, kept or not
+
+
+def test_a_run_keeps_its_server_up_by_the_file_its_supervisor_reads(config_file, monkeypatch):
+    server = load_config(config_file()).make_hosts()[0].servers["m"]
+    sent = []
+    monkeypatch.setattr(hosts.Host, "ssh", lambda host, command, stdin=b"": sent.append(command) or "")
+    server.keep()
+    keep = remote._path({"remote_dir": server.host.remote_dir}, server.settings(), "keep")
+    assert sent == [f"touch {keep} 2>/dev/null || true"]
 
 
 def test_your_ssh_commands_to_a_pc_go_over_one_connection_kept_in_a_folder_of_yours_alone(

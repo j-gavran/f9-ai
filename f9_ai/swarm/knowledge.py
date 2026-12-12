@@ -61,7 +61,7 @@ CDS_HOSTS = ("cds.cern.ch",)  # what a runner fetches through its tunnel to CERN
 CDS_WAIT = 2.0  # seconds between them
 ARCHIVE_API = "https://archive.org/metadata/{item}/metadata"  # the record of an item of the Internet Archive
 USER_AGENT = "f9-ai"  # a generic name, as arXiv asks of the clients of its API
-ARXIV_GAP = 3.0  # seconds between two requests to arXiv, as its terms ask
+ARXIV_GAP = 3.0  # seconds between the starts of two requests to arXiv, one at a time, as its terms ask
 # Seconds that no request goes to arXiv after it answers that it is busy, HTTP 429 or 503, one after the other: or as
 # long as its Retry-After asks, up to the last of them. Then the request fails.
 ARXIV_WAITS = (15.0, 60.0, 180.0)
@@ -990,7 +990,9 @@ class Knowledge:
         self.indico = indico  # the Indico whose events' addresses add every talk of them
         self.imports: dict[str, threading.Thread] = {}  # the events of Indico whose talks are being added, by number
         self._lock = WatchedRLock("the knowledge base")  # the log names a long hold of it, or a long wait
-        self._arxiv_lock = threading.Lock()
+        self._arxiv_turn = threading.Condition()  # one request to arXiv at a time, see _arxiv_get
+        self._arxiv_busy = False  # a request to arXiv holds the turn
+        self._arxiv_searches = 0  # searches of arXiv that wait for the turn: they go before the other requests
         self._arxiv_next = 0.0
         self._graph: tuple[int, dict[str, Any]] | None = None
         self._parts: dict[tuple[str, tuple[str, ...]], dict[str, list[float]]] = {}  # by map and documents
@@ -1266,25 +1268,38 @@ class Knowledge:
         while len(self._records) > RECORDS_KEPT:
             self._records.popitem(last=False)
 
-    def _arxiv_get(self, url: str) -> Page:
-        """Return what arXiv gives at `url`: one request at a time, ARXIV_GAP seconds apart, as its terms ask. When
-        arXiv answers that it is busy, no request goes to it for the next of ARXIV_WAITS, and then this one is asked
-        again.
+    def _arxiv_get(self, url: str, search: bool = False) -> Page:
+        """Return what arXiv gives at `url`: one request at a time, their starts ARXIV_GAP seconds apart, as its terms
+        ask, a `search` before the other requests that wait, as an agent waits for its answer, and the files of an add
+        can wait. When arXiv answers that it is busy, no request goes to it for the next of ARXIV_WAITS, and then this
+        one is asked again.
         """
-        with self._arxiv_lock:
+        with self._arxiv_turn:
+            if search:
+                self._arxiv_searches += 1
+            while self._arxiv_busy or (not search and self._arxiv_searches):
+                self._arxiv_turn.wait()
+            if search:
+                self._arxiv_searches -= 1
+            self._arxiv_busy = True
+        try:
             waits = list(ARXIV_WAITS)
             while True:
                 time.sleep(max(0.0, self._arxiv_next - time.monotonic()))
-                pause = ARXIV_GAP
+                self._arxiv_next = time.monotonic() + ARXIV_GAP  # from its start: a download takes its own time
                 try:
                     return self.fetch(url, {})
                 except Busy as e:
                     if not waits:
+                        self._arxiv_next = time.monotonic() + ARXIV_GAP
                         raise
                     pause = min(max(waits.pop(0), e.wait), ARXIV_WAITS[-1])
+                    self._arxiv_next = time.monotonic() + pause  # from its answer
                     logger.warning(f"{e} arXiv is asked again in {pause:.0f} s.")
-                finally:
-                    self._arxiv_next = time.monotonic() + pause
+        finally:
+            with self._arxiv_turn:
+                self._arxiv_busy = False
+                self._arxiv_turn.notify_all()
 
     def _record(self, doi: str) -> dict[str, Any]:
         """Return the meta of DOI `doi`, its id and its record from doi.org: title, authors, year, journal and
@@ -2993,7 +3008,7 @@ class Knowledge:
             found = asked[1]  # arXiv's answer of the last hour: each search waits its turn of arXiv's 3 seconds
         else:
             url = f"{ARXIV_API}?search_query={quote(query)}&start=0&max_results={most}&sortBy=relevance"
-            found = arxiv_entries(self._arxiv_get(url).body)
+            found = arxiv_entries(self._arxiv_get(url, search=True).body)
             self._searches[key] = (time.monotonic(), found)
             self._searches.move_to_end(key)
             while len(self._searches) > SEARCHES_KEPT:

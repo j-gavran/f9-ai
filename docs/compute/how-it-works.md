@@ -22,7 +22,8 @@ tools run here, on local files               binary and models read from /ceph
    then one that is starting, then a GPU with room for a new server, then a server whose slots are all taken but
    where a run may take turns on one with another run (`agents_per_slot`), and last a server that holds as many
    runs as it takes. A pc that cannot serve the model is skipped, with the reason in the error message if no pc
-   is left.
+   is left. Of pcs equally good, a server that answers comes first, so that the run starts now rather than when
+   a server has loaded, then the one with the fewest of your runs, then the model's order of `hosts`.
 3. **Place.** Your runs place themselves one at a time, under a lock in the state directory, and count
    your runs already placed on a server as taking a place there: a slot, or a turn on one. Several runs started
    together therefore spread over the free slots: one per idle server first, then a second one per server. A resumed run
@@ -33,9 +34,11 @@ tools run here, on local files               binary and models read from /ceph
 5. **Connect.** An ssh tunnel from a free local port to the server's port on the pc stays open for later
    runs.
 6. **Work.** The agent loop streams the model's replies, runs the tools it calls and saves the transcript
-   after every turn. When the connection drops, because the server stopped during a long tool call for
-   example, it starts the server again and continues. When the server's pc was reserved since, or taken out of
-   the model, it continues on a server of another pc instead.
+   after every turn. When the connection drops, because the server stopped for example, it starts the server
+   again and continues. When the server's pc was reserved since, or taken out of the model, it continues on a
+   server of another pc instead. An agent of a swarm, or one you hired, that takes turns on a slot with your other
+   runs looks every minute for a free slot on another pc, and moves there at its next turn, once a server there
+   answers: its first request there reads its transcript anew, which takes some seconds.
 
 ## Servers and GPUs
 
@@ -62,7 +65,10 @@ tools run here, on local files               binary and models read from /ceph
   program its server then runs on the GPU (`gpu_process`), which F9 AI takes for one of its servers. It may
   need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
-  when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. A server of a model with
+  when the jobs of others on the GPU grow past `others_max_mib` while the server is idle. An agent of a swarm, or
+  one you hired, keeps its server up while it waits on a long tool call, such as an add to the knowledge base:
+  every minute it touches a file of the server, `server-PORT.keep` in your folder on the pc, and the supervisor
+  counts one touched in the last 3 minutes as a client. Such a server still gives the GPU up to the jobs of others. A server of a model with
   a `ram_mib` also stops when the pc has less RAM available than `min_ram_available_mib`, its agents connected or
   not, since the pc's owner needs it: they go on on another pc, and it starts there again only once the pc has the
   model's `ram_mib`. Any process of

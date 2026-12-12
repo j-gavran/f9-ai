@@ -117,6 +117,14 @@ def no_ticket_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_server_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the runs of a test from keeping their servers up: the thread of each would ssh to its pc a minute on, long
+    after the test. A test of the keeping calls it itself.
+    """
+    monkeypatch.setattr("f9_ai.swarm.member.keep", lambda client, run: None)
+
+
+@pytest.fixture(autouse=True)
 def own_log_handlers() -> Iterator[None]:
     """Remove the log handlers a test added, as a command's main does: each writes to pytest's capture of that test,
     which closes with it, and the threads of later tests would log to it.

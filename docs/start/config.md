@@ -18,7 +18,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 |---|---|---|
 | `binary` | required | the llama.cpp server, as seen from the pcs |
 | `env` | `{}` | extra environment variables for the servers |
-| `idle_timeout` | `600` | seconds without a connected client before a server stops |
+| `idle_timeout` | `600` | seconds without a connected client before a server stops; a run placed on it keeps it up while it waits on a long tool call |
 | `startup_timeout` | `300` | seconds to wait for a model to load (the shipped config sets 600, a cold read from ceph on a busy pc is slow) |
 | `poll_interval` | `10` | seconds between the supervisor's checks |
 | `yield_to_others` | `true` | stop an idle server as soon as the jobs of others take more than `others_max_mib` of the GPU |

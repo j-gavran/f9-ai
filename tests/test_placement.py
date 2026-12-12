@@ -66,6 +66,15 @@ def place(config, host_list, store, run: Run, model: str = "m") -> str:
     return choose_server(host_list, config.model(model), run, store).host.name
 
 
+def place_runs(store: RunStore, *where: str) -> None:
+    """Save a running run of yours on m on each host of `where`, beside the runs saved before."""
+    start = len(list(store.directory.glob("*.json"))) + 10
+    for index, host in enumerate(where, start=start):
+        run = new_run(index)
+        run.host, run.model = host, "m"
+        store.save(run)
+
+
 def test_runs_spread_over_hosts_first_then_share_them(placement):
     config, host_list, store, _ = placement
     chosen = []
@@ -211,3 +220,63 @@ def test_reserved_runs_take_slots_in_the_ranking(config_file):
     stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 15, 24564, 0)])
     assert stopped.rank(model, 1000, reserved=1) == BUSY  # a run of yours is starting its server
     assert HostState(servers={"m": ServerState(supervised=True)}).rank(model, 1000) == STARTING
+
+
+def test_where_every_slot_is_taken_a_run_goes_where_the_server_answers_then_where_fewest_of_yours_are(
+    config_file, tmp_path, monkeypatch
+):
+    config = load_config(config_file())
+    host_list = config.make_hosts()
+    states = {"a": host_state(m=ServerState(supervised=True)), "b": host_state(m=idle_with_two_slots())}
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: states[host.name])
+    monkeypatch.setattr(hosts.Server, "ensure", lambda server, state=None, abort=None: None)
+    store = RunStore(tmp_path / "loading")
+    place_runs(store, "a", "b", "b")  # a loads for a run of yours; b answers, its two slots held by two
+    assert place(config, host_list, store, new_run(1)) == "b"  # it starts at once, taking turns, and moves later
+    states["a"] = host_state(m=idle_with_two_slots())
+    store = RunStore(tmp_path / "answering")
+    place_runs(store, "a", "a", "a", "b", "b")
+    assert place(config, host_list, store, new_run(1)) == "b"  # of two full servers, the one with fewer of yours
+
+
+def test_a_run_that_takes_turns_moves_at_a_turn_to_a_free_slot_on_another_pc(config_file, tmp_path, monkeypatch):
+    config = load_config(config_file())
+    host_list, model = config.make_hosts(), config.model("m")
+    states = {"a": host_state(m=idle_with_two_slots()), "b": host_state(m=ServerState(supervised=True))}
+    probed = []
+    ensured = []
+    broken: set[str] = set()
+
+    def probe(host: Host, with_log: bool = False) -> HostState:
+        probed.append(host.name)
+        return states[host.name]
+
+    def ensure(server: Server, state: HostState | None = None, abort=None, start: bool = True) -> None:
+        ensured.append((server.host.name, start))
+        if server.host.name in broken:
+            raise HostUnavailable(f"m does not answer on {server.host.name} now.")
+
+    monkeypatch.setattr(hosts.Host, "probe", probe)
+    monkeypatch.setattr(hosts.Server, "ensure", ensure)
+    store = RunStore(tmp_path / "runs")
+    run = new_run(1)
+    run.host, run.model = "a", "m"
+    store.save(run)
+    on_a, on_b = host_list[0].servers["m"], host_list[1].servers["m"]
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_a, False) and probed == []  # alone there
+    place_runs(store, "a")
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_a, False)  # a slot of its own still
+    place_runs(store, "a")  # the two slots of a are your other runs': it takes turns
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_a, True)  # b loads: no free slot yet
+    states["b"] = host_state(m=idle_with_two_slots())
+    place_runs(store, "b", "b")
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_a, True)  # b is as full
+    store = RunStore(tmp_path / "moving")
+    store.save(run)
+    place_runs(store, "a", "a", "b")
+    broken.add("b")
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_a, True)  # b does not answer through its tunnel
+    broken.clear()
+    assert hosts.free_slot(host_list, model, run, store, on_a) == (on_b, False)  # next to one of yours
+    assert ensured == [("b", False), ("b", False)]  # never started for it: a slot that answers now, or none
+    assert store.load(run.id).host == "b"  # the other runs count it there from now on

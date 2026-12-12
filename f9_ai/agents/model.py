@@ -86,7 +86,8 @@ class ModelClient:
 
     The server may have stopped while idle, during a long tool call for example. `Server.ensure` starts it
     again, and opens a new tunnel when the old one broke. It may have stopped as its pc was reserved, too: `place`
-    gives a server on another pc then.
+    gives a server on another pc then. Before each request, `move` may give another server too, such as one with a
+    slot free where the run took turns on one.
     """
 
     def __init__(
@@ -96,9 +97,11 @@ class ModelClient:
         effort: str | None = None,
         request_timeout: float = 1800.0,
         place: Callable[[Server], Server] = again,
+        move: Callable[[Server], Server] | None = None,
     ) -> None:
         self.server = server
         self.place = place
+        self.move = move
         self.model, self.n_ctx = model_info(server.root)
         self.request_timeout = request_timeout
         self._client: openai.OpenAI | None = None
@@ -115,17 +118,22 @@ class ModelClient:
         """Send `messages` and return the assembled reply, without thinking if not `think`, and with `max_tokens`
         output tokens at most instead of the client's.
         """
+        if self.move is not None:
+            self._go_on(self.move(self.server))
         for attempt in range(1, ATTEMPTS):
             try:
                 return self._stream(messages, tools, think, max_tokens)
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
-                server = self.place(self.server)
-                if server is not self.server:  # on another pc: its context may be smaller, at a fallback
-                    self.server = server
-                    self.model, self.n_ctx = model_info(server.root)
+                self._go_on(self.place(self.server))
         return self._stream(messages, tools, think, max_tokens)
+
+    def _go_on(self, server: Server) -> None:
+        """Send the requests to `server` from now on: on another pc, its context may be smaller, at a fallback."""
+        if server is not self.server:
+            self.server = server
+            self.model, self.n_ctx = model_info(server.root)
 
     def _stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, max_tokens: int | None
