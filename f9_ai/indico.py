@@ -108,10 +108,10 @@ def name_of(person: dict[str, Any]) -> str:
     return " ".join(f"{first} {last}".split())
 
 
-def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+def talks_of(event: dict[str, Any], pages: bool = True) -> tuple[list[dict[str, Any]], list[str]]:
     """Return what the knowledge base adds of `event`, as Indico's export gives it with its contributions: of each
-    talk its PDFs, else its other files, else its page when it has an abstract, each with the talk's title, its
-    speakers, its day and its year; and the talks it leaves out, each with why.
+    talk its PDFs, else its other files, else, with `pages`, its page when it has an abstract, each with the talk's
+    title, its speakers, its day and its year; and the talks it leaves out, each with why.
     """
     items: list[dict[str, Any]] = []
     left: list[str] = []
@@ -153,7 +153,9 @@ def talks_of(event: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
                 }
             )
         if not chosen:
-            if str(talk.get("description") or "").strip() and talk.get("url"):
+            if not pages:
+                left.append(f"{title}: no file")
+            elif str(talk.get("description") or "").strip() and talk.get("url"):
                 items.append(
                     {"url": str(talk["url"]), "title": title, "authors": authors, "affiliations": affiliations, **when}
                 )

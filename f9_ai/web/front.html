@@ -1964,10 +1964,12 @@ function indicoDailyCard(daily, act) {
   const skip = daily.skip.length ? `, all its branches but ${esc(daily.skip.join(", "))}` : "";
   const last = daily.last;
   const lastText = !last ? "No import yet." : last.error ? `The last, of ${esc(last.day)}, ${ago(last.finished)}: ${esc(last.error)}`
-    : `The last, of ${esc(last.day)}, ${ago(last.finished)}, in ${Math.round((last.finished - last.started) / 60)} min: ${last.meetings} meetings, ${last.kept} of their ${last.files} files in the knowledge base${last.skipped ? `, ${last.skipped} meetings of the branches left out` : ""}.`;
+    : `The last, of ${esc(last.day)}, ${ago(last.finished)}, in ${Math.round((last.finished - last.started) / 60)} min: ${last.meetings} meetings, ${last.kept} of their ${last.files} files in the knowledge base${last.unread ? `, ${last.unread} of them not yet read by Docling when the run opened` : ""}${last.skipped ? `, ${last.skipped} meetings of the branches left out` : ""}.`;
   const failed = last && last.failed && last.failed.length
     ? `<details><summary>${plural(last.failed.length, "meeting")} did not come</summary>${last.failed.map((line) => `<div class="meta">${esc(line)}</div>`).join("")}</details>` : "";
-  const running = daily.running ? `<div>Adding the meetings of ${esc(daily.running.day)}: ${daily.running.done} of ${daily.running.meetings}, since ${ago(daily.running.started)}.</div>` : "";
+  const running = !daily.running ? ""
+    : daily.running.reading ? `<div>The meetings of ${esc(daily.running.day)} are in; Docling still reads ${plural(daily.running.reading, "file")} of them before the run opens, since ${ago(daily.running.started)}.</div>`
+    : `<div>Adding the meetings of ${esc(daily.running.day)}: ${daily.running.done} of ${daily.running.meetings}, since ${ago(daily.running.started)}.</div>`;
   return `<div class="card"><h3>Daily import of Indico</h3>
       <div>${daily.by ? `On, through the runner of ${esc(daily.by)}.` : "Off."}</div>${running}
       <div class="meta">${lastText}</div>${failed}

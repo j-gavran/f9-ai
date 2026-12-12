@@ -5,6 +5,7 @@ listed in the run's goal; a master turns it on and off on the Master page.
 
 import json
 import shutil
+import threading
 import time
 
 import pytest
@@ -52,14 +53,21 @@ def slides(event, name):
     return f"{ROOT}/event/{event}/contributions/1/attachments/2/3/{name}"
 
 
-def talk(event, title, day, at, name="", speaker="", affiliation=""):
-    """Return a contribution as Indico exports it: of `day` at `at`, with the file `name` if given."""
+def talk(event, title, day, at, name="", speaker="", affiliation="", abstract=""):
+    """Return a contribution as Indico exports it: of `day` at `at`, with the file `name` and the abstract if given."""
     files = [{"type": "file", "filename": name, "content_type": "application/pdf", "download_url": slides(event, name)}]
     people = [{"fullName": speaker, "affiliation": affiliation}] if speaker else []
-    return {
+    found = {
         "title": title, "startDate": {"date": day, "time": at}, "speakers": people,
         "folders": [{"attachments": files}] if name else [],
     }  # fmt: skip
+    if abstract:
+        found.update({"description": abstract, "url": page_of(event)})
+    return found
+
+
+def page_of(event):
+    return f"{ROOT}/event/{event}/contributions/9/"
 
 
 def meeting(number, category, title, day, at, talks):
@@ -80,7 +88,8 @@ EVENTS = [
         talk(1739400, "Top quark summary", DAY, "09:00:00", "top.pdf", "Roe, Bob", "Jo\u017eef  Stefan Institute (SI)"),
     ]),
     meeting(1700000, 2636, "ATLAS Weekly", DAY, "14:00:00", [
-        talk(1700000, "Management news", DAY, "14:00:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
+        talk(1700000, "Management news", DAY, "14:00:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)",
+             "The news of the management."),
         talk(1700000, "Old news (CANCELLED)", DAY, "14:30:00", "", "Mandi\u0107, Igor", "Jozef Stefan Institute (SI)"),
     ]),
     meeting(1639365, 18714, "L1CT Weekly Meetings 2026", "2026-01-01", "08:00:00", [
@@ -162,7 +171,7 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
         "",
         "The group's own, with slides or not; those with slides are marked \N{PARTY POPPER} in the list too.",
         "- Top quark summary (Bob Roe), at End-of-the-year physics workshop, https://indico.cern.ch/event/1739400/",
-        "- Management news (Igor Mandi\u0107), at ATLAS Weekly, https://indico.cern.ch/event/1700000/",
+        "- Management news (Igor Mandi\u0107), at ATLAS Weekly, https://indico.cern.ch/event/1700000/contributions/9/",
         "",
         "### ATLAS Collaboration Weeks",
         "",
@@ -187,6 +196,7 @@ def test_a_run_starts_with_the_meetings_of_the_day_before_but_the_branches_left_
     asked = [url for url, _ in indico.asked]
     assert {user for _, user in indico.asked} == {"ann"}  # as the master who turned it on sees it
     assert not any(url.endswith(("a.pdf", "old.pdf", "w49.pdf")) for url in asked)  # left out, of another day
+    assert page_of(1700000) not in asked  # a talk without a file stays out, its abstract alone being no material
     assert EXPORT.format(id="1761684") not in asked and EXPORT.format(id="1700000") not in asked  # nothing to add
     last = imports.state()["last"]
     assert {key: last[key] for key in ("day", "by", "meetings", "skipped", "files", "kept", "failed", "error")} == {
@@ -214,6 +224,46 @@ def test_a_meeting_in_a_category_indico_hides_stays_out_and_the_import_goes_on(d
     info = f"{ROOT}/category/{HIDDEN}/info"
     assert last["failed"] == [f"OSU group meeting: Indico protects {info}: {info} answered HTTP 403."]  # on the page
     assert not any(url.endswith("osu.pdf") for url, _ in indico.asked)
+
+
+def test_a_run_opens_once_docling_read_the_files_of_its_day(daily, kb, local):  # noqa: F811
+    imports, _ = daily
+    kb.uses_docling = True  # each PDF waits for Docling's model once it is in
+    imports.read_wait, imports.read_poll = 20.0, 0.02
+    seen = {}
+
+    def docling():  # reads both files once they wait, as a runner with the model would
+        for _ in range(1000):
+            with kb._lock:
+                waiting = [row[0] for row in kb._db.execute("SELECT doc FROM reading")]
+            if len(waiting) == 2 and imports.progress and imports.progress.get("reading"):
+                seen["progress"] = dict(imports.progress)
+                with kb._lock:
+                    kb._db.execute("DELETE FROM reading")
+                seen["read"] = time.time()
+                return
+            time.sleep(0.01)
+
+    reader = threading.Thread(target=docling)
+    reader.start()
+    imports.turn("ann", True)
+    started = time.time()
+    imports.prepare("news", at("2026-12-09", 0, 30))
+    reader.join()
+    assert seen["read"] <= time.time() and time.time() - started < 10  # it waited for Docling, and no longer
+    assert seen["progress"]["reading"] == 2 and seen["progress"]["day"] == DAY  # the Master page says so
+    assert imports.state()["last"]["unread"] == 0 and imports.progress is None
+
+
+def test_a_run_waits_for_docling_no_longer_than_its_limit(daily, kb, local):  # noqa: F811
+    imports, _ = daily
+    kb.uses_docling = True
+    imports.read_wait, imports.read_poll = 0.3, 0.02
+    imports.turn("ann", True)
+    started = time.time()
+    text = imports.prepare("news", at("2026-12-09", 0, 30))
+    assert time.time() - started >= 0.3 and "3 meetings with 3 files" in text  # it opens without Docling's text
+    assert imports.state()["last"]["unread"] == 2 and imports.progress is None
 
 
 def test_an_import_that_cannot_list_the_day_keeps_why_and_the_run_does_not_open(daily, board, local):  # noqa: F811
@@ -301,6 +351,9 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
         failed: ["ATLAS Weekly: Indico shows no event 1700000"], error: ""}}, act),
       failed: indicoDailyCard({...daily, by: "jang", last: {day: "2026-12-08", started: 0, finished: 60,
         error: "The meetings of 2026-12-08 did not come: no runner"}}, act),
+      reading: indicoDailyCard({...daily, by: "jang", running: {day: "2026-12-08", done: 100, meetings: 100, started: 7,
+        reading: 12}, last: {day: "2026-12-07", started: 0, finished: 3600, meetings: 98, files: 180, kept: 177, unread: 3,
+        skipped: 0, failed: [], error: ""}}, act),
     })"""
     found = run_front(tmp_path, code, prelude=prelude)
     assert found["none"] == ""  # the config names no category
@@ -319,6 +372,12 @@ def test_the_master_page_shows_the_daily_import_and_turns_it_on_or_off(tmp_path)
     )
     assert "<summary>1 meeting did not come</summary>" in on and "Indico shows no event 1700000" in on
     assert "The last, of 2026-12-08, at 60: The meetings of 2026-12-08 did not come: no runner" in found["failed"]
+    reading = found["reading"]
+    assert "The meetings of 2026-12-08 are in; Docling still reads 12 files of them before the run opens" in reading
+    assert (
+        "177 of their 180 files in the knowledge base, 3 of them not yet read by Docling when the run opened."
+        in reading
+    )
 
 
 def test_what_a_run_starts_with_takes_its_time_off_the_runs_time_limit(board):  # noqa: F811

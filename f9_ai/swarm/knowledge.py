@@ -1125,16 +1125,18 @@ class Knowledge:
         meta, files = found
         return self._store(meta, files, who, forum, topics or [])
 
-    def add_event(self, event: str, who: str, forum: str, topics: list[str], day: str = "") -> dict[str, Any]:
+    def add_event(
+        self, event: str, who: str, forum: str, topics: list[str], day: str = "", pages: bool = True
+    ) -> dict[str, Any]:
         """Add every talk of event `event` of Indico, by its number, for `who` of subforum `forum`, under `topics`, in
-        the background: its PDFs, else its other files, else its page when it has an abstract, each with the talk's
-        title, speakers and year; a talk that is there already, or cancelled, is left out, and with `day`, such as
-        2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is added for,
-        with their Indico API token. Return what it adds.
+        the background: its PDFs, else its other files, else, with `pages`, its page when it has an abstract, each
+        with the talk's title, speakers and year; a talk that is there already, or cancelled, is left out, and with
+        `day`, such as 2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is
+        added for, with their Indico API token. Return what it adds.
         """
         user = (self.owner_of(forum) if forum and self.owner_of else "") or who
         found = self._event(event, user)
-        items, left = talks_of(found)
+        items, left = talks_of(found, pages)
         if day:
             items = [item for item in items if item["date"] == day]
         adding = [item for item in items if not self._has(item["url"])]
@@ -1766,6 +1768,12 @@ class Knowledge:
         with self._lock:
             row = self._db.execute("SELECT doc, queued FROM reading ORDER BY queued LIMIT 1").fetchone()
         return (str(row[0]), float(row[1])) if row is not None else None
+
+    def waiting_to_read(self, docs: list[str]) -> list[str]:
+        """Return those of documents `docs` whose PDF or image waits for Docling."""
+        with self._lock:
+            waiting = {str(row[0]) for row in self._db.execute("SELECT doc FROM reading")}
+        return [doc for doc in docs if doc in waiting]
 
     def keep_reading(self, doc: str, queued: float, body: str) -> bool:
         """Keep `body`, Docling's text of the PDF or image of document `doc` queued at `queued`, as its text after

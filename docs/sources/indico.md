@@ -69,8 +69,11 @@ daemon:
 
 1. lists the meetings of that day in the category and every branch below it, but those of `indico.daily_skip`;
 2. adds them to the knowledge base meeting by meeting, as a whole event above but only the talks of that day, so a
-   workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`;
-3. opens the run, whose goal lists the meetings by branch, each with its time and address, and each talk with a file
+   workshop of several days comes day by day, each talk filed under `indico.daily_topics`, such as `atlas`. It takes
+   only talks with a file, such as slides: a talk's page, which holds only its agenda entry, is no material;
+3. waits until Docling has read their PDFs, so that the run reads their text with its tables, formulas and the text
+   of their images, for 30 minutes at most: what Docling has not read by then, the run reads as pdftotext wrote it;
+4. opens the run, whose goal lists the meetings by branch, each with its time and address, and each talk with a file
    with its speakers and the document it became, or that it did not come. A talk with a speaker of the group's own
    institute, `indico.daily_home` (Jozef Stefan Institute in F9 AI's config), is marked 🎉, and all such talks of
    the day are listed first too, with slides or not, so that the run's message names every one of them. Indico
@@ -81,8 +84,9 @@ their runner, with their token, so their runner must run then. While it is off, 
 website says why. A run that could not list the day is tried again five minutes later, like any run that did not
 open; what came the first time is not fetched again. A meeting whose category Indico hides from that master, such
 as an institute's own, stays out, since its branch is unknown, and the import goes on without it. The Master page
-shows the last import: its day, how many meetings and files, how many of the files are in the knowledge base, and
-the meetings that did not come, those of hidden categories included.
+shows the last import: its day, how many meetings and files, how many of the files are in the knowledge base and
+how many Docling had not read when the run opened, and the meetings that did not come, those of hidden categories
+included.
 
-The import's time counts in the run's time limit: a run at 23:30 with a limit of 5 hours ends at 04:30, however long
-the import took, a retry included, with at least 30 minutes left for its work.
+The import's time, its wait for Docling included, counts in the run's time limit: a run at 23:30 with a limit of 5
+hours ends at 04:30, however long the import took, a retry included, with at least 30 minutes left for its work.
