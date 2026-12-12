@@ -16,6 +16,7 @@ from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.tools import ToolError, ToolsConfig, truncate
 from f9_ai.config import Model
 from f9_ai.swarm.admin import OUTPUT_CHARS, SPECS, WAKE, AdminDesk, AdminTools, task_line
+from f9_ai.swarm.board import URGENT
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.crew import Crew, efforts_of
 from f9_ai.swarm.lifecycle import time_left
@@ -28,6 +29,7 @@ SERVER = "freehand"  # what the MCP server of its tools is started with, in the 
 WAIT_MOST = 600.0  # seconds that wait waits at most
 WAIT_POLL = 5.0  # seconds between its looks at what came in
 GATHER = 60.0  # seconds wait goes on after the first thing came in, so that one answer takes in what comes close by
+LOOK = "wake"  # the kind of the item by which its owner has a session that runs look now: its wait ends at once
 REPORT_CHARS = 1500  # of a report in what came in: read_post gives the rest, the session need not keep it all
 METERED = ("wait", "agents")  # the tools whose answers end with the meter
 REPORTS = 5  # the latest reports that the briefing of a session that starts again names
@@ -62,8 +64,8 @@ TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "wait": (
         f"Wait up to seconds, {WAIT_MOST:.0f} at most, for what comes in for you: the agents' reports, their posts and "
         f"messages to you, and the hub's notices. Once something comes, it goes on for {GATHER:.0f} seconds more and "
-        "gives all that came; it returns at once when no agent works. A long report comes cut short, which read_post "
-        "gives whole. It ends with the meter.",
+        "gives all that came; it returns at once when no agent works, or when the swarm's owner asks you to look now. "
+        "A long report comes cut short, which read_post gives whole. It ends with the meter.",
         {"seconds": {"type": "number"}},
         ["seconds"],
     ),
@@ -194,6 +196,21 @@ class FreehandDesk(AdminDesk):
     """
 
     _briefed = 0.0  # when the briefing of the latest session was made, with what came in until then
+    _polled = 0.0  # when the session's wait last asked what came in
+
+    @property
+    def waits(self) -> bool:
+        """Return whether the session waits now for what comes in: its wait asks every WAIT_POLL seconds."""
+        return self.awake and time.time() - self._polled < 3 * WAIT_POLL
+
+    def ask_wake(self, by: str) -> None:
+        """Have the Admin look now, for `by`, its owner: a session that runs ends the wait it is in at once, or else its
+        next wait, with what came in; without one, one starts at the next round, never past the cap of dollars.
+        """
+        if not self.awake:
+            super().ask_wake(by)
+            return
+        self.board.raise_item("admin", LOOK, f"{by} asks you to look now.", stakes=URGENT)
 
     def due(self, waiting: list[dict[str, Any]]) -> bool:
         """Return whether to start a session now: the first; after one that ended well, as soon as something new
@@ -315,6 +332,7 @@ class FreehandDesk(AdminDesk):
         each with its whole text, and how many agents work or are about to.
         """
         now = time.time()
+        self._polled = now
         items = []
         for item in sorted(self.waiting(), key=lambda item: item["id"]):
             if item["created"] > self._briefed:
@@ -415,6 +433,8 @@ class FreehandTools(AdminTools, SourceTools):
         while True:
             news = self.client.get("/api/admin/news")
             if not news["working"] or time.monotonic() >= deadline:
+                break
+            if any(item["kind"] == LOOK for item in news["items"]):  # its owner asks it to look now: no gathering
                 break
             if news["items"] and not gathering:  # what comes close by comes in the same answer: fewer turns
                 gathering = True

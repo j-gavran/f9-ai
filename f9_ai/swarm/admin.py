@@ -1329,6 +1329,11 @@ class AdminDesk:
         """Return whether a wake runs now."""
         return self.executor.running(WAKE)
 
+    @property
+    def waits(self) -> bool:
+        """Return whether the Admin waits now, within a session that runs, for what comes in: a wake never does."""
+        return False
+
     def waiting(self) -> list[dict[str, Any]]:
         """Return the inbox items that came in since the last wake that ended well."""
         handled = float(self.board.get("admin_handled", "0"))

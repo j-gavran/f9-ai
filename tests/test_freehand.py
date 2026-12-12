@@ -24,7 +24,7 @@ from f9_ai.config import load_config
 from f9_ai.swarm import executor as executor_module
 from f9_ai.swarm import freehand as freehand_module
 from f9_ai.swarm import lifecycle, member
-from f9_ai.swarm.admin import order_file, result_file, write_private
+from f9_ai.swarm.admin import WAKE, order_file, result_file, write_private
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.crew import FAILING_SECONDS, SKILL_TOOLS
@@ -447,6 +447,37 @@ def test_the_admin_gives_an_agent_more_or_fewer_turns_tokens_and_minutes_than_th
     assert free.board.actor("none") is None and free.board.actor("many") is None  # nobody started
 
 
+def test_its_owner_has_its_waiting_admin_look_at_once_and_starts_a_session_when_none_runs(free, monkeypatch):
+    owner, viewer = Actor("jang", "user"), Actor("viewer", "viewer")
+    free.desk.tick()  # its session starts
+    assert free.desk.awake and not free.desk.waits  # at work: its wait has not asked yet
+    start(free)
+    free.crew.schedule()  # an agent works: wait waits
+    clock = {"now": 0.0}
+    shown = []
+
+    def sleep(seconds):
+        clock["now"] += seconds
+        if clock["now"] == 20.0:  # a while into its wait
+            shown.append(route(free, viewer, "GET", "/api/admin", {}, {}))
+            shown.append(route(free, owner, "POST", "/api/wake", {}, {}))
+
+    clocks = {"monotonic": lambda: clock["now"], "sleep": sleep, "time": time.time}  # the hub's side: the real one
+    monkeypatch.setattr(freehand_module, "time", type("Time", (), {k: staticmethod(f) for k, f in clocks.items()}))
+    heard = FreehandTools(Direct(free, ADMIN)).call("wait", json.dumps({"seconds": 600}))
+    assert clock["now"] == 20.0 and heard.startswith("[wake] jang asks you to look now.\n")  # at once: no gathering
+    assert (shown[0]["awake"], shown[0]["waits"], shown[1]) == (True, True, {"asked": True})
+    assert free.board.inbox("admin") == []  # read
+    free.crew.executor._processes[WAKE].code = 0  # it ends without a result: its retry falls due in a minute
+    free.desk.tick()
+    assert not free.desk.awake and not free.desk.waits
+    free.desk.tick()
+    assert not free.desk.awake
+    route(free, owner, "POST", "/api/wake", {}, {})
+    free.desk.tick()
+    assert free.desk.awake and free.board.inbox("admin") == []  # a session starts now, with no item for it
+
+
 def test_a_new_session_starts_only_for_what_comes_in_after_one_that_ended_well_and_never_past_the_cap(free):
     desk = free.desk
     assert isinstance(desk, FreehandDesk) and desk.due([])  # the first, at once
@@ -541,6 +572,44 @@ def test_the_admin_names_each_agent_which_has_no_role_and_every_skill_but_the_ad
         assert "change code and run checks" in classic  # a role's agent of another subforum has its prompt
     finally:
         hub.board.close()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_inbox_page_says_whether_a_freehand_admin_waits_for_what_comes_in_or_works(tmp_path):
+    page = SITE.read_text()
+    at = page.index("async function viewInbox() {")
+    script = tmp_path / "inbox.js"
+    script.write_text(
+        "\n".join(
+            [
+                page[page.index("const esc = ") :].split("\n", 1)[0],
+                page[at : page.index("\n}\n", at)] + "\n}",
+                "const ago = () => 'now'; const linkify = esc; const markdown = esc; const kept = () => '';",
+                "let state = {freehand: true}; let admin = null;",
+                "const api = async (path) => path === '/api/inbox' ? [] : admin;",
+                "const shown = async (found) => { admin = {last_wake: null, briefing: '', ...found}; "
+                "return (await viewInbox()).split('<div class=\"meta\">')[1].split('</div>')[0]; };",
+                "(async () => {",
+                "  const waits = await shown({awake: true, waits: true});",
+                "  const works = await shown({awake: true, waits: false});",
+                "  const ended = await shown({awake: false, waits: false});",
+                "  state = {freehand: false};",
+                "  const classic = await shown({awake: true, waits: false});",
+                "  process.stdout.write(JSON.stringify({waits, works, ended, classic}));",
+                "})();",
+            ]
+        )
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    session = "One Claude session for the run, which the hub starts again when something new comes in after it ended"
+    assert found["waits"] == f"{session}, <b>waiting</b> for what comes in. None of its sessions has ended yet."
+    assert found["works"] == f"{session}, <b>awake now</b>. None of its sessions has ended yet."
+    assert found["ended"] == f"{session}. None of its sessions has ended yet."
+    assert (
+        found["classic"]
+        == "A Claude session the hub wakes when the inbox needs it, <b>awake now</b>. It has not woken yet."
+    )
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -714,12 +783,21 @@ def test_a_freehand_subforum_opens_from_the_website_with_its_compaction(swarm, r
     listed = httpx.get(f"{url}/api/forums", params={"token": runner.token}).json()
     assert [forum["freehand"] for forum in listed if forum["forum"] == "nan-free"] == [True]
 
+    def awake():
+        forums = httpx.get(f"{url}/api/activity", params={"token": runner.token}).json()["forums"]
+        return [forum["admin_awake"] for forum in forums if forum["forum"] == "nan-free"] == [True]
+
+    wait_for(awake)  # its session runs, at work
+    daemon.hubs["nan-free"].desk.news()  # as its wait asks what came in
+    assert not awake()  # it waits: the front page shows no Admin at work
+
 
 def test_the_form_has_the_freehand_tick_and_the_crew_editor_a_freehand_mode():
     page = SITE.read_text()
     assert 'for (const tab of ["#/forums", "#/graph", "#/leaders"]) {' in page
     assert 'document.querySelector(`#tabs a[href="${tab}"]`).hidden = state.freehand;' in page
     assert 'document.getElementById("round").hidden = state.freehand;' in page
+    assert 'if (state.freehand) wake.title = "The Admin looks now: the wait of its session ends at once;' in page
     assert ".pill[hidden] { display: none; }" in SITE.with_name("site.css").read_text()
     front = SITE.with_name("front.html").read_text()
     assert 'name="freehand"> Freehand: its Admin runs it as one session</label>' in front

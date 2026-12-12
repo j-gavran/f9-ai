@@ -999,7 +999,7 @@ class Swarm:
                     "tier": self.tier(actor["model"]), "task": task,
                     "working": task is not None and (forum["forum"], task_key(int(task))) in keys,
                 })  # fmt: skip
-            awake = (forum["forum"], "wake") in keys
+            awake = (forum["forum"], "wake") in keys and not (hub is not None and hub.desk.waits)  # at work
             forums.append({**forum, "crew": crew, "admin_awake": awake})
         agents = []
         for agent in self.subagents.active():

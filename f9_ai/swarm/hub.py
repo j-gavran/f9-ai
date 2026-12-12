@@ -1718,10 +1718,11 @@ class Hub:
         }  # fmt: skip
 
     def admin(self) -> dict[str, Any]:
-        """Return whether the Admin is awake, its last wake and the briefing it would get now."""
+        """Return whether the Admin is awake, and waits, its last wake and the briefing it would get now."""
         last = self.board.get("last_wake")
         return {
             "awake": self.desk.awake,
+            "waits": self.desk.waits,  # a freehand session that waits for what comes in
             "last_wake": json.loads(last) if last else None,
             "briefing": briefing(self.crew),
         }
