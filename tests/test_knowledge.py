@@ -8,6 +8,7 @@ import struct
 import tarfile
 import threading
 import time
+import types
 from urllib.parse import quote
 
 import httpx
@@ -996,12 +997,21 @@ def test_only_public_addresses_are_fetched():
             public(url)
 
 
+def own_clock(monkeypatch, now, sleep):
+    """Give the knowledge base a clock of its own, at `now[0]`, whose sleep is `sleep`: the other threads of the
+    test process, such as those an earlier test left running, keep the real one, and sleep on none of these.
+    """
+    clock = types.SimpleNamespace(**{name: getattr(time, name) for name in dir(time) if not name.startswith("_")})
+    clock.monotonic = lambda: now[0]
+    clock.sleep = sleep
+    monkeypatch.setattr(knowledge_module, "time", clock)
+
+
 def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
     monkeypatch.setattr(knowledge_module, "ARXIV_GAP", 3.0)
     now = [100.0]
     slept = []
-    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
+    own_clock(monkeypatch, now, lambda seconds: slept.append(round(seconds, 3)))
     kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
     assert slept == [0.0, 3.0]
     web = kb.fetch
@@ -1099,8 +1109,7 @@ def busy_arxiv(kb, monkeypatch, url, answers):
         slept.append(round(seconds, 3))
         now[0] += seconds
 
-    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(knowledge_module.time, "sleep", sleep)
+    own_clock(monkeypatch, now, sleep)
     web = kb.fetch
 
     def fetch(asked, headers):
