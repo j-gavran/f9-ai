@@ -38,17 +38,34 @@ from f9_ai.web import page as web_page
 ADMIN = Actor("admin", "admin")
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 CREW = {"admin": {"models": ["claude"]}, "models": ["all"]}  # as the website gives a freehand subforum
+SKILLS = {  # one of the Admin's, one of a role's, and one of nobody's
+    "swarm-architect": {
+        "description": "Design the crew.",
+        "instructions": "Roles by kind of work.",
+        "agents": ["admin"],
+    },
+    "curate-knowledge": {
+        "description": "Keep the base tidy.",
+        "instructions": "Summaries in the template.",
+        "agents": ["librarian"],
+        "tools": ["knowledge_summarize"],
+    },
+    "latex": {"description": "Write LaTeX.", "instructions": "Build it with latexmk."},
+}
 
 
-def make_freehand(config_file, tmp_path, command, **swarm_settings):
+def make_freehand(config_file, tmp_path, command, changes=None, **swarm_settings):
     """Return the hub of a freehand subforum, not serving, running with its goal: its Admin on Claude, which runs as
-    `command`, and a quota of every model.
+    `command`, and a quota of every model; with the keys of the config that `changes` gives.
     """
     path = config_file(
-        roles={"worker": {"mode": "read"}},
-        crew=CREW,
-        claude={"command": str(command), "run_usd": 0.5},
-        swarm={"dir": str(tmp_path / "swarms"), **swarm_settings},
+        **{
+            "roles": {"worker": {"mode": "read"}},
+            "crew": CREW,
+            "claude": {"command": str(command), "run_usd": 0.5},
+            "swarm": {"dir": str(tmp_path / "swarms"), **swarm_settings},
+            **(changes or {}),
+        }
     )
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 5.0, 10.0)
@@ -72,9 +89,12 @@ def free(config_file, tmp_path, monkeypatch, fake_claude):
 
 
 def start(hub, title="Find where the loss turns NaN", model="claude", **fields):
-    """Start an agent on a task as the Admin, and return the task."""
+    """Start an agent on a task as the Admin, named after the task's title unless `fields` name it, and return the
+    task.
+    """
     task = "Run batch 3 and report the first step whose loss is NaN."
-    return Direct(hub, ADMIN).post("/api/start", {"title": title, "task": task, "model": model, **fields})["task"]
+    data = {"name": "-".join(title.lower().split())[:32], "title": title, "task": task, "model": model, **fields}
+    return Direct(hub, ADMIN).post("/api/start", data)["task"]
 
 
 def report(hub, task_id, outcome, **fields):
@@ -95,7 +115,12 @@ def test_the_admin_starts_an_agent_for_each_task_which_reports_to_it_and_retires
     task_id = start(free)
     task = free.board.get_task(task_id)
     agent = task["assignee"]
-    assert (agent, task["status"], task["kind"], task["role"]) == ("worker-1", "assigned", "work", "worker")
+    assert (agent, task["status"], task["kind"], task["role"]) == (
+        "find-where-the-loss-turns-nan",
+        "assigned",
+        "work",
+        "",
+    )
     assert task["detail"] == "Run batch 3 and report the first step whose loss is NaN."
     assert free.board.inbox("admin") == []  # nor did the goal ask it to hire a crew
     free.crew.schedule()
@@ -105,10 +130,15 @@ def test_the_admin_starts_an_agent_for_each_task_which_reports_to_it_and_retires
     post = finish(free, task_id, title="log(0) in the focal loss")["post"]
     assert (free.board.get_post(post)["type"], free.board.get_task(task_id)["status"]) == ("conclusion", "done")
     assert items(free) == [("conclusion", post)]  # no review first: the Admin reads it
-    assert "worker-1, task t1, done: log(0) in the focal loss" in free.board.inbox("admin")[0]["subject"]
+    assert (
+        "find-where-the-loss-turns-nan, task t1, done: log(0) in the focal loss"
+        in free.board.inbox("admin")[0]["subject"]
+    )
     free.tick()  # and the Admin's session starts, for what came in
     assert free.board.actor(agent)["status"] == "retired"
-    assert start(free, title="Clamp p") == 2 and free.board.get_task(2)["assignee"] == "worker-2"  # a new agent
+    with pytest.raises(BoardError, match="needs a new name"):
+        start(free, title="Clamp p", name=agent)  # a retired agent's name stays its own
+    assert start(free, title="Clamp p") == 2 and free.board.get_task(2)["assignee"] == "clamp-p"  # a new agent
 
 
 def test_only_the_admin_of_a_freehand_subforum_starts_agents_on_a_model_of_its_pool(free, tmp_path):
@@ -118,10 +148,12 @@ def test_only_the_admin_of_a_freehand_subforum_starts_agents_on_a_model_of_its_p
         ({"title": ""}, "Give the task a title"), ({"task": " "}, "Give the task a title"),
         ({"title": "x" * (free.settings.title_chars + 1)}, "characters, the limit is"),
         ({"model": "gpt"}, "There is no model gpt"), ({"model": "m", "effort": "max"}, "does not suit m"),
+        ({"name": " "}, "Name the agent"), ({"name": "clamp p"}, "needs a new name"),
+        ({"name": "admin"}, "needs a new name"), ({"name": "c" * 33}, "needs a new name of up to 32"),
     ):  # fmt: skip
         with pytest.raises(BoardError, match=why):
             Direct(free, ADMIN).post(
-                "/api/start", {"title": "Clamp p", "task": "Clamp it.", "model": "claude", **wrong}
+                "/api/start", {"name": "clamper", "title": "Clamp p", "task": "Clamp it.", "model": "claude", **wrong}
             )
     assert free.board.tasks() == [] and free.crew.agents() == []  # a refused start hires no one
     other = Hub(free.config, lifecycle.create(free.config.swarm, "Other", tmp_path, 1.0, 1.0), free.config_file)
@@ -176,28 +208,31 @@ def test_the_admin_waits_for_what_comes_in_reads_it_whole_and_every_answer_ends_
     monkeypatch.setattr(freehand_module, "WAIT_POLL", 0.05)
     tools = FreehandTools(Direct(free, ADMIN))
     assert list(TOOLS) == [schema["function"]["name"] for schema in tools.schemas()]
+    assert TOOLS["start"][2] == ["name", "title", "task", "model"]  # it names each agent it starts
     nothing = tools.call("wait", json.dumps({"seconds": 1}))
     assert nothing.startswith("Nothing new, and no agent works.\n\n[meter] $0.00 of $5 | 0.00 of 10 GPU-hours | 0")
     assert nothing.endswith("0 agent(s) at work | free now: every model of the pool.")  # its own accounts: all
-    started = tools.call("start", json.dumps({"title": "Find the NaN", "task": "Find it.", "model": "claude"}))
-    assert started.startswith("Started worker-1 on task t1.\n\n[meter]")
+    found = {"name": "nan-hunter", "title": "Find the NaN", "task": "Find it.", "model": "claude"}
+    assert "Name the agent: a word or two" in tools.call("start", json.dumps({**found, "name": ""}))
+    started = tools.call("start", json.dumps(found))
+    assert started.startswith("Started nan-hunter on task t1.\n\n[meter]")
     free.crew.schedule()
     assert tools.call("wait", json.dumps({"seconds": 0.2})).startswith("Nothing new in 0 s: 1 agent(s) work.")
     long = "The loss turns NaN at step 312, where p is 0 and log(p) is -inf. " * 8
-    route(free, Actor("worker-1", "member"), "POST", "/api/messages", {}, {"to": "admin", "body": long})
+    route(free, Actor("nan-hunter", "member"), "POST", "/api/messages", {}, {"to": "admin", "body": long})
     heard = tools.call("wait", json.dumps({"seconds": 600}))
-    assert heard.startswith("[message] #1 from worker-1: The loss turns NaN")
+    assert heard.startswith("[message] #1 from nan-hunter: The loss turns NaN")
     assert long.strip() in heard  # whole, not the item's excerpt
     assert "1 agent(s) at work (claude 1)" in heard
     assert free.board.inbox("admin") == [] and float(free.board.get("admin_handled")) > 0  # read: closed
     assert tools.call("wait", json.dumps({"seconds": 601})).startswith(
         "Error: Wait more than 0 and at most 600 seconds, not 601.\n\n[meter]"
     )
-    assert tools.call("agents", "{}").startswith("task t1 p2 work working worker-1 [worker]: Find the NaN")
+    assert tools.call("agents", "{}").startswith("task t1 p2 work working nan-hunter: Find the NaN")  # no role
     assert tools.call("stop_agent", json.dumps({"task": "t1", "reason": "Not needed"})).startswith("Cancelled task t1.")
     assert tools.call("fly", "{}") == "Error: there is no tool fly."
     with pytest.raises(Forbidden, match="Only the Admin of a freehand subforum"):
-        route(free, Actor("worker-1", "member"), "GET", "/api/meter", {}, {})
+        route(free, Actor("nan-hunter", "member"), "GET", "/api/meter", {}, {})
 
 
 def test_the_timeline_has_each_agents_runs_and_end_the_links_the_messages_and_the_spend(free):
@@ -295,7 +330,7 @@ def test_its_crew_holds_the_admin_to_its_models_so_many_at_once_at_their_efforts
     assert start(free, model="m") == 1
     with pytest.raises(BoardError, match=r"1 agent\(s\) on m, and has 1: start one once one of them is done, or stop"):
         start(free, title="Another", model="m")
-    assert start(free, title="On Claude", model="claude") == 2 and free.board.actor("worker-2")["effort"] == "high"
+    assert start(free, title="On Claude", model="claude") == 2 and free.board.actor("on-claude")["effort"] == "high"
     supply = {"m": {"free": 3}, "small": {"free": 4}, "claude": {"free": 5}}
     monkeypatch.setattr(free.crew.executor, "supply", lambda: supply)
     assert free.desk.meter()["free"] == {"m": 0, "claude": 1}  # what its crew takes more, of what is free
@@ -339,8 +374,8 @@ def test_the_first_session_reads_the_goal_the_pool_and_the_caps_and_one_that_sta
     assert again["compact_tokens"] == 250000
     stands = again["briefing"].split("# Where it stands\n")[1]
     assert stands.startswith("Your session starts again: the board kept what happened.\n\nYour notes:\nBatch 3 first.")
-    assert f"#{post} log(0) in the focal loss (worker-1)" in stands
-    came = f"# What came in for you\n[conclusion] worker-1, task t1, done: log(0) in the focal loss (#{post})\nChecked."
+    assert f"#{post} log(0) in the focal loss (find-where-the-loss-turns-nan)" in stands
+    came = f"# What came in for you\n[conclusion] find-where-the-loss-turns-nan, task t1, done: log(0) in the focal loss (#{post})\nChecked."
     assert again["briefing"].endswith(came)
     assert free.desk.news()["items"] == []  # in its briefing: wait gives what comes after
     free.desk.handled(time.time())  # it ended well
@@ -365,6 +400,95 @@ def test_an_agent_of_a_freehand_subforum_has_every_skills_tool_and_none_of_the_p
     )
     assert free.board.get_post(finding) is not None
     assert [found["kind"] for found in free.board.tasks()] == ["work"]  # no check: nothing waits for the finding
+
+
+def test_the_admin_names_each_agent_which_has_no_role_and_every_skill_but_the_admins(
+    config_file, tmp_path, monkeypatch, fake_claude
+):
+    FakeProcess.started = []
+    monkeypatch.setattr(executor_module, "popen", FakeProcess)
+    worker = {"mode": "read", "prompt": "You do the work: change code and run checks."}
+    changes = {"roles": {"worker": worker, "librarian": {"mode": "read"}}, "skills": SKILLS}
+    hub = make_freehand(config_file, tmp_path, fake_claude[0], changes=changes)
+    try:
+        task = start(hub, name="nan-hunter")
+        actor = hub.board.actor("nan-hunter")
+        assert (actor["role"], hub.board.get_task(task)["role"]) == ("", "")  # its task says what it does
+        assert actor["skills"] == ["curate-knowledge", "latex"]
+        assert hub.crew.skill_tools("nan-hunter") == list(SKILL_TOOLS)
+        assert [event["reason"] for event in hub.board.events("nan-hunter") if event["kind"] == "hire"] == [
+            "Started on claude."
+        ]
+        skills = [hub.config.skills[name] for name in actor["skills"]]
+        text = member.preamble(actor, spec_of(hub.config.roles, actor), skills, "Digest", freehand=True)
+        assert text.startswith("You are nan-hunter, an agent in a swarm:")
+        assert "change code and run checks" not in text and "worker" not in text  # nothing of the role
+        assert "Summaries in the template." in text and "Build it with latexmk." in text
+        assert "Roles by kind of work." not in text
+        classic = member.preamble(actor, spec_of(hub.config.roles, actor), skills, "Digest")
+        assert "change code and run checks" in classic  # a role's agent of another subforum has its prompt
+    finally:
+        hub.board.close()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_agents_tab_of_a_freehand_subforum_shows_each_agent_with_its_model_and_task_and_no_rank_or_score(
+    tmp_path,
+):
+    page = SITE.read_text()
+
+    def cut(start, end):
+        """Return the page's code from `start` to just before `end`."""
+        at = page.index(start)
+        return page[at : page.index(end, at)]
+
+    agents = {
+        "admin": {"name": "admin", "rank": "admin", "role": "", "model": None, "status": "active", "score": 0},
+        "jang": {"name": "jang", "rank": "user", "role": "", "model": None, "status": "active", "score": 0},
+        "nan-hunter": {
+            "name": "nan-hunter", "rank": "member", "role": "", "model": "claude", "effort": "high",
+            "status": "active", "score": 3, "task": 1,
+        },
+        "clamper": {
+            "name": "clamper", "rank": "member", "role": "", "model": "m", "effort": None, "status": "retired",
+            "score": 0, "task": None,
+        },
+    }  # fmt: skip
+    tasks = [
+        {"id": 1, "assignee": "nan-hunter", "status": "working", "title": "Find the **NaN**"},
+        {"id": 2, "assignee": "clamper", "status": "done", "title": "Clamp p"},
+    ]
+    script = tmp_path / "agents.js"
+    script.write_text(
+        "\n".join(
+            [
+                cut("const plain = ", "\n"),
+                cut("const esc = ", "\n"),
+                cut("function who(name) {", "\n}\n") + "\n}",
+                cut("async function viewAgents() {", "async function viewLeaders("),
+                "const openAbout = new Set();",
+                f"let state = {{freehand: true}};\nconst agents = {json.dumps(agents)};",
+                f"const api = async (path) => {{ if (path !== '/api/tasks') throw new Error(path); "
+                f"return {json.dumps(tasks)}; }};",
+                "(async () => {",
+                "  const free = await viewAgents();",
+                "  state = {freehand: false};",
+                "  process.stdout.write(JSON.stringify({free, classic: await viewAgents(), who: who('clamper')}));",
+                "})();",
+            ]
+        )
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    free = found["free"]
+    assert "<th>Name</th><th>Model</th><th>Status</th><th>Task</th>" in free
+    assert free.count("<tr><td>") == 2 and "#/u/admin" not in free and "#/u/jang" not in free  # its agents alone
+    assert 'claude <span class="meta">high</span>' in free and "t1</a> Find the NaN" in free
+    assert 's-working"></span>working' in free and 's-done"></span>done' in free and "t2</a> Clamp p" in free
+    for word in ("Rank", "Role", "Score", "member", "pts"):
+        assert word not in free
+    assert "<th>Rank</th><th>Role</th>" in found["classic"]  # another subforum's tab, as it was
+    assert found["who"] == '<a href="#/u/clamper">clamper</a> <span class="flair">m</span>'  # its model, no role
 
 
 def test_the_hub_stops_a_session_which_ends_stopped(config_file, tmp_path):
@@ -535,16 +659,41 @@ def test_the_timeline_tab_draws_the_admin_a_lane_per_agent_their_links_and_messa
         (SITE.parent / "timeline.js").read_text()
         + """
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
+const handlers = {};  // of the page, as the timeline listens
+const document = {addEventListener(type, handler) { handlers[type] = handler; }, querySelector() { return null; }, querySelectorAll() { return []; }};
+let redrawn = 0;
+const refresh = () => { redrawn += 1; };
+const press = (dataset, disabled = false) => handlers.click({target: {closest: () => ({dataset, disabled})}});
 const given = DATA;
 const api = async (path) => { if (path !== "/api/timeline") throw new Error(path); return given.shift(); };
 (async () => {
   const shown = await viewTimeline();
   timelineShow.links = false;  // as its reader unticks them
   const hidden = await viewTimeline();
-  process.stdout.write(JSON.stringify({shown, hidden, empty: await viewTimeline()}));
+  const empty = await viewTimeline();
+  timelineShow.links = true;
+  timelineWindow.span = 900;  // as its reader picks the last 15 minutes
+  const last = await viewTimeline();
+  timelineWindow.until = BACK;  // and moves them back
+  const back = await viewTimeline();
+  timelineWindow.until = FURTHER;  // and further back
+  const further = await viewTimeline();
+  timelineWindow.span = 10800;  // 3 hours of a run of one
+  const longer = await viewTimeline();
+  const pressed = [];  // what its reader's clicks leave: a window following the end, moved back, the end again
+  press({tlWindow: "1800"});
+  pressed.push({...timelineWindow});
+  press({tlPan: "1800000600"});
+  pressed.push({...timelineWindow});
+  press({tlPan: "end"});
+  pressed.push({...timelineWindow});
+  press({tlWindow: "900"}, true);  // a button the run is too short for
+  pressed.push({...timelineWindow}, redrawn);
+  process.stdout.write(JSON.stringify({shown, hidden, empty, last, back, further, longer, pressed}));
 })();
-""".replace("DATA", json.dumps([TIMELINE, TIMELINE, empty]))
+""".replace("DATA", json.dumps([TIMELINE, TIMELINE, empty, *[TIMELINE] * 4]))
+        .replace("BACK", str(TIMELINE_AT + 1560))
+        .replace("FURTHER", str(TIMELINE_AT + 1200))
     )
     done = subprocess.run(
         ["node", str(script)], capture_output=True, text=True, check=True, timeout=60, env={**os.environ, "TZ": "UTC"}
@@ -570,6 +719,29 @@ const api = async (path) => { if (path !== "/api/timeline") throw new Error(path
     hidden = found["hidden"]
     assert 'class="card chart-card tl-view tl-hide-links"' in hidden and 'data-tl-show="links" checked' not in hidden
     assert "Nothing on the timeline yet" in found["empty"]
+    assert '<button type="button" data-tl-window="0" class="on" aria-pressed="true">All</button>' in html
+    assert 'data-tl-window="3600" class="" aria-pressed="false" disabled' in html  # the run is an hour: All shows it
+    assert "data-tl-pan" not in html  # all of it: nothing to move
+    last = found["last"]  # its last 15 minutes: the Admin's second session, and the agent at work in them
+    assert 'data-tl-window="900" class="on"' in last and 'data-tl-window="1800" class=""' in last
+    assert last.count('<rect class="tier-claude"') == 1 and last.count('<rect class="tier-local"') == 1
+    assert "t1 Find where" not in last and "t2 Clamp p" in last  # the first agent ended before them
+    assert 'class="tl-post"' not in last and 'class="tl-link"' not in last and 'class="tl-message"' not in last
+    assert 'class="tl-now"' in last and 'title="Earlier">' in last and 'title="Later" disabled>' in last
+    back = found["back"]  # 15 minutes ending just after the first agent's report
+    assert "t1 Find where" in back and "t2 Clamp p" not in back and ">\u2713</text></a>" in back
+    assert back.count('<rect class="tier-claude"') == 2  # the Admin's first session and the agent's second run
+    assert 'class="tl-now"' not in back and 'title="Later">' in back
+    assert f'data-tl-pan="{int(TIMELINE_AT + 2460)}"' in back  # a window later: still not the end
+    further = found["further"]  # 15 minutes before the report: its finding, and its message to all
+    assert 'class="tl-end"' not in further and "t1 Find where" in further  # it ends after them
+    assert further.count('<circle class="tl-post"') == 1 and further.count('class="tl-message"') == 1
+    assert 'class="tl-link"' not in further  # the finding's link goes to the report, after them
+    assert '<button type="button" data-tl-window="0" class="on"' in found["longer"]  # no longer than the run: all
+    assert found["pressed"] == [
+        {"span": 1800, "until": None}, {"span": 1800, "until": 1800000600}, {"span": 1800, "until": None},
+        {"span": 1800, "until": None}, 3,  # a disabled button changes nothing
+    ]  # fmt: skip
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

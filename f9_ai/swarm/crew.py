@@ -655,7 +655,8 @@ class Crew:
 
         A specialist runs on its models only. A new role is made like role `like` of the config, with `prompt` added
         to its instructions: a special job, whose tasks go to its agents alone. The agents have the skills of the
-        skills file for their role, and `skills` besides.
+        skills file for their role, and `skills` besides. An agent of a freehand subforum has no role, as the task
+        its Admin writes says what it does, and every skill but the Admin's.
         """
         if count < 1:
             raise BoardError("Hire at least one agent.")
@@ -672,7 +673,7 @@ class Crew:
             self.take_skill(wanted)  # of the subforum's skills file, or of the skill library
         has = []
         for skill in self.config.skills.values():
-            if role in skill.agents or skill.name in (skills or []):
+            if role in skill.agents or skill.name in (skills or []) or (self.freehand and "admin" not in skill.agents):
                 has.append(skill.name)
         effort = self.seat(model, effort, count)
         taken = set()
@@ -681,7 +682,7 @@ class Crew:
         names = []
         if name:
             if not NAME.match(name) or name in RESERVED or name in taken:
-                raise BoardError(f"An agent needs a new name of letters, digits, - and _, not {name!r}.")
+                raise BoardError(f"An agent needs a new name of up to 32 letters, digits, - and _, not {name!r}.")
             names.append(name)
         number = 0
         while len(names) < count:
@@ -690,12 +691,13 @@ class Crew:
                 names.append(f"{role}-{number}")
         at = f" at {effort} effort" if effort else ""
         known = f", with skills {', '.join(has)}" if has else ""
+        said = f"Started on {model}{at}." if self.freehand else f"Hired as {role} on {model}{at}{known}."
         for new in names:
             self.board.add_actor(
-                new, self.config.roles[spec].rank, role=role, model=model, effort=effort, spec=spec, prompt=own,
-                skills=has,
+                new, self.config.roles[spec].rank, role="" if self.freehand else role, model=model, effort=effort,
+                spec=spec, prompt=own, skills=has,
             )  # fmt: skip
-            self.board.log("hire", by, new, f"Hired as {role} on {model}{at}{known}.")
+            self.board.log("hire", by, new, said)
         for item in self.board.inbox("admin"):
             if item["kind"] == "crew":
                 self.board.resolve(item["id"], f"hired {', '.join(names)}")
@@ -706,7 +708,7 @@ class Crew:
                     self.board.get("owner"),
                 )  # fmt: skip
             self.library.hired(role, len(names))
-        if self.library is not None:
+        if self.library is not None and not self.freehand:  # a freehand agent has every skill, chosen by nobody
             for given in has:
                 self.library.used(given, len(names))
         return names

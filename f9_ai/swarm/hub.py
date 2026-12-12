@@ -1766,7 +1766,8 @@ class Hub:
 
     def start_agent(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
         """Start an agent on a task of the Admin of a freehand subforum, on a model of the pool at an effort of its,
-        and return the agent and the task: a new agent for each task, which retires once the task is over.
+        and return the agent and the task: a new agent for each task, under the name the Admin gives it, which
+        retires once the task is over.
         """
         if actor.rank != "admin":
             raise Forbidden("Only the Admin starts agents.")
@@ -1774,11 +1775,14 @@ class Hub:
             raise BoardError("Only the Admin of a freehand subforum starts agents: hire them, and add tasks.")
         title = " ".join(str(data.get("title", "")).split())
         detail = str(data.get("task", "")).strip()
+        named = str(data.get("name", "")).strip()
         if not title or not detail:
             raise BoardError("Give the task a title, and say what to do and what to report.")
+        if not named:
+            raise BoardError("Name the agent: a word or two for what it does, such as nan-hunter.")
         if len(title) > self.settings.title_chars:
             raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
-        role = ""  # of the config: the first whose agents work, as members
+        role = ""  # of the config, the first whose agents work, as members: its limits, not its name or prompt
         for found in self.config.roles.values():
             if "work" in found.kinds and found.rank == "member":
                 role = found.name
@@ -1786,8 +1790,8 @@ class Hub:
         if not role:
             raise BoardError("The config has no role whose agents work.")
         effort = str(data.get("effort") or "").strip() or None
-        name = self.crew.hire(actor.name, role, str(data.get("model", "")).strip(), effort)[0]
-        task = self.board.add_task(actor.name, title, detail, role=role, assignee=name)
+        name = self.crew.hire(actor.name, role, str(data.get("model", "")).strip(), effort, name=named)[0]
+        task = self.board.add_task(actor.name, title, detail, assignee=name)
         return {"agent": name, "task": task}
 
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:

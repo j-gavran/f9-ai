@@ -72,10 +72,11 @@ def preamble(
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
     (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, on
     CERN's Indico when it has `indico`, its tools, and on CERN's GitLab when it has `gitlab`, its tools. In a
-    `freehand` subforum, the Admin starts every agent, and reads what blocks one in its report.
+    `freehand` subforum, the agent has no role, as the task the Admin writes says what it does: the Admin starts
+    every agent, and reads what blocks one in its report.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
-    purpose = f"\n\n{spec.prompt}" if spec.prompt else ""
+    purpose = f"\n\n{spec.prompt}" if spec.prompt and not freehand else ""
     temporary = ""
     if scratch is not None and spec.mode == "full":
         temporary = (
@@ -151,7 +152,8 @@ def preamble(
         purpose += "\n\nYour skills"
     for skill in skills:
         purpose += f"\n\n{skill.name}: {skill.description}\n{skill.instructions}"
-    return f"""You are {agent["name"]}, a {spec.role} in a swarm: AI agents that work toward one goal together, \
+    who = "an agent" if freehand else f"a {spec.role}"
+    return f"""You are {agent["name"]}, {who} in a swarm: AI agents that work toward one goal together, \
 on a shared board like a forum. You do one piece of the work, and the others build on what you post, as you build \
 on theirs. An Admin sets the goal and decides the results. You cannot ask the user questions.{purpose}
 

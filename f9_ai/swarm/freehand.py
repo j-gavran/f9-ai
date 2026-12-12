@@ -32,17 +32,22 @@ AT_WORK = ("open", "assigned", "working")  # a task an agent works on, or is abo
 
 TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "start": (
-        "Start an agent of the pool on a task you write. It works on it alone, with its own tools: files, a shell, "
-        "the web, the knowledge base, and the board, where it reads what the others post, posts what they should "
-        "know and messages them. It ends with a report on the board, which comes to you. model: one of the pool, as "
-        "the meter shows its free agents; effort: one of the model's, empty for its own.",
+        "Start an agent of the pool on a task you write, under a name you give it. It works on it alone, with its "
+        "own tools and skills: files, a shell, the web, the knowledge base, and the board, where it reads what the "
+        "others post, posts what they should know and messages them. It ends with a report on the board, which comes "
+        "to you. name: a word or two for what it does, such as nan-hunter, by which the others message it; model: "
+        "one of the pool, as the meter shows its free agents; effort: one of the model's, empty for its own.",
         {
+            "name": {
+                "type": "string",
+                "description": "Up to 32 letters, digits, - and _: a name no agent of the swarm had",
+            },
             "title": {"type": "string", "description": "The task in a line"},
             "task": {"type": "string", "description": "What to do and what to report: the agent sees nothing else"},
             "model": {"type": "string"},
             "effort": {"type": "string"},
         },
-        ["title", "task", "model"],
+        ["name", "title", "task", "model"],
     ),
     "wait": (
         f"Wait up to seconds, {WAIT_MOST:.0f} at most, for what comes in for you: the agents' reports, their posts and "
@@ -353,8 +358,9 @@ class FreehandTools(AdminTools, SourceTools):
         except HubError as e:
             return f"{text}\n\n[meter] unknown now: {e}"
 
-    def _start(self, title: str, task: str, model: str, effort: str = "") -> str:
-        started = self.client.post("/api/start", {"title": title, "task": task, "model": model, "effort": effort})
+    def _start(self, name: str, title: str, task: str, model: str, effort: str = "") -> str:
+        data = {"name": name, "title": title, "task": task, "model": model, "effort": effort}
+        started = self.client.post("/api/start", data)
         return f"Started {started['agent']} on task t{started['task']}."
 
     def _wait(self, seconds: float) -> str:
