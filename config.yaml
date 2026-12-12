@@ -699,6 +699,8 @@ swarm:
                              # conclusions, a paused swarm, idle agents, tasks no agent takes, the work done and the
                              # final report wake the Admin at once
   admin_max_unread: 10       # so many items unread wake the Admin at once, however recent
+  compact_tokens: 400000     # of a freehand Admin's session, unless its subforum gives its own: the tokens of
+                             # context at which Claude Code compacts it
   stall_hours: 2             # without a conclusion accepted for this long, the Admin decides: stop or continue
   narrow_workers: 1          # work tasks at once in the narrow phase, while the reviews catch up: it ends by itself
                              # once at most one conclusion per reviewer waits

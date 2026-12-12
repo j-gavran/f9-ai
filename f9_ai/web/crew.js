@@ -130,9 +130,10 @@ const CrewEditor = (() => {
   }
 
   // The Admin, on any model agents run on: Claude, CERN or local. Every crew has one.
-  function adminPart(options, admin, disabled, quota) {
+  function adminPart(options, admin, disabled, quota, freehand) {
     const order = Object.fromEntries(BACKENDS.map(([backend], index) => [backend, index]));
-    const models = [...options.models].sort((a, b) => (order[a.backend] ?? 9) - (order[b.backend] ?? 9) || price(a) - price(b));
+    const models = [...options.models].filter((item) => !freehand || item.backend === "claude")  // a Claude Code session
+      .sort((a, b) => (order[a.backend] ?? 9) - (order[b.backend] ?? 9) || price(a) - price(b));
     if (!models.length) return "";
     // A list of the models, by where they run: its first for the routine wakes, and another for the high-stakes ones.
     const routine = admin.models[0] || "";
@@ -151,6 +152,15 @@ const CrewEditor = (() => {
       return `<select data-field="${field}" aria-label="Effort"${disabled}><option value="">its default${found.effort ? `: ${h(found.effort)}` : ""}</option>`
         + found.efforts.map((effort) => `<option${effort === picked ? " selected" : ""}>${h(effort)}</option>`).join("") + "</select>";
     };
+    if (freehand) {
+      return `<div class="section"><h3>Admin</h3>
+      <div class="hint">One Claude Code session for the whole run, on your Claude account, or on another's pledge when your runner has
+        no Claude: it is told only that it is the Admin and guides the agents to the goal. Prices are dollars per million tokens.</div>
+      <div class="choices">
+        <label class="inline">Model <select data-field="admin-model"${disabled}>${choices(routine, routine ? "" : "Pick its model")}</select></label>
+        ${routine ? `<label class="inline">at effort ${effortOf(routine, "admin-effort")}</label>` : ""}
+      </div></div>`;
+    }
     return `<div class="section"><h3>Admin</h3>
       <div class="hint">Every crew has an Admin: it decides what its inbox needs${quota ? ", and hires the crew within the quota" : ""}.
         On Claude it is a fresh Claude session at each wake, on your Claude account, or on another's pledge when your runner has no Claude;
@@ -200,6 +210,7 @@ const CrewEditor = (() => {
     const disabled = config.editable ? "" : " disabled";
     const start = config.settings || options.suggested;
     const state = {
+      freehand: Boolean(config.freehand ?? options.freehand),  // its Admin starts agents on every model, see setFreehand
       mode: start.mode || "quota",
       admin: {models: start.admin ? [...start.admin.models] : [], effort: start.admin ? start.admin.effort || null : null,
         efforts: start.admin ? {...(start.admin.efforts || {})} : {}},
@@ -240,6 +251,11 @@ const CrewEditor = (() => {
     }
 
     function value() {
+      if (state.freehand) {  // one model for the Admin, and a quota of every model of F9 AI for its agents
+        const model = state.admin.models[0];
+        const efforts = model && state.admin.efforts[model] ? {[model]: state.admin.efforts[model]} : {};
+        return {mode: "quota", admin: model ? {models: [model], efforts} : null, agents: [], models: ["all"]};
+      }
       const admin = state.admin.models.length ? {models: [...state.admin.models], efforts: {...state.admin.efforts}} : null;  // as picked
       if (state.mode === "explicit") {
         const agents = state.agents.map((agent) => ({role: agent.role, model: agent.model, effort: agent.effort || null, count: Number(agent.count) || 1}));
@@ -251,6 +267,17 @@ const CrewEditor = (() => {
     }
 
     function render() {
+      if (state.freehand) {
+        root.innerHTML = `<div class="form crew-editor">
+        ${freeLine(options)}
+        <div class="hint">Freehand: its Admin starts agents on every model of F9 AI for the tasks it writes, as many as are free,
+          within the caps and the time. F9 AI shares them fairly with the other users' subforums.</div>
+        ${adminPart(options, state.admin, disabled, true, true)}
+        ${config.editable && config.onSave ? `<div><button type="button" class="primary" data-save>${h(config.saveLabel || "Save the crew")}</button>
+          <span class="hint note">${h(note)}</span></div>` : ""}
+      </div>`;
+        return;
+      }
       const explicit = state.mode === "explicit";
       const rows = explicit ? state.agents.map((agent, index) => agentRow(options, agent, index, disabled)).join("")
         : state.models.map((entry, index) => quotaRow(options, entry, index, disabled)).join("");
@@ -375,8 +402,20 @@ const CrewEditor = (() => {
         if (root.isConnected) render();
       }
     });
+    // A freehand subforum's Admin is a Claude Code session: on a Claude model, the most expensive one unless one is
+    // picked, which the editor shows alone.
+    function setFreehand(on) {
+      state.freehand = on;
+      const claude = options.models.filter((item) => item.backend === "claude").sort((a, b) => price(b) - price(a));
+      if (on && !claude.some((item) => item.name === state.admin.models[0])) {
+        state.admin.models = claude.length ? [claude[0].name] : [];
+        settle();
+      }
+      render();
+    }
+
     render();
-    return {value};
+    return {value, setFreehand};
   }
 
   return {mount, supply, quotaOf, agentsOf, maxQuota, freeLine};

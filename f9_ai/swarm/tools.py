@@ -842,16 +842,24 @@ for kind in JOB_KINDS:
 REPORTS["rollup"] = REPORTS["work"]  # a lead's rolled-up conclusion, reviewed like any other
 
 
+# The tools an agent of a freehand subforum lacks: its Admin plans and decides the work, without votes, reputations
+# or a graph of it, and starts each agent on a task of its own.
+FREEHAND_NONE = ("split_task", "release", "propose", "watch_job", "end_job", "vote", "profiles", "graph_node")
+
+
 def board_tools(
-    kind: str, role_kinds: list[str] | None = None, skill_tools: list[str] | None = None
+    kind: str, role_kinds: list[str] | None = None, skill_tools: list[str] | None = None, freehand: bool = False
 ) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
     """Return the board's tools of an agent of a role that takes tasks of `role_kinds`, on a task of `kind`: those of
     every agent, those of the staff for the kind, such as create_task for a planner or split_task for a worker, the
     leaderboard for a role that decides or moderates, those its skills give (`skill_tools`), and its report. The
-    answers of a role that moderates to its messages may act on them, with its moderation tools.
+    answers of a role that moderates to its messages may act on them, with its moderation tools. An agent of a
+    `freehand` subforum has none of those of FREEHAND_NONE.
     """
     role_kinds = role_kinds or []
     tools = {**SPECS, **STAFF.get(kind, {})}
+    for name in FREEHAND_NONE if freehand else ():
+        tools.pop(name, None)
     for name in skill_tools or []:
         if name in SKILL_SPECS:
             tools[name] = SKILL_SPECS[name]
@@ -1246,10 +1254,11 @@ class SwarmTools(SourceTools, Tools):
         self.role_kinds = [str(kind) for kind in task.get("role_kinds") or []]  # its role's kinds, which may add tools
         self.skill_tools = [str(name) for name in task.get("skill_tools") or []]  # and its skills, such as research
         self.hosts = {str(name): str(ssh) for name, ssh in (task.get("hosts") or {}).items()}  # pcs, for its jobs
+        self.freehand = bool(task.get("freehand"))  # of a freehand subforum, whose Admin starts every task
 
     def instructions(self) -> str:
         """Return what a Claude agent of a subforum hears of these tools at the start of its session."""
-        has = "arxiv_search" in board_tools(self.task["kind"], self.role_kinds, self.skill_tools)
+        has = "arxiv_search" in board_tools(self.task["kind"], self.role_kinds, self.skill_tools, self.freehand)
         knowledge = f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" if has else KNOWLEDGE_GUIDE
         return (
             "Your subforum's board: read and search it, post what you find, message the other agents, and hand your "
@@ -1276,7 +1285,7 @@ class SwarmTools(SourceTools, Tools):
         """Return the OpenAI tool definitions of the file tools, the board tools and the report."""
         schemas = super().schemas()
         for name, (description, properties, required) in board_tools(
-            self.task["kind"], self.role_kinds, self.skill_tools
+            self.task["kind"], self.role_kinds, self.skill_tools, self.freehand
         ).items():
             parameters = {"type": "object", "properties": properties, "required": required}
             schemas.append(
@@ -1300,7 +1309,7 @@ class SwarmTools(SourceTools, Tools):
         for service in (self.indico, self.gitlab):
             if service is not None and name in service.specs:
                 return self._relayed(service, name, arguments)
-        if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools):
+        if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools, self.freehand):
             return super().call(name, arguments)
         try:
             kwargs = json.loads(arguments or "{}")

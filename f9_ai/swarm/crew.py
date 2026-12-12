@@ -434,8 +434,19 @@ class Crew:
         found = self.executor.atlas()
         return self.config.atlas.token(self.config.cern.private()) is not None if found is None else found
 
+    @property
+    def freehand(self) -> bool:
+        """Return whether the subforum is freehand: its Admin, one session for the run, starts each agent on a task
+        of its own, and no roles plan, review or decide, see `freehand.py`.
+        """
+        return self.board.get("freehand") == "1"
+
     def skill_tools(self, name: str) -> list[str]:
-        """Return the board tools that the skills of agent `name` give it, such as those of the knowledge base."""
+        """Return the board tools that the skills of agent `name` give it, such as those of the knowledge base; every
+        one to an agent of a freehand subforum, whose Admin says what it does with them.
+        """
+        if self.freehand:
+            return list(SKILL_TOOLS)
         actor = self.board.actor(name)
         found: list[str] = []
         for skill in actor["skills"] if actor is not None else []:
@@ -2681,6 +2692,8 @@ class Crew:
         """Give open tasks, highest priority first, to idle agents with a free model slot; return the tasks started."""
         if self.board.get("status") != "running":
             return []
+        if self.freehand:
+            return self.schedule_freehand()
         self.end_narrow()
         started = []
         busy: set[str] = set()
@@ -2802,6 +2815,21 @@ class Crew:
             self.cancel(task["id"], "hub", f"Task {task_ref(task['id'])} ends: {task['assignee']} left the crew.")
         else:
             self.board.update_task(task["id"], status="open", assignee=None)
+
+    def schedule_freehand(self) -> list[int]:
+        """Start the task of each agent of a freehand subforum that waits for it, once a slot of its model is free,
+        and return the tasks started: its Admin starts each agent for a task of its own.
+        """
+        started = []
+        for task in self.board.tasks("assigned"):
+            agent = self.board.actor(task["assignee"]) if task["kind"] == "work" and task["assignee"] else None
+            if agent is None or agent["status"] == "retired" or agent["task"] is not None:
+                continue
+            if self.still_running(task) or not self.free(str(agent["model"]), "work"):
+                continue
+            self.start(task, str(agent["name"]), str(agent["model"]))
+            started.append(task["id"])
+        return started
 
     def still_running(self, task: dict[str, Any]) -> bool:
         """Return whether a process still runs that removes, when it ends, the worktree `task` would use: that of
@@ -2938,7 +2966,10 @@ class Crew:
             self.executor.start(task_key(task["id"]), "f9_ai.swarm.member", args, env, log, model=model)
         except RuntimeError as e:  # no runner takes it after all: it waits for the next round
             self.board.set_task(agent, None)
-            self.board.update_task(task["id"], status="open", assignee=None, attempts=task["attempts"])
+            if self.freehand:  # for its own agent, which the Admin started for it
+                self.board.update_task(task["id"], status="assigned", attempts=task["attempts"])
+            else:
+                self.board.update_task(task["id"], status="open", assignee=None, attempts=task["attempts"])
             self.board.log("retry", "hub", agent, f"Task {task_ref(task['id'])} waits: {e}")
 
     # Life signs.
@@ -3005,10 +3036,13 @@ class Crew:
             self.board.set_task(task["assignee"], None)
         failures = task["failures"] + (1 if failed else 0)
         if failures < self.settings.attempts and reason != "the swarm stopped":
-            self.board.update_task(task["id"], status="open", assignee=None, failures=failures)
-            self.board.log(
-                "retry", "hub", task["assignee"] or "hub", f"Task {task_ref(task['id'])} goes back to open: {reason}."
-            )
+            if self.freehand and task["kind"] == "work":  # its own agent, which the Admin started for it, runs it again
+                self.board.update_task(task["id"], status="assigned", failures=failures)
+                again = "runs again"
+            else:
+                self.board.update_task(task["id"], status="open", assignee=None, failures=failures)
+                again = "goes back to open"
+            self.board.log("retry", "hub", task["assignee"] or "hub", f"Task {task_ref(task['id'])} {again}: {reason}.")
             return
         self.board.update_task(task["id"], status="failed", failures=failures)
         self.reputation.apply(
@@ -3546,7 +3580,9 @@ class Crew:
         refs = data.get("refs") or []
         post_id = None
         status = "done"
-        if task["kind"] in ("work", "rollup"):
+        if self.freehand and task["kind"] == "work":
+            post_id, status = self.freehand_report(actor, task, data, outcome, post)
+        elif task["kind"] in ("work", "rollup"):
             # A run stopped at its budget or its turns, or blocked once told to wrap up, goes on in the next run:
             # nothing for the Admin. The last of `max_runs` fails.
             stopped = outcome == "blocked" and (bool(data.get("stopped")) or self.wrapping_up(actor.name, task))
@@ -3749,6 +3785,41 @@ class Crew:
         self.board.set_task(actor.name, None)
         return {"post": post_id, "status": status}
 
+    def freehand_report(
+        self, actor: Actor, task: dict[str, Any], data: dict[str, Any], outcome: str, post: Any
+    ) -> tuple[int, str]:
+        """Post the report of a task of a freehand subforum, for its Admin, and return the post and the task's status:
+        done; or failed, blocked too, which the Admin decides about; or a run stopped at its turns or budget, which its
+        agent goes on with in its next run, the last of `max_runs` failing.
+        """
+        title = str(data.get("title", "")).strip() or "Report"
+        stopped = outcome == "blocked" and (bool(data.get("stopped")) or self.wrapping_up(actor.name, task))
+        if stopped and task["attempts"] < self.settings.max_runs:
+            kind, status = "finding", "assigned"
+            title = f"Unfinished, its next run goes on: {title}"
+        elif outcome == "done":
+            kind, status = "conclusion", "done"
+        elif outcome == "blocked" and not stopped:
+            kind, status = "blocker", "failed"
+        else:
+            runs = f" in {task['attempts']} runs" if stopped else ""
+            kind, status = "finding", "failed"
+            title = f"Could not finish task {task_ref(task['id'])}{runs}: {title}"
+        report = {
+            "type": kind, "title": title[: self.settings.title_chars], "body": str(data.get("body", "")),
+            "refs": data.get("refs") or [], "task": task["id"], "subforum": task["subforum"],
+            "topics": data.get("topics"), "checked": True,
+        }  # fmt: skip
+        post_id = post(actor, report)
+        self.said_evidence(post_id, data)
+        raised = any(item["post"] == post_id for item in self.board.inbox("admin"))  # such as a blocker to @admin
+        if status != "assigned" and not raised:
+            what = {"conclusion": "done", "blocker": "blocked", "finding": "failed"}[kind]
+            subject = f"{actor.name}, task {task_ref(task['id'])}, {what}: {title}"[: self.settings.title_chars * 2]
+            self.board.raise_item("admin", {"done": "conclusion", "blocked": "blocker"}.get(what, "failed"), subject,
+                                  stakes=2, post=post_id)  # fmt: skip
+        return post_id, status
+
     def lacking_tools(self, name: str, given: Any, text: str) -> list[str]:
         """Return the tools that agent `name` lacks of those its blocked report names: in `given`, its tools field,
         and in `text`, its title and body, by their exact names.
@@ -3786,10 +3857,12 @@ class Crew:
         return True
 
     def after_post(self, post_id: int, every: int = SUMMARY_EVERY) -> None:
-        """Queue a summary of the thread of `post_id` once it has grown by `every` posts since the last one."""
+        """Queue a summary of the thread of `post_id` once it has grown by `every` posts since the last one: not in a
+        freehand subforum, whose Admin starts every task.
+        """
         role = self.role_of_kind("summary")
         post = self.board.get_post(post_id)
-        if role is None or post is None:
+        if role is None or post is None or self.freehand:
             return
         root = self.board.get_post(post["thread"])
         if root is None:

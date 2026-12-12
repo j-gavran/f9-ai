@@ -125,6 +125,7 @@ th[data-sort="1"]::after { content: " \25B2"; } th[data-sort="-1"]::after { cont
 @media (max-width: 900px) { .columns { grid-template-columns: 1fr 1fr; } }
 .column h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
 .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--faint); color: var(--muted); }
+.pill[hidden] { display: none; }
 .pill.ok { background: var(--ok); color: #fff; } .pill.bad { background: var(--bad); color: #fff; } .pill.warn { background: var(--warn); color: #fff; }
 .empty { color: var(--muted); padding: 16px 4px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }

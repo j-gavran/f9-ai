@@ -24,6 +24,7 @@ GONE_RETRY = 600.0  # seconds between tries at such a directory that would not a
 # The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
 # Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
 SWARM_FILES = ("crew", "specialists", "skills", "prompts")  # prompts: a version of the optimized prompts
+COMPACT_LEAST = 100000  # the least context at which Claude Code compacts a session: it ignores a smaller one
 
 
 @dataclass
@@ -58,6 +59,7 @@ class SwarmConfig:
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_max_unread: int = 10  # so many items unread wake the Admin at once, however recent
+    compact_tokens: int = 400000  # of a freehand Admin's session: the context at which Claude Code compacts it
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
@@ -122,6 +124,9 @@ class SwarmConfig:
             raise ValueError("swarm.stall_minutes, swarm.attempts and swarm.max_runs must be positive.")
         self.admin_wait_minutes = float(self.admin_wait_minutes)
         self.admin_max_unread = int(self.admin_max_unread)
+        self.compact_tokens = int(self.compact_tokens)
+        if self.compact_tokens < COMPACT_LEAST:
+            raise ValueError(f"swarm.compact_tokens must be at least {COMPACT_LEAST}, got {self.compact_tokens}.")
         for name in ("narrow_workers",):
             setattr(self, name, int(getattr(self, name)))
             if getattr(self, name) < 1:

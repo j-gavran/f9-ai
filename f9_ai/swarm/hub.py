@@ -69,6 +69,7 @@ from f9_ai.swarm.checks import Checker, before_of, check_text, command_of, curre
 from f9_ai.swarm.closures import labels_of, register, status, table
 from f9_ai.swarm.crew import PLANNING_KINDS, PROPOSING_KINDS, TASK_TOOLS, Crew, efforts_of
 from f9_ai.swarm.executor import Executor
+from f9_ai.swarm.freehand import FreehandDesk
 from f9_ai.swarm.indico import IndicoError, indico_tools
 from f9_ai.swarm.jobs import JOB_KINDS, Jobs, state_text
 from f9_ai.swarm.library import Library
@@ -105,6 +106,7 @@ NAMED_MOST = 8  # posts named in a post whose titles come with it
 
 
 OPEN_STATUSES = ("starting", "running", "paused")  # a swarm in one of these has its crew
+OVER = ("done", "failed", "cancelled")  # the statuses of a task that is over
 DONE_GRACE = 180.0  # seconds without a change of the work before the Admin hears that none is left, without a check
 CREW_MODES = ("explicit", "quota")  # a crew picked agent by agent, or a quota the Admin hires within
 MAX_PICKED = 20  # agents of one line of a crew picked agent by agent
@@ -182,6 +184,17 @@ def check_crew(data: dict[str, Any], config: Config) -> tuple[dict[str, Any], Cr
     if mode == "quota" and not crew.models:
         raise BoardError("A quota needs at least one model the Admin may hire agents on.")
     return settings, crew
+
+
+def check_freehand(settings: dict[str, Any], crew: CrewFile, config: Config) -> None:
+    """Refuse the crew `settings` of a freehand subforum, `crew` as it reads, unless it is a quota with an Admin on a
+    Claude model: its Admin is one Claude Code session, which starts agents on the models of the quota.
+    """
+    if settings["mode"] != "quota":
+        raise BoardError("The crew of a freehand subforum is a quota: the models its Admin starts agents on.")
+    last = crew.admin.models[-1] if crew.admin is not None else ""
+    if not isinstance(config.models.get(last), ClaudeModel):
+        raise BoardError(f"A freehand Admin is a Claude Code session: give it a Claude model, not {last or 'none'}.")
 
 
 def stopped(name: str, supply: dict[str, dict[str, Any]] | None) -> str | None:
@@ -375,7 +388,8 @@ class Hub:
         self.crew = Crew(config, self.board, directory, config_file, self.reputation, executor, library)
         self.config_file = config_file
         self._config_mtime = self._mtime()
-        self.desk = AdminDesk(config, self.board, directory, self.crew)
+        desk = FreehandDesk if self.board.get("freehand") == "1" else AdminDesk
+        self.desk = desk(config, self.board, directory, self.crew)
         self.checker = Checker(config, self.board, directory, self.crew)
         self.jobs = Jobs(config, self.board, directory, self.crew)
         self.merges = Merges(self.board, self.merge_accepted)
@@ -453,6 +467,7 @@ class Hub:
             "finding_checks": board.get("finding_checks") != "off",  # another agent checks each new finding
             "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
             "seat": self.desk.mode() == "manual",  # its owner's Claude Code plays the Admin: the hub wakes none
+            "freehand": self.crew.freehand,  # its Admin is one session, and it has no areas, graph or leaderboard
             "hold": self.hold(),  # the tasks the Admin holds new work for, and why
             # The tasks that hold work up while agents that could take it have nothing to do, and the agent-minutes
             # the waits cost the subforum so far.
@@ -576,9 +591,12 @@ class Hub:
 
     def ask_for_crew(self) -> None:
         """Ask the Admin, once, to hire the crew within what it may hire on, when the swarm has no agents yet. A
-        subforum whose owner picked no crew yet, or picked its agents one by one, asks nothing.
+        subforum whose owner picked no crew yet, or picked its agents one by one, asks nothing; nor a freehand one,
+        whose Admin starts an agent for each task it writes.
         """
         if not self.config.roles or self.board.get("crew_asked") or self.crew.agents() or not self.crew.offers():
+            return
+        if self.crew.freehand:
             return
         # A swarm starts without a crew: the Admin hires the agents its goal needs.
         self.board.set("crew_asked", "1")
@@ -623,6 +641,7 @@ class Hub:
             "agents": agents,
             "owner": self.board.get("owner"),
             "editable": actor.rank == "user",
+            "freehand": self.crew.freehand,
         }
 
     def set_crew(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
@@ -632,6 +651,8 @@ class Hub:
         if actor.rank != "user":
             raise Forbidden("Only the owner of the subforum sets its crew, on its website.")
         settings, crew = check_crew(data, self.config)
+        if self.crew.freehand:
+            check_freehand(settings, crew, self.config)
         check_running(settings, self.crew.executor.supply())
         self.board.set("crew", json.dumps(settings))
         self.crew.set_crew(crew)
@@ -640,7 +661,7 @@ class Hub:
             if item["kind"] == "picked":
                 self.board.resolve(item["id"], "The crew changed again.")
         explicit = settings["mode"] == "explicit"
-        if explicit or self.crew.agents():
+        if (explicit or self.crew.agents()) and not self.crew.freehand:  # a freehand Admin's meter shows the models
             then = (
                 "The hub hires those agents and keeps the crew so: get its work going, with the first tasks unless "
                 "its planner plans them."
@@ -1419,6 +1440,13 @@ class Hub:
                 if failed != CONFLICT:  # no conflict to resolve: a task would fail again for the same reason
                     self.board.log("merge", "hub", "swarm", f"Merging {branch} into {integration} failed: {failed}")
                     continue
+                if self.crew.freehand:  # its Admin starts an agent to merge it, if it wants to
+                    subject = (
+                        f"The work of #{post['id']} on {branch} conflicts with the integration branch {integration}."
+                    )
+                    self.board.raise_item("admin", "conflict", subject, stakes=2, post=post["id"])
+                    self.board.log("merge", "hub", "swarm", subject)
+                    continue
                 detail = (
                     f"{who(decider)} accepted conclusion #{post['id']}, whose work is on the branch {branch}, but it "
                     f"conflicts with the swarm's integration branch {integration}. Your working directory starts from "
@@ -1724,6 +1752,42 @@ class Hub:
                 "models your briefing shows, if the work needs more agents."
             )
             self.board.raise_item("admin", "crew", subject[: self.settings.title_chars * 3], stakes=2)
+
+    def retire_done(self) -> None:
+        """Retire each agent of a freehand subforum whose task is over: its Admin starts a new agent for a new task.
+        One just started, whose task the Admin adds next, has none yet, and stays.
+        """
+        tasks = self.board.tasks()
+        for actor in self.crew.agents():
+            mine = [task for task in tasks if task["assignee"] == actor["name"] and task["kind"] == "work"]
+            if actor["task"] is None and mine and all(task["status"] in OVER for task in mine):
+                self._retire("hub", str(actor["name"]), f"Its task {task_ref(mine[-1]['id'])} is over.")
+
+    def start_agent(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
+        """Start an agent on a task of the Admin of a freehand subforum, on a model of the pool at an effort of its,
+        and return the agent and the task: a new agent for each task, which retires once the task is over.
+        """
+        if actor.rank != "admin":
+            raise Forbidden("Only the Admin starts agents.")
+        if not self.crew.freehand:
+            raise BoardError("Only the Admin of a freehand subforum starts agents: hire them, and add tasks.")
+        title = " ".join(str(data.get("title", "")).split())
+        detail = str(data.get("task", "")).strip()
+        if not title or not detail:
+            raise BoardError("Give the task a title, and say what to do and what to report.")
+        if len(title) > self.settings.title_chars:
+            raise BoardError(f"The title has {len(title)} characters, the limit is {self.settings.title_chars}.")
+        role = ""  # of the config: the first whose agents work, as members
+        for found in self.config.roles.values():
+            if "work" in found.kinds and found.rank == "member":
+                role = found.name
+                break
+        if not role:
+            raise BoardError("The config has no role whose agents work.")
+        effort = str(data.get("effort") or "").strip() or None
+        name = self.crew.hire(actor.name, role, str(data.get("model", "")).strip(), effort)[0]
+        task = self.board.add_task(actor.name, title, detail, role=role, assignee=name)
+        return {"agent": name, "task": task}
 
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
         """Retire agent `name` for the owner of the subforum, from its website: with agents picked one by one, the
@@ -2099,7 +2163,12 @@ class Hub:
         if self.board.get("time_told") == told:
             return
         self.board.set("time_told", told)
-        if found["phase"] == "wrap":
+        if found["phase"] == "wrap" and self.crew.freehand:  # its Admin plans the end itself
+            subject = (
+                f"{found['wrap_percent']:g}% of the time limit is used: {found['left']:.0f} of {found['limit']:.0f} "
+                "minutes left."
+            )
+        elif found["phase"] == "wrap":
             subject = (
                 f"{found['wrap_percent']:g}% of the time limit is used: {found['left']:.0f} of {found['limit']:.0f} "
                 "minutes left. Wrap up now: start no new part of the work, as the hub plans none for idle agents; "
@@ -2314,22 +2383,28 @@ class Hub:
         self.check_time()
         for name in self.board.expire_statuses():
             self.board.log("unmute", "hub", name, "The mute ran out.")
-        self.check_progress()
-        self.check_done()
-        self.check_checkpoint()
-        self.retire_gone()
-        self.staff()
-        self.crew.check_subforums()
-        self.crew.check_blocked()
-        self.crew.check_held()
-        self.crew.check_proposals()
-        self.crew.check_tend()
-        self.crew.check_questions()
-        self.crew.check_findings()
-        self.crew.check_replies()
-        self.crew.check()
-        self.crew.auto_round()
-        self.crew.schedule()
+        if self.crew.freehand:  # its Admin plans, reviews and decides: the hub runs the agents it starts
+            self.retire_gone()
+            self.crew.check()
+            self.crew.schedule()
+            self.retire_done()
+        else:
+            self.check_progress()
+            self.check_done()
+            self.check_checkpoint()
+            self.retire_gone()
+            self.staff()
+            self.crew.check_subforums()
+            self.crew.check_blocked()
+            self.crew.check_held()
+            self.crew.check_proposals()
+            self.crew.check_tend()
+            self.crew.check_questions()
+            self.crew.check_findings()
+            self.crew.check_replies()
+            self.crew.check()
+            self.crew.auto_round()
+            self.crew.schedule()
         self.desk.tick()
         self.check_limit()
 
@@ -2555,11 +2630,15 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             role_kinds = hub.crew.spec_of(task["assignee"]).kinds  # which may give its agent more tools
             return {
                 **task, "budget": hub.crew.budget(task["assignee"], task["kind"]), "role_kinds": role_kinds,
-                "skill_tools": hub.crew.skill_tools(task["assignee"]),
+                "skill_tools": hub.crew.skill_tools(task["assignee"]), "freehand": hub.crew.freehand,
                 "hosts": {host.name: host.ssh for host in hub.config.hosts},  # the pcs its jobs may run on
             }  # fmt: skip
         if parts == ["me"]:
             return board.actor(actor.name) or {}
+        if parts in (["meter"], ["admin", "news"]):  # of the Admin of a freehand subforum
+            if actor.rank != "admin" or not isinstance(hub.desk, FreehandDesk):
+                raise Forbidden("Only the Admin of a freehand subforum reads its meter and what came in for it.")
+            return hub.desk.meter() if parts == ["meter"] else hub.desk.news()
         if len(parts) == 2 and parts[0] == "runs":
             file = hub.directory / "runs" / f"{parts[1]}.json"
             if not RUN_ID.match(parts[1]) or not file.is_file():
@@ -2829,6 +2908,16 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 raise BoardError(f"Subforum {board.forum} is {board.get('status')}: only a running one has an Admin.")
             hub.desk.seat(actor.name, data["take"])
             return {"seat": data["take"], "token": board.token("admin") if data["take"] else None}
+        if parts == ["start"]:  # the Admin of a freehand subforum starts an agent on a task
+            return hub.start_agent(actor, data)
+        if parts in (["admin", "usage"], ["admin", "seen"]):  # what a freehand Admin's session used, and read
+            if actor.rank != "admin" or not isinstance(hub.desk, FreehandDesk):
+                raise Forbidden("Only the Admin of a freehand subforum reports its usage and what it read.")
+            if parts == ["admin", "usage"]:
+                hub.desk.take_usage(str(data.get("stamp", "")), data)
+                return {"taken": True}
+            hub.desk.seen(_ids(data.get("items"), "items"), float(data.get("until") or time.time()))
+            return {"seen": True}
         if parts == ["admin", "read"]:  # the Admin played from Claude Code read its briefing made at `until`
             if actor.rank != "admin":
                 raise Forbidden("Only the Admin marks what came in for it as read.")

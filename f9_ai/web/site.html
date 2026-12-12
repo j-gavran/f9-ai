@@ -876,6 +876,10 @@ async function redraw(force) {
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
     document.getElementById("round").textContent = `Round: ${state.round || 0}`;
+    document.getElementById("round").hidden = state.freehand;  // its Admin is one session: no rounds
+    for (const tab of ["#/forums", "#/graph", "#/leaders"]) {  // a freehand subforum has no areas, plan or scores
+      document.querySelector(`#tabs a[href="${tab}"]`).hidden = state.freehand;
+    }
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
     const owner = me && me.rank === "user";  // its owner picks the crew; the others read it
     const crewButton = document.getElementById("crew-button");

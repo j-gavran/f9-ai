@@ -31,7 +31,7 @@ LEAST_MINUTES = 30.0  # of the time limit of a run once what it starts with, suc
 STAMP = "%Y-%m-%d %H:%M"
 FORM_KEYS = (  # what of the form for a new swarm opens each run
     "title", "description", "workdir", "crew", "budget_usd", "budget_gpu_hours", "time_limit_minutes",
-    "wrap_up_percent", "run_on", "prompts", "external", "background", "mattermost",
+    "wrap_up_percent", "run_on", "prompts", "external", "background", "mattermost", "freehand", "compact_tokens",
 )  # fmt: skip
 
 
@@ -453,7 +453,8 @@ class Schedules:
             "next": None if entry.paused else upcoming(entry.times, max(now, entry.slot)), "last": entry.last,
             "runs": entry.runs, "error": entry.error, "channel": str(entry.form.get("mattermost") or ""),
             "subscribers": len({*entry.subscribers.values(), *entry.addresses}),
-            "background": bool(entry.form.get("background")), "created": entry.created,
+            "background": bool(entry.form.get("background")), "freehand": bool(entry.form.get("freehand")),
+            "created": entry.created,
             "opening": entry.name in self._opening,
         }  # fmt: skip
 
