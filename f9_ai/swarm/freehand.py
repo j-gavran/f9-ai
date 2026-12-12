@@ -125,9 +125,12 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
     """
     board = crew.board
     pool = []
-    for offer in crew.offers():
-        efforts = efforts_of(crew.config.models[offer.model])
-        pool.append(f"- {offer.model}" + (f", efforts {', '.join(efforts)}" if efforts else ""))
+    for offer in crew.offers():  # as its owner picked them: at most so many at once, at an effort of the model
+        line = f"- {offer.model}" + (f", at most {offer.agents} at once" if offer.agents is not None else "")
+        efforts = [offer.effort] if offer.effort else efforts_of(crew.config.models[offer.model])
+        if efforts:
+            line += f", effort {efforts[0]}" if offer.effort else f", efforts {', '.join(efforts)}"
+        pool.append(line)
     parts = [
         f"# Goal\n{board.get('goal')}",
         "# The pool\nThe models you may start agents on:\n" + "\n".join(pool),
@@ -250,11 +253,16 @@ class FreehandDesk(AdminDesk):
         supply = self.executor.supply()
         free: dict[str, int] | None = None
         if supply is not None:
-            free = {}
+            rooms: dict[str, int] = {}  # of each model, the agents its quota takes more, -1 for no cap
             for offer in self.crew.offers():
-                found = supply.get(offer.model)
+                room = -1 if offer.agents is None else max(0, offer.agents - self.crew.hired(offer))
+                rooms[offer.model] = -1 if -1 in (room, rooms.get(offer.model)) else rooms.get(offer.model, 0) + room
+            free = {}
+            for model, room in rooms.items():
+                found = supply.get(model)
                 if found is not None:
-                    free[offer.model] = int(found.get("free") or 0)
+                    count = int(found.get("free") or 0)
+                    free[model] = count if room < 0 else min(count, room)
         return {
             "usd": spend["usd"], "usd_cap": float(self.board.get("budget_usd") or 0), "gpu_hours": spend["gpu_hours"],
             "gpu_cap": float(self.board.get("budget_gpu_hours") or 0), "minutes": timing["used"],

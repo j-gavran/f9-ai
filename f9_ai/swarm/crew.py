@@ -593,9 +593,8 @@ class Crew:
         hired = self.hired(offer)
         if offer.agents is not None and hired + count > offer.agents:
             at = f" at {offer.effort} effort" if offer.effort else ""
-            raise BoardError(
-                f"The crew may have {offer.agents} agent(s) on {model}{at}, and has {hired}: retire one first."
-            )
+            then = "start one once one of them is done, or stop one" if self.freehand else "retire one first"
+            raise BoardError(f"The crew may have {offer.agents} agent(s) on {model}{at}, and has {hired}: {then}.")
         return effort
 
     def role_spec(self, role: str, like: str = "", prompt: str = "") -> tuple[str, str]:

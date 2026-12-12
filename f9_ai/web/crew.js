@@ -210,7 +210,7 @@ const CrewEditor = (() => {
     const disabled = config.editable ? "" : " disabled";
     const start = config.settings || options.suggested;
     const state = {
-      freehand: Boolean(config.freehand ?? options.freehand),  // its Admin starts agents on every model, see setFreehand
+      freehand: Boolean(config.freehand ?? options.freehand),  // its Admin starts agents within a quota, see setFreehand
       mode: start.mode || "quota",
       admin: {models: start.admin ? [...start.admin.models] : [], effort: start.admin ? start.admin.effort || null : null,
         efforts: start.admin ? {...(start.admin.efforts || {})} : {}},
@@ -251,50 +251,41 @@ const CrewEditor = (() => {
     }
 
     function value() {
-      if (state.freehand) {  // one model for the Admin, and a quota of every model of F9 AI for its agents
+      const models = state.models.map((entry) => (GROUPS.includes(entry.model) ? entry.model
+        : {model: entry.model, ...(entry.agents ? {agents: Number(entry.agents)} : {}), ...(entry.effort ? {effort: entry.effort} : {})}));
+      if (state.freehand) {  // one model for the Admin, and the quota of models it starts its agents on
         const model = state.admin.models[0];
         const efforts = model && state.admin.efforts[model] ? {[model]: state.admin.efforts[model]} : {};
-        return {mode: "quota", admin: model ? {models: [model], efforts} : null, agents: [], models: ["all"]};
+        return {mode: "quota", admin: model ? {models: [model], efforts} : null, agents: [], models};
       }
       const admin = state.admin.models.length ? {models: [...state.admin.models], efforts: {...state.admin.efforts}} : null;  // as picked
       if (state.mode === "explicit") {
         const agents = state.agents.map((agent) => ({role: agent.role, model: agent.model, effort: agent.effort || null, count: Number(agent.count) || 1}));
         return {mode: "explicit", admin, agents, models: []};
       }
-      const models = state.models.map((entry) => (GROUPS.includes(entry.model) ? entry.model
-        : {model: entry.model, ...(entry.agents ? {agents: Number(entry.agents)} : {}), ...(entry.effort ? {effort: entry.effort} : {})}));
       return {mode: "quota", admin, agents: [], models};
     }
 
     function render() {
-      if (state.freehand) {
-        root.innerHTML = `<div class="form crew-editor">
-        ${freeLine(options)}
-        <div class="hint">Freehand: its Admin starts agents on every model of F9 AI for the tasks it writes, as many as are free,
-          within the caps and the time. F9 AI shares them fairly with the other users' subforums.</div>
-        ${adminPart(options, state.admin, disabled, true, true)}
-        ${config.editable && config.onSave ? `<div><button type="button" class="primary" data-save>${h(config.saveLabel || "Save the crew")}</button>
-          <span class="hint note">${h(note)}</span></div>` : ""}
-      </div>`;
-        return;
-      }
-      const explicit = state.mode === "explicit";
+      const explicit = state.mode === "explicit";  // never freehand, see setFreehand
       const rows = explicit ? state.agents.map((agent, index) => agentRow(options, agent, index, disabled)).join("")
         : state.models.map((entry, index) => quotaRow(options, entry, index, disabled)).join("");
       const head = explicit ? `<div class="crew-row crew-head"><span>Role</span><span>Model</span><span>Effort</span><span>Agents</span><span></span></div>`
         : `<div class="crew-row quota crew-head"><span>Model</span><span>At most</span><span>Effort</span><span></span></div>`;
+      const how = state.freehand ? "Freehand: its Admin starts agents on these models for the tasks it writes, at most as many at once as you allow, within the caps and the time."
+        : explicit ? "The hub hires these agents, and keeps the crew so until you change it."
+        : "The Admin hires the agents the goal needs on these models, at most as many as you allow, and retires them as the work changes.";
       root.innerHTML = `<div class="form crew-editor">
         <div class="choices">
-          <label class="choice"><input type="radio" name="crew-mode" value="explicit"${explicit ? " checked" : ""}${disabled}> Pick the agents one by one</label>
-          <label class="choice"><input type="radio" name="crew-mode" value="quota"${explicit ? "" : " checked"}${disabled}> Give a quota for the Admin to hire within</label>
+          ${state.freehand ? "" : `<label class="choice"><input type="radio" name="crew-mode" value="explicit"${explicit ? " checked" : ""}${disabled}> Pick the agents one by one</label>
+          <label class="choice"><input type="radio" name="crew-mode" value="quota"${explicit ? "" : " checked"}${disabled}> Give a quota for the Admin to hire within</label>`}
           ${config.editable ? `<button type="button" data-max title="A quota of every model F9 AI has, as many agents as it has of each: F9 AI shares them fairly with the other users' subforums that want them too">MAX crew</button>` : ""}
         </div>
         ${freeLine(options)}
-        <div class="hint">${explicit ? "The hub hires these agents, and keeps the crew so until you change it."
-          : "The Admin hires the agents the goal needs on these models, at most as many as you allow, and retires them as the work changes."}</div>
+        <div class="hint">${how}</div>
         <div class="rows">${head}${rows || '<div class="hint">None yet.</div>'}</div>
         ${config.editable ? `<div><button type="button" data-add>${explicit ? "+ Add agents" : "+ Add a model"}</button></div>` : ""}
-        ${adminPart(options, state.admin, disabled, !explicit)}
+        ${adminPart(options, state.admin, disabled, !explicit, state.freehand)}
         ${config.editable && config.onSave ? `<div><button type="button" class="primary" data-save>${h(config.saveLabel || "Save the crew")}</button>
           <span class="hint note">${h(note)}</span></div>` : ""}
       </div>`;
@@ -403,9 +394,15 @@ const CrewEditor = (() => {
       }
     });
     // A freehand subforum's Admin is a Claude Code session: on a Claude model, the most expensive one unless one is
-    // picked, which the editor shows alone.
+    // picked, which the editor shows alone. It starts its agents within a quota: of the models the crew had, of those
+    // of the agents picked one by one, or of every model of F9 AI when it had none.
     function setFreehand(on) {
       state.freehand = on;
+      if (on && state.mode === "explicit") {
+        state.models = state.agents.length ? quotaOf(state.agents) : [];
+        state.mode = "quota";
+      }
+      if (on && !state.models.length) state.models.push({model: "all"});
       const claude = options.models.filter((item) => item.backend === "claude").sort((a, b) => price(b) - price(a));
       if (on && !claude.some((item) => item.name === state.admin.models[0])) {
         state.admin.models = claude.length ? [claude[0].name] : [];
