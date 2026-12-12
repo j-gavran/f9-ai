@@ -110,6 +110,7 @@ PLAN_GRACE = 60.0  # seconds agents are idle before their tasks are planned: the
 SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears that agents of its role are idle
 SPLIT_EVERY = 10  # turns between those reminders
 NEIGHBOURS = 10  # tasks of each side a digest names next to the task
+UNFINISHED = "Unfinished, its next run goes on"  # the title of the report of a run that stopped unfinished
 NOTES = 50  # the latest messages to a task, of those it reads in its digest
 NOTE_CHARS = 600  # of each
 TEND_CHECK_SECONDS = 30.0  # how often the hub looks whether something new calls for the gardener, once it may tend
@@ -2828,7 +2829,11 @@ class Crew:
             if self.still_running(task) or not self.free(str(agent["model"]), "work"):
                 continue
             self.start(task, str(agent["name"]), str(agent["model"]))
-            started.append(task["id"])
+            begun = self.board.get_task(task["id"])
+            if begun is not None and begun["status"] == "working":  # its runner took it: a run, for the timeline
+                said = f"{agent['name']} starts run {task['attempts'] + 1} of it on {agent['model']}."
+                self.board.log("run", "hub", task_ref(task["id"]), said)
+                started.append(task["id"])
         return started
 
     def still_running(self, task: dict[str, Any]) -> bool:
@@ -3605,7 +3610,7 @@ class Crew:
                 title = f"Could not finish task {task_ref(task['id'])}{runs}: {title}"[: self.settings.title_chars]
             elif stopped:
                 kind = "finding"
-                title = f"Unfinished, its next run goes on: {title}"[: self.settings.title_chars]
+                title = f"{UNFINISHED}: {title}"[: self.settings.title_chars]
             elif lacking:
                 kind = "finding"  # no blocker: no help to ask, nothing for the Admin
                 title = f"Needs {', '.join(lacking)}: {title}"[: self.settings.title_chars]
@@ -3796,7 +3801,7 @@ class Crew:
         stopped = outcome == "blocked" and (bool(data.get("stopped")) or self.wrapping_up(actor.name, task))
         if stopped and task["attempts"] < self.settings.max_runs:
             kind, status = "finding", "assigned"
-            title = f"Unfinished, its next run goes on: {title}"
+            title = f"{UNFINISHED}: {title}"
         elif outcome == "done":
             kind, status = "conclusion", "done"
         elif outcome == "blocked" and not stopped:

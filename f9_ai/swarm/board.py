@@ -2529,6 +2529,10 @@ class Board:
             "building_on_others": int((after or {}).get("n") or 0),
         }
 
+    def spend_points(self) -> list[dict[str, Any]]:
+        """Return the time and dollars of each record of the meters that cost some, the earliest first."""
+        return self._all("SELECT time, usd FROM usage WHERE forum = ? AND usd != 0 ORDER BY time", self.forum)
+
     def spend(self) -> dict[str, Any]:
         """Return the totals of the meters: dollars, tokens and GPU-hours, by tier, model and host."""
         by_tier = self._all(

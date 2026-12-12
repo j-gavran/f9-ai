@@ -118,7 +118,7 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
     daemon = Swarm(config, path)
     thread = threading.Thread(target=daemon.run, daemon=True)
     thread.start()
-    wait_for(lambda: (home / "daemon.json").exists())
+    wait_for(lambda: (home / "daemon.json").exists() and (home / "login.sock").exists())  # its logins: a thread
     yield daemon, config, f"http://127.0.0.1:{port}"
     daemon.stop()
     thread.join(timeout=10)
@@ -556,9 +556,9 @@ def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner
     assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
     assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME, "master": False}
     hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
-    assert [host["name"] for host in hosts] == ["a", "b"] and all(
-        "no runner probed it yet" in host["status"] for host in hosts
-    )
+    assert [host["name"] for host in hosts] == ["a", "b"]
+    for host in hosts:  # before the runner's first probe, or as it saw them, which it does at once on a busy pc
+        assert "no runner probed it yet" in host["status"] or "no ssh in tests" in host["status"], host
     assert httpx.get(f"{url}/api/compute", params={"token": "nope"}).status_code == 403
 
 
@@ -856,12 +856,20 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         thread.join(timeout=10)
 
 
+def stop_hubs(daemon: Swarm) -> None:
+    """Stop the watchers of the hubs of `daemon`, one that a test loaded and never ran: they outlive the test else."""
+    for hub in daemon.hubs.values():
+        hub.checker.stop(5)
+        hub.jobs.stop(5)
+
+
 def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
     again = Swarm(config, daemon.config_file)
     again.load()
     assert forum in again.hubs
+    stop_hubs(again)
 
 
 def pledged(tmp_path, agents=1):
@@ -1352,6 +1360,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
     again.load()
     assert [offer.model for offer in again.hubs[forum].crew.offers()] == ["m", "small", "claude"]
+    stop_hubs(again)
 
 
 def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm, runner, tmp_path):

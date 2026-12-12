@@ -17,6 +17,7 @@ import yaml
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
 from f9_ai.config import load_config
+from f9_ai.log import logger
 from f9_ai.swarm import lifecycle
 from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.hub import Hub
@@ -113,6 +114,18 @@ def no_ticket_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
     gives commands of its own.
     """
     monkeypatch.setattr("f9_ai.swarm.runner.RENEW_COMMANDS", ())
+
+
+@pytest.fixture(autouse=True)
+def own_log_handlers() -> Iterator[None]:
+    """Remove the log handlers a test added, as a command's main does: each writes to pytest's capture of that test,
+    which closes with it, and the threads of later tests would log to it.
+    """
+    kept = list(logger.handlers)
+    yield
+    for handler in list(logger.handlers):
+        if handler not in kept:
+            logger.removeHandler(handler)
 
 
 @pytest.fixture(autouse=True)

@@ -911,6 +911,7 @@ class Swarm:
             self._views.pop(forum, None)
         if hub is not None:
             hub.checker.stop(5)
+            hub.jobs.stop(5)  # else its watch goes on, over a board that has no part of it
             for key in hub.crew.executor.keys():
                 hub.crew.executor.kill(key)
                 hub.crew.executor.forget(key)
@@ -2025,6 +2026,7 @@ class Swarm:
             server.server_close()
             for hub in list(self.hubs.values()):
                 hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
+                hub.jobs.stop(5)  # before the board closes under their watch
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
             if self.code is not None:

@@ -142,6 +142,9 @@ def test_the_text_that_marks_a_jobs_success_counts_anywhere_in_its_log(hub, tmp_
 def test_a_quiet_job_gets_an_agent_to_look_into_it_which_starts_it_again_in_its_place(hub, tmp_path):
     launch, agent = at_work(hub, "Train the ten folds")
     process, log = start_job(tmp_path, "echo epoch 1; sleep 60")
+    deadline = time.monotonic() + 30
+    while "epoch 1" not in log.read_text() and time.monotonic() < deadline:  # a busy pc starts it late: else its
+        time.sleep(0.05)  # first line comes between the looks, and its log was never quiet
     plot = hub.add_task(ADMIN, {"title": "Plot the losses", "role": "worker", "after": [launch]})
     data = {"task": launch, "title": "Ten folds", "host": HERE, "pid": process.pid, "log": str(log), "quiet": 0.01}
     job = hub.watch_job(agent, data)["id"]

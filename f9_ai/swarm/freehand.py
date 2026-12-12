@@ -222,6 +222,14 @@ class FreehandDesk(AdminDesk):
                 self.board.resolve(item["id"], "read by the Admin")
         self.board.set("admin_handled", str(max(self._briefed, float(self.board.get("admin_handled") or 0))))
 
+    def collect(self) -> None:
+        """Take in the session that ended, and mark its end on the board, for the timeline."""
+        running = self._wake
+        super().collect()
+        if running is not None and self._wake is None:
+            last = json.loads(self.board.get("last_wake") or "{}")
+            self.board.log("wake-end", "hub", "swarm", f"The Admin's session ended: {last.get('status') or 'unknown'}.")
+
     def join(self, timeout: float) -> None:
         """End the session, as the swarm stops, and take it in within `timeout` seconds."""
         if self.awake:

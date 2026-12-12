@@ -78,6 +78,7 @@ from f9_ai.swarm.merges import Merges
 from f9_ai.swarm.powers import Actor, Forbidden, PowersConfig
 from f9_ai.swarm.reputation import Reputation
 from f9_ai.swarm.roles import NAME, RESERVED, SKILL_TOOLS, CrewFile, seats, spec_of
+from f9_ai.swarm.timeline import timeline
 from f9_ai.swarm.tools import SPECS as EVERY_AGENTS
 from f9_ai.web import page
 
@@ -2728,6 +2729,8 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return board.spend()
         if parts == ["dashboard"]:
             return board.dashboard()
+        if parts == ["timeline"]:  # of a freehand subforum, for its Timeline tab
+            return timeline(board, hub.config, hub.desk.awake)
         if parts == ["hosts"]:
             return hub.hosts_report()
     if method == "POST":

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from xml.etree import ElementTree
 
 import httpx
 import pytest
@@ -29,7 +31,9 @@ from f9_ai.swarm.freehand import PROMPT, TOOLS, FreehandDesk, FreehandTools, met
 from f9_ai.swarm.hub import Forbidden, Hub, route
 from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.roles import spec_of
+from f9_ai.swarm.timeline import tier, timeline
 from f9_ai.swarm.tools import FREEHAND_NONE, board_tools
+from f9_ai.web import page as web_page
 
 ADMIN = Actor("admin", "admin")
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
@@ -194,6 +198,48 @@ def test_the_admin_waits_for_what_comes_in_reads_it_whole_and_every_answer_ends_
     assert tools.call("fly", "{}") == "Error: there is no tool fly."
     with pytest.raises(Forbidden, match="Only the Admin of a freehand subforum"):
         route(free, Actor("worker-1", "member"), "GET", "/api/meter", {}, {})
+
+
+def test_the_timeline_has_each_agents_runs_and_end_the_links_the_messages_and_the_spend(free):
+    first = start(free, title="Find the NaN")
+    free.crew.schedule()  # its first run
+    agent = free.board.get_task(first)["assignee"]
+    finding = free.post(Actor(agent, "member"), {"type": "finding", "title": "Batch 3 is NaN", "task": first})
+    unfinished = report(free, first, "blocked", title="Half the batches read", stopped=True)
+    free.crew.schedule()  # its second
+    done = report(free, first, "done", title="log(0) in the focal loss", refs=[finding])
+    second = start(free, title="Clamp p", task=f"Clamp p where #{finding} found log(0).")
+    free.crew.schedule()
+    other = free.board.get_task(second)["assignee"]
+    route(free, Actor(other, "member"), "POST", "/api/messages", {}, {"to": "admin", "body": "Clamping at 1e-7."})
+    free.crew.cancel(second, "admin", "Not needed")
+    third = start(free, title="Read the data")
+    free.crew.schedule()
+    blocker = report(free, third, "blocked", title="No access to the data")
+    free.board.record_usage("admin", "claude", "claude", usd=1.5)
+    free.board.record_usage(agent, "claude", "claude", usd=0.25)
+    found = timeline(free.board, free.config, False)
+    lanes = {lane["task"]: lane for lane in found["lanes"]}
+    assert list(lanes) == [first, second, third]
+    one = lanes[first]
+    assert (one["agent"], one["tier"], one["outcome"], one["report"]) == (agent, "claude", "done", done)
+    assert one["end"] == free.board.get_post(done)["created"]  # its report ends it, not a later change of the task
+    assert [run["end"] for run in one["runs"]] == [free.board.get_post(unfinished)["created"], one["end"]]
+    assert one["runs"][0]["start"] <= one["runs"][0]["end"] <= one["runs"][1]["start"]
+    assert (lanes[second]["outcome"], lanes[second]["report"], len(lanes[second]["runs"])) == ("stopped", None, 1)
+    assert (lanes[third]["outcome"], lanes[third]["report"]) == ("blocked", blocker)
+    assert {"from": finding, "post": done} in found["links"] and {"from": finding, "task": second} in found["links"]
+    said = [(message["from"], message["to"], message["text"]) for message in found["messages"]]
+    assert said == [(other, "admin", "Clamping at 1e-7.")]
+    assert found["spend"][0] == [found["start"], 0.0] and found["spend"][-1][1] == 1.75
+    assert (found["sessions"], found["usd_cap"], found["closed"]) == ([], 5.0, None)
+    served = route(free, Actor("viewer", "viewer"), "GET", "/api/timeline", {}, {})  # for any reader of its page
+    assert served["lanes"] == found["lanes"] and served["links"] == found["links"]
+    assert (tier(free.config, "m"), tier(free.config, "claude"), tier(free.config, "gone")) == (
+        "local",
+        "claude",
+        "other",
+    )
 
 
 def test_the_meter_says_what_is_spent_of_the_caps_and_what_is_free():
@@ -372,6 +418,10 @@ def test_a_freehand_admin_is_one_claude_session_with_a_shell_its_tools_and_its_c
     time.sleep(1.5)  # it ended well: what its briefing showed is read, and starts no more sessions
     assert [event["kind"] for event in hub.board.events("swarm")].count("wake") == 2
     assert hub.board.inbox("admin") == []
+    wait_for(lambda: [event["kind"] for event in hub.board.events("swarm")].count("wake-end") == 2)
+    sessions = timeline(hub.board, hub.config, hub.desk.awake)["sessions"]  # each with its end, for the timeline
+    assert [session["status"] for session in sessions] == ["done", "done"]
+    assert sessions[0]["start"] <= sessions[0]["end"] <= sessions[1]["start"] <= sessions[1]["end"]
 
 
 def test_a_freehand_subforum_opens_from_the_website_with_its_compaction(swarm, runner, tmp_path):  # noqa: F811
@@ -414,6 +464,83 @@ def test_the_form_has_the_freehand_tick_and_the_crew_editor_a_freehand_mode():
     assert "editor.setFreehand(freehand.checked);" in front
     assert "${forum.freehand ? ' <span class=\"pill\">freehand</span>'" in front
     assert "${item.freehand ? ' <span class=\"pill\">freehand</span>'" in front
+    assert '<a href="#/timeline" hidden>Timeline</a>' in page and "timeline: viewTimeline}" in page
+    assert """document.querySelector('#tabs a[href="#/timeline"]').hidden = !state.freehand;""" in page
+    assert "async function viewTimeline()" in web_page("site.html")
+
+
+TIMELINE_AT = 1_800_000_000.0
+TIMELINE = {
+    "start": TIMELINE_AT, "now": TIMELINE_AT + 3600, "closed": None, "limit": 0, "usd_cap": 5.0,
+    "sessions": [{"start": TIMELINE_AT, "end": TIMELINE_AT + 1200, "status": "done"},
+                 {"start": TIMELINE_AT + 1800, "end": None, "status": ""}],
+    "lanes": [
+        {"task": 1, "title": "Find where the loss turns NaN in batch 3", "agent": "worker-1", "model": "claude",
+         "effort": "high", "tier": "claude", "created": TIMELINE_AT + 60, "end": TIMELINE_AT + 1500,
+         "runs": [{"start": TIMELINE_AT + 120, "end": TIMELINE_AT + 600}, {"start": TIMELINE_AT + 700, "end": TIMELINE_AT + 1500}],
+         "status": "done", "report": 5, "outcome": "done"},
+        {"task": 2, "title": "Clamp p", "agent": "worker-2", "model": "m", "effort": "", "tier": "local",
+         "created": TIMELINE_AT + 1600, "runs": [{"start": TIMELINE_AT + 1700, "end": None}], "end": None,
+         "status": "working", "report": None, "outcome": ""},
+    ],
+    "posts": [
+        {"id": 1, "author": "admin", "task": None, "type": "goal", "title": "Find the NaN", "created": TIMELINE_AT,
+         "refs": [], "verdict": ""},
+        {"id": 3, "author": "worker-1", "task": 1, "type": "finding", "title": "Batch 3 is NaN",
+         "created": TIMELINE_AT + 300, "refs": [], "verdict": ""},
+        {"id": 5, "author": "worker-1", "task": 1, "type": "conclusion", "title": "log(0) in the focal loss",
+         "created": TIMELINE_AT + 1500, "refs": [3], "verdict": "accepted"},
+    ],
+    "links": [{"from": 3, "post": 5}, {"from": 3, "task": 2}],
+    "messages": [{"from": "worker-1", "to": "all", "created": TIMELINE_AT + 400, "text": "<b>Batch 3</b> & more"},
+                 {"from": "worker-2", "to": "admin", "created": TIMELINE_AT + 2000, "text": "Clamping at 1e-7."}],
+    "spend": [[TIMELINE_AT, 0.0], [TIMELINE_AT + 600, 0.5], [TIMELINE_AT + 1800, 1.25]],
+}  # fmt: skip
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_timeline_tab_draws_the_admin_a_lane_per_agent_their_links_and_messages_and_the_meters(tmp_path):
+    script = tmp_path / "timeline.js"
+    empty = {**TIMELINE, "sessions": [], "lanes": [], "posts": [], "links": [], "messages": []}
+    script.write_text(
+        (SITE.parent / "timeline.js").read_text()
+        + """
+const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
+const given = DATA;
+const api = async (path) => { if (path !== "/api/timeline") throw new Error(path); return given.shift(); };
+(async () => {
+  const shown = await viewTimeline();
+  timelineShow.links = false;  // as its reader unticks them
+  const hidden = await viewTimeline();
+  process.stdout.write(JSON.stringify({shown, hidden, empty: await viewTimeline()}));
+})();
+""".replace("DATA", json.dumps([TIMELINE, TIMELINE, empty]))
+    )
+    done = subprocess.run(
+        ["node", str(script)], capture_output=True, text=True, check=True, timeout=60, env={**os.environ, "TZ": "UTC"}
+    )
+    found = json.loads(done.stdout)
+    html = found["shown"]
+    charts = re.findall(r"<svg .*?</svg>", html, re.S)
+    assert len(charts) == 3  # the lanes, the agents at work, the dollars
+    for chart in charts:
+        ElementTree.fromstring(chart)  # noqa: S314  our own page's markup: every mark closed, every text escaped
+    assert html.count('<rect class="tier-claude"') == 4  # the Admin's 2 sessions, and the 2 runs of the first agent
+    assert html.count('<rect class="tier-local"') == 1
+    assert html.count('class="tl-end"') == 1 and ">\u2713</text></a>" in html  # done, its report a link
+    assert html.count('<circle class="tl-post"') == 2  # the goal and the finding: the report is its end
+    assert html.count('class="tl-link"') == 2 and html.count('class="tl-message"') == 2
+    assert "<b>Batch 3</b>" not in html and "&lt;b&gt;Batch 3&lt;/b&gt; &amp; more" in html
+    assert "<title>t1 Find where the loss turns NaN in batch 3</title>t1 Find where the loss turn\u2026</text>" in html
+    assert 'href="#/tasks/all/1"' in html and 'href="#/p/5"' in html and 'class="tl-now"' in html
+    assert '<path class="tier-claude tl-area"' in html and '<path class="tier-local tl-area"' in html
+    assert "Dollars spent: $1.25 of $5.00" in html and ">cap $5.00</text>" in html
+    assert "GPU pcs" in html and "Claude" in html and "CERN" not in html
+    assert 'class="card chart-card tl-view"' in html and 'data-tl-show="links" checked' in html
+    hidden = found["hidden"]
+    assert 'class="card chart-card tl-view tl-hide-links"' in hidden and 'data-tl-show="links" checked' not in hidden
+    assert "Nothing on the timeline yet" in found["empty"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
