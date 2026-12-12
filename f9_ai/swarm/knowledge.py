@@ -1129,10 +1129,10 @@ class Knowledge:
         self, event: str, who: str, forum: str, topics: list[str], day: str = "", pages: bool = True
     ) -> dict[str, Any]:
         """Add every talk of event `event` of Indico, by its number, for `who` of subforum `forum`, under `topics`, in
-        the background: its PDFs, else its other files, else, with `pages`, its page when it has an abstract, each
-        with the talk's title, speakers and year; a talk that is there already, or cancelled, is left out, and with
-        `day`, such as 2026-12-08, a talk of another day. What Indico protects comes through the runner of whom it is
-        added for, with their Indico API token. Return what it adds.
+        the background: its PDFs, else its other files but images, else, with `pages`, its page when it has an
+        abstract, each with the talk's title, speakers and year; a talk that is there already, or cancelled, is left
+        out, and with `day`, such as 2026-12-08, a talk of another day. What Indico protects comes through the runner
+        of whom it is added for, with their Indico API token. Return what it adds.
         """
         user = (self.owner_of(forum) if forum and self.owner_of else "") or who
         found = self._event(event, user)

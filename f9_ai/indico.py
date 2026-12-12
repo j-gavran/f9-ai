@@ -21,6 +21,7 @@ ACCESS_KEY = re.compile(r'id="access-key-form"|action="[^"]*/key-access"')
 # The path of an event's own page: its overview, its timetable or its list of contributions; not a talk's or a file's.
 EVENT_PAGE = re.compile(r"/(?:event|e)/(\d+)(?:/(?:overview|contributions|program|timetable(?:/[^?#]*)?))?/?")
 CANCELLED = re.compile(r"\bcancel+ed\b", re.IGNORECASE)  # a talk that did not take place, as its title says
+IMAGE = re.compile(r"\.(?:png|jpe?g|gif|bmp|tiff?|webp|svg|eps)$", re.IGNORECASE)  # a plot or a photo alone
 
 
 @dataclass
@@ -110,8 +111,8 @@ def name_of(person: dict[str, Any]) -> str:
 
 def talks_of(event: dict[str, Any], pages: bool = True) -> tuple[list[dict[str, Any]], list[str]]:
     """Return what the knowledge base adds of `event`, as Indico's export gives it with its contributions: of each
-    talk its PDFs, else its other files, else, with `pages`, its page when it has an abstract, each with the talk's
-    title, its speakers, its day and its year; and the talks it leaves out, each with why.
+    talk its PDFs, else its other files but images, else, with `pages`, its page when it has an abstract, each with
+    the talk's title, its speakers, its day and its year; and the talks it leaves out, each with why.
     """
     items: list[dict[str, Any]] = []
     left: list[str] = []
@@ -135,7 +136,9 @@ def talks_of(event: dict[str, Any], pages: bool = True) -> tuple[list[dict[str, 
             for folder in talk.get("folders") or [] if isinstance(folder, dict)
             for found in folder.get("attachments") or []
             if isinstance(found, dict) and found.get("type") == "file" and found.get("download_url")
-        ]  # fmt: skip
+            and not str(found.get("content_type") or "").startswith("image/")
+            and not IMAGE.search(str(found.get("filename") or ""))
+        ]  # fmt: skip  # an image alone, a plot or a photo, is no material: the slides carry it
         pdfs = [
             found for found in attached
             if found.get("content_type") == "application/pdf" or str(found.get("filename") or "").lower().endswith(".pdf")
