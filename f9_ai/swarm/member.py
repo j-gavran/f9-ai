@@ -8,9 +8,12 @@ The hub starts it with the agent's token in `$F9_AI_TOKEN`:
 import dataclasses
 import json
 import logging
+import math
 import os
 import socket
 import sys
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +27,7 @@ from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.board_graph.graph import input_state
 from f9_ai.cern.gateway import CernClient, CernModel, GatewayError, ModelFailing
-from f9_ai.compute.hosts import Aborted, HostUnavailable, LocalModel, Server, choose_server
+from f9_ai.compute.hosts import Aborted, HostUnavailable, LocalModel, Server, choose_server, free_slot
 from f9_ai.config import Config, load_config
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.allocations import hosts_for, taken_out
@@ -50,6 +53,8 @@ from f9_ai.swarm.services import relayed
 from f9_ai.swarm.tools import TITLES, SwarmTools, board_tools, render
 
 ROUND_TURNS = 8  # the most turns of a round on the board, or of the answers to messages: they do little
+KEEP_SECONDS = 60.0  # how often a run touches the keep file of its server, see Server.keep
+MOVE_SECONDS = 60.0  # how often a run that takes turns on a slot looks for one free on another pc
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 
@@ -460,9 +465,15 @@ def local_client(
     drops, on the same server started again while its pc is in the model and it may start there, else on another, as
     its pc was reserved, or taken out of the model, since, or its owner needs its RAM. `abort` says while a server
     loads whether the run still needs it.
+
+    A run that takes turns on a slot with your other runs moves at a turn to a slot free on another pc, see
+    free_slot: it looks a minute after it is placed, then every minute until it has a slot of its own. While it
+    runs, it keeps its server from stopping as idle, however long its tools take.
     """
+    looks = math.inf  # when the run looks next for a slot free on another pc: never, once it has one of its own
 
     def place(server: Server | None) -> Server:
+        nonlocal looks
         found = out()
         if server is not None and not taken_out(found, server.host.name, model.name):
             try:
@@ -472,10 +483,42 @@ def local_client(
                 logger.info(f"{e} The run goes on on another pc.")
         elif server is not None:
             logger.info(f"{server.host.name} is out of {model.name} now: the run goes on on another pc")
-        return choose_server(hosts_for(config, model.name, found), model, run, store, abort)
+        chosen = choose_server(hosts_for(config, model.name, found), model, run, store, abort)
+        looks = time.monotonic() + MOVE_SECONDS  # placed anew: it may take turns there
+        return chosen
+
+    def move(server: Server) -> Server:
+        nonlocal looks
+        if time.monotonic() < looks:
+            return server
+        looks = time.monotonic() + MOVE_SECONDS  # a look that fails is tried again in a minute
+        try:
+            found, turns = free_slot(hosts_for(config, model.name, out()), model, run, store, server)
+        except Exception as e:  # noqa: BLE001  the run goes on where it is
+            logger.info(f"The run stays on {server.host.name}: {e}")
+            return server
+        if not turns:
+            looks = math.inf
+        return found
 
     agent = config.agent
-    return ModelClient(place(None), agent.max_tokens, effort, agent.request_timeout, place)
+    client = ModelClient(place(None), agent.max_tokens, effort, agent.request_timeout, place, move)
+    threading.Thread(target=keep, args=(client, run), name=f"keep {run.id}", daemon=True).start()
+    return client
+
+
+def keep(client: ModelClient, run: Run) -> None:
+    """Touch the keep file of the server `client` sends to, every KEEP_SECONDS while `run` runs, so that its
+    supervisor does not stop it as idle while the run waits on a long tool call. A failed touch costs that one alone.
+    """
+    while True:
+        time.sleep(KEEP_SECONDS)
+        if run.status != "running":
+            return
+        try:
+            client.server.keep()
+        except Exception as e:  # noqa: BLE001  the run goes on without it, and its server may stop as idle
+            logger.info(f"The keep file of {client.server.name} on {client.server.host.name} was not touched: {e}")
 
 
 def taken(client: HubClient) -> dict[str, list[str]]:

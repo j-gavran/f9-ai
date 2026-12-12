@@ -6,6 +6,7 @@ go on on other pcs.
 import argparse
 import datetime as dt
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -52,6 +53,7 @@ from f9_ai.swarm.resources import AssistantTools
 
 PCS = {"pc02": "f9pc02.ijs.si", "pc12": "f9pc12.ijs.si"}
 HOUR = 3600.0
+KEEP = member.keep  # the keeping of a run's server itself: a fixture keeps the runs of every other test from it
 
 
 def test_a_users_reservations_of_a_pc_that_overlap_or_meet_are_one_and_those_to_come_wait():
@@ -366,11 +368,16 @@ def test_an_agent_goes_on_on_another_pc_when_its_pc_is_reserved_rather_than_star
         return servers[hosts[0].name]
 
     monkeypatch.setattr(member, "choose_server", choose)
-    monkeypatch.setattr(member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-1]))
+    monkeypatch.setattr(
+        member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-2], move=args[-1])
+    )
+    kept = []
+    monkeypatch.setattr(member, "keep", lambda client, run: kept.append((client, run)))
     out: dict[str, list[str]] = {}
     run = Run.new("x", "none", tmp_path, "")
     client = member.local_client(config, config.models["m"], None, run, RunStore(tmp_path / "runs"), lambda: dict(out))
     assert client.server is servers["a"] and chosen == [["a", "b"]]
+    wait_for(lambda: kept == [(client, run)])  # in a thread of its own, while the run runs
     assert client.place(servers["a"]) is servers["a"] and ensured == ["a"]  # still in: the same, started again
     out["a"] = ["*"]  # reserved since
     assert client.place(servers["a"]) is servers["b"] and chosen[-1] == ["b"] and ensured == ["a"]
@@ -393,11 +400,87 @@ def test_a_run_whose_server_may_not_start_again_goes_on_on_another_pc(config_fil
         return servers["a"] if len(chosen) == 1 else servers["b"]
 
     monkeypatch.setattr(member, "choose_server", choose)
-    monkeypatch.setattr(member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-1]))
+    monkeypatch.setattr(
+        member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-2], move=args[-1])
+    )
     run = Run.new("x", "none", tmp_path, "")
     client = member.local_client(config, config.models["m"], None, run, RunStore(tmp_path / "runs"), dict)
     assert client.server is servers["a"]
     assert client.place(servers["a"]) is servers["b"] and len(chosen) == 2  # its pc's owner needs the RAM: another
+
+
+def test_a_run_looks_for_a_free_slot_a_minute_after_it_is_placed_until_it_has_one(config_file, tmp_path, monkeypatch):
+    config = load_config(config_file())
+    a, b = (SimpleNamespace(host=SimpleNamespace(name=name), ensure=lambda: None) for name in ("a", "b"))
+    monkeypatch.setattr(member, "choose_server", lambda hosts, model, *args: a)
+    monkeypatch.setattr(
+        member, "ModelClient", lambda server, *args: SimpleNamespace(server=server, place=args[-2], move=args[-1])
+    )
+    now = [1000.0]
+    monkeypatch.setattr(member.time, "monotonic", lambda: now[0])
+    answers: list = [HostUnavailable("ssh to a.example timed out after 30 s."), (a, True), (b, False), (a, False)]
+    looked = []
+
+    def free_slot(hosts, model, run, store, server):
+        looked.append(server.host.name)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(member, "free_slot", free_slot)
+    run = Run.new("x", "none", tmp_path, "")
+    client = member.local_client(config, config.models["m"], None, run, RunStore(tmp_path / "runs"), dict)
+    assert client.move(a) is a and looked == []  # placed just now
+    now[0] += member.MOVE_SECONDS
+    assert client.move(a) is a and looked == ["a"]  # the look failed: it stays
+    now[0] += 1
+    assert client.move(a) is a and looked == ["a"]  # a minute between two looks
+    now[0] += member.MOVE_SECONDS
+    assert client.move(a) is a and looked == ["a", "a"]  # it takes turns, and no other pc has a free slot
+    now[0] += member.MOVE_SECONDS
+    assert client.move(a) is b and looked == ["a", "a", "a"]  # it moves
+    now[0] += 100 * member.MOVE_SECONDS
+    assert client.move(b) is b and len(looked) == 3  # a slot of its own: it looks no more
+    assert client.place(None) is a  # placed anew, as when its pc was reserved: it may take turns there
+    assert client.move(a) is a and len(looked) == 3
+    now[0] += member.MOVE_SECONDS
+    assert client.move(a) is a and looked == ["a", "a", "a", "a"]
+
+
+def test_a_run_keeps_its_server_up_every_minute_while_it_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(member, "KEEP_SECONDS", 0.01)
+    run = Run.new("x", "none", tmp_path, "")
+    touched = []
+
+    def touch() -> None:
+        touched.append(len(touched))
+        if len(touched) == 1:
+            raise HostUnavailable("ssh to a.example timed out after 30 s.")
+        if len(touched) == 3:
+            run.status = "done"
+
+    server = SimpleNamespace(name="m", host=SimpleNamespace(name="a"), keep=touch)
+    thread = threading.Thread(target=KEEP, args=(SimpleNamespace(server=server), run), daemon=True)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive() and len(touched) == 3  # it ends with the run; a touch that failed costs that one alone
+
+
+def test_the_model_client_goes_on_where_its_run_moves_before_a_request(monkeypatch):
+    old, new = (SimpleNamespace(root=f"http://{name}") for name in ("old", "new"))
+    monkeypatch.setattr(model_module, "model_info", lambda root: (root, 1000 if root == "http://old" else 500))
+    tries = []
+
+    def stream(self, messages, tools, think, max_tokens):
+        tries.append(self.server.root)
+        return "reply"
+
+    monkeypatch.setattr(model_module.ModelClient, "_stream", stream)
+    moves = [old, new]
+    client = model_module.ModelClient(old, 100, move=lambda server: moves.pop(0))
+    assert client.chat([], []) == "reply" and client.chat([], []) == "reply"
+    assert tries == ["http://old", "http://new"] and (client.model, client.n_ctx) == ("http://new", 500)
 
 
 def test_the_model_client_goes_on_where_it_is_placed_when_the_connection_drops(monkeypatch):

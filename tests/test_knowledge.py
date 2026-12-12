@@ -8,6 +8,7 @@ import struct
 import tarfile
 import threading
 import time
+import types
 from urllib.parse import quote
 
 import httpx
@@ -996,14 +997,87 @@ def test_only_public_addresses_are_fetched():
             public(url)
 
 
+def own_clock(monkeypatch, now, sleep):
+    """Give the knowledge base a clock of its own, at `now[0]`, whose sleep is `sleep`: the other threads of the
+    test process, such as those an earlier test left running, keep the real one, and sleep on none of these.
+    """
+    clock = types.SimpleNamespace(**{name: getattr(time, name) for name in dir(time) if not name.startswith("_")})
+    clock.monotonic = lambda: now[0]
+    clock.sleep = sleep
+    monkeypatch.setattr(knowledge_module, "time", clock)
+
+
 def test_the_requests_to_arxiv_are_spaced_out(kb, monkeypatch):
     monkeypatch.setattr(knowledge_module, "ARXIV_GAP", 3.0)
     now = [100.0]
     slept = []
-    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(knowledge_module.time, "sleep", lambda seconds: slept.append(round(seconds, 3)))
+    own_clock(monkeypatch, now, lambda seconds: slept.append(round(seconds, 3)))
     kb.add("2301.00002", "researcher-1")  # its record, then its source: the second waits
     assert slept == [0.0, 3.0]
+    web = kb.fetch
+
+    def slow(url, headers):
+        now[0] += 2.0  # an answer that takes 2 of the 3 seconds
+        return web(url, headers)
+
+    kb.fetch = slow
+    slept.clear()
+    now[0] += 10.0
+    kb.add("2402.00003", "researcher-1")
+    assert slept == [0.0, 1.0]  # 3 seconds from the start of the request before: its answer took 2
+
+
+class Turns(threading.Condition):
+    """A condition that counts the threads that wait on it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = 0
+
+    def wait(self, timeout=None):
+        self.waiting += 1
+        try:
+            return super().wait(timeout)
+        finally:
+            self.waiting -= 1
+
+
+def test_an_arxiv_search_goes_before_the_requests_that_wait_with_it(kb, web):
+    query = f"{API}?search_query=ti%3Abottom&start=0&max_results=5&sortBy=relevance"
+    web.pages[query] = feed(("2301.00002v1", "Bottom quarks", "x"))
+    first, files = (f"{API}?id_list={paper}&max_results=1" for paper in ("2401.00001", "2402.00003"))
+    web.pages[first] = feed(("2401.00001v2", "Charm at the LHC", "y"))
+    web.pages[files] = feed(("2402.00003v1", "Jets", "z"))
+    holding, let_go = threading.Event(), threading.Event()
+    started = []
+    plain = kb.fetch
+
+    def fetch(url, headers):
+        started.append(url)
+        if url == first:
+            holding.set()
+            let_go.wait(10)
+        return plain(url, headers)
+
+    kb.fetch = fetch
+    kb._arxiv_turn = turns = Turns()
+    threads = [threading.Thread(target=kb.prefetch, args=(["2401.00001"],))]
+    threads[0].start()
+    assert holding.wait(10)  # the first request has arXiv's turn
+    threads.append(threading.Thread(target=kb.prefetch, args=(["2402.00003"],)))
+    threads[1].start()
+    deadline = time.monotonic() + 10
+    while turns.waiting < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    threads.append(threading.Thread(target=kb.arxiv_search, args=("ti:bottom", 5)))
+    threads[2].start()
+    while turns.waiting < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turns.waiting == 2  # the records of the adds to come, then a search, wait for it
+    let_go.set()
+    for thread in threads:
+        thread.join(10)
+    assert started == [first, query, files]  # the search first: an agent waits for its answer
 
 
 def test_a_busy_site_says_so_with_how_long_to_wait(monkeypatch):
@@ -1035,8 +1109,7 @@ def busy_arxiv(kb, monkeypatch, url, answers):
         slept.append(round(seconds, 3))
         now[0] += seconds
 
-    monkeypatch.setattr(knowledge_module.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(knowledge_module.time, "sleep", sleep)
+    own_clock(monkeypatch, now, sleep)
     web = kb.fetch
 
     def fetch(asked, headers):

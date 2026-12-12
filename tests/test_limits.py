@@ -6,15 +6,18 @@ what agents hear of their tools.
 import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from test_crew import ROLES, make_swarm
 from test_teamwork import ADMIN, Direct
 
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.swarm import admin as admin_module
+from f9_ai.swarm import client as client_module
 from f9_ai.swarm import crew as crew_module
 from f9_ai.swarm import member
 from f9_ai.swarm.admin import AdminTools
+from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.crew import (
     AREA_GOAL_CHARS,
     CHECKPOINT_CHARS,
@@ -223,12 +226,31 @@ def test_arxiv_search_shortens_the_abstracts_when_many_papers_come_back(tmp_path
         }
         for n in range(30)
     ]
-    client = SimpleNamespace(get=lambda path, **params: papers[: params["max"]])
+    waited = []
+    client = SimpleNamespace(get=lambda path, timeout, **params: waited.append(timeout) or papers[: params["max"]])
     tools = SwarmTools(tmp_path, "none", ToolsConfig(), client, {"kind": "work"})
     many = [line for line in tools._arxiv_search("ti:jets", max=30).splitlines() if line.startswith("  ")]
     few = [line for line in tools._arxiv_search("ti:jets", max=2).splitlines() if line.startswith("  ")]
+    assert waited == [180.0, 180.0]  # arXiv's turn may take a while: one request at a time, the searches first
     assert len(many) == 30 and all(len(line) <= 2 + 800 and line.endswith("...") for line in many)
     assert len(few) == 2 and all(1000 < len(line) <= 2 + 1200 for line in few)
+
+
+def test_a_get_of_the_hub_waits_as_long_as_its_caller_says(monkeypatch):
+    sent = []
+
+    def request(method, url, **kwargs):
+        sent.append((method, url, kwargs["params"], kwargs["timeout"]))
+        return httpx.Response(200, json={"papers": []})
+
+    monkeypatch.setattr(client_module.httpx, "request", request)
+    hub = HubClient(0, "token", base="http://hub")
+    assert hub.get("/api/knowledge/arxiv", timeout=180.0, q="ti:jets") == {"papers": []}
+    hub.get("/api/state")
+    assert sent == [
+        ("GET", "http://hub/api/knowledge/arxiv", {"q": "ti:jets"}, 180.0),
+        ("GET", "http://hub/api/state", {}, client_module.TIMEOUT),
+    ]
 
 
 def test_a_claude_session_in_read_or_write_mode_hears_what_its_bash_and_run_take(tmp_path):

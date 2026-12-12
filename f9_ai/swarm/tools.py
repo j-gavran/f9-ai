@@ -34,6 +34,7 @@ POST_TYPES = [kind for kind in MEMBER_TYPES if kind not in ("conclusion", "hando
 MESSAGES = 30  # the latest messages the messages tool shows
 LIST_PER = 50  # documents on a page of knowledge_list
 ADD_SECONDS = 600.0  # an add of the knowledge base waits this long: a TeX source, Docling, the images, a file of CDS
+ARXIV_SECONDS = 180.0  # an arxiv_search waits this long: arXiv is asked one request at a time, a search first
 TAGS = 3  # topics that knowledge_search shows of each document
 TEXTS_HINT = "Read or grep a document's text.md whole at its path, at once."  # after the paths of the hits
 LINKS_SHOWN = 12  # documents of each kind of connection that knowledge_read names, besides how many there are
@@ -1196,7 +1197,7 @@ class SourceTools(CodeTools):
     def _arxiv_search(self, query: str, max: int = 10) -> str:  # noqa: A002  the name the model sees
         lines = []
         searched = arxiv_query(query)
-        papers = self.client.get("/api/knowledge/arxiv", q=searched, max=int(max))
+        papers = self.client.get("/api/knowledge/arxiv", timeout=ARXIV_SECONDS, q=searched, max=int(max))
         chars = min(ABSTRACT_CHARS, ARXIV_ROOM // (len(papers) or 1))  # of each abstract: max is the parameter
         for paper in papers:
             have = " [in the knowledge base]" if paper.get("in_base") else ""

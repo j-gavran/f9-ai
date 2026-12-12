@@ -739,6 +739,14 @@ class Server:
         self.tunnel.close()
         return result
 
+    def keep(self) -> None:
+        """Keep the server from stopping as idle while a run placed on it waits on a long tool call: its supervisor
+        counts a keep file touched in the last few minutes as a client. Without a folder of yours on the pc, no
+        supervisor of yours runs there, and nothing is touched.
+        """
+        keep = shlex.quote(f"{self.host.remote_dir}/server-{self.model.port}.keep")
+        self.host.ssh(f"touch {keep} 2>/dev/null || true")
+
     def log_tail(self, lines: int = 5) -> str:
         """Return the last lines of the server log on the host."""
         log = shlex.quote(f"{self.host.remote_dir}/server-{self.model.port}.log")
@@ -889,7 +897,8 @@ def choose_server(
 ) -> Server:
     """Pick the best server of `model` for `run`, record it in the run, start it if needed, and return it.
 
-    Of pcs equally good, the model's first choice wins: its `hosts` list them best first. Your runs pick one at a
+    Of pcs equally good, a server that answers comes before one that loads, then the one with the fewest of your
+    runs, then the model's first choice: its `hosts` list them best first. Your runs pick one at a
     time, under a lock, and count your runs already placed on a server as taking a slot there, so runs started
     together spread over the free slots. The lock covers the probe and the
     pick, not the server start, which can take minutes. A resumed run goes back to its previous host
@@ -925,10 +934,13 @@ def choose_server(
                 confined = rank == STARTABLE and any(
                     other.hosts == [host.name] for other in host.models if other.name != model.name
                 )
-                candidates.append((rank, confined, model.hosts.index(host.name), host, state))
+                # Where every slot is taken, a server that answers lets the run start now, as one that loads would
+                # not: the run moves to a slot of its own later, see free_slot.
+                loads = not state.servers[model.name].healthy
+                candidates.append((rank, confined, loads, reserved, model.hosts.index(host.name), host, state))
             if not candidates:
                 raise HostUnavailable(f"No host can serve {model.name}. {'; '.join(reasons)}")
-            *_, host, state = min(candidates, key=lambda candidate: candidate[:3])
+            *_, host, state = min(candidates, key=lambda candidate: candidate[:5])
             run.host = host.name
             run.model = model.name
             store.save(run)  # from here on, the other runs count this one on its server
@@ -942,3 +954,47 @@ def choose_server(
             continue
         logger.info(f"Using {model.name} on {host.name} ({state.describe(host.settings.max_gpu_used_mib)})")
         return server
+
+
+def free_slot(hosts: list[Host], model: LocalModel, run: Run, store: RunStore, server: Server) -> tuple[Server, bool]:
+    """Return the server `run` goes on on at its next turn, and whether it takes turns there with your other runs.
+
+    That is `server` while it has a slot for the run, or no other pc has a free one; else the server of `model` on
+    another pc with a free slot, where the run moves, recorded in it. A server that loads has no free slot yet: the
+    run would wait for it there. Moving costs the run one read of its transcript on the new server, whose cache does
+    not hold it yet.
+    """
+    with store.placement():
+        placed = store.placed(exclude=run.id)
+        if not placed.get((server.host.name, model.name)):
+            return server, False  # no other run of yours shares its server
+        crowded = True  # until its server's probe says it has a slot for the run
+        candidates = []
+        serving = [host for host in hosts if model.name in host.servers]
+        for host, state in zip(serving, probe_all(serving), strict=True):
+            found = state.servers.get(model.name)
+            if found is None or not found.healthy:
+                continue
+            reserved = placed.get((host.name, model.name), 0)
+            if host.name == server.host.name:
+                crowded = reserved >= found.capacity  # your other runs hold its slots
+                continue
+            rank = state.rank(model, host.settings.max_gpu_used_mib, reserved)
+            if rank in (IDLE, SHARED):
+                candidates.append((rank, reserved, model.hosts.index(host.name), host, state))
+        if not crowded or not candidates:
+            return server, crowded
+        *_, host, state = min(candidates, key=lambda candidate: candidate[:3])
+        moved = host.servers[model.name]
+        try:
+            moved.ensure(state, start=False)
+        except HostUnavailable as e:
+            logger.info(f"The run stays on {server.host.name}: {e}")
+            return server, True
+        logger.info(
+            f"{model.name} on {server.host.name} holds more of your runs than its slots: the run goes on on "
+            f"{host.name}, where one is free"
+        )
+        run.host = host.name
+        store.save(run)  # from here on, the other runs count this one there
+        return moved, False

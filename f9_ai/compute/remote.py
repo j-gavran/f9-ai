@@ -32,6 +32,9 @@ STOP_GRACE = 30.0  # seconds between SIGTERM and SIGKILL when stopping the serve
 LOG_LINES = 40  # lines of the server log returned by `inspect`
 LOG_TAIL_BYTES = 65536  # read from the end of the log, which grows with every request
 METRICS_PREFIX = "llamacpp:"  # of the names of a llama.cpp server's metrics
+# A server is in use while a run placed on it touched its keep file this recently: such a run, waiting on a long tool
+# call, has no connection open, and touches it every minute.
+KEPT_SECONDS = 180.0
 
 
 class Stop(Exception):
@@ -283,7 +286,7 @@ def healthy(port: int) -> bool:
 
 
 def _path(settings: dict[str, Any], server: dict[str, Any], kind: str) -> Path:
-    suffix = {"lock": "lock", "state": "json", "log": "log"}[kind]
+    suffix = {"lock": "lock", "state": "json", "log": "log", "keep": "keep"}[kind]
     name = "supervisor" if kind == "lock" else "server"
     return Path(settings["remote_dir"]) / f"{name}-{server['port']}.{suffix}"
 
@@ -402,6 +405,7 @@ def _terminate(server: subprocess.Popen[bytes]) -> None:
 def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: dict[str, Any]) -> str:
     """Wait until the server should stop, and return why."""
     port = int(server["port"])
+    keep = _path(settings, server, "keep")
     ready = False
     last_active = time.monotonic()
     while True:
@@ -423,6 +427,11 @@ def _watch(process: subprocess.Popen[bytes], settings: dict[str, Any], server: d
         if connections(port) > 0:
             last_active = time.monotonic()
             continue
+        try:  # a run placed on it waits on a long tool call: it is no idle server, but still gives the GPU up
+            if time.time() - keep.stat().st_mtime < KEPT_SECONDS:
+                last_active = time.monotonic()
+        except FileNotFoundError:
+            pass
         idle = time.monotonic() - last_active
         limit = server["idle_timeout"]  # None: it never stops for that
         if limit is not None and idle > float(limit):

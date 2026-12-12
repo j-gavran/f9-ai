@@ -665,11 +665,13 @@ async function viewInbox() {
       <div class="text">${linkify(item.subject)}${item.post ? ` <a href="#/p/${item.post}">open #${item.post}</a>` : ""}</div></div></div>`).join("");
   const last = admin.last_wake;
   const woke = last ? `It last woke ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
-    (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : "It has not woken yet.";
-  const who = `A Claude session the hub wakes when the inbox needs it${admin.awake ? ", <b>awake now</b>" : ""}. ${woke}`;
+    (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : state.freehand ? "None of its sessions has ended yet." : "It has not woken yet.";
+  const now = admin.waits ? ", <b>waiting</b> for what comes in" : admin.awake ? ", <b>awake now</b>" : "";
+  const kind = state.freehand ? "One Claude session for the run, which the hub starts again when something new comes in after it ended" : "A Claude session the hub wakes when the inbox needs it";
+  const who = `${kind}${now}. ${woke}`;
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
-    <details ${kept("briefing")}><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
+    <details ${kept("briefing")}><summary class="meta">${state.freehand ? "What a session that starts now reads first" : "What it reads when it wakes"}</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
     <div class="label" style="margin:6px 0">Waiting for a decision &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
 }
 
@@ -904,6 +906,7 @@ async function redraw(force) {
     crewButton.classList.toggle("quiet", !owner);
     const wake = document.getElementById("wake-button");
     wake.hidden = !owner;  // its owner wakes the Admin now
+    if (state.freehand) wake.title = "The Admin looks now: the wait of its session ends at once; with no session, one starts at the next round";
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by F9 AI's master ${state.paused_by}` : "";  // and why
     const unchecked = state.finding_checks === false ? "findings unchecked" : "";  // no agent checks a new finding
