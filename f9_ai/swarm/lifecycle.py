@@ -59,7 +59,7 @@ class SwarmConfig:
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
     admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
     admin_max_unread: int = 10  # so many items unread wake the Admin at once, however recent
-    compact_tokens: int = 400000  # of a freehand Admin's session: the context at which Claude Code compacts it
+    compact_tokens: int = 150000  # of a freehand Admin's session: the context at which Claude Code compacts it
     stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
     narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
     checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long

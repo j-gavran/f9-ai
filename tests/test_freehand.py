@@ -27,7 +27,7 @@ from f9_ai.swarm import lifecycle, member
 from f9_ai.swarm.admin import order_file, result_file, write_private
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.client import HubClient
-from f9_ai.swarm.crew import SKILL_TOOLS
+from f9_ai.swarm.crew import FAILING_SECONDS, SKILL_TOOLS
 from f9_ai.swarm.freehand import PROMPT, TOOLS, FreehandDesk, FreehandTools, meter_text
 from f9_ai.swarm.hub import Forbidden, Hub, route
 from f9_ai.swarm.powers import Actor
@@ -184,6 +184,32 @@ def test_an_unfinished_run_goes_on_and_a_blocked_or_failed_task_tells_the_admin(
     assert free.board.get_task(second)["status"] == "failed" and ("failed", gave_up) in items(free)
 
 
+def test_the_admin_hears_once_an_hour_of_a_model_of_the_gateway_whose_server_keeps_failing_runs(free):
+    tasks = [start(free, title=f"Read batch {number}") for number in range(1, 5)]
+    free.crew.schedule()
+    report(free, tasks[0], "blocked", title="Out of turns", stopped=True)  # a stop of its own: not the model's
+    failing = {"stopped": True, "failing": "glm"}  # as a member says, whose model failed every attempt
+    report(free, tasks[1], "blocked", title="Stopped: The CERN AI Gateway answers, but its model glm failed", **failing)
+    assert items(free) == []  # once may be a moment's trouble, and its agent goes on in its next run
+    report(free, tasks[2], "blocked", title="Stopped: The CERN AI Gateway answers, but its model glm failed", **failing)
+    told = [(item["kind"], item["subject"]) for item in free.board.inbox("admin")]
+    assert told == [
+        (
+            "crew",
+            "glm keeps failing: 2 runs stopped in the last hour as CERN's server of the model failed their requests, "
+            f"the latest of task t{tasks[2]}. Their agents go on with it in their next runs.",
+        )
+    ]
+    assert free.board.get_task(tasks[2])["status"] == "assigned"  # it goes on all the same
+    report(free, tasks[3], "blocked", title="Stopped: The CERN AI Gateway answers, but its model glm failed", **failing)
+    assert len(free.board.inbox("admin")) == 1  # once an hour
+    free.crew._failing_told["glm"] -= FAILING_SECONDS  # an hour on
+    free.crew.schedule()
+    report(free, tasks[1], "blocked", title="Stopped: The CERN AI Gateway answers, but its model glm failed", **failing)
+    subjects = [item["subject"] for item in free.board.inbox("admin")]
+    assert len(subjects) == 2 and subjects[1].startswith("glm keeps failing: 4 runs stopped in the last hour")
+
+
 def test_a_task_its_runner_does_not_take_or_whose_process_dies_stays_with_its_own_agent(free, monkeypatch):
     task_id = start(free)
     agent = free.board.get_task(task_id)["assignee"]
@@ -205,20 +231,23 @@ def test_a_task_its_runner_does_not_take_or_whose_process_dies_stays_with_its_ow
     assert free.board.actor(agent)["status"] != "retired"  # its task is not over
 
 
-def test_the_admin_waits_for_what_comes_in_reads_it_whole_and_every_answer_ends_with_the_meter(free, monkeypatch):
+def test_the_admin_waits_for_what_comes_in_reads_a_message_whole_and_wait_and_agents_end_with_the_meter(
+    free, monkeypatch
+):
     monkeypatch.setattr(freehand_module, "WAIT_POLL", 0.05)
+    monkeypatch.setattr(freehand_module, "GATHER", 0.1)
     tools = FreehandTools(Direct(free, ADMIN))
     assert list(TOOLS) == [schema["function"]["name"] for schema in tools.schemas()]
     assert TOOLS["start"][2] == ["name", "title", "task", "model"]  # it names each agent it starts
     nothing = tools.call("wait", json.dumps({"seconds": 1}))
-    assert nothing.startswith("Nothing new, and no agent works.\n\n[meter] $0.00 of $5 | 0.00 of 10 GPU-hours | 0")
+    assert nothing.startswith(
+        "Nothing new, and no agent works.\n\n[meter] $0.00 of $5 (you $0.00) | 0.00 of 10 GPU-hours | 0"
+    )
     assert nothing.endswith("0 agent(s) at work | free now: every model of the pool.")  # its own accounts: all
     found = {"name": "nan-hunter", "title": "Find the NaN", "task": "Find it.", "model": "claude"}
     assert "Name the agent: a word or two" in tools.call("start", json.dumps({**found, "name": ""}))
     started = tools.call("start", json.dumps(found))
-    assert started.startswith(
-        "Started nan-hunter on task t1: at most 40 turns, 300000 tokens and 30 minutes.\n\n[meter]"
-    )
+    assert started == "Started nan-hunter on task t1: at most 40 turns, 300000 tokens and 30 minutes."  # no meter
     free.crew.schedule()
     assert tools.call("wait", json.dumps({"seconds": 0.2})).startswith("Nothing new in 0 s: 1 agent(s) work.")
     long = "The loss turns NaN at step 312, where p is 0 and log(p) is -inf. " * 8
@@ -231,8 +260,9 @@ def test_the_admin_waits_for_what_comes_in_reads_it_whole_and_every_answer_ends_
     assert tools.call("wait", json.dumps({"seconds": 601})).startswith(
         "Error: Wait more than 0 and at most 600 seconds, not 601.\n\n[meter]"
     )
-    assert tools.call("agents", "{}").startswith("task t1 p2 work working nan-hunter: Find the NaN")  # no role
-    assert tools.call("stop_agent", json.dumps({"task": "t1", "reason": "Not needed"})).startswith("Cancelled task t1.")
+    agents = tools.call("agents", "{}")
+    assert agents.startswith("task t1 p2 work working nan-hunter: Find the NaN") and "\n\n[meter] $0.00 of $5" in agents
+    assert tools.call("stop_agent", json.dumps({"task": "t1", "reason": "Not needed"})) == "Cancelled task t1."
     assert tools.call("fly", "{}") == "Error: there is no tool fly."
     with pytest.raises(Forbidden, match="Only the Admin of a freehand subforum"):
         route(free, Actor("nan-hunter", "member"), "GET", "/api/meter", {}, {})
@@ -280,14 +310,52 @@ def test_the_timeline_has_each_agents_runs_and_end_the_links_the_messages_and_th
     )
 
 
+def test_wait_gathers_what_comes_in_for_a_minute_after_the_first_and_cuts_a_long_report_short(free, monkeypatch):
+    clock = {"now": 0.0}
+    later = [(3.0, "report"), (30.0, "message")]  # what comes in when, on the clock
+    first, second = start(free, title="Read batch 1"), start(free, title="Read batch 2")
+    free.crew.schedule()
+    monkeypatch.setattr(free.board, "body_chars", 10000)  # as F9 AI's config has it
+    body = "The loss turns NaN at step 312, where p is 0 and log(p) is -inf. " * 40  # 2640 characters
+    sender = free.board.get_task(second)["assignee"]
+
+    def sleep(seconds):
+        clock["now"] += seconds
+        while later and later[0][0] <= clock["now"]:
+            what = later.pop(0)[1]
+            if what == "report":
+                report(free, first, "done", title="log(0) in the focal loss", body=body)
+            else:
+                route(free, Actor(sender, "member"), "POST", "/api/messages", {}, {"to": "admin", "body": "Halfway."})
+
+    clocks = {"monotonic": lambda: clock["now"], "sleep": sleep, "time": time.time}  # the hub's side: the real one
+    monkeypatch.setattr(freehand_module, "time", type("Time", (), {k: staticmethod(f) for k, f in clocks.items()}))
+    tools = FreehandTools(Direct(free, ADMIN))
+    heard = tools.call("wait", json.dumps({"seconds": 600}))
+    assert clock["now"] == 65.0  # a minute after the report came in at the poll of 5 s, not 600
+    lines = heard.split("\n")
+    assert lines[0].startswith("[conclusion] read-batch-1, task t1, done: log(0) in the focal loss (#")
+    assert body[:1400] in heard and body not in heard  # cut short
+    post = int(lines[0].rsplit("(#", 1)[1].rstrip(")"))
+    assert f" ... [cut: read_post {post} gives all of it]" in heard and len(heard) < 2200
+    assert f"[message] #1 from {sender}: Halfway." in heard  # it came within the minute: the same answer
+    assert free.board.inbox("admin") == []  # all it gave is read
+    report(free, second, "done", title="Batch 2 is clean")  # the last agent at work ends
+    again = tools.call("wait", json.dumps({"seconds": 600}))
+    assert clock["now"] == 65.0 and again.startswith("[conclusion] read-batch-2, task t2, done: Batch 2 is clean")
+    free.board.record_usage("admin", "claude", "claude", usd=0.75, role="admin")
+    free.board.record_usage(sender, "claude", "claude", usd=0.5, role="")
+    assert "[meter] $1.25 of $5 (you $0.75) |" in tools.call("agents", "{}")  # its own share of the dollars
+
+
 def test_the_meter_says_what_is_spent_of_the_caps_and_what_is_free():
     found = {
-        "usd": 1.234, "usd_cap": 5.0, "gpu_hours": 0.5, "gpu_cap": 0.0, "minutes": 42.4, "limit": 300.0,
-        "status": "paused", "working": {"m": 2, "claude": 1}, "free": {"m": 0, "small": 1, "claude": 3},
+        "usd": 1.234, "usd_cap": 5.0, "admin_usd": 1.004, "gpu_hours": 0.5, "gpu_cap": 0.0, "minutes": 42.4,
+        "limit": 300.0, "status": "paused", "working": {"m": 2, "claude": 1}, "free": {"m": 0, "small": 1, "claude": 3},
     }  # fmt: skip
     assert meter_text(found) == (
-        "[meter] $1.23 of $5 | 0.50 GPU-hours | 42 of 300 minutes | 3 agent(s) at work (claude 1, m 2) | free now: "
-        "claude 3, small 1. The swarm is paused at a cap."
+        "[meter] $1.23 of $5 (you $1.00) | 0.50 GPU-hours | 42 of 300 minutes | 3 agent(s) at work (claude 1, m 2) | "
+        "free now: claude 3, small 1. The swarm is paused at a cap."
     )
     found.update(status="running", working={}, free={"m": 0})
     assert meter_text(found).endswith("| 0 agent(s) at work | free now: none, a new agent waits for room.")
@@ -393,20 +461,19 @@ def test_a_new_session_starts_only_for_what_comes_in_after_one_that_ended_well_a
     assert desk.due([])  # one that failed starts again
     free.board.record_usage("admin", "claude", "admin", usd=5.0)
     assert not desk.due(waiting)  # at the cap of dollars
-    with pytest.raises(BoardError, match="no Claude Code takes its seat"):
-        desk.seat("ann", True)
 
 
 def test_the_first_session_reads_the_goal_the_pool_and_the_caps_and_one_that_starts_again_where_it_stands(free):
     order = free.desk.order(free.config.models["claude"])
     assert (order["model"], order["budget"], order["freehand"]) == ("claude", 5.0, True)  # what is left of its cap
-    assert order["compact_tokens"] == 400000  # the config's, as the form gave none
+    assert order["compact_tokens"] == 150000  # the config's, as the form gave none
     text = order["briefing"]
     pool = "- m, local\n- small, local\n- claude, Claude, efforts low, medium, high, xhigh, max\nUse the whole pool"
     assert text.startswith(f"# Goal\nFind the NaN\n\n# The pool\nThe models you may start agents on:\n{pool}")
     limits = "An agent takes at most 40 turns, 300000 tokens and 30 minutes for its task, unless you give it others"
     assert f"{limits} as you start it.\n\n# Caps\n" in text  # the crew's, which the Admin may change
-    assert "# Caps\n[meter] $0.00 of $5 | 0.00 of 10 GPU-hours |" in text and "Where it stands" not in text
+    assert "# Caps\n[meter] $0.00 of $5 (you $0.00) | 0.00 of 10 GPU-hours |" in text
+    assert "Where it stands" not in text
     for word in ("planner", "review", "role", "area", "crew", "hire"):
         assert word not in text.lower()  # nothing of how to organize the work
     free.board.set("compact_tokens", "250000")
@@ -625,7 +692,7 @@ def test_a_freehand_admin_is_one_claude_session_with_a_shell_its_tools_and_its_c
 def test_a_freehand_subforum_opens_from_the_website_with_its_compaction(swarm, runner, tmp_path):  # noqa: F811
     daemon, _, url = swarm
     options = httpx.get(f"{url}/api/new", params={"token": runner.token}).json()
-    assert options["compact_tokens"] == 400000
+    assert options["compact_tokens"] == 150000
     crew = {"mode": "quota", "admin": {"models": ["claude"]}, "agents": [], "models": ["all"]}
     data = {
         "title": "Find the NaN", "description": "Find why the loss is NaN.", "workdir": str(repository(tmp_path / "p")),
@@ -636,7 +703,6 @@ def test_a_freehand_subforum_opens_from_the_website_with_its_compaction(swarm, r
         ({"crew": {**crew, "admin": {"models": ["m"]}}}, "give it a Claude model, not m"),
         ({"compact_tokens": 50000}, "100000 tokens of context or more, not 50000"),
         ({"compact_tokens": "lots"}, "a number of tokens, not 'lots'"),
-        ({"seat": True}, "your Claude Code takes no seat"),
     ):
         refused = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json={**data, **wrong}, timeout=60)
         assert refused.status_code == 400 and why in refused.json()["error"], refused.text

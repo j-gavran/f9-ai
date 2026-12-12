@@ -280,7 +280,6 @@ def test_a_master_sets_the_admin_of_any_subforum_as_its_owner_would(master, caps
 def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     daemon, forum = master.daemon, master.forum
     board = daemon.board.scope(forum)
-    board.set("admin_mode", "headless")  # the tests' daemon plays the Admin by hand
     assert httpx.post(f"{master.url}/f/{forum}/api/wake", params={"token": master.mine}).status_code == 403  # a reader
     woke = httpx.post(f"{master.url}/f/{forum}/api/wake", params={"token": master.bob})
     assert woke.status_code == 200 and board.get("wake_asked") == "bob"
@@ -291,9 +290,6 @@ def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
     args = argparse.Namespace(master_command="wake", forum=forum, reason="from the command line")
     assert master_commands._act(args, link, master.mine) == 0 and board.get("wake_asked") == ME
-    board.set("admin_mode", "manual")
-    refused = call(master, master.mine, f"/api/master/forums/{forum}/wake", {"reason": "again"})
-    assert refused.status_code == 400 and "give its seat back first" in refused.json()["error"]  # Claude Code plays it
 
 
 def test_a_master_sets_the_swarms_budget_of_agents_by_claude_and_cern_model(master, capsys):

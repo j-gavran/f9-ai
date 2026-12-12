@@ -156,7 +156,7 @@ def test_a_session_on_extra_usage_pays_what_its_options_allow_and_stops_there(cl
     run = new_run(tmp_path)
     with pytest.raises(UsageLimit) as met:
         ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=SECOND / 2)).execute(run, store)
-    assert met.value.extra and run.extra_usd == pytest.approx(SECOND)  # past it by the request it was in, at most
+    assert met.value.extra and SECOND / 2 <= run.extra_usd <= SECOND  # past it by the request it was in, at most
     monkeypatch.setenv("FAKE_CLAUDE_END", "overage-reset")  # the 5 hours reset after its second turn
     run = new_run(tmp_path)
     assert ClaudeSession(config, OPUS, options=SessionOptions(extra_usd=1.0)).execute(run, store) != ""
@@ -213,11 +213,18 @@ PRICED = ClaudeModel(name="haiku", family="claude", id="claude-test", input_usd=
 
 
 def test_a_session_stopped_before_its_result_is_metered_as_it_went(claude, tmp_path):
-    config, _ = claude
+    config, arguments = claude
     run = new_run(tmp_path)
-    stop = Directive(stop="Your budget is spent.")
-    ClaudeSession(config, PRICED, before_turn=lambda run: stop).execute(run, RunStore(tmp_path / "runs"))
+    written = []  # the tokens it wrote, as the meter had them at each turn
+
+    def before_turn(run):
+        written.append(run.completion_tokens)
+        return Directive(stop="Your budget is spent." if run.turns == 2 else None)
+
+    ClaudeSession(config, PRICED, before_turn=before_turn).execute(run, RunStore(tmp_path / "runs"))
     assert run.status == "stopped"
+    # Its first response's tokens as its start gave them, then whole, as its end did before the second's turn.
+    assert written == [1, 40] and "--include-partial-messages" in json.loads(arguments.read_text())
     assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (830, 0, 40)  # its first response
     assert run.cost_usd == round((830 * 1.0 + 40 * 5.0) / 1e6, 6)  # at the model's prices: no result said
 

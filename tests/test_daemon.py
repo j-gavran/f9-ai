@@ -141,7 +141,7 @@ def join(
     forums.make_folder(daemon.forums / forum, workdir, config.files)
     url = f"http://127.0.0.1:{config.daemon.port}"
     daemon.join(daemon.user(token), {"forum": forum, "goal": goal, "source": str(workdir or ""), **settings})
-    daemon.board.scope(forum).set("admin_mode", "manual")
+    daemon.board.scope(forum).set("wake_retry", str(time.time() + 86400))  # the test plays its Admin: none wakes
     if crew is not None:
         answer = httpx.post(f"{url}/f/{forum}/api/crew/settings", params={"token": token}, json=crew)
         assert answer.status_code == 200, answer.text
@@ -771,8 +771,8 @@ def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allow
     out = capsys.readouterr().out
     assert f"Sent as {ME}, message #" in out and "No answer yet" in out
     [item] = [found for found in board.inbox("admin") if found["kind"] == "message"]
-    assert item["stakes"] == 3 and f"from {ME}, from outside the website: Look at the loss first" in item["subject"]
-    assert hub.desk.due(hub.desk.waiting())  # urgent: it wakes the Admin at once
+    assert f"from {ME}, from outside the website: Look at the loss first" in item["subject"]
+    assert item["stakes"] == URGENT  # it wakes the hub's own Admin at once, see test_admin
     admin.post("/api/messages", {"to": ME, "body": "On it: the loss first."})
     assert not [found for found in board.inbox("admin") if found["kind"] == "message"]  # answered
     assert cli.main(["talk", forum, *options]) == 0
@@ -1391,7 +1391,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     goal = board.get_post(int(board.get("goal_post")))
     assert (goal["title"], goal["body"]) == ("Fix the NaN", data["description"])
     assert board.get("goal") == f"Fix the NaN\n\n{data['description']}"
-    assert daemon.hubs[forum].desk.mode() == "headless" and float(board.get("budget_usd")) == 3.0
+    assert float(board.get("budget_usd")) == 3.0
     assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
     assert 'name="external"> Allow external communication</label>' in front  # what it does, on hover
     assert "can message its Admin with f9-ai talk NAME" in front and '"prompts"${' in front
@@ -1421,6 +1421,7 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
         "Pick the Admin's model"), ({"name": ""}, "A subforum's name is 3 to 64"),
         ({"name": "Nan Hunt"}, "A subforum's name is 3 to 64"), ({"name": "nan-hunt"}, "is called nan-hunt already"),
         ({"name": "half-0000"}, "is called half-0000 already"),
+        ({"seat": True}, "Claude Code no longer plays the Admin"),  # as an f9-ai mcp that started before still asks
     ):  # fmt: skip
         refused = httpx.post(
             f"{url}/api/forums", params={"token": runner.token}, json={**data, "name": "other", **wrong}, timeout=60

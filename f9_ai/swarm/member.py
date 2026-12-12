@@ -23,7 +23,7 @@ from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.board_graph.graph import input_state
-from f9_ai.cern.gateway import CernClient, CernModel, GatewayError
+from f9_ai.cern.gateway import CernClient, CernModel, GatewayError, ModelFailing
 from f9_ai.compute.hosts import Aborted, HostUnavailable, LocalModel, Server, choose_server
 from f9_ai.config import Config, load_config
 from f9_ai.log import logger, setup_logging
@@ -610,6 +610,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     beat = heartbeat(client, task, model_name)
     effort = spec.effort or model.effort  # the agent's, else the model's own
     met: UsageLimit | None = None  # the usage limit of its Claude login that its session met
+    failing = ""  # its model, of the CERN AI Gateway, when every attempt at a request failed while the gateway answers
     if isinstance(model, ClaudeModel):
         state = client.get("/api/state")
         cap = run_cap(config, float(state.get("budget_usd") or 0), float((state.get("spend") or {}).get("usd") or 0))
@@ -646,6 +647,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             logger.warning(f"The CERN AI Gateway cannot be used: {e}")
             run.status = "error"
             final = f"Stopped: {e}"
+            failing = model_name if isinstance(e, ModelFailing) else ""
     if met is not None:  # no report: its runner tells the daemon, which keeps the login off until the limit resets
         beat(run)  # meters its last turn
         if temporary is not None:
@@ -675,6 +677,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
             if not finished and task["kind"] != "revise":
                 outcome = "blocked"  # the task opens again, and the next run goes on from its branch, up to max_runs
             fields = {"outcome": outcome, "title": title, "body": body, "stopped": not finished}
+            if failing:  # the hub tells the Admin of a model that keeps failing
+                fields["failing"] = failing
         else:
             fields = {"outcome": "done", "title": TITLES[task["kind"]], "body": body}
         # Made for it, the report goes in even while messages wait for its answer: they wait for its next task.

@@ -1329,41 +1329,6 @@ class AdminDesk:
         """Return whether a wake runs now."""
         return self.executor.running(WAKE)
 
-    def mode(self) -> str:
-        """Return who plays the Admin: headless, the hub's own, which it wakes; or manual, its owner's Claude Code,
-        through the swarm tool of `f9-ai mcp`, or a test, for which the hub wakes none and has the scribe brief
-        none: it reads the board as it goes, and keeps its own context.
-        """
-        return "manual" if self.board.get("admin_mode") == "manual" else "headless"
-
-    def seat(self, by: str, take: bool) -> None:
-        """Give the Admin's seat to the Claude Code of `by`, the owner, or with not `take` give it back to the
-        headless Admin, which wakes again as its inbox needs. A scribe's briefing in progress is no longer needed.
-        """
-        if take and self.awake:
-            raise BoardError("The Admin is awake now: take its seat once its wake is over, in a minute or two.")
-        if take == (self.mode() == "manual"):
-            return
-        self.board.set("admin_mode", "manual" if take else "")
-        pending = self.board.get("brief_task")
-        task = self.board.get_task(int(pending)) if take and pending else None
-        if task is not None and task["status"] in ("open", "assigned", "working"):
-            self.crew.cancel(task["id"], "hub", "The Admin is played from Claude Code: no wake needs a briefing.")
-        if take:
-            self.board.set("brief_task", "")
-        what = "plays the Admin from Claude Code: the hub wakes none" if take else "gave the Admin's seat back"
-        self.board.log("seat", by, "swarm", f"{by} {what}.")
-
-    def mark_read(self, until: float) -> float:
-        """Mark what came in for the Admin until `until`, its briefing's time, as read by the Admin played from
-        Claude Code, as a wake that went well marks it; and return the mark.
-        """
-        if self.mode() != "manual":
-            raise BoardError("The hub's own Admin plays this subforum: its wakes mark what they read.")
-        mark = max(until, float(self.board.get("admin_handled", "0")))
-        self.board.set("admin_handled", str(min(mark, time.time())))
-        return float(self.board.get("admin_handled"))
-
     def waiting(self) -> list[dict[str, Any]]:
         """Return the inbox items that came in since the last wake that ended well."""
         handled = float(self.board.get("admin_handled", "0"))
@@ -1432,7 +1397,7 @@ class AdminDesk:
     def tick(self) -> None:
         """Take in the wake that ended, and wake the Admin when its inbox needs it, after the scribe's briefing."""
         self.collect()
-        if self.mode() != "headless" or self.role is None or self.awake or not self.executor.can_run():
+        if self.role is None or self.awake or not self.executor.can_run():
             return  # a wake runs on the machine of the swarm's owner, with their Claude: it waits for it
         waiting = self.waiting()
         asked = self.board.get("wake_asked")
@@ -1446,8 +1411,6 @@ class AdminDesk:
         """Have the Admin wake at the next round, for `by`, its owner or a master of the swarm: at once, whatever
         waits or nothing, but not past the cap of dollars, which a wake would spend.
         """
-        if self.mode() != "headless":
-            raise BoardError("Its owner's Claude Code plays the Admin, which no wake needs: give its seat back first.")
         if self.role is None:
             raise BoardError("This subforum has no Admin of its own to wake.")
         if self.awake:

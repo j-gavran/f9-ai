@@ -164,7 +164,6 @@ class BoardServer:
     def __init__(self, tools: ToolSet) -> None:
         self.tools = tools
         self.client_roots = False  # whether the client has roots to give
-        self.client_asks = False  # whether the client asks its user what a server asks it to, by MCP's elicitation
         self._roots: list[Path] | None = None  # as the client last gave them
         self._asked = 0
         self._stdout: TextIO | None = None
@@ -201,15 +200,6 @@ class BoardServer:
                 found.append(path)
         self._roots = found
         return found
-
-    def ask(self, message: str, schema: dict[str, Any]) -> dict[str, Any] | None:
-        """Ask the client's user `message`, with a form of `schema`, by MCP's elicitation, and return their answer:
-        its action, accept, decline or cancel, and the form's content. None when the client cannot ask, or the call
-        that asks is cancelled: the user said nothing.
-        """
-        if not self.client_asks or self._stdout is None:
-            return None
-        return self._request("ask", "elicitation/create", {"message": message, "requestedSchema": schema})
 
     def _request(self, kind: str, method: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Send request `method` to the client, with `params`, and return its result: None when it is none, or the
@@ -265,7 +255,6 @@ class BoardServer:
         params = request.get("params") or {}
         if method == "initialize":
             self.client_roots = "roots" in (params.get("capabilities") or {})
-            self.client_asks = "elicitation" in (params.get("capabilities") or {})
             self.client_name = str((params.get("clientInfo") or {}).get("name") or "")
             if self.session is not None:
                 self.session.opened(self.client_name)

@@ -25,7 +25,7 @@ from test_crew import ROLES, add_task, make_swarm
 
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern import gateway, vpn
-from f9_ai.cern.gateway import CernClient, CernConfig, CernModel, GatewayError
+from f9_ai.cern.gateway import CernClient, CernConfig, CernModel, GatewayError, ModelFailing
 from f9_ai.cli import main as cli
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
@@ -74,12 +74,13 @@ REPLY = [
 
 class FakeGateway:
     """The gateway on 127.0.0.1: it lists `ids` and streams REPLY to a request with the key, keeping each request;
-    the first `busy` requests it answers 503.
+    the first `busy` requests it answers 503, and drops the connection of the first `dropped` without an answer.
     """
 
     def __init__(self, ids: list[str]) -> None:
         self.ids = ids
         self.busy = 0
+        self.dropped = 0
         self.requests: list[dict[str, Any]] = []
         outer = self
 
@@ -110,6 +111,10 @@ class FakeGateway:
                 if outer.busy > 0:
                     outer.busy -= 1
                     self.answer(503, {"error": {"message": "busy"}})
+                    return
+                if outer.dropped > 0:  # as CERN's server of a model did: the connection ends with no answer
+                    outer.dropped -= 1
+                    self.close_connection = True
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -290,16 +295,29 @@ def test_a_chat_goes_to_the_gateway_with_the_key_and_comes_back_whole(tmp_path, 
     assert fake_gateway.requests[-1]["reasoning_effort"] == "low" and len(fake_gateway.requests[-1]["tools"]) == 1
 
 
-def test_a_busy_gateway_is_asked_again_and_a_gone_one_is_reported(tmp_path, fake_gateway, monkeypatch):
-    monkeypatch.setattr(gateway, "time", types.SimpleNamespace(sleep=lambda seconds: None))
+def test_a_failing_request_is_tried_for_minutes_then_its_model_or_the_gateway_is_reported(
+    tmp_path, fake_gateway, monkeypatch
+):
+    waits: list[float] = []
+    monkeypatch.setattr(gateway, "time", types.SimpleNamespace(sleep=waits.append))
     store_key(tmp_path)
     client = CernClient(settings_of(tmp_path, fake_gateway.url), glm())
+    asked = [{"role": "user", "content": "Done?"}]
     fake_gateway.busy = 2
-    assert client.chat([{"role": "user", "content": "Done?"}], []).content == "All done."
-    assert len(fake_gateway.requests) == 3
+    assert client.chat(asked, []).content == "All done."
+    assert len(fake_gateway.requests) == 3 and waits == [5, 15]
+    fake_gateway.busy = 100  # its model fails every request, while the gateway answers
+    with pytest.raises(ModelFailing, match=r"answers, but its model glm failed 6 requests in a row \(InternalServ"):
+        client.chat(asked, [])
+    assert waits[2:] == [5, 15, 30, 60, 90] and len(fake_gateway.requests) == 9  # a few minutes in all
+    fake_gateway.busy, fake_gateway.dropped = 0, 100  # its connections drop with no answer
+    with pytest.raises(ModelFailing, match=r"failed 6 requests in a row \(APIConnectionError\): CERN's server of the"):
+        client.chat(asked, [])
+    fake_gateway.dropped = 0
     fake_gateway.stop()
-    with pytest.raises(GatewayError, match=r"The CERN AI Gateway does not answer"):
-        client.chat([{"role": "user", "content": "Done?"}], [])
+    with pytest.raises(GatewayError, match=r"The CERN AI Gateway does not answer. Outside CERN it needs") as gone:
+        client.chat(asked, [])
+    assert not isinstance(gone.value, ModelFailing)  # the gateway itself: no model of it to name
 
 
 def test_the_gateway_lists_the_models_of_a_key_and_refuses_a_wrong_one(tmp_path, fake_gateway):

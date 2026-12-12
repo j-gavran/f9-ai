@@ -45,7 +45,7 @@ CREW = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
 FORM = {
     "title": "New HEP ML papers", "description": "Add the new HEP ML papers of the day to the knowledge base.",
     "name": "hep-ml-papers", "crew": CREW, "workdir": "", "times": [{"day": "day", "at": "06:00"}],
-    "background": True, "seat": True,
+    "background": True,
 }  # fmt: skip
 LINK = "https://mattermost.web.cern.ch/ijs/channels/llm"  # a channel's link, as a browser shows it
 
@@ -169,7 +169,7 @@ def test_a_recurring_swarm_has_a_name_of_its_own_and_its_times(board):
     with pytest.raises(BoardError, match="called hep-ml-papers already"):
         schedules.add("bob", FORM, set())
     form = schedules.entries["hep-ml-papers"].form
-    assert "seat" not in form and "times" not in form and form["mattermost"] == LINK  # nobody plays a run's Admin
+    assert "times" not in form and form["mattermost"] == LINK
     assert load("not json") == [] and load('[{"name": "x"}]') == []  # what does not read is left out
     kept = json.loads(board.swarm_setting("recurring"))
     del kept[0]["addresses"]  # as kept before masters added addresses: it reads, with none
@@ -197,7 +197,7 @@ def test_a_recurring_swarm_opens_a_run_at_each_of_its_times_one_at_a_time(local,
         "hep-ml-papers",
         True,
     )
-    assert "seat" not in data and data["mattermost"] == LINK and data["title"] == "New HEP ML papers"
+    assert data["mattermost"] == LINK and data["title"] == "New HEP ML papers"
     assert "This is its first run." in data["description"] and "chat channel on Mattermost" in data["description"]
     assert (entry.last, entry.runs, entry.slot) == ("hep-ml-papers-20261122-0600", 1, at(2026, 11, 22, 6))
     schedules.step(at(2026, 11, 22, 6, 2))
@@ -661,10 +661,10 @@ def test_its_owner_edits_a_recurring_swarm_in_the_form_of_a_new_swarm_filled_in(
     assert 'name="time_hours" type="number" min="0" step="0.25" value="2"' in edit
     assert '<option value="monday" selected>Every Monday</option>' in edit and 'value="05:30"' in edit
     assert 'name="repeat" checked disabled' in edit and "Save the changes" in edit
-    assert 'name="seat"' not in edit and 'name="email"' not in edit  # nobody plays its Admin; subscribers get mail
+    assert 'name="email"' not in edit  # its subscribers get mail
     assert 'name="email" type="email" autocomplete="email"' in fresh and "subscribes you to the report" in fresh
     assert 'name="mattermost" type="url" value="https://mattermost.web.cern.ch/ijs/channels/llm"' in edit
-    assert 'name="seat"' in fresh and "Open the subforum" in fresh and "readonly" not in fresh
+    assert "Open the subforum" in fresh and "readonly" not in fresh
     assert 'name="mattermost" type="url" value=""' in fresh and "a Mattermost channel of the team ijs" in fresh
     assert 'placeholder="https://mattermost.web.cern.ch/ijs/channels/name: empty for none"' in fresh
     assert 'name="mattermost"' not in found["none"] and 'name="email"' not in found["none"]  # no account, no mail
@@ -814,7 +814,7 @@ def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner,
     recurring = httpx.get(f"{url}/api/recurring", params={"token": token}).json()
     assert (recurring[0]["last"], recurring[0]["runs"]) == (run, 1)
     # A swarm that runs once posts its report to the channel its owner gave, and one without a channel nowhere.
-    alone = {key: value for key, value in FORM.items() if key not in ("times", "seat")}
+    alone = {key: value for key, value in FORM.items() if key != "times"}
     sent.clear()  # and mails it to the address its owner gave
     once = httpx.post(
         f"{url}/api/forums",

@@ -111,6 +111,7 @@ SPLIT_AFTER = 3  # turns of a task, to read it first, before its agent hears tha
 SPLIT_EVERY = 10  # turns between those reminders
 NEIGHBOURS = 10  # tasks of each side a digest names next to the task
 UNFINISHED = "Unfinished, its next run goes on"  # the title of the report of a run that stopped unfinished
+FAILING_SECONDS = 3600.0  # a model whose runs stop twice in this time keeps failing: the Admin hears so once in it
 NOTES = 50  # the latest messages to a task, of those it reads in its digest
 NOTE_CHARS = 600  # of each
 TEND_CHECK_SECONDS = 30.0  # how often the hub looks whether something new calls for the gardener, once it may tend
@@ -338,6 +339,10 @@ class Crew:
         self._held_at = 0.0
         self._held_saved = 0.0
         self._tend_checked = 0.0  # when the hub last looked whether something new calls for the gardener
+        # Of each model of the gateway whose server failed runs of a freehand subforum: when they stopped, in the last
+        # FAILING_SECONDS, and when the Admin last heard of it.
+        self._failing: dict[str, list[float]] = {}
+        self._failing_told: dict[str, float] = {}
         # A lock per task for its report: one sent again while its first waits, such as on a slow board, gets its post.
         self._reports = threading.Lock()
         self._reporting: dict[int, threading.Lock] = {}
@@ -3829,6 +3834,8 @@ class Crew:
         }  # fmt: skip
         post_id = post(actor, report)
         self.said_evidence(post_id, data)
+        if stopped and data.get("failing"):
+            self.model_failing(str(data["failing"]), task)
         raised = any(item["post"] == post_id for item in self.board.inbox("admin"))  # such as a blocker to @admin
         if status != "assigned" and not raised:
             what = {"conclusion": "done", "blocker": "blocked", "finding": "failed"}[kind]
@@ -3836,6 +3843,22 @@ class Crew:
             self.board.raise_item("admin", {"done": "conclusion", "blocked": "blocker"}.get(what, "failed"), subject,
                                   stakes=2, post=post_id)  # fmt: skip
         return post_id, status
+
+    def model_failing(self, model: str, task: dict[str, Any]) -> None:
+        """Count a run of `task` that stopped as CERN's server of `model` failed its requests, while the gateway
+        answered; and tell the Admin of a model that keeps failing, once in FAILING_SECONDS.
+        """
+        now = time.time()
+        stops = [at for at in self._failing.get(model, []) if now - at < FAILING_SECONDS] + [now]
+        self._failing[model] = stops
+        if len(stops) < 2 or now - self._failing_told.get(model, 0.0) < FAILING_SECONDS:
+            return
+        self._failing_told[model] = now
+        subject = (
+            f"{model} keeps failing: {len(stops)} runs stopped in the last hour as CERN's server of the model failed "
+            f"their requests, the latest of task {task_ref(task['id'])}. Their agents go on with it in their next runs."
+        )
+        self.board.raise_item("admin", "crew", subject, stakes=2)
 
     def lacking_tools(self, name: str, given: Any, text: str) -> list[str]:
         """Return the tools that agent `name` lacks of those its blocked report names: in `given`, its tools field,

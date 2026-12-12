@@ -467,7 +467,6 @@ class Hub:
             "phase": board.get("phase") or "wide",
             "finding_checks": board.get("finding_checks") != "off",  # another agent checks each new finding
             "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
-            "seat": self.desk.mode() == "manual",  # its owner's Claude Code plays the Admin: the hub wakes none
             "freehand": self.crew.freehand,  # its Admin is one session, and it has no areas, graph or leaderboard
             "hold": self.hold(),  # the tasks the Admin holds new work for, and why
             # The tasks that hold work up while agents that could take it have nothing to do, and the agent-minutes
@@ -636,7 +635,6 @@ class Hub:
         return {
             **crew_options(self.config, self.crew.executor.supply()),
             "settings": json.loads(self.board.get("crew") or "null"),
-            "admin_mode": self.desk.mode(),
             "admin": {"models": admin.models, "effort": admin.effort, "efforts": admin.efforts} if admin else None,
             "offers": offers,
             "agents": agents,
@@ -1621,10 +1619,10 @@ class Hub:
         )
 
     def undesigned(self) -> bool:
-        """Return whether the hub's own Admin must still design the swarm before it hires: it has neither a design
-        nor a crew. A subforum opened with a manual Admin before keeps its design itself.
+        """Return whether the Admin must still design the swarm before it hires: it has neither a design nor a
+        crew.
         """
-        return self.desk.mode() == "headless" and not self.board.get("design") and not self.crew.agents()
+        return not self.board.get("design") and not self.crew.agents()
 
     def set_notes(self, actor: Actor, text: str) -> None:
         """Replace the Admin's notes for its next wake."""
@@ -1720,17 +1718,12 @@ class Hub:
         }  # fmt: skip
 
     def admin(self) -> dict[str, Any]:
-        """Return who plays the Admin, whether it is awake, its last wake and the briefing it would get now, with
-        the time it was made, until which an Admin played from Claude Code then marks its inbox read.
-        """
+        """Return whether the Admin is awake, its last wake and the briefing it would get now."""
         last = self.board.get("last_wake")
-        made = time.time()
         return {
-            "mode": self.desk.mode(),
             "awake": self.desk.awake,
             "last_wake": json.loads(last) if last else None,
             "briefing": briefing(self.crew),
-            "as_of": made,
         }
 
     def retire(self, actor: Actor, name: str, reason: str) -> None:
@@ -2925,15 +2918,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 raise Forbidden("Only the owner of the subforum wakes its Admin.")
             hub.desk.ask_wake(actor.name)
             return {"asked": True}
-        if parts == ["admin", "seat"]:  # its owner's Claude Code plays the Admin, by f9-ai mcp's swarm tool
-            if actor.rank != "user":
-                raise Forbidden("Only the owner of the subforum takes the Admin's seat, or gives it back.")
-            if not isinstance(data.get("take"), bool):
-                raise BoardError("Say take, true or false: whether your Claude Code plays the Admin.")
-            if data["take"] and board.get("status") not in ("running", "paused"):
-                raise BoardError(f"Subforum {board.forum} is {board.get('status')}: only a running one has an Admin.")
-            hub.desk.seat(actor.name, data["take"])
-            return {"seat": data["take"], "token": board.token("admin") if data["take"] else None}
         if parts == ["start"]:  # the Admin of a freehand subforum starts an agent on a task
             return hub.start_agent(actor, data)
         if parts in (["admin", "usage"], ["admin", "seen"]):  # what a freehand Admin's session used, and read
@@ -2944,10 +2928,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
                 return {"taken": True}
             hub.desk.seen(_ids(data.get("items"), "items"), float(data.get("until") or time.time()))
             return {"seen": True}
-        if parts == ["admin", "read"]:  # the Admin played from Claude Code read its briefing made at `until`
-            if actor.rank != "admin":
-                raise Forbidden("Only the Admin marks what came in for it as read.")
-            return {"read_until": hub.desk.mark_read(float(data.get("until") or time.time()))}
         if parts == ["stop"]:
             hub.powers.check(actor, "stop")
             hub.board.log("stop", actor.name, "swarm", str(data.get("reason") or "stopped by the Admin"))

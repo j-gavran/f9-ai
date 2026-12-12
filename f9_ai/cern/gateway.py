@@ -11,7 +11,7 @@ from typing import Any
 
 import openai
 
-from f9_ai.agents.model import ATTEMPTS, Reply, stream_reply
+from f9_ai.agents.model import Reply, stream_reply
 from f9_ai.log import logger
 
 GATEWAY = "https://aigw.cern.ch/v1"
@@ -21,10 +21,18 @@ UNREACHABLE = (
     "The CERN AI Gateway does not answer. Outside CERN it needs the eduVPN tunnel: see `f9-ai cern vpn status`. "
     "A session lasts 12 hours, then sign in again with `f9-ai cern vpn login`."
 )
+# Seconds before each new attempt at a request that a dropped connection, a busy gateway or a rate limit failed: a few
+# minutes in all, through which CERN's server of a model that drops some requests comes back.
+RETRY_SECONDS = (5, 15, 30, 60, 90)
+ANSWER_SECONDS = 15.0  # how long the look at whether the gateway itself answers waits
 
 
 class GatewayError(RuntimeError):
     """The gateway cannot be used: no key, no tunnel, or no answer."""
+
+
+class ModelFailing(GatewayError):
+    """The gateway answers, but one of its models fails every request: CERN's server of the model."""
 
 
 @dataclass
@@ -224,17 +232,35 @@ class CernClient:
     ) -> Reply:
         """Send `messages` and return the assembled reply, without thinking if not `think`, and with `max_tokens`
         output tokens at most instead of the client's. A dropped connection, a busy gateway or a rate limit is
-        tried again a few times, then the gateway is reported unreachable.
+        tried again for a few minutes, then reported: the gateway unreachable, or its model failing.
         """
         extra = self.spec.extra_body(self.effort, think) or None
         limit = min(max_tokens or self.max_tokens, self.max_tokens)
-        for attempt in range(1, ATTEMPTS):
+        for attempt, wait in enumerate(RETRY_SECONDS, 1):
             try:
                 return stream_reply(self._client, self.model, messages, tools, limit, extra)
             except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
-                logger.info(f"The gateway did not answer ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
-                time.sleep(5 * attempt)
+                logger.info(
+                    f"The gateway did not answer ({type(e).__name__}), retry {attempt}/{len(RETRY_SECONDS)} in {wait} s"
+                )
+                time.sleep(wait)
         try:
             return stream_reply(self._client, self.model, messages, tools, limit, extra)
-        except openai.APIConnectionError as e:
-            raise GatewayError(UNREACHABLE) from e
+        except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
+            raise self._failed(e) from e
+
+    def _failed(self, error: openai.APIError) -> GatewayError:
+        """Return the error of a request that failed every attempt, the last with `error`: of the gateway, when it
+        does not answer now either; else of the model, whose server at CERN fails while the gateway answers.
+        """
+        try:
+            self._client.with_options(timeout=ANSWER_SECONDS).models.list()
+        except openai.APIConnectionError:
+            return GatewayError(UNREACHABLE)
+        except openai.APIStatusError:
+            pass  # a refusal is an answer
+        attempts = len(RETRY_SECONDS) + 1
+        return ModelFailing(
+            f"The CERN AI Gateway answers, but its model {self.spec.name} failed {attempts} requests in a row "
+            f"({type(error).__name__}): CERN's server of the model is busy or down."
+        )

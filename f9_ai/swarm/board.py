@@ -2581,6 +2581,11 @@ class Board:
             "by_host": by_host,
         }
 
+    def spent_by(self, actor: str) -> float:
+        """Return the dollars that `actor` spent in this subforum, as the meters took them."""
+        row = self._one("SELECT SUM(usd) AS usd FROM usage WHERE forum = ? AND actor = ?", self.forum, actor)
+        return round(float((row or {}).get("usd") or 0.0), 4)
+
     def spent_by_forum(self) -> dict[str, dict[str, float]]:
         """Return the dollars and the GPU-hours of every subforum that spent any, as `spend` totals them: in two
         queries of the whole board, where `spend` takes three for each subforum.
