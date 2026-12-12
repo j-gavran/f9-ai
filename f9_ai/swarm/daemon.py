@@ -62,6 +62,7 @@ from f9_ai.swarm.board import (
     tool_name,
 )
 from f9_ai.swarm.cached import Cached
+from f9_ai.swarm.cds import SPECS as CDS_SPECS
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_ai.swarm.crew import capacity_of
@@ -223,6 +224,7 @@ class Swarm:
                 uses_docling=config.docling.enabled,
                 through_cern=self.through_cern,
                 through_indico=self.through_indico,
+                through_cds=self.through_cds,
                 indico=config.indico,
             )
             if folder
@@ -277,9 +279,9 @@ class Swarm:
         return agent.user if agent is not None else self.user(token)
 
     def relay_api(self, token: str, method: str, service: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Answer an agent's or a subagent's call to `service`, ATLAS Search, Indico or GitLab, as the user whose work
-        it does sees it: GET its tools, none when that user added no token; POST a call of one, made on that user's
-        runner, with their token, wherever the caller runs. A token serves its user's work alone.
+        """Answer an agent's or a subagent's call to `service`, ATLAS Search, Indico, GitLab or CDS, as the user whose
+        work it does sees it: GET its tools, none when that user added no token; POST a call of one, made on that
+        user's runner, with their token, wherever the caller runs. A token serves its user's work alone.
         """
         if service not in SERVICES:
             raise NotFound(f"No service {service}: {', '.join(SERVICES)}.")
@@ -292,6 +294,8 @@ class Swarm:
         found = data.get("arguments")
         arguments = found if isinstance(found, dict) else {}
         timeout = max(self.config.atlas.timeout, self.config.indico.timeout, self.config.gitlab.timeout)
+        if service == "cds":  # a sign-in first, of two requests, when its session has none
+            timeout = 3 * self.config.cds.timeout
         status, output = self.pool.through_tool(user, service, name, arguments, timeout)
         if status != "done":
             raise BoardError(output)
@@ -307,6 +311,8 @@ class Swarm:
             return {name: [text, schema] for name, (text, schema) in INDICO_SPECS.items()}
         if service == "gitlab":
             return {name: [text, schema] for name, (text, schema) in GITLAB_SPECS.items()}
+        if service == "cds":
+            return {name: [text, schema] for name, (text, schema) in CDS_SPECS.items()}
         when, tools = self._atlas_specs
         if tools and time.time() - when < SPECS_SECONDS:
             return tools
@@ -1898,6 +1904,19 @@ class Swarm:
         status, output, body = self.pool.through_indico(url, user, FETCH_SECONDS)
         if status != "done":
             raise KnowledgeError(output if output.startswith("Indico protects") else f"Indico protects {url}: {output}")
+        found = json.loads(output)
+        return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
+
+    def through_cds(self, url: str, user: str) -> Page:
+        """Return `url`, a page or a file of CDS, as the runner of `user` fetched it, signed in to CDS with the ticket
+        of their CERN account, for the knowledge base: the daemon holds nobody's ticket. Of CDS alone.
+        """
+        address = f"https://{url[len('http://') :]}" if url.startswith("http://") else url  # as records name files
+        if not self.config.cds.owns(address):
+            raise KnowledgeError(f"{url} is no address of CDS: a runner signs in to CDS alone for the base.")
+        status, output, body = self.pool.through_cds(address, user, FETCH_SECONDS + 3 * self.config.cds.timeout)
+        if status != "done":
+            raise KnowledgeError(output if output.startswith("CDS restricts") else f"CDS restricts {url}: {output}")
         found = json.loads(output)
         return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
 

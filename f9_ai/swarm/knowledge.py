@@ -974,6 +974,7 @@ class Knowledge:
         uses_docling: bool = False,
         through_cern: Callable[[str], Page] | None = None,
         through_indico: Callable[[str, str], Page] | None = None,
+        through_cds: Callable[[str, str], Page] | None = None,
         indico: IndicoConfig | None = None,
     ) -> None:
         self.folder = _folder(folder)
@@ -987,6 +988,9 @@ class Knowledge:
         self.through_cern = through_cern
         # A page or a file that Indico protects, fetched on the runner of the user who adds it, with their token.
         self.through_indico = through_indico
+        # A record of CDS that CDS restricts, such as an internal note of ATLAS, and its files, fetched on the runner of
+        # the user who adds it, signed in to CDS with their CERN login.
+        self.through_cds = through_cds
         self.indico = indico  # the Indico whose events' addresses add every talk of them
         self.imports: dict[str, threading.Thread] = {}  # the events of Indico whose talks are being added, by number
         self._lock = WatchedRLock("the knowledge base")  # the log names a long hold of it, or a long wait
@@ -1114,7 +1118,7 @@ class Knowledge:
         elif (record := INSPIRE_LINK.match(source)) is not None:
             found = self._inspire(record.group(1))
         elif (record := CDS_LINK.match(source)) is not None:
-            found = self._cds(record.group(1))
+            found = self._cds(record.group(1), (self.owner_of(forum) if forum and self.owner_of else "") or who)
         elif self.indico is not None and (event := event_of(self.indico, source)) is not None:
             return self.add_event(event, who, forum, topics or [])
         elif source.startswith(("http://", "https://")):
@@ -1417,14 +1421,39 @@ class Knowledge:
         link = f"https://inspirehep.net/literature/{record}"
         return self._paper_of(found, link, lambda: self._first_pdf(found["pdfs"]) or self._cds_pdf(found["cds"]))
 
-    def _cds(self, record: str) -> tuple[dict[str, Any], dict[str, bytes]]:
+    def _cds(self, record: str, user: str = "") -> tuple[dict[str, Any], dict[str, bytes]]:
         """Return the meta and the files of CDS record `record`, by CDS's OAI-PMH, as its website and its files are
         behind a bot check: its arXiv paper, with its TeX, when it names one; else its DOI's document; else the
-        record, with its PDF from INSPIRE's copy, or from CDS through a runner's tunnel to CERN.
+        record, with its PDF from INSPIRE's copy, or from CDS through a runner's tunnel to CERN. A record that CDS
+        restricts, which OAI-PMH does not know, such as an internal note of ATLAS, comes as `user` sees it, with its
+        PDF, through their runner, signed in to CDS with their CERN login.
         """
-        found = self._cds_record(record)
         link = f"https://cds.cern.ch/record/{record}"
+        try:
+            found = self._cds_record(record)
+        except KnowledgeError as e:
+            if self.through_cds is None or not str(e).startswith("CDS has no record"):
+                raise
+            found = cds_record(self.through_cds(f"{link}/export/xm?ln=en", user).body)
+            if not found["title"]:
+                raise KnowledgeError(f"CDS has no record {record} that {user or 'its user'} may see.") from None
+            return self._paper_of(found, link, lambda: self._restricted_pdf(found["pdfs"], user))
         return self._paper_of(found, link, lambda: self._inspire_pdf(found["report"]) or self._cds_pdf(record, found))
+
+    def _restricted_pdf(self, urls: list[str], user: str) -> bytes | None:
+        """Return the first PDF of `urls`, files of a record that CDS restricts, as `user` sees them, through their
+        runner: None when none is a PDF they may read.
+        """
+        if self.through_cds is None:
+            return None
+        for url in urls:
+            try:
+                page = self.through_cds(url, user)
+            except KnowledgeError:
+                continue
+            if page.body[:5] == b"%PDF-":
+                return page.body
+        return None
 
     def _cds_record(self, record: str) -> dict[str, Any]:
         """Return what CDS record `record` says of its work, see `cds_record`: a busy OAI-PMH, which answers HTTP 503

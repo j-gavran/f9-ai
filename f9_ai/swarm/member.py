@@ -71,14 +71,15 @@ def preamble(
     code: bool = False,
     indico: list[str] | None = None,
     gitlab: list[str] | None = None,
+    cds: list[str] | None = None,
     freehand: bool = False,
 ) -> str:
     """Return who the agent is in the swarm, with its skills, the rules of the board, and the digest it starts from;
     and when it runs commands, its `scratch` directory; with a rule on the knowledge base when the swarm has one
     (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has `atlas`, its tools, on
-    CERN's Indico when it has `indico`, its tools, and on CERN's GitLab when it has `gitlab`, its tools. In a
-    `freehand` subforum, the agent has no role, as the task the Admin writes says what it does: the Admin starts
-    every agent, and reads what blocks one in its report.
+    CERN's Indico when it has `indico`, its tools, on CERN's GitLab when it has `gitlab`, its tools, and on CERN's
+    CDS when it has `cds`, its tools. In a `freehand` subforum, the agent has no role, as the task the Admin writes
+    says what it does: the Admin starts every agent, and reads what blocks one in its report.
     """
     budget = budget or {"tokens": spec.task_tokens, "minutes": spec.task_minutes}
     purpose = f"\n\n{spec.prompt}" if spec.prompt and not freehand else ""
@@ -130,6 +131,15 @@ def preamble(
             "merge requests and their diffs, issues, CI pipelines and their job logs, files, commits, and search; a "
             "project by its path, such as atlas/athena, or its address. Cite what you read by its address. You "
             "cannot post, comment or approve there: what you find goes in your posts and your report."
+        )
+    if cds:
+        more.append(
+            f"You can read CERN's CDS with {', '.join(cds)}, as the owner of this subforum sees it, ATLAS's internal "
+            "notes too: papers, conference and public notes, theses, and internal notes such as the supporting notes "
+            "of analyses, with their PDFs. For an analysis's documentation, search it there: cds_search by words or "
+            "report number, cds_record for a record's details and files, cds_read for a file, such as a note's PDF, "
+            "as text. Cite a record by its address. Internal notes are for ATLAS's members, and every user of the swarm "
+            "reads your posts: quote only what your result needs."
         )
     reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
     if freehand:
@@ -625,17 +635,18 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     scratch = Path(os.environ.get("TMPDIR") or scratch_of(directory, task_id))
     budget = task.get("budget")  # what the hub enforces; a hub before it said so leaves the role's
     model = config.model(model_name)
-    # ATLAS Search, Indico and GitLab as the owner of its subforum sees them, on their runner with their token, if
-    # they added one: whatever runner runs this task.
-    reads, indico, gitlab = relayed(client)
+    # ATLAS Search, Indico, GitLab and CDS as the owner of its subforum sees them, on their runner with their token,
+    # if they added one: whatever runner runs this task.
+    reads, indico, gitlab, cds = relayed(client)
     names = list(reads.specs) if reads is not None else []
     meetings = list(indico.specs) if indico is not None else []
     merges = list(gitlab.specs) if gitlab is not None else []
+    records = list(cds.specs) if cds is not None else []
     knows = bool(config.swarm.knowledge_dir)
     code = bool(config.swarm.code_dir)
     instructions = preamble(
         agent, spec, skills, digest, scratch, budget, names, knowledge=knows, code=code, indico=meetings,
-        gitlab=merges, freehand=bool(task.get("freehand")),
+        gitlab=merges, cds=records, freehand=bool(task.get("freehand")),
     )  # fmt: skip
     prompt = system_prompt(workdir, spec.mode, instructions, FINISHING)
     store = RunStore(directory / "runs")
@@ -647,7 +658,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     committed = changes.for_report
     tools = SwarmTools(
         workdir, spec.mode, config.tools, client, task, before_report=committed, before_post=changes.for_post,
-        atlas=reads, indico=indico, gitlab=gitlab,
+        atlas=reads, indico=indico, gitlab=gitlab, cds=cds,
     )  # fmt: skip
     settings = dataclasses.replace(config.agent, max_turns=max_turns(task, spec), mode=spec.mode)
     beat = heartbeat(client, task, model_name)
@@ -663,6 +674,7 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
                 *(reads.specs if reads else {}),
                 *(indico.specs if indico else {}),
                 *(gitlab.specs if gitlab else {}),
+                *(cds.specs if cds else {}),
             ]
             final = claude_session(
                 claude, model, effort, directory, client, task, run, store, beat, prompt, branch, scratch, services

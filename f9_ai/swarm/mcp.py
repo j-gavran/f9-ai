@@ -387,12 +387,13 @@ def main(argv: list[str]) -> int:
 
 def sources_of(client: Any) -> ResourceTools:
     """Return the shared sources of a user's subagent, through `client` with its token: the knowledge base, arXiv and
-    the code base, and ATLAS Search, Indico and GitLab as its user sees them, on their runner, with their token.
+    the code base, and ATLAS Search, Indico, GitLab and CDS as its user sees them, on their runner, with their token.
     """
-    reads, indico, gitlab = relayed(client)
+    reads, indico, gitlab, cds = relayed(client)
     sources = ResourceTools(Path.cwd(), "none", ToolsConfig(), client, reads)
     sources.indico = indico
     sources.gitlab = gitlab
+    sources.cds = cds
     sources.paths = True  # its Claude session reads the base's files where they are
     return sources
 
@@ -407,8 +408,10 @@ def tools_of(directory: Path, which: list[str], client: Any) -> SwarmTools | Adm
         return FreehandTools(client)
     task = client.get(f"/api/tasks/{int(which[0])}")
     checkout = Path(client.get("/api/state")["workdir"])
-    reads, indico, gitlab = relayed(client)  # as the owner of its subforum sees them, on their runner, with their token
-    tools = SwarmTools(checkout, "none", ToolsConfig(), client, task, atlas=reads, indico=indico, gitlab=gitlab)
+    reads, indico, gitlab, cds = relayed(client)  # as the owner of its subforum sees them, on their runner
+    tools = SwarmTools(
+        checkout, "none", ToolsConfig(), client, task, atlas=reads, indico=indico, gitlab=gitlab, cds=cds
+    )
     tools.paths = True  # its Claude session reads the base's files where they are
     if len(which) == 3:
         changes = Changes(checkout, directory, task, client.get("/api/me")["name"], Path(which[1]), which[2])

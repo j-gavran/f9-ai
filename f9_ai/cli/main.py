@@ -36,6 +36,7 @@ from f9_ai.gitlab import gitlab_tools
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.allocations import taken_out, why_out
 from f9_ai.swarm.board import client_name
+from f9_ai.swarm.cds import cds_tools
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.copies import CopyError
 from f9_ai.swarm.endpoint import EndpointClient, endpoint_of
@@ -315,6 +316,7 @@ def execute(
     )
     tools.indico = indico_tools(config.indico, config.cern.private())  # yours, with your own token
     tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # yours too, read only
+    tools.cds = cds_tools(config.cds, config.cern)  # yours, with the ticket of your CERN account
     logger.info(f"run {run.id}  host={run.host}  model={run.model}  mode={run.mode}  workdir={run.workdir}")
     return Agent(run, client, tools, store, settings).execute()
 
@@ -499,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
         tools = AssistantTools(config, path.resolve(), client, atlas_tools(config), workdir)
         tools.indico = indico_tools(config.indico, config.cern.private())  # your own Indico API token
         tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # your own GitLab token, read only
+        tools.cds = cds_tools(config.cds, config.cern)  # the ticket of your own CERN account
         server = BoardServer(tools)
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page

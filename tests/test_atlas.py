@@ -226,9 +226,9 @@ def test_relayed_tools_are_those_the_daemon_gives_and_their_errors_the_services(
         return {"text": "8 records"}
 
     client = SimpleNamespace(get=get, post=post)
-    reads, indico, gitlab = relayed(client)
+    reads, indico, gitlab, cds = relayed(client)
     assert indico is None  # the daemon did not answer: the agent goes on without it
-    assert gitlab is None  # no tools: its user added no GitLab token
+    assert gitlab is None and cds is None  # no tools: its user added no GitLab token, nor their CERN login
     assert reads is not None and reads.specs == {"aos_search": ("Search ATLAS.", {"type": "object", "properties": {}})}
     assert reads.call("aos_search", {"query": "ttH"}) == "8 records"
     assert posted == [("/api/relay/atlas", {"name": "aos_search", "arguments": {"query": "ttH"}})]
@@ -269,11 +269,15 @@ def test_the_daemons_hubs_never_call_a_service_with_the_daemons_token(config_fil
     hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)})
     try:
         owned(hub, tmp_path, server)  # the user the hub runs as has a token
+        assert hub.own_service("cds") is None  # but no ticket of their CERN account
+        hub.config.cds.ticket_path(hub.config.cern.private()).write_bytes(b"a ticket")
+        assert hub.own_service("cds") is not None  # on a swarm of your own: with your ticket
         assert list(route(hub, Actor("worker-1", "member"), "GET", "/api/relay/atlas", {}, {})["tools"]) == [
             "aos_describe", "aos_search",
         ]  # fmt: skip  # on a swarm of your own: with your token, as before
         monkeypatch.setattr(hub.crew.executor, "atlas", lambda: True)  # the daemon's hub: the daemon answers itself
         assert hub.own_service("atlas") is None and hub.own_service("indico") is None
+        assert hub.own_service("cds") is None
         assert route(hub, Actor("worker-1", "member"), "GET", "/api/relay/atlas", {}, {}) == {"tools": {}}
         with pytest.raises(BoardError, match="No atlas here: its user added no token"):
             route(hub, Actor("worker-1", "member"), "POST", "/api/relay/atlas", {}, {"name": "aos_search"})

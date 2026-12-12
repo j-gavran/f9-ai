@@ -48,7 +48,8 @@ of the base first, which `knowledge_topics` lists), authors and year, corrects w
 `knowledge_tag`, and removes what the user added with `knowledge_remove`, ATLAS Search when
 the user added it, Indico, protected events too, with `indico_search`, `indico_category`, `indico_event` and
 `indico_read` when they added their Indico API token, GitLab, read only, with the `gitlab_` tools (merge requests
-and their diffs, issues, CI pipelines and job logs, files, commits, and search) when they added a GitLab token, and
+and their diffs, issues, CI pipelines and job logs, files, commits, and search) when they added a GitLab token, CDS,
+ATLAS's internal notes too, with `cds_search`, `cds_record` and `cds_read` when they added their CERN login, and
 agents on F9 AI's models that you start in the
 background, side by side, and wait for: they come from everything pledged to F9 AI, in the user's fair share, as a
 board's agents do. An agent with files works on its own copy of the folder; once it is done, what it changed goes
@@ -78,7 +79,8 @@ From this session you may:
 The first time, the user runs `f9-ai login` in their own terminal (it needs no password: their Kerberos ticket
 does): it signs them in, asks what they pledge, whether their agents read ATLAS Search, ATLAS's knowledge base
 for ATLAS members, with a token they mint, for their Indico API token, from https://indico.cern.ch/user/tokens/,
-and for a GitLab token, made with Generate legacy token and the scope read_api alone, which reads alone, and
+for a GitLab token, made with Generate legacy token and the scope read_api alone, which reads alone, and for
+their CERN login for CDS, a Kerberos ticket that kinit asks their CERN password for, in their terminal, and
 starts their runner. `f9-ai board` prints their link to the
 website, which signs them in: give it to them, never to anyone else.
 

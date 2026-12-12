@@ -16,6 +16,7 @@ from f9_ai.gitlab import gitlab_tools
 from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
 from f9_ai.swarm.admin import AdminTools
 from f9_ai.swarm.board import ADMIN_SERVER
+from f9_ai.swarm.cds import cds_tools
 from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.indico import indico_tools
 from f9_ai.swarm.mcp import BoardServer, ToolSet
@@ -36,6 +37,7 @@ UPFRONT = {"anthropic/alwaysLoad": True}  # the mark of a tool that a Claude ses
 YOURS = "f9-ai"  # the server of `f9-ai mcp` in your own Claude Code, as the docs add it, and a Claude subagent's
 BOARD = "swarm"  # the board's server in the session of a Claude agent of a subforum, as member.py names it
 NO_GITLAB = "  GitLab's tools are not listed: you added no GitLab token at f9-ai login.\n"
+NO_CDS = "  CDS's tools are not listed: you added no CERN login at f9-ai login.\n"
 Tools = dict[str, dict[str, Any]]  # tools by name: each one's definition, as its model or client gets it
 Group = tuple[str, Tools, str]  # who has the tools, the tools, and what a client reads of them at a session's start
 
@@ -72,9 +74,9 @@ def files_of(mode: str) -> Tools:
     return definitions({name: TOOL_SPECS[name] for name in MODE_TOOLS[mode]})
 
 
-def groups_of(atlas: Tools, indico: Tools, gitlab: Tools) -> list[Group]:
-    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`, Indico's `indico` and
-    GitLab's `gitlab`.
+def groups_of(atlas: Tools, indico: Tools, gitlab: Tools, cds: Tools) -> list[Group]:
+    """Return the tools of the agents in groups, by who has them, with ATLAS Search's `atlas`, Indico's `indico`,
+    GitLab's `gitlab` and CDS's `cds`.
     """
     modes: list[str] = []
     before: set[str] = set()
@@ -107,12 +109,14 @@ def groups_of(atlas: Tools, indico: Tools, gitlab: Tools) -> list[Group]:
         groups.append(
             ("GitLab, read only: the agents and subagents of a user who added their GitLab token", gitlab, "")
         )
+    if cds:
+        groups.append(("CDS: the agents and subagents of a user who added their CERN login", cds, ""))
     return groups
 
 
-def carried(atlas: Tools, indico: Tools, gitlab: Tools) -> list[tuple[str, Tools]]:
-    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas`, Indico's `indico` and
-    GitLab's `gitlab`: who, and its tools.
+def carried(atlas: Tools, indico: Tools, gitlab: Tools, cds: Tools) -> list[tuple[str, Tools]]:
+    """Return what each kind of agent carries with each request, with ATLAS Search's `atlas`, Indico's `indico`,
+    GitLab's `gitlab` and CDS's `cds`: who, and its tools.
     """
     found = [(f"file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
     for kind in REPORTS:
@@ -128,6 +132,8 @@ def carried(atlas: Tools, indico: Tools, gitlab: Tools) -> list[tuple[str, Tools
         found.append(("Indico, besides, for a user who added their API token", indico))
     if gitlab:
         found.append(("GitLab, besides, for a user who added their token", gitlab))
+    if cds:
+        found.append(("CDS, besides, for a user who added their CERN login", cds))
     return found
 
 
@@ -232,7 +238,9 @@ def main(args: argparse.Namespace, config: Config) -> int:
     gitlab = {
         name: tool_schema(name, text, schema) for name, (text, schema) in (reviews.specs if reviews else {}).items()
     }
-    groups = groups_of(atlas, indico, gitlab)
+    found = cds_tools(config.cds, config.cern)  # with the ticket of your CERN account alone
+    cds = {name: tool_schema(name, text, schema) for name, (text, schema) in (found.specs if found else {}).items()}
+    groups = groups_of(atlas, indico, gitlab, cds)
     if args.names or args.full:
         return whole(groups, args.names)
     intro = (
@@ -241,7 +249,7 @@ def main(args: argparse.Namespace, config: Config) -> int:
     )
     sys.stdout.write(f"The tools of F9 AI's agents\n\n{textwrap.fill(intro, WIDTH)}\n\n")
     rows: list[tuple[str, int, int, int | None]] = [
-        (who, len(found), size(found), None) for who, found in carried(atlas, indico, gitlab)
+        (who, len(tools), size(tools), None) for who, tools in carried(atlas, indico, gitlab, cds)
     ]
     table("What each agent carries", rows)
     if not atlas:
@@ -252,6 +260,8 @@ def main(args: argparse.Namespace, config: Config) -> int:
         sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-ai login.\n")
     if not gitlab:
         sys.stdout.write(NO_GITLAB)
+    if not cds:
+        sys.stdout.write(NO_CDS)
     catalog(groups)
     return 0
 
@@ -281,6 +291,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
     yours_tools = AssistantTools(config, config_path(args.config), nobody, reads, folder)
     yours_tools.indico = sees  # f9-ai mcp lists them when you added a token, as it does
     yours_tools.gitlab = reviews
+    yours_tools.cds = cds_tools(config.cds, config.cern)  # with the ticket of your CERN account
     sources_tools = ResourceTools(folder, "none", ToolsConfig(), nobody)
     admin_tools = AdminTools(nobody)
     groups: list[Group] = [
@@ -338,5 +349,7 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         sys.stdout.write("  Indico's tools are not listed: you added no Indico API token at f9-ai login.\n")
     if reviews is None:
         sys.stdout.write(NO_GITLAB)
+    if yours_tools.cds is None:
+        sys.stdout.write(NO_CDS)
     catalog(groups, upfront=True)
     return 0
