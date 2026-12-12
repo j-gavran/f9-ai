@@ -478,6 +478,17 @@ def test_its_owner_has_its_waiting_admin_look_at_once_and_starts_a_session_when_
     assert free.desk.awake and free.board.inbox("admin") == []  # a session starts now, with no item for it
 
 
+def test_its_inbox_page_shows_the_first_message_of_a_session_that_starts_now_and_marks_nothing_read(free):
+    task = start(free)
+    free.crew.schedule()
+    agent = free.board.get_task(task)["assignee"]
+    route(free, Actor(agent, "member"), "POST", "/api/messages", {}, {"to": "admin", "body": "Batch 3 is NaN."})
+    shown = route(free, Actor("viewer", "viewer"), "GET", "/api/admin", {}, {})["briefing"]
+    assert shown.startswith("# Goal\nFind the NaN\n\n# The pool\nThe models you may start agents on:\n")
+    assert shown.endswith(f"# What came in for you\n[message] #1 from {agent}: Batch 3 is NaN.\nBatch 3 is NaN.")
+    assert [item["kind"] for item in free.desk.news()["items"]] == ["message"]  # still for the session's wait
+
+
 def test_a_new_session_starts_only_for_what_comes_in_after_one_that_ended_well_and_never_past_the_cap(free):
     desk = free.desk
     assert isinstance(desk, FreehandDesk) and desk.due([])  # the first, at once
@@ -575,7 +586,7 @@ def test_the_admin_names_each_agent_which_has_no_role_and_every_skill_but_the_ad
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_inbox_page_says_whether_a_freehand_admin_waits_for_what_comes_in_or_works(tmp_path):
+def test_the_inbox_page_says_whether_a_freehand_admin_waits_or_works_and_what_a_new_session_reads(tmp_path):
     page = SITE.read_text()
     at = page.index("async function viewInbox() {")
     script = tmp_path / "inbox.js"
@@ -587,8 +598,8 @@ def test_the_inbox_page_says_whether_a_freehand_admin_waits_for_what_comes_in_or
                 "const ago = () => 'now'; const linkify = esc; const markdown = esc; const kept = () => '';",
                 "let state = {freehand: true}; let admin = null;",
                 "const api = async (path) => path === '/api/inbox' ? [] : admin;",
-                "const shown = async (found) => { admin = {last_wake: null, briefing: '', ...found}; "
-                "return (await viewInbox()).split('<div class=\"meta\">')[1].split('</div>')[0]; };",
+                "const shown = async (found) => { admin = {last_wake: null, briefing: '# Goal', ...found}; "
+                "return viewInbox(); };",
                 "(async () => {",
                 "  const waits = await shown({awake: true, waits: true});",
                 "  const works = await shown({awake: true, waits: false});",
@@ -601,7 +612,14 @@ def test_the_inbox_page_says_whether_a_freehand_admin_waits_for_what_comes_in_or
         )
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
-    found = json.loads(done.stdout)
+    pages = json.loads(done.stdout)
+    found = {name: html.split('<div class="meta">')[1].split("</div>")[0] for name, html in pages.items()}
+    reads = {name: html.split('<summary class="meta">')[1].split("</summary>")[0] for name, html in pages.items()}
+    assert reads == {
+        "waits": "What a session that starts now reads first", "works": "What a session that starts now reads first",
+        "ended": "What a session that starts now reads first", "classic": "What it reads when it wakes",
+    }  # fmt: skip
+    assert '<pre class="body mono"># Goal</pre>' in pages["waits"]  # as /api/admin gives it
     session = "One Claude session for the run, which the hub starts again when something new comes in after it ended"
     assert found["waits"] == f"{session}, <b>waiting</b> for what comes in. None of its sessions has ended yet."
     assert found["works"] == f"{session}, <b>awake now</b>. None of its sessions has ended yet."

@@ -121,7 +121,8 @@ session that failed, the hub tries again a minute later, then twice as late each
 never past the cap of dollars. Stopping the swarm ends the session.
 
 Most of the time, the session waits in `wait` for what comes in. The Inbox page then says the Admin is **waiting**,
-and the front page marks it awake only while it works. Its owner's **Wake the Admin now** has it look at once:
+and the front page marks it awake only while it works. Under **What a session that starts now reads first**, the
+Inbox page shows the first message a new session would get. Its owner's **Wake the Admin now** has it look at once:
 
 - **While it waits:** its `wait` ends at once, with what came in and a line saying that the owner asks it to look
   now.

@@ -1334,6 +1334,10 @@ class AdminDesk:
         """Return whether the Admin waits now, within a session that runs, for what comes in: a wake never does."""
         return False
 
+    def briefing_now(self) -> str:
+        """Return what the Admin reads first if it wakes now: its briefing."""
+        return briefing(self.crew)
+
     def waiting(self) -> list[dict[str, Any]]:
         """Return the inbox items that came in since the last wake that ended well."""
         handled = float(self.board.get("admin_handled", "0"))
@@ -1466,7 +1470,7 @@ class AdminDesk:
         """Return what a wake on `model` does: the briefing, its model and effort, and at most what is left of the
         budget, or the cap of a run when that is less.
         """
-        text = briefing(self.crew)
+        text = self.briefing_now()
         budget = self.config.claude.run_usd  # 0: no cap of its own
         cap = float(self.board.get("budget_usd", "0"))  # 0 for none
         if cap > 0:  # what is left of it, at most

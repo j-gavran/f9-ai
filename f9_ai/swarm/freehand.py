@@ -249,16 +249,22 @@ class FreehandDesk(AdminDesk):
         dollars, none without a cap, and how full its context gets before Claude Code compacts it.
         """
         self._briefed = time.time()  # what came in until now is in the briefing; wait gives what comes after
-        waiting = [self.told(item) for item in sorted(self.waiting(), key=lambda item: item["id"])]
         effort = (self.role.effort_of(model.name) if self.role is not None else None) or model.effort
         cap = float(self.board.get("budget_usd", "0"))
         budget = max(cap - self.board.spend()["usd"], 0.01) if cap > 0 else 0.0
-        again = self.board.event_time("wake") > 0  # an earlier session of the run started
         return {
-            "briefing": briefing(self.crew, self.meter(), again, waiting), "model": model.name, "effort": effort,
+            "briefing": self.briefing_now(), "model": model.name, "effort": effort,
             "budget": budget, "config": str(self.crew.config_file), "freehand": True,
             "compact_tokens": int(self.board.get("compact_tokens") or self.settings.compact_tokens),
         }  # fmt: skip
+
+    def briefing_now(self) -> str:
+        """Return the first message of a session that starts now: the goal, the pool and the caps; after an earlier
+        session, where the run stands; and what came in for it and waits. It marks nothing read.
+        """
+        waiting = [self.told(item) for item in sorted(self.waiting(), key=lambda item: item["id"])]
+        again = self.board.event_time("wake") > 0  # an earlier session of the run started
+        return briefing(self.crew, self.meter(), again, waiting)
 
     def handled(self, started: float) -> None:
         """Close what came in before the briefing of the session that ended well, which showed it; what came after

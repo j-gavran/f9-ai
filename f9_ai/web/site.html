@@ -671,7 +671,7 @@ async function viewInbox() {
   const who = `${kind}${now}. ${woke}`;
   return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
-    <details ${kept("briefing")}><summary class="meta">What it reads when it wakes</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
+    <details ${kept("briefing")}><summary class="meta">${state.freehand ? "What a session that starts now reads first" : "What it reads when it wakes"}</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
     <div class="label" style="margin:6px 0">Waiting for a decision &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
 }
 

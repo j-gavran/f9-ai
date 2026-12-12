@@ -38,7 +38,7 @@ from f9_ai.compute.hosts import Host, HostState, HostUnavailable, LocalModel, ho
 from f9_ai.config import Config, check_effort, config_path, load_config, parse_crew
 from f9_ai.gitlab import GitLabError, gitlab_tools
 from f9_ai.log import logger, setup_logging
-from f9_ai.swarm.admin import URGENT, AdminDesk, briefing
+from f9_ai.swarm.admin import URGENT, AdminDesk
 from f9_ai.swarm.board import (
     ADMIN_TYPES,
     MEMBER_TYPES,
@@ -1724,7 +1724,7 @@ class Hub:
             "awake": self.desk.awake,
             "waits": self.desk.waits,  # a freehand session that waits for what comes in
             "last_wake": json.loads(last) if last else None,
-            "briefing": briefing(self.crew),
+            "briefing": self.desk.briefing_now(),  # of a freehand subforum, the first message of a new session
         }
 
     def retire(self, actor: Actor, name: str, reason: str) -> None:
