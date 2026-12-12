@@ -528,7 +528,7 @@ WORKSHOP = {
         {
             "title": "Tracking", "url": f"{IML}/contributions/2/", "startDate": None, "speakers": [],
             "primaryauthors": [{"first_name": "Cy", "last_name": "Poe"}],
-            "folders": [{"attachments": [attached("tracks.pptx", PPTX, "2")]}],
+            "folders": [{"attachments": [attached("tracks.pptx", PPTX, "2"), attached("eff.png", "image/png", "2")]}],
         },
         {"title": "An abstract alone", "url": f"{IML}/contributions/3/", "description": "<p>We do things.</p>", "folders": []},
         {
@@ -542,6 +542,10 @@ WORKSHOP = {
             "folders": [{"attachments": [attached("a.pdf", folder="7"), attached("b.PDF", "", folder="7")]}],
         },
         {"title": "The same slides", "folders": [{"attachments": [attached("jets.pdf")]}]},
+        {
+            "title": "Plots alone", "url": f"{IML}/contributions/9/",
+            "folders": [{"attachments": [attached("rate.PNG", "", "9"), attached("photo", "image/jpeg", "9")]}],
+        },
     ],
 }  # fmt: skip
 
@@ -556,11 +560,12 @@ def test_an_events_talks_come_with_their_titles_speakers_and_days():
         {"url": f"{IML}/contributions/3/", "title": "An abstract alone", "authors": [], "affiliations": [], **day},
         {"url": f"{IML}/attachments/7/a.pdf", "title": "Two notes (a.pdf)", "authors": [], "affiliations": [], **day},
         {"url": f"{IML}/attachments/7/b.PDF", "title": "Two notes (b.PDF)", "authors": [], "affiliations": [], **day},
-    ]  # fmt: skip  # its PDFs, else its other files, else its page; a file of two talks, once; its speakers' affiliations
+    ]  # fmt: skip  # its PDFs, else its other files but images, else its page; a file of two talks, once; its speakers' affiliations
     assert left == [
         "Nothing to read: no file and no abstract",
         "Quantized nets (CANCELLED): cancelled",
         "[Canceled] Diffusion: cancelled",
+        "Plots alone: no file and no abstract",  # an image alone, a plot or a photo, is no material
     ]
     files, without = talks_of(WORKSHOP, pages=False)  # files alone: a talk's page is no material
     assert files == [item for item in items if item["title"] != "An abstract alone"]
@@ -589,7 +594,7 @@ def test_the_address_of_an_event_adds_every_talk_in_the_background(kb, web):  # 
     found = kb.add(f"{IML}/timetable/#20261110", "kb-ingester-1", forum="weekly")
     assert found == {
         "import": {
-            "event": "1691500", "title": "Inter-experimental ML workshop", "url": f"{IML}/", "talks": 8, "adding": 4,
+            "event": "1691500", "title": "Inter-experimental ML workshop", "url": f"{IML}/", "talks": 9, "adding": 4,
             "there": 1, "left_out": talks_of(WORKSHOP)[1],
         }
     }  # fmt: skip
@@ -606,7 +611,7 @@ def test_the_address_of_an_event_adds_every_talk_in_the_background(kb, web):  # 
     assert (tracks["title"], tracks["authors"], tracks["date"], tracks["year"]) == (
         "Tracking", ["Cy Poe"], "2026-11-09", "2026"
     )  # fmt: skip
-    assert "Adding 4 file(s) of the 8 talks of Inter-experimental ML workshop 1691500 in the background" in (
+    assert "Adding 4 file(s) of the 9 talks of Inter-experimental ML workshop 1691500 in the background" in (
         knowledge_module.import_said(found["import"])
     )
     said = knowledge_module.import_said(found["import"])
