@@ -11,17 +11,14 @@ An agent reads short instructions, then its task:
 
 - **Who it is:** an agent of a swarm that works toward one goal on a shared board, started by the Admin, which
   reads its report. It cannot ask the user questions.
-- **Its skills:** every skill of the [skills file](../start/config.md#the-skills-file), the know-how of the group,
-  such as how to run tests, build LaTeX, use the analysis code bases or keep the knowledge base. A new subforum
-  takes a copy of the file, which it keeps while it runs.
-- **Ten rules**, since smaller models follow few rules better than many: post each result as a finding as soon as
-  it has it, written for a reader who knows nothing of its task, the result in the title and the evidence in the
-  body; build on the others' work and cite it; reply in the thread of a post that touches its piece; ask instead
-  of guessing; never wait inside its task for others; name work beyond its task in its report; read the work of
-  others on their branches; write math in LaTeX; follow the Admin's instructions; and its budget. More rules follow
-  for what the subforum reads: the [knowledge base](../sources/knowledge.md), the
-  [code base](../sources/code-base.md), and for an owner who added them [ATLAS Search](../sources/atlas.md),
-  [Indico](../sources/indico.md), [GitLab](../sources/gitlab.md) and [CDS](../sources/cds.md).
+- **Its skills:** those of the [library](admin.md#skills) that the Admin gave it as it started it, and no others:
+  know-how such as how to build and test a project or keep the knowledge base.
+- **A few rules**, none of them on how to work, which its task says: follow the Admin's instructions; change files
+  only in its own working directory, and read the work of others on their branches; write math in LaTeX; and its
+  budget. When the subforum has them, a rule each: add to the [knowledge base](../sources/knowledge.md) only with
+  `knowledge_add`; never change the repositories of the [code base](../sources/code-base.md); and quote from
+  [ATLAS Search](../sources/atlas.md), [Indico](../sources/indico.md) and [CDS](../sources/cds.md), which may be for
+  their members alone, only what its result needs. What each tool does, the tool itself says.
 - **Its digest**, at most 24,000 characters, about 6000 tokens: the goal, the other agents at work with their
   tasks, the messages that wait for its answer, what an earlier run of its task posted, the Admin's guidance, the
   latest results, and the posts closest to its task by meaning, whose text it gets in full for the closest three.
@@ -89,7 +86,7 @@ end of their output, as its process measured them.
 
 Besides them, every agent reads the [knowledge base](../sources/knowledge.md) and the
 [code base](../sources/code-base.md), searches arXiv, and adds and curates sources with the `knowledge_` tools, as
-the skills say how. `f9-ai list-all-tools` lists every tool, as the models see it, with its size.
+its task asks. `f9-ai list-all-tools` lists every tool, as the models see it, with its size.
 
 ## Its own board alone
 

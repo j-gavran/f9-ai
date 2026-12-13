@@ -62,7 +62,7 @@ def test_repo_config_loads():
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     assert not any("maya" in name for name in config.models)  # Project Maya is no longer supported
     assert "roles" not in yaml.safe_load(DEFAULT_PATH.read_text())  # an agent does what its task says
-    assert all(skill.description and skill.instructions for skill in config.skills.values())  # every agent's know-how
+    assert "skills" not in yaml.safe_load(DEFAULT_PATH.read_text())  # the library of skills is on the website
     assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
     assert "crew" not in config.files and "pledge" not in yaml.safe_load(DEFAULT_PATH.read_text())
     model = config.model("Qwen3.8-27B")  # on the hosts' own llama.cpp, with JSON in its arguments
@@ -150,28 +150,24 @@ def test_all_in_the_crew_file_offers_every_model_an_agent_runs_on_once(config_fi
     assert [offer.model for offer in local.crew.models] == ["m", "small"]  # local: the local models alone
 
 
-def test_the_crew_file_names_the_admins_claude_model_and_the_skills_file_what_every_agent_knows(config_file):
-    skills = {"kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.\n"}}
+def test_the_crew_file_names_the_admins_claude_model(config_file):
     crew = {"admin": {"model": "claude", "effort": "high"}, "models": ["local"]}
-    config = load_config(config_file(crew=crew, skills=skills))
+    config = load_config(config_file(crew=crew))
     assert config.crew.admin == AdminModel("claude", "high")
-    assert (config.skills["kahan"].description, config.skills["kahan"].instructions) == (
-        "Sum floats exactly.", "Use math.fsum.",
-    )  # fmt: skip
-    assert list(config.files) == ["crew", "skills"]
+    assert list(config.files) == ["crew"]
 
 
-def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itself(config_file, tmp_path):
-    path = config_file(skills={"kahan": {"description": "Floats.", "instructions": "Use math.fsum."}})
+def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itself(config_file, tmp_path):
+    path = config_file(crew={"admin": {"model": "claude"}, "models": ["local"]})
     other = tmp_path / "mine.yaml"
-    other.write_text("tests:\n  description: Writes tests.\n  instructions: Run pytest.\n")
-    config = load_config(path, {"skills": other})
-    assert (list(config.skills), config.files["skills"]) == (["tests"], other)
+    other.write_text("admin:\n  model: claude\n  effort: high\nmodels: [m]\n")
+    config = load_config(path, {"crew": other})
+    assert (config.crew.admin, config.files["crew"]) == (AdminModel("claude", "high"), other)
     with pytest.raises(ValueError, match=r"The crew file .*nope.yaml does not exist"):
         load_config(path, {"crew": tmp_path / "nope.yaml"})
-    other.write_text("tests: [unclosed\n")
-    with pytest.raises(ValueError, match=r"In the skills file .*mine.yaml: while parsing"):
-        load_config(path, {"skills": other})
+    other.write_text("admin: [unclosed\n")
+    with pytest.raises(ValueError, match=r"In the crew file .*mine.yaml: while parsing"):
+        load_config(path, {"crew": other})
 
 
 @pytest.mark.parametrize(
@@ -202,13 +198,7 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"crew": {"admin": {"model": "m"}}}, "the Admin is a Claude Code session, on a Claude model"),
         ({"crew": {"admin": {"models": ["claude"]}}}, r"Unknown key\(s\) models in admin"),
         ({"crew": {"admin": {"model": "claude", "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
-        ({"skills": {"k": {"description": "x", "instructions": ""}}}, "Skill k needs a description and instructions"),
-        (
-            {"skills": {"k": {"description": "x", "instructions": "y", "agents": ["w"]}}},
-            r"Unknown key\(s\) agents in k",
-        ),
-        ({"skills": {"k": {"description": "x", "instructions": "y", "tools": ["a"]}}}, r"Unknown key\(s\) tools in k"),
-        ({"skills": {"k y": {"description": "x", "instructions": "y"}}}, "Skill name 'k y'"),
+        ({"skills": "skills.yaml"}, r"Unknown key\(s\) skills at the top of the config"),  # on the website now
         ({"agent": {"models": "m"}}, "agent.models must be a list"),
         ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
         ({"swarm": {"agent_turns": 0}}, "swarm.agent_turns, agent_tokens and agent_minutes must be positive"),

@@ -157,11 +157,10 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
     def write(**changes: Any) -> Path:
-        """Write the config, with `crew` and `skills`, when given, as its crew and skills files."""
-        for name in ("crew", "skills"):
-            if name in changes:
-                (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(changes[name], sort_keys=False))
-                changes[name] = f"{name}.yaml"
+        """Write the config, with `crew`, when given, as its crew file."""
+        if "crew" in changes:
+            (tmp_path / "crew.yaml").write_text(yaml.safe_dump(changes["crew"], sort_keys=False))
+            changes["crew"] = "crew.yaml"
         data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
         # A private folder of the test's own, never yours: it holds your runner's endpoint, your token and keys.
         data["cern"] = {"private_dir": str(tmp_path / "private"), **(changes.get("cern") or {})}

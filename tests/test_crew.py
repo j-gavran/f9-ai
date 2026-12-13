@@ -49,13 +49,15 @@ class FakeProcess:
 
 
 class Direct:
-    """A client of the hub that calls its routes directly, as `actor`."""
+    """A client of the hub that calls its routes directly, as `actor`; with no daemon, so with no service to relay."""
 
     def __init__(self, hub, actor):
         self.hub = hub
         self.actor = actor
 
     def get(self, path, **query):
+        if path.startswith("/api/relay/"):  # the daemon's, which relays ATLAS Search and the rest: no hub has them
+            return {"tools": {}}
         return route(self.hub, self.actor, "GET", path, query, {})
 
     def post(self, path, data, timeout=None):  # in this process: no time to wait for

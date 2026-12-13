@@ -492,3 +492,32 @@ def test_the_runners_proxy_answers_an_error_of_the_daemon_as_an_error(monkeypatc
         assert answer.status_code == 502 and "within 1800 s" in answer.json()["error"]  # not a dropped connection
     finally:
         proxy.shutdown()
+
+
+def test_any_user_adds_a_skill_to_the_library_and_its_author_or_a_master_changes_or_removes_it(master):
+    skill = {"name": "kahan", "description": "Sum floats exactly.", "instructions": "Use math.fsum."}
+    assert call(master, master.bob, "/api/skills", skill).json() == {"skill": "kahan", "new": True}
+    listed = call(master, master.mine, "/api/skills").json()["skills"]
+    assert [(found["name"], found["author"], found["instructions"]) for found in listed] == [
+        ("kahan", "bob", "Use math.fsum.")
+    ]
+    changed = {**skill, "instructions": "Use math.fsum, never sum."}
+    assert call(master, master.bob, "/api/skills", changed).json() == {"skill": "kahan", "new": False}
+    carol = master.daemon.board.user_token("carol")  # neither its author nor a master
+    refused = call(master, carol, "/api/skills", {**skill, "description": "Mine now."})
+    assert refused.status_code == 400 and refused.json()["error"] == (
+        "The skill kahan is bob's: only they or a master change it."
+    )
+    refused = call(master, carol, "/api/skills/remove", {"name": "kahan"})
+    assert refused.status_code == 400 and "only they or a master remove it" in refused.json()["error"]
+    assert call(master, master.mine, "/api/skills", {**skill, "description": "Exact sums."}).json()["new"] is False
+    assert master.daemon.board.skill("kahan")["author"] == "bob"  # a master's change keeps its author
+    bad = call(master, master.bob, "/api/skills", {**skill, "name": "a b"})
+    assert bad.status_code == 400 and "Skill name 'a b'" in bad.json()["error"]
+    empty = call(master, master.bob, "/api/skills", {**skill, "name": "other", "instructions": "  "})
+    assert empty.status_code == 400 and empty.json()["error"] == "Skill other needs a description and instructions."
+    assert call(master, master.mine, "/api/skills/remove", {"name": "kahan"}).json() == {"removed": "kahan"}
+    assert call(master, master.bob, "/api/skills").json() == {"skills": []}
+    gone = call(master, master.bob, "/api/skills/remove", {"name": "kahan"})
+    assert gone.status_code == 400 and gone.json()["error"] == "No skill kahan."
+    assert call(master, master.bob, "/api/skills/kahan", skill).status_code == 404

@@ -17,9 +17,8 @@ from f9_ai.swarm import mcp as mcp_module
 from f9_ai.swarm import member, runner
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm import tools as tools_module
-from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubError
-from f9_ai.swarm.hub import route
+from f9_ai.swarm.hub import NotFound, route
 from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.pool import ATLAS
 from f9_ai.swarm.powers import Actor
@@ -179,7 +178,12 @@ def test_a_claude_agent_gets_atlas_search_from_its_boards_server_and_no_token(co
     monkeypatch.setattr(member, "ClaudeSession", Session)
     (tmp_path / "logs").mkdir()
     task = {"id": 3}
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
+    reported = []
+    client = SimpleNamespace(
+        token="not-a-token",  # noqa: S106  the session never starts
+        get=lambda path: {},
+        post=lambda path, data: reported.append((path, data)) or {"kept": True},
+    )
     claude = config.model("claude")
     member.claude_session(
         config,
@@ -201,6 +205,9 @@ def test_a_claude_agent_gets_atlas_search_from_its_boards_server_and_no_token(co
     allowed = sessions[0].mcp_tools
     assert {"mcp__swarm__aos_describe", "mcp__swarm__aos_search", "mcp__swarm__indico_event"} <= set(allowed)
     assert not any(name.startswith("mcp__atlas__") for name in allowed)
+    path, said = reported[0]  # for its subforum's website: Claude Code's own tools, then the board server's
+    assert path == "/api/me/tools" and said["tools"][:2] == ["Read", "Glob"] and "Bash" in said["tools"]
+    assert {"aos_describe", "aos_search", "indico_event", "report"} <= set(said["tools"])
     member.claude_session(
         config, claude, None, tmp_path, client, task, Run.new("Work.", "full", tmp_path, "Work."), None, None, "Work."
     )
@@ -262,22 +269,16 @@ def test_a_runner_calls_atlas_search_for_its_users_work_in_one_session_with_thei
     assert len([seen for seen in server.seen if seen["message"].get("method") == "initialize"]) == 3
 
 
-def test_the_daemons_hubs_never_call_a_service_with_the_daemons_token(config_file, tmp_path, monkeypatch, server):
+def test_a_hub_calls_no_service_itself_whatever_tokens_the_user_it_runs_as_has(
+    config_file, tmp_path, monkeypatch, server
+):
     hub = make_swarm(config_file, tmp_path, monkeypatch)
     try:
         owned(hub, tmp_path, server)  # the user the hub runs as has a token
-        assert hub.own_service("cds") is None  # but no ticket of their CERN account
-        hub.config.cds.ticket_path(hub.config.cern.private()).write_bytes(b"a ticket")
-        assert hub.own_service("cds") is not None  # on a swarm of your own: with your ticket
-        assert list(route(hub, Actor("worker-1", "agent"), "GET", "/api/relay/atlas", {}, {})["tools"]) == [
-            "aos_describe", "aos_search",
-        ]  # fmt: skip  # on a swarm of your own: with your token, as before
-        monkeypatch.setattr(hub.crew.executor, "atlas", lambda: True)  # the daemon's hub: the daemon answers itself
-        assert hub.own_service("atlas") is None and hub.own_service("indico") is None
-        assert hub.own_service("cds") is None
-        assert route(hub, Actor("worker-1", "agent"), "GET", "/api/relay/atlas", {}, {}) == {"tools": {}}
-        with pytest.raises(BoardError, match="No atlas here: its user added no token"):
-            route(hub, Actor("worker-1", "agent"), "POST", "/api/relay/atlas", {}, {"name": "aos_search"})
+        hub.config.cds.ticket_path(hub.config.cern.private()).write_bytes(b"a ticket")  # and a ticket
+        for method in ("GET", "POST"):  # the daemon answers its agents' relays, with their owner's runner
+            with pytest.raises(NotFound, match=f"No {method} /api/relay/atlas"):
+                route(hub, Actor("worker-1", "agent"), method, "/api/relay/atlas", {}, {"name": "aos_search"})
     finally:
         hub.board.close()
 
@@ -388,13 +389,35 @@ def test_an_agent_on_a_local_model_reads_atlas_search_in_its_loop(config_file, t
         report = {"outcome": "done", "title": "One ttH analysis is ANA-SUSY-2019-09", "body": "From ATLAS Search."}
         model = Scripted([("aos_search", {"query": "ttH"}), ("report", report)])
         monkeypatch.setattr(member, "connect", lambda *args: model)
-        assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "agent")), task, "m") == 0
+        client = Relaying(hub, Actor(agent, "agent"), AtlasTools.connect(hub.config.atlas, TOKEN))
+        assert member.work(hub.config, hub.directory, client, task, "m") == 0
         assert {"aos_describe", "aos_search"} <= set(model.tools) and "rucio_submit" not in model.tools
+        assert set(hub.board.actor(agent)["tools"]) == set(model.tools)  # as it said, for the website
         answer = model.seen[1][-1]["content"]
         assert answer == "8 records for ttH: ANA-SUSY-2019-09"  # from the server, as the tool's result
         assert hub.board.get_task(task)["status"] == "done"
     finally:
         hub.board.close()
+
+
+class Relaying(Direct):
+    """A client of the hub that relays ATLAS Search as the daemon does, to `atlas`, the tools that the runner of the
+    swarm's owner has with their token; with no tools when it is None.
+    """
+
+    def __init__(self, hub, actor, atlas):
+        super().__init__(hub, actor)
+        self.atlas = atlas
+
+    def get(self, path, **query):
+        if path == "/api/relay/atlas" and self.atlas is not None:
+            return {"tools": {name: list(spec) for name, spec in self.atlas.specs.items()}}
+        return super().get(path, **query)
+
+    def post(self, path, data, timeout=None):
+        if path == "/api/relay/atlas":
+            return {"text": self.atlas.call(data["name"], data["arguments"])}
+        return super().post(path, data, timeout)
 
 
 def owned(hub, tmp_path, server, token=True):
@@ -415,14 +438,12 @@ def test_an_agent_hears_of_atlas_search_only_when_it_has_its_tools(config_file, 
     try:
         budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
         assert "ATLAS" not in member.preamble("worker-1", "read", [], "Digest", budget)
-        rule = member.preamble("worker-1", "read", [], "Digest", budget, atlas=["aos_describe", "aos_search"])
-        assert "\n11. You can read ATLAS Search with aos_describe, aos_search: ATLAS's internal notes" in rule
+        rule = member.preamble("worker-1", "read", [], "Digest", budget, internal=["ATLAS Search"])
+        assert "\n5. What you read in ATLAS Search may be for their members alone, and every user of the swarm" in rule
         assert "knowledge base" not in rule  # a swarm without one
-        both = member.preamble("worker-1", "read", [], "Digest", budget, atlas=["aos_search"], knowledge=True)
-        assert "\n11. The swarm has a knowledge base of external sources" in both  # every agent hears of it, first
-        assert "When your task needs what such a source says, search it with" in both
-        assert "never write in its folder" in both
-        assert "\n12. You can read ATLAS Search with aos_search" in both
+        both = member.preamble("worker-1", "read", [], "Digest", budget, internal=["ATLAS Search"], knowledge=True)
+        assert "\n5. Add to the knowledge base only with knowledge_add: never write in its folder" in both
+        assert "\n6. What you read in ATLAS Search may be" in both
         owned(hub, tmp_path, server)
         sessions = []
 
@@ -431,24 +452,22 @@ def test_an_agent_hears_of_atlas_search_only_when_it_has_its_tools(config_file, 
             return "Done."
 
         monkeypatch.setattr(member, "claude_session", session)
-        for token in (True, False):
-            owned(hub, tmp_path, server, token)
-            task = start(hub, f"Check the clamp {token}", model="claude")
+        for atlas in (AtlasTools.connect(hub.config.atlas, TOKEN), None):  # its owner's runner has it, then not
+            task = start(hub, f"Check the clamp {atlas is None}", model="claude")
             hub.crew.schedule()
             agent = hub.board.get_task(task)["assignee"]
-            assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "agent")), task, "claude") == 0
+            client = Relaying(hub, Actor(agent, "agent"), atlas)
+            assert member.work(hub.config, hub.directory, client, task, "claude") == 0
         (with_token, given), (without, none) = sessions
         assert given == ["aos_describe", "aos_search"]  # from the board's server, as its owner's runner lists them
-        assert "You can read ATLAS Search with aos_describe, aos_search: " in with_token
+        assert "What you read in ATLAS Search may be for their members alone" in with_token
         assert none == [] and "ATLAS" not in without  # its owner did not add it: no rule, no tools
-        owned(hub, tmp_path, server)
-        hub.config.atlas.url = "http://127.0.0.1:9/mcp/"  # unreachable now
         task = start(hub, "Find the ttH note")
         hub.crew.schedule()
         model = Scripted([("report", {"outcome": "done", "title": "No note found", "body": "Searched."})])
         monkeypatch.setattr(member, "connect", lambda *args: model)
         agent = hub.board.get_task(task)["assignee"]
-        assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "agent")), task, "m") == 0
+        assert member.work(hub.config, hub.directory, Relaying(hub, Actor(agent, "agent"), None), task, "m") == 0
         assert "ATLAS" not in model.seen[0][0]["content"] and "aos_search" not in model.tools  # no tools, no rule
     finally:
         hub.board.close()

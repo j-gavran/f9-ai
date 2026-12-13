@@ -660,7 +660,7 @@ swarm:
   skip_hosts: []             # pcs F9 AI leaves alone
   knowledge_dir: /ceph/grid/home/atlas/jang/local_llm/knowledge_base  # the knowledge base: papers with their TeX,
                              # web pages and PDFs, sources only, with their summaries. Every user reads it; the daemon
-                             # writes it, for the agents whose skills keep it; its index is beside the board
+                             # writes it, for the agents that add to it; its index is beside the board
   code_update_minutes: 480   # each repository of the code base to its branch's latest commit, by a runner that may
                              # fetch it, and indexed again once it changed; 0: only when a user updates it
   code_dir: /ceph/grid/home/atlas/jang/local_llm/code_base  # the code base: the git repositories the users add,
@@ -706,11 +706,9 @@ swarm:
   agent_tokens: 450000       # and its minutes, after which it must report
   agent_minutes: 45
 
-# The skills, the know-how that every agent of a swarm has, are in their own file: its path is relative to this
-# file, and a new subforum keeps a copy. The crew of a subforum, its Admin's model and the models it starts agents
-# on, its owner picks on its website; what each user gives F9 AI, they pledge with `f9-ai login` or on the website,
-# by clicking their name.
-skills: skills.yaml
+# The crew of a subforum, its Admin's model and the models it starts agents on, its owner picks on its website; the
+# skills its Admin gives the agents it starts are in the library on the website, under Swarms, where any user adds
+# them. What each user gives F9 AI, they pledge with `f9-ai login` or on the website, by clicking their name.
 
 # Run transcripts and tunnel state, per user. Relative paths are relative to this file.
 state_dir: ~/.local/state/f9-ai

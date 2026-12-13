@@ -1,5 +1,5 @@
-"""The settings of a swarm's crew: the Admin's model, the models of the pool its Admin starts agents on, and the
-skills every agent has. A subforum's owner picks the crew on its website; the skills file holds the skills.
+"""The settings of a swarm's crew: the Admin's model and the models of the pool its Admin starts agents on, which a
+subforum's owner picks on its website; and the skills of the library, which the Admin gives the agents it starts.
 """
 
 import re
@@ -10,6 +10,8 @@ from f9_ai.compute.hosts import LocalModel
 
 PARALLEL = re.compile(r"^(-np|--parallel)$")
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")  # @-mentionable on the board
+SKILL_LINE = 200  # characters of a skill's description, the line that says what it is for
+SKILL_CHARS = 6000  # of its instructions, which go into the instructions of each agent it is given to
 RESERVED = ("viewer", "hub", "all", "swarm", "admin")  # the hub's own actors
 
 
@@ -53,7 +55,7 @@ class CrewFile:
 
 @dataclass
 class Skill:
-    """A skill of the skills file: know-how that goes into the instructions of every agent."""
+    """A skill of the library: know-how that the Admin of a swarm gives an agent it starts, in its instructions."""
 
     name: str
     description: str  # what it is for, in a line
@@ -64,9 +66,17 @@ class Skill:
         self.description = " ".join(str(self.description).split())
         self.instructions = str(self.instructions).strip()
         if not NAME.match(self.name):
-            raise ValueError(f"Skill name {self.name!r} must be letters, digits, - and _.")
+            raise ValueError(
+                f"Skill name {self.name!r} must start with a letter and be up to 32 letters, digits, - and _."
+            )
         if not self.description or not self.instructions:
             raise ValueError(f"Skill {self.name} needs a description and instructions.")
+        if len(self.description) > SKILL_LINE:
+            raise ValueError(f"The description of skill {self.name} has {len(self.description)} characters, the "
+                             f"limit is {SKILL_LINE}.")  # fmt: skip
+        if len(self.instructions) > SKILL_CHARS:
+            raise ValueError(f"The instructions of skill {self.name} have {len(self.instructions)} characters, the "
+                             f"limit is {SKILL_CHARS}.")  # fmt: skip
 
 
 @dataclass

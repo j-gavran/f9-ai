@@ -82,7 +82,7 @@ from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
 from f9_ai.swarm.recurring import Schedules, check_address
 from f9_ai.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
-from f9_ai.swarm.specs import RESERVED
+from f9_ai.swarm.specs import RESERVED, Skill
 from f9_ai.swarm.subagents import Subagents
 from f9_ai.web import WEB, page
 
@@ -324,8 +324,8 @@ class Swarm:
     # The subforums.
 
     def config_of(self, directory: Path) -> Config:
-        """Return the config of the subforum in `directory`: the daemon's, with the crew and skills files the
-        subforum keeps; a copy of the daemon's alone when they no longer load, since its hub sets its own crew.
+        """Return the config of the subforum in `directory`: the daemon's, with the crew file the subforum keeps, if
+        any; a copy of the daemon's alone when it no longer loads, since its hub sets its own crew.
         """
         try:
             return load_config(self.config_file, files_of(directory))
@@ -1301,6 +1301,29 @@ class Swarm:
         logger.info(f"{user} pledges {pledge_text(pledge)}")
         return self.pledge(user)
 
+    def skills_api(self, user: str, method: str, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
+        """Answer `user` on the library of skills, which the Admins of the swarms give their agents: list it; add a
+        skill, or change one, theirs or, for a master, anyone's; or remove one alike.
+        """
+        if method == "GET" and not parts:
+            return {"skills": self.board.skills()}
+        anyone = self.is_master(user)
+        if method == "POST" and not parts:
+            try:
+                skill = Skill(str(data.get("name", "")).strip(), str(data.get("description", "")),
+                              str(data.get("instructions", "")))  # fmt: skip
+            except ValueError as e:
+                raise BoardError(str(e)) from None
+            new = self.board.save_skill(skill.name, skill.description, skill.instructions, user, anyone)
+            logger.info(f"{user} {'added' if new else 'changed'} skill {skill.name}")
+            return {"skill": skill.name, "new": new}
+        if method == "POST" and parts == ["remove"]:
+            name = str(data.get("name", "")).strip()
+            self.board.remove_skill(name, user, anyone)
+            logger.info(f"{user} removed skill {name}")
+            return {"removed": name}
+        raise NotFound(f"No {method} /api/skills/{'/'.join(parts)}.")
+
     # The rounds.
 
     def back_up(self) -> Path | None:
@@ -1995,6 +2018,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:2] == ["api", "code"]:  # the code base: its repositories, their files and their indexes
                 self._json(200, swarm.code_api(token, method, parts[2:], query, data))
+                return
+            if parts[:2] == ["api", "skills"]:
+                self._json(200, swarm.skills_api(swarm.user(token), method, parts[2:], data))
                 return
             if parts == ["api", "pledge"]:
                 user = swarm.user(token)

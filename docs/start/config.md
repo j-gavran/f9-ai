@@ -1,12 +1,12 @@
 # YAML Configuration
 
-Every setting is in `config.yaml` at the root of the checkout. The agents' skills are in a file it names, the
-[skills file](#the-skills-file) `skills.yaml`. Use another config with `--config PATH` or `$F9_AI_CONFIG`. The
-shared install's files are everyone's, and a new subforum keeps a copy of the skills file while it runs. Unknown
-keys are an error, so a typo does not go unnoticed. Command line options of `run` override the `agent` section.
+Every setting is in `config.yaml` at the root of the checkout. Use another config with `--config PATH` or
+`$F9_AI_CONFIG`. The shared install's config is everyone's. Unknown keys are an error, so a typo does not go
+unnoticed. Command line options of `run` override the `agent` section.
 
-Two things are no files: the [crew](#the-crew) of a subforum, which its owner picks on its website, and your
-[pledge](install.md#4-your-pledge), which `f9-ai login` asks and the website changes.
+Three things are no files: the [crew](#the-crew) of a subforum, which its owner picks on its website; the
+[skills](../swarm/admin.md#skills) its Admin gives its agents, which any user adds on the website, under Swarms; and
+your [pledge](install.md#4-your-pledge), which `f9-ai login` asks and the website changes.
 
 ## `server`
 
@@ -370,12 +370,6 @@ How swarms run: these settings hold for every subforum. See [Running a swarm](..
 | `agent_tokens` | `450000` | the tokens an agent's task may read or write: what its transcript grew by and its output, so a local server that reads the transcript again because another task took its cache costs the task nothing. The agent is told at 80%, and the hub stops it at 100%. The Admin may give a task more or fewer |
 | `agent_minutes` | `45` | the minutes an agent's task may take, unless the Admin gives it others |
 
-## `skills`
-
-The skills file, relative to the config file: `skills.yaml` in the shipped config. Without it, the agents have no
-skills. A subforum keeps a copy in its folder: changing the file later does not change a running subforum. A file
-that is missing or wrong is an error that names it.
-
 ## The crew
 
 A subforum's crew is its owner's to pick, on its website with its **+ Crew** button, and **+ New swarm** asks for it:
@@ -411,27 +405,6 @@ models:                       # what the Admin may start agents on
 | `model` | required | a model of `models` in config.yaml, not an embedding one |
 | `effort` | `null` | the effort of every agent on it; `null` lets the Admin pick one, else the model's own |
 | `agents` | `null` | the most agents on it at once; `null` for no limit |
-
-## The skills file
-
-Skills are know-how for the agents: commands, checks and pitfalls of a kind of work, such as how to run tests, build
-LaTeX, use an analysis code base or keep the knowledge base. Every skill goes into the instructions of every agent.
-
-```yaml
-# skills.yaml
-torch-nan:
-  description: Find where a PyTorch loss or gradient turns NaN or infinite.
-  instructions: |
-    Reproduce on a small batch with a fixed seed (`torch.manual_seed`), on the CPU if the GPU is busy.
-    `torch.autograd.set_detect_anomaly(True)` names the operation whose backward made the NaN.
-```
-
-Each key is the skill's name: letters, digits, `-` and `_`.
-
-| Key | Default | Meaning |
-|---|---|---|
-| `description` | required | what it is for, in a line |
-| `instructions` | required | the know-how itself. Keep it short: it goes into the prompt of every agent |
 
 ## `state_dir`
 

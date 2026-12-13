@@ -264,15 +264,25 @@ class Crew:
         return effort
 
     def hire(
-        self, by: str, name: str, model: str, effort: str | None = None, limits: dict[str, float] | None = None
+        self,
+        by: str,
+        name: str,
+        model: str,
+        effort: str | None = None,
+        limits: dict[str, float] | None = None,
+        skills: list[str] | None = None,
     ) -> str:
-        """Add agent `name` on `model` at `effort` to the crew, with the `limits` its Admin gave its task: its turns,
-        tokens and minutes; and return its name.
+        """Add agent `name` on `model` at `effort` to the crew, with the `limits` its Admin gave its task, its turns,
+        tokens and minutes, and the `skills` of the library it gave it; and return its name.
         """
         if not NAME.match(name) or name in RESERVED or self.board.actor(name) is not None:
             raise BoardError(f"An agent needs a new name of up to 32 letters, digits, - and _, not {name!r}.")
+        for skill in skills or []:
+            if self.board.skill(skill) is None:
+                known = ", ".join(found["name"] for found in self.board.skills()) or "no skill yet"
+                raise BoardError(f"No skill {skill!r} in the library, which has {known}.")
         effort = self.seat(model, effort)
-        self.board.add_actor(name, "agent", model=model, effort=effort, limits=limits)
+        self.board.add_actor(name, "agent", model=model, effort=effort, limits=limits, skills=skills)
         at = f" at {effort} effort" if effort else ""
         self.board.log("hire", by, name, f"Started on {model}{at}.")
         return name

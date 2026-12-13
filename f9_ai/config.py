@@ -20,11 +20,11 @@ from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
 from f9_ai.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_ai.swarm.link import DaemonConfig
-from f9_ai.swarm.specs import AdminModel, CrewFile, CrewModel, Skill
+from f9_ai.swarm.specs import AdminModel, CrewFile, CrewModel
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "crew", "skills", "state_dir",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "crew", "state_dir",
     "daemon", "atlas", "indico", "gitlab", "cds", "docling",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
@@ -50,8 +50,7 @@ class Config:
     cern: CernConfig
     swarm: SwarmConfig
     crew: CrewFile  # the Admin's model, and the models of the pool it starts agents on
-    skills: dict[str, Skill]  # know-how that every agent of a swarm has, by name
-    files: dict[str, Path]  # the crew and skills files, by name: a swarm keeps a copy of each
+    files: dict[str, Path]  # the crew file, by name, if the config names one: a swarm keeps a copy
     state_dir: Path
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the F9 AI daemon, if any
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
@@ -244,18 +243,8 @@ def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
     return CrewFile(admin=_admin(data.get("admin"), "admin", models), models=crew_models)
 
 
-def load_skills(path: Path) -> dict[str, Skill]:
-    """Read and validate the skills file at `path`: know-how that every agent of a swarm has, by name."""
-    found = {}
-    for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
-        found[str(name)] = _build(Skill, {**_mapping(entry, str(name)), "name": name}, str(name))
-    return found
-
-
 def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
-    """Read and validate the config at `path`, with the crew and skills files it names, or those of `files`
-    instead.
-    """
+    """Read and validate the config at `path`, with the crew file it names, or that of `files` instead."""
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
     unknown = sorted(set(data) - TOP_LEVEL_KEYS)
     if unknown:
@@ -305,15 +294,11 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         if file is not None:
             found[name] = file
     crew = CrewFile(None, [])
-    skills: dict[str, Skill] = {}
     for name, file in found.items():
         if not file.is_file():
             raise ValueError(f"The {name} file {file} does not exist.")
         try:
-            if name == "crew":
-                crew = load_crew(file, models)
-            else:
-                skills = load_skills(file)
+            crew = load_crew(file, models)
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
@@ -341,7 +326,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         cern=cern,
         swarm=swarm,
         crew=crew,
-        skills=skills,
         files=found,
         state_dir=state_dir,
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),

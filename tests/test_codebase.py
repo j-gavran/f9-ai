@@ -791,8 +791,8 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
     assert "The users write it, in Lens." in adr[0] and "update" not in adr[0]
     budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
     told = preamble("worker-1", "read", [], "", budget, code=True)
-    assert "The swarm has a code base" in told and "code_list_projects" in told and "never change them." in told
-    assert "The swarm has a code base" not in preamble("worker-1", "read", [], "", budget)
+    assert "\n5. Never change the repositories of the code base: they are shared copies." in told
+    assert "code base" not in preamble("worker-1", "read", [], "", budget)  # what its tools do, CODE_GUIDE says
 
 
 def test_the_tools_schemas_are_those_of_the_codebase_memory_mcp_of_the_config(tmp_path):

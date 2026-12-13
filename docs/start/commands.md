@@ -132,10 +132,10 @@ f9-ai code remove SeeSawML                                           # one you a
 ## `f9-ai list-all-tools` and `list-all-mcp-tools`
 
 Every tool of the agents, as their models see it, at about 4 characters a token. First a table of what each agent
-carries with every request: the file tools of each mode, an agent of a subforum by the kind of its task, the Admin,
-`f9-ai run` and `chat`, and `f9-ai mcp`. Then each tool in a line, with its tokens and the first sentence of its
-description, under who has it: the file tools, the board's, those of each kind of task, the reports, the skills', the
-Admin's, those without a board and `f9-ai mcp`'s own; a tool that several have is named again, not written again.
+carries with every request: the file tools of each mode, an agent of a subforum, `f9-ai run` and `chat`, and
+`f9-ai mcp`. Then each tool in a line, with its tokens and the first sentence of its description, under who has it:
+the file tools, the board's, those that keep the knowledge base, the report, those without a board and
+`f9-ai mcp`'s own; a tool that several have is named again, not written again.
 A tool's whole definition, as its model gets it with every request, shows with its name; every one's with `--full`.
 ATLAS Search's tools show when you added your ATLAS token. It is the place to look before cutting a tool's description
 or parameters.

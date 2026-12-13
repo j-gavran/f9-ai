@@ -7,7 +7,7 @@ shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-ai/`:
 - `README.md`, section "Ways to use it": the uses below, in short.
 - `docs/start/commands.md`: every command and option.
 - `docs/swarm/running.md`: how a swarm runs.
-- `docs/start/config.md`: the settings, the crew and the skills file.
+- `docs/start/config.md`: the settings and the crew file.
 
 The command is `/ceph/grid/home/atlas/jang/local_llm/bin/f9-ai`, `f9-ai` below. It needs a valid
 Kerberos ticket: check with `klist`, and if it is missing ask the user to run `kinit`, since you cannot type

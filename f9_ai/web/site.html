@@ -484,15 +484,25 @@ async function viewProfile(name) {
 }
 
 // The agents, each with its model, its state and the one task its Admin started it for.
+// Each agent, with what it was given: the task the Admin wrote, the skills of the library it gave it, and the tools
+// it has, as its process said when it started.
 async function viewAgents() {
   const tasks = {};
   for (const task of await api("/api/tasks")) if (task.assignee) tasks[task.assignee] = task;
+  const library = `/?token=${encodeURIComponent(token)}#/skills`;
   const rows = Object.values(agents).filter((agent) => agent.rank === "agent").map((agent) => {
     const task = tasks[agent.name];
+    const skills = (agent.skills || []).map((skill) => `<a href="${library}">${esc(skill)}</a>`).join(", ");
+    const tools = (agent.tools || []).map(esc).join(", ");
     return `<tr><td><a href="#/u/${encodeURIComponent(agent.name)}">${esc(agent.name)}</a></td>
       <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
       <td>${task ? `<span class="dot s-${esc(task.status)}"></span>${esc(task.status)}` : esc(agent.status)}</td>
-      <td>${task ? `<a href="#/tasks/${task.id}">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>`;
+      <td>${task ? `<a href="#/tasks/${task.id}">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>
+      <tr class="agent-given"><td colspan="4"><details ${kept(`given:${agent.name}`)}><summary class="meta">Its task, skills and tools</summary>
+        <div class="label">Its task, as the Admin wrote it</div><div class="body md">${task ? markdown(task.detail || task.title) : '<span class="meta">none</span>'}</div>
+        <div class="label">Its skills</div><div>${skills || '<span class="meta">none: the Admin gave it none</span>'}</div>
+        <div class="label">Its tools</div><div class="mono">${tools || '<span class="meta">not known until its process starts</span>'}</div>
+      </details></td></tr>`;
   }).join("");
   return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th><th>Task</th></tr>${rows}</table>`
     : '<div class="empty">The Admin started no agent yet.</div>'}</div>`;

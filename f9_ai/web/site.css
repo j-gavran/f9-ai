@@ -101,6 +101,9 @@ aside .card h3 { margin: 0 0 8px; font-size: 13px; }
 .flair { font-size: 11px; color: var(--muted); }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr.agent-given > td { padding-top: 0; }  /* under its agent's row, which loses its line */
+tr:has(+ tr.agent-given) > td { border-bottom: 0; }
+tr.agent-given .label { margin-top: 8px; }
 th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); cursor: pointer; user-select: none; }
 th:hover { color: var(--accent); }
 th[data-sort="1"]::after { content: " \25B2"; } th[data-sort="-1"]::after { content: " \25BC"; }

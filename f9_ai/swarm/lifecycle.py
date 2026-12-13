@@ -1,14 +1,10 @@
-"""A swarm on disk: its settings, its directory with the board and the tokens, and the hub process that runs it."""
+"""A swarm on disk: its settings, and its directory with the board and the tokens."""
 
 import datetime as dt
 import getpass
-import json
-import os
 import re
 import secrets
 import shutil
-import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -19,12 +15,11 @@ from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.swarm.board import Board
 from f9_ai.swarm.specs import RESERVED
 
-HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
 GONE = ".gone-"  # the start of the name of a directory on its way out, see `discard`
 GONE_RETRY = 600.0  # seconds between tries at such a directory that would not all go, such as files of another user
-# The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, and the skills of its
-# agents.
-SWARM_FILES = ("crew", "skills")
+# The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, from a crew file that a
+# config names, as the tests' do.
+SWARM_FILES = ("crew",)
 COMPACT_LEAST = 100000  # the least context at which Claude Code compacts a session: it ignores a smaller one
 
 
@@ -201,9 +196,9 @@ def create(
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
-    A copy of each of `files`, its crew and skills files, goes into the directory: the swarm keeps them while the
-    files change. `time_limit_minutes` is its time limit from its start, 0 for none, and `wrap_up_percent` the share
-    of it from which its Admin wraps up.
+    A copy of `files`, its crew file, goes into the directory: the swarm keeps it while the file changes.
+    `time_limit_minutes` is its time limit from its start, 0 for none, and `wrap_up_percent` the share of it from
+    which its Admin wraps up.
     """
     minutes, percent = check_time(time_limit_minutes, wrap_up_percent or settings.wrap_up_percent)
     directory = settings.directory() / new_id(goal)
@@ -276,60 +271,10 @@ def discard(path: Path) -> None:
 
 
 def files_of(directory: Path) -> dict[str, Path]:
-    """Return the copies of the crew and skills files that the swarm in `directory` keeps."""
+    """Return the copy of the crew file that the swarm in `directory` keeps, if any."""
     found = {}
     for name in SWARM_FILES:
         copy = directory / f"{name}.yaml"
         if copy.is_file():
             found[name] = copy
     return found
-
-
-def current(settings: SwarmConfig) -> Path | None:
-    """Return the directory of your running swarm, or None."""
-    link = settings.directory() / "current"
-    if not link.is_symlink():
-        return None
-    target = link.resolve()
-    return target if target.is_dir() else None
-
-
-def set_current(settings: SwarmConfig, directory: Path) -> None:
-    """Make `directory` your current swarm."""
-    link = settings.directory() / "current"
-    link.unlink(missing_ok=True)
-    link.symlink_to(directory.name)
-
-
-def start_hub(directory: Path, config_file: Path) -> int:
-    """Start the hub of the swarm in `directory` as a detached process, and return its port once it serves."""
-    log = (directory / "hub.log").open("ab")
-    # A new session keeps the hub running after this command, and after the terminal, exits.
-    process = subprocess.Popen(
-        [sys.executable, "-m", "f9_ai.swarm.hub", str(directory), str(config_file)],
-        stdin=subprocess.DEVNULL,
-        stdout=log,
-        stderr=log,
-        start_new_session=True,
-    )
-    deadline = time.monotonic() + HUB_START_TIMEOUT
-    info = directory / "hub.json"
-    while time.monotonic() < deadline:
-        if info.exists():
-            return int(json.loads(info.read_text())["port"])
-        if process.poll() is not None:
-            tail = (directory / "hub.log").read_text(errors="replace").strip().splitlines()[-1:]
-            raise RuntimeError(f"The hub exited with code {process.returncode}: {' '.join(tail) or 'no output'}")
-        time.sleep(0.1)
-    process.terminate()
-    raise RuntimeError(f"The hub did not start within {HUB_START_TIMEOUT:.0f} s, see {directory / 'hub.log'}.")
-
-
-def hub_alive(directory: Path) -> bool:
-    """Return whether the hub of the swarm in `directory` runs."""
-    try:
-        pid = int(json.loads((directory / "hub.json").read_text())["pid"])
-        os.kill(pid, 0)
-    except (OSError, ValueError, KeyError):
-        return False
-    return True

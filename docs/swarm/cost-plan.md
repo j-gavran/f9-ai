@@ -97,7 +97,7 @@ The meter after `wait` and `agents` shows the Admin its own share of the dollars
 
 **Local first.** The Admin's first message lists the pool with the local models first, then CERN, then Claude, and asks it to give most of the work in that order.
 
-**Prefix caching on local servers.** Agents share a long stable prefix: their instructions, the skills and the goal. With prefix caching enabled in the serving engine, that prefix is computed once and reused, which saves GPU time and KV cache. It is the same stable-to-volatile prompt order as for the API.
+**Prefix caching on local servers.** Agents share a long stable prefix: their instructions and the goal, and the skills when the Admin gives them the same. With prefix caching enabled in the serving engine, that prefix is computed once and reused, which saves GPU time and KV cache. It is the same stable-to-volatile prompt order as for the API.
 
 **Elastic headcount.** An agent works one task and retires, so the number of agents follows the work. Idle agents never hold a slot.
 

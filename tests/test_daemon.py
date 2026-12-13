@@ -4,6 +4,7 @@ import datetime as dt
 import getpass
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -138,7 +139,8 @@ def join(
     runner makes it, and pick its `crew` on its website, unless it is None. The test plays its Admin: the hub wakes
     none.
     """
-    forum = f"{forums.suggest_name(goal)}-{len(daemon.board.forums())}"  # unique among the test's subforums
+    words = "-".join(re.findall(r"[a-z0-9]+", goal.lower()))[:40].strip("-")
+    forum = f"f-{words}-{len(daemon.board.forums())}"  # unique among the test's subforums
     forums.make_folder(daemon.forums / forum, workdir, config.files)
     url = f"http://127.0.0.1:{config.daemon.port}"
     daemon.join(daemon.user(token), {"forum": forum, "goal": goal, "source": str(workdir or ""), **settings})
@@ -1610,14 +1612,7 @@ def test_a_copy_of_a_repository_has_its_submodules_and_so_have_the_worktrees_of_
     assert not path.exists()  # and the worktree goes with them when its task ends
 
 
-def test_the_name_suggested_for_a_subforum_is_the_first_words_of_its_goal():
-    name = forums.suggest_name
-    assert name("Fix add in calc.py so that it adds") == "fix-add-in-calc-py-so-that-it-adds"
-    assert name("Find why the loss turns NaN after epoch 3 of the run") == "find-why-the-loss-turns-nan-after-epoch"
-    assert name("Find why the loss of the model turns NaN in the") == "find-why-the-loss-of-the-model-turns-nan"
-    assert name("Supercalifragilisticexpialidocious and its friends") == "supercalifragilisticexpialidocious"
-    assert name("!!!") == "goal" and name("2025 fits") == "goal-2025-fits" and name("x") == "x-goal"
-    assert all(forums.NAME.fullmatch(name(goal)) for goal in ("Fix the NaN", "x", "Ä ö", "9", "a" * 80))
+def test_a_subforum_is_named_with_lower_case_letters_digits_and_dashes_and_no_other_subforum_had_its_name():
     assert forums.check_name(" loss-nan ", []) == "loss-nan"
     for wrong in ("ab", "Loss", "loss-", "-loss", "1loss", "loss_nan", "a" * 65):
         with pytest.raises(ValueError, match="3 to 64 lower case letters"):

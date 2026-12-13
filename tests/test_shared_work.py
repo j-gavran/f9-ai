@@ -132,15 +132,14 @@ def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkey
     monkeypatch.setenv("TMPDIR", str(local))
     heard = []
     preamble = member.preamble
-    monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((args[5], kw)) or preamble(*args, **kw))
+    monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((*args[5:], kw)) or preamble(*args, **kw))
     monkeypatch.setattr(team.config.swarm, "knowledge_dir", str(tmp_path))  # a swarm with a knowledge base
     indico = SimpleNamespace(specs=INDICO_SPECS)  # the owner of the subforum added an Indico token
     cds = SimpleNamespace(specs=CDS_SPECS)  # and their CERN login
     monkeypatch.setattr(member, "relayed", lambda client: (None, indico, None, cds))
     task = start(team, "Make x two")
     work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
-    said = {"knowledge": True, "code": False, "indico": list(INDICO_SPECS), "gitlab": [], "cds": list(CDS_SPECS)}
-    assert heard == [(local, said)]  # and that it has a knowledge base, Indico and CDS: a rule says so of each
+    assert heard == [(local, ["Indico", "CDS"], {"knowledge": True, "code": False})]  # a rule of each
 
 
 def test_a_worktree_that_is_a_plain_directory_now_is_made_again_from_its_branch(team, monkeypatch):
@@ -267,7 +266,11 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_fil
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
     task = {"id": 3}  # as the hub gives it
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
+    client = SimpleNamespace(  # the session never starts
+        token="not-a-token",  # noqa: S106
+        get=lambda path: {},
+        post=lambda path, data: {"kept": True},  # the tools it has, for the website
+    )
     run = Run.new("Work.", "full", tmp_path, "Work.")
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
     offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves

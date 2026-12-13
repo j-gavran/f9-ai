@@ -15,13 +15,13 @@ a pc that loads one model is not started on for another. The context of each is 
 
 | Name | Model | Build | GPU it needs | What it is for |
 |---|---|---|---|---|
-| `Qwen3.8-27B` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | the default of `f9-ai run`: two agents at once, 72k each |
+| `Qwen3.8-27B` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | two agents at once, 72k each |
 | `Qwen3.8-27B-long-context` | Qwen3.8-27B | the same | 24 GB | one agent with 144k |
-| `Qwen4-35B-A3B` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM | 24 GB, and 20 GB of RAM | for crews that pick it: two agents at once, 96k each |
+| `Qwen4-35B-A3B` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM | 24 GB, and 20 GB of RAM | the default of `f9-ai run` and of `hire_agent` (`agent.models`): two agents at once, 96k each |
 | `Qwen4-35B-A3B-long-context` | Qwen4-35B-A3B | the same | 24 GB, and 20 GB of RAM | one agent with 192k |
 | `gemma-4-31b` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | 24 GB | for crews that pick it |
 | `gemma-4-26b-a4b` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
-| `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | for crews that pick it |
+| `nanbeige4.3-33b` | Nanbeige4.3-33B | bartowski IQ4_XS, 18.6 GB | 24 GB | none now: out of the config since 2026-11-13, its block in `config.yaml` commented out, to serve it again |
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | 24 GB | for crews that pick it: two agents at once, 128k each |
 | `nemotron-3.5-bolt-74b-a9b-long-context` | Nemotron-3.5-Bolt-74B-A9B | the same, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | one agent with 256k |
@@ -47,13 +47,13 @@ to 1800 characters. It scores the 40 best passages of a search, each up to 1500 
 as the embedding model does.
 
 Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than
-Qwen3.8-27B, which then took all of them; it stays the default of `f9-ai run` and of the crew the website
-suggests.
-Since each subforum's owner picks the models of its crew, the others are back for the crews that pick them,
-with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B, Thinking Machines' Inkling 2 Mini and
-Qwen4-35B-A3B. Their licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige and Inkling models, MIT for GLM-4.7-Flash,
-OpenMDW-1.1 for Nemotron, commercial use allowed for all.
-A review goes to another agent than the author: one on a model of another family when one is free.
+Qwen3.8-27B, which then took all of them. Since each subforum's owner picks the models of its crew, the others came
+back for the crews that pick them, with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B, Thinking
+Machines' Inkling 2 Mini and Qwen4-35B-A3B; Nanbeige4.3-33B is out of the config. Qwen4-35B-A3B, about twice as
+fast as Qwen3.8-27B, is the default now (`agent.models`): of `f9-ai run` without `--model`, and of an agent that
+`hire_agent` starts without a model. The crew the website suggests for a new swarm has every local model, and its
+Admin picks among them. Their licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige and Inkling models, MIT for
+GLM-4.7-Flash, OpenMDW-1.1 for Nemotron, commercial use allowed for all.
 
 Qwen3.8-27B, Qwen4-35B-A3B, Nemotron and Inkling each come twice, as two entries of the same model. The plain name
 serves two agents at once on a GPU, each in a slot of its own with half of the context the GPU holds; the name with

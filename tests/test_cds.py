@@ -672,9 +672,9 @@ def test_the_agents_tools_carry_cdss_when_their_user_added_their_cern_login(tmp_
         set(SPECS) <= {schema["function"]["name"] for schema in sources.schemas()} and GUIDE in sources.instructions()
     )
     budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
-    rule = member.preamble("worker-1", "read", [], "Digest", budget, cds=list(SPECS))
-    assert "You can read CERN's CDS with cds_search, cds_record, cds_read, as the owner of this subforum" in rule
-    assert "cds_search" not in member.preamble("worker-1", "read", [], "Digest", budget)
+    rule = member.preamble("worker-1", "read", [], "Digest", budget, internal=["CDS"])
+    assert "What you read in CDS may be for their members alone, and every user of the swarm reads your posts" in rule
+    assert "CDS" not in member.preamble("worker-1", "read", [], "Digest", budget)  # what its tools are, they say
 
 
 def test_a_claude_agent_gets_cdss_tools_from_its_boards_server_as_its_owner_sees_them(tmp_path):

@@ -128,7 +128,6 @@ YOUR_KNOWLEDGE_GUIDE = (
     "authors and year; knowledge_edit and knowledge_tag correct a document's title, authors, date and topics, "
     "knowledge_merge merges one topic into another for good, and knowledge_remove removes one you added."
 )
-AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
 TASK_CHARS = 160  # of an agent's task in the list of agent_status
 POLL = 2.0  # seconds between looks at the agents it waits for

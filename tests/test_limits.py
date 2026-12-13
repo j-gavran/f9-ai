@@ -180,7 +180,7 @@ def test_an_agent_hears_of_indico_in_a_rule_only_when_it_has_its_tools(hub):
     _, agent = started(hub, "Find the NaN")
     budget = hub.crew.budget(agent.name)
     assert "Indico" not in member.preamble(agent.name, "read", [], "Digest", budget)
-    rule = member.preamble(agent.name, "read", [], "Digest", budget, indico=["indico_search", "indico_event"])
-    assert "\n11. You can read CERN's Indico with indico_search, indico_event, as the owner of this subforum" in rule
-    both = member.preamble(agent.name, "read", [], "Digest", budget, atlas=["aos_search"], indico=["indico_read"])
-    assert both.index("\n11. You can read ATLAS Search") < both.index("\n12. You can read CERN's Indico")
+    rule = member.preamble(agent.name, "read", [], "Digest", budget, internal=["Indico"])
+    assert "\n5. What you read in Indico may be for their members alone, and every user of the swarm" in rule
+    both = member.preamble(agent.name, "read", [], "Digest", budget, internal=["ATLAS Search", "Indico", "CDS"])
+    assert "\n5. What you read in ATLAS Search, Indico and CDS may be for their members alone" in both

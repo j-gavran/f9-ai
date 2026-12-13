@@ -232,7 +232,7 @@ const models = [{name: "fable", backend: "claude", efforts: claude, effort: "hig
 const saved = [];
 const editor = CrewEditor.mount(root, {models, suggested: {admin: {model: "", effort: null}, models: ["local"]}},
   {settings: null, editable: true, onSave: async (crew) => { saved.push(crew); }});
-const list = (root.innerHTML.match(/<select data-field="admin-model"[^]*?<\/select>/) || [""])[0];
+const list = (root.innerHTML.match(/<select data-field="admin-model"[^]*?<\\/select>/) || [""])[0];
 const save = () => handlers.click({target: {closest: () => ({dataset: {save: ""}})}});
 (async () => {
   await save();
@@ -316,7 +316,7 @@ const options = {models: [{name: "opus", backend: "claude", efforts: claude, eff
   {name: "gemma", backend: "local", efforts: [], effort: null}],
   suggested: {admin: {model: "opus", effort: "max"}, models: [{model: "local"}]}};
 const editor = CrewEditor.mount(root, options, {settings: null, editable: true});
-const efforts = () => (root.innerHTML.match(/<select data-field="admin-effort"[^]*?<\/select>/) || [""])[0];
+const efforts = () => (root.innerHTML.match(/<select data-field="admin-effort"[^]*?<\\/select>/) || [""])[0];
 const pick = (field, value) => handlers.change({target: {dataset: {field}, value}});
 const steps = [editor.value().admin];
 const first = efforts();
@@ -1660,7 +1660,8 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
     assert '<a class="button" href="#/new">+ New swarm</a>' in view  # at the top of the Swarms tab
     assert '<a href="#/topics">All topics</a>' in view and "List all roles and skills" not in front
-    assert '["new", "topics", "topic", "recurring"].includes(parts[0]) ? "forums"' in front  # all under Swarms
+    assert '<a href="#/skills">Skills</a>' in view and 'if (parts[0] === "skills") return viewSkills();' in front
+    assert '["new", "topics", "topic", "recurring", "skills"].includes(parts[0]) ? "forums"' in front  # under Swarms
     side = front[front.index("function renderSide(") : front.index("async function route(")]
     assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
     assert "All topics" not in side  # on the Swarms tab now
@@ -1740,3 +1741,41 @@ def test_the_mcp_card_unfolds_the_tools_each_user_called_and_keeps_them_unfolded
     assert '<div class="side-link" title="1 session, 1 open now"><span>carol <span class="meta">a client</span>' in bob
     assert "0 calls &middot; open</span></div>" in bob  # no calls: nothing to unfold
     assert "event.target.dataset.mcp" in page and "openMcp.add(user)" in page  # the page keeps what a reader unfolds
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_skills_tab_lists_the_library_and_gives_a_skills_author_and_a_master_its_actions(tmp_path):
+    page = FRONT.read_text()
+    start = page.index("let skillsShown = [];")
+    view = page[start : page.index('document.addEventListener("submit"', start)]
+    at = page.index("function ago(epoch) {")
+    ago = page[at : page.index("\n}\n", at) + 2]
+    skills = [
+        {"name": "kahan", "description": "Sum floats exactly.", "instructions": "Use math.fsum, never `sum`.",
+         "author": "ana", "created": 1.0, "updated": 1.0},
+        {"name": "latex", "description": "Write <LaTeX>.", "instructions": "Build it with latexmk.", "author": "bob",
+         "created": 1.0, "updated": 1.0},
+    ]  # fmt: skip
+    prelude = f"""let front = {{user: "ana", master: false}};
+let mounts = [];
+let editing = false;
+let library = {json.dumps(skills)};
+const api = async (path) => {{ if (path !== "/api/skills") throw new Error(path); return {{skills: library}}; }};
+{ago}
+{view}"""
+    code = """(async () => {
+      const ana = await viewSkills();
+      front = {user: "carol", master: true};
+      const master = await viewSkills();
+      const shown = skillsShown.length;
+      library = [];
+      return {ana, master, shown, empty: await viewSkills(), mounts: mounts.length};
+    })()"""
+    found = run_front(tmp_path, code, prelude)
+    ana = found["ana"]
+    assert '<form class="form skill-form" id="skill-form">' in ana and 'maxlength="32"' in ana
+    assert "<b>kahan</b>" in ana and "Write &lt;LaTeX&gt;." in ana and "by bob" in ana
+    assert ana.count("data-skill=") == 2 and "&quot;kahan&quot;" in ana.split("data-skill=")[1]  # her own alone
+    assert "<code>sum</code>" in ana  # its instructions, as Markdown
+    assert found["master"].count("data-skill=") == 4 and found["shown"] == 2  # a master's, on every skill
+    assert "No skill yet: add the first above." in found["empty"] and found["mounts"] == 3

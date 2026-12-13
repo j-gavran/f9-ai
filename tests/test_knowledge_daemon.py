@@ -219,7 +219,11 @@ def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_that_keep_i
     config = load_config(config_file(swarm={"knowledge_dir": str(tmp_path / "knowledge_base")}))
     (tmp_path / "logs").mkdir()
     task = {"id": 3}
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106
+    client = SimpleNamespace(  # the session never starts
+        token="not-a-token",  # noqa: S106
+        get=lambda path: {},
+        post=lambda path, data: {"kept": True},  # the tools it has, for the website
+    )
     member.claude_session(
         config,
         config.model("claude"),
@@ -530,14 +534,6 @@ def test_agents_keep_the_knowledge_base_with_its_topics_and_todo(base):
     )
     status, found = call(url, token, "GET", "/api/knowledge/todo", topic="charm", most=5)
     assert status == 200 and [entry["id"] for entry in found["unsummarized"]] == ["arxiv-2401.00001"]
-    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    research, sources, curate = (config.skills[name] for name in ("research", "find-sources", "curate-knowledge"))
-    assert "knowledge_search" in research.instructions  # every agent's know-how, of the tools every agent has
-    assert "arxiv_search" in sources.instructions and "knowledge_add" in sources.instructions
-    assert "knowledge_summarize" in curate.instructions and "knowledge_list" in curate.instructions
-    for skill in config.skills.values():  # no role: the Admin's task says what an agent does
-        for role in ("librarian", "researcher", "reviewer", "worker"):
-            assert role not in skill.instructions, (skill.name, role)
     reader = SimpleNamespace(get=lambda path, **params: call(url, token, "GET", path, **params)[1])
     listing = SwarmTools(None, "none", ToolsConfig(), reader, {})
     assert listing.call("knowledge_list", '{"topic": "charm"}') == (
@@ -582,7 +578,6 @@ def test_agents_keep_the_knowledge_base_with_its_topics_and_todo(base):
         "from now on. These have fewer than 3 topics now: b."
     )
     assert posted[-1] == ("/api/knowledge/topics/merge", {"old": "jet", "kept": "jets", "reason": "Plural."})
-    assert "knowledge_merge" in curate.instructions
     counts = {"documents": 2, "without_summary": 1, "old_summary": 1, "few_topics": 1, "topics": 3, "small_topics": 2}
     answers = {
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],

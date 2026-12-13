@@ -20,7 +20,6 @@ from f9_ai.cli import tool_list
 from f9_ai.config import load_config
 from f9_ai.gitlab import GUIDE, SPECS, GitLabConfig, GitLabError, GitLabTools, gitlab_tools, whoami
 from f9_ai.swarm import mcp as mcp_module
-from f9_ai.swarm import member
 from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm.board import Board
 from f9_ai.swarm.client import HubClient
@@ -437,10 +436,6 @@ def test_the_agents_tools_carry_gitlabs_when_they_may_read_it(tmp_path, gitlab):
     assert (
         set(SPECS) <= {schema["function"]["name"] for schema in sources.schemas()} and GUIDE in sources.instructions()
     )
-    budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
-    rule = member.preamble("worker-1", "read", [], "Digest", budget, gitlab=list(SPECS))
-    assert "You can read CERN's GitLab with the gitlab_ tools" in rule and "You cannot post, comment" in rule
-    assert "GitLab" not in member.preamble("worker-1", "read", [], "Digest", budget)
 
 
 def test_a_claude_agent_gets_gitlabs_tools_from_its_boards_server_as_its_owner_sees_them(tmp_path):

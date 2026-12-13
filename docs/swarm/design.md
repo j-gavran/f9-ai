@@ -16,13 +16,13 @@ harness.
 
 - **The Admin works freehand.** It is one Claude Code session for the whole run, told only that it is the Admin of
   a swarm of AI agents that share a board, and that it guides the agents to the common goal. It gets the goal, the
-  pool of models with their free agents, the caps, a shell in its own folder, the board, the knowledge base, and a
-  meter of the dollars, GPU-hours and minutes left. How to split the work, whom to start on which model, what to
-  check and when to stop are its own decisions.
+  pool of models with their free agents, the caps, a shell in its own folder, the board, the knowledge base, the
+  library of skills, and a meter of the dollars, GPU-hours and minutes left. How to split the work, whom to start on
+  which model, with which skills, what to check and when to stop are its own decisions.
 - **The agents keep a harness.** The local and CERN models, and Haiku, are smaller than the Admin's model. Each
-  agent gets one task the Admin wrote, short instructions with ten rules, the skills of the group, the tools of its
-  mode and the board, its limits of turns, tokens and minutes, and the hub's heartbeats, which bring its news and
-  stop it when its budget is spent or it loops.
+  agent gets one task the Admin wrote, short instructions with a few rules, none on how to work, the skills the
+  Admin gave it, the tools of its mode and the board, its limits of turns, tokens and minutes, and the hub's
+  heartbeats, which bring its news and stop it when its budget is spent or it loops.
 - **No structure is imposed.** The swarm has no roles, ranks, staff or reviews of its own: no planner, inspector,
   deputy, scribe or gardener, no rounds of votes, areas, work graph or scores. An earlier design had all of them, run
   by the hub around a headless Admin that it woke when its inbox needed it. That design was rigid: much of the work

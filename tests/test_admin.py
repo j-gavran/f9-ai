@@ -40,6 +40,7 @@ from f9_ai.swarm.crew import FAILING_SECONDS
 from f9_ai.swarm.hub import Hub, HubServer, route
 from f9_ai.swarm.powers import Actor, Forbidden
 from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, told
+from f9_ai.swarm.specs import Skill
 from f9_ai.swarm.timeline import tier, timeline
 from f9_ai.web import page as web_page
 
@@ -423,7 +424,7 @@ def test_its_briefing_lists_the_pool_local_then_cern_then_claude_an_order_of_pre
     pool = briefing.split("# The pool\n")[1].split("\n\n# Caps")[0].splitlines()
     assert pool[-1] == (
         "Your agents read ATLAS Search, as the swarm's owner does: ATLAS's internal notes, meetings, papers, code and "
-        "tickets, with the aos_ tools. Name it in tasks where ATLAS's own documents would help."
+        "tickets, with the aos_ tools."
     )
 
 
@@ -545,6 +546,9 @@ def test_the_first_session_reads_the_goal_the_pool_and_the_caps_and_one_that_sta
     assert f"{limits} as you start it.\n\n# Caps\n" in text  # the config's, which the Admin may change
     assert "# Caps\n[meter] $0.00 of $5 (you $0.00) | 0.00 of 10 GPU-hours |" in text
     assert "Where it stands" not in text
+    assert (
+        "\n\n# Skills\nThe library has no skill yet: the skill tool writes one, which you give an agent with " in text
+    )
     for word in ("planner", "review", "role", "area", "crew", "hire"):
         assert word not in text.lower()  # nothing of how to organize the work
     hub.board.set("compact_tokens", "250000")
@@ -568,32 +572,81 @@ def test_the_first_session_reads_the_goal_the_pool_and_the_caps_and_one_that_sta
     assert items(hub) == []
 
 
-def test_every_agent_has_every_skill_and_its_prompt_says_what_the_admin_wants_and_nothing_of_a_role(
+def test_an_agent_has_the_skills_its_admin_gives_it_alone_and_its_prompt_says_nothing_of_a_role(
     config_file, tmp_path, monkeypatch, fake_claude
 ):
     FakeProcess.started = []
     monkeypatch.setattr(executor_module, "popen", FakeProcess)
-    skills = {
-        "curate-knowledge": {"description": "Keep the base tidy.", "instructions": "Summaries in the template."},
-        "latex": {"description": "Write LaTeX.", "instructions": "Build it with latexmk."},
-    }
-    found = make_hub(config_file, tmp_path, fake_claude[0], changes={"skills": skills})
+    found = make_hub(config_file, tmp_path, fake_claude[0])
     try:
-        start(found, name="nan-hunter")
-        events = [event["reason"] for event in found.board.events("nan-hunter") if event["kind"] == "hire"]
-        assert events == ["Started on claude."]
+        found.board.save_skill("curate-knowledge", "Keep the base tidy.", "Summaries in the template.", "ana")
+        found.board.save_skill("latex", "Write LaTeX.", "Build it with latexmk.", "bob")
+        assert (
+            "- curate-knowledge: Keep the base tidy.\n- latex: Write LaTeX."
+            in (found.desk.order(found.config.models["claude"])["briefing"])
+        )  # the library, for the Admin to give
+        tools = AdminTools(Direct(found, ADMIN))
+        task = {"name": "nan-hunter", "title": "Find the NaN", "task": "Find it.", "model": "claude"}
+        assert "No skill 'tikz' in the library, which has curate-knowledge, latex." in (
+            tools.call("start", json.dumps({**task, "skills": ["latex", "tikz"]}))
+        )
+        assert tools.call("start", json.dumps({**task, "skills": ["latex", "latex"]})) == (
+            "Started nan-hunter on task t1: at most 60 turns, 450000 tokens and 45 minutes, with the skills latex."
+        )
+        start(found, title="Clamp p", model="claude")  # none: an agent has no skill it was not given
+        me = Direct(found, Actor("nan-hunter", "agent")).get("/api/me")
+        assert me["skills"] == [
+            {"name": "latex", "description": "Write LaTeX.", "instructions": "Build it with latexmk."}
+        ]
+        assert Direct(found, Actor("clamp-p", "agent")).get("/api/me")["skills"] == []
         budget = found.crew.budget("nan-hunter")
-        text = member.preamble("nan-hunter", budget["mode"], list(found.config.skills.values()), "Digest", budget)
+        given = [Skill(**skill) for skill in me["skills"]]
+        text = member.preamble("nan-hunter", budget["mode"], given, "Digest", budget)
         assert text.startswith("You are nan-hunter, an agent in a swarm:")
         assert "An Admin started you on your task, and reads your report." in text
-        assert "Summaries in the template." in text and "Build it with latexmk." in text
-        assert "report blocked, with what you need: the Admin reads it." in text
-        assert "say so in your report: the Admin starts the agents for it." in text
+        assert "\n\nYour skills\n\nlatex: Write LaTeX.\nBuild it with latexmk.\n\nRules\n1. Follow the Admin's" in text
+        assert "Summaries in the template." not in text  # the library's other skill, not given
         assert "Your budget for this task: 450000 tokens and 45 minutes" in text
-        for word in ("role", "worker", "split_task", "propose", "review"):
-            assert word not in text  # nothing of a structure: the Admin's task says what to do
+        for word in ("role", "worker", "split_task", "propose", "review", "finding", "Post each result"):
+            assert word not in text  # nothing of a structure or a way of working: the Admin's task says it
+        bare = member.preamble("clamp-p", budget["mode"], [], "Digest", budget, internal=["ATLAS Search", "CDS"])
+        assert "Your skills" not in bare
+        assert "What you read in ATLAS Search and CDS may be for their members alone" in bare
     finally:
         found.board.close()
+
+
+def test_the_admin_writes_a_skill_into_the_library_and_changes_its_own_alone(hub):
+    tools = AdminTools(Direct(hub, ADMIN))
+    skill = {"name": "kahan", "description": "Sum floats exactly.", "instructions": "Use math.fsum."}
+    assert tools.call("skill", json.dumps(skill)) == "Added skill kahan in the library."
+    assert tools.call("skill", json.dumps({**skill, "instructions": "Use math.fsum, never sum."})) == (
+        "Changed skill kahan in the library."
+    )
+    kept = hub.board.skill("kahan")
+    assert (kept["author"], kept["instructions"]) == (f"Admin of {hub.swarm}", "Use math.fsum, never sum.")
+    hub.board.save_skill("latex", "Write LaTeX.", "Build it with latexmk.", "ana")  # a user's, on the website
+    assert tools.call("skill", json.dumps({**skill, "name": "latex"})).endswith(
+        "The skill latex is ana's: only they or a master change it."
+    )
+    assert "Skill name 'a b'" in tools.call("skill", json.dumps({**skill, "name": "a b"}))
+    assert tools.call("skill", json.dumps({**skill, "instructions": " "})).endswith(
+        "Skill kahan needs a description and instructions."
+    )
+    with pytest.raises(Forbidden, match="Only the Admin writes a skill here"):
+        Direct(hub, Actor(hub.board.get("owner"), "user")).post("/api/skills", skill)
+
+
+def test_an_agent_says_the_tools_it_has_and_the_agents_list_shows_them_with_its_skills(hub):
+    hub.board.save_skill("latex", "Write LaTeX.", "Build it with latexmk.", "ana")
+    start(hub, skills=["latex"])
+    agent = Direct(hub, Actor("find-where-the-loss-turns-nan", "agent"))
+    assert agent.post("/api/me/tools", {"tools": ["Read", "Bash", "post", "report"]}) == {"kept": True}
+    listed = {actor["name"]: actor for actor in Direct(hub, ADMIN).get("/api/agents")}
+    found = listed["find-where-the-loss-turns-nan"]
+    assert (found["skills"], found["tools"]) == (["latex"], ["Read", "Bash", "post", "report"])
+    with pytest.raises(BoardError, match="tools is a list of the names of the tools, not 'Read'"):
+        agent.post("/api/me/tools", {"tools": "Read"})
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -635,7 +688,7 @@ def test_the_inbox_page_says_whether_the_admin_waits_or_works_and_what_a_new_ses
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_agents_tab_shows_each_agent_with_its_model_and_task_and_no_rank_or_score(tmp_path):
+def test_the_agents_tab_shows_each_agent_with_its_model_and_task_what_it_was_given_and_no_rank_or_score(tmp_path):
     page = SITE.read_text()
 
     def cut(start, end):
@@ -648,12 +701,16 @@ def test_the_agents_tab_shows_each_agent_with_its_model_and_task_and_no_rank_or_
         "jang": {"name": "jang", "rank": "user", "model": None, "status": "active"},
         "nan-hunter": {
             "name": "nan-hunter", "rank": "agent", "model": "claude", "effort": "high", "status": "active", "task": 1,
+            "skills": ["latex"], "tools": ["Read", "Bash", "report"],
         },
-        "clamper": {"name": "clamper", "rank": "agent", "model": "m", "effort": None, "status": "retired", "task": None},
+        "clamper": {
+            "name": "clamper", "rank": "agent", "model": "m", "effort": None, "status": "retired", "task": None,
+            "skills": [], "tools": [],
+        },
     }  # fmt: skip
     tasks = [
-        {"id": 1, "assignee": "nan-hunter", "status": "working", "title": "Find the **NaN**"},
-        {"id": 2, "assignee": "clamper", "status": "done", "title": "Clamp p"},
+        {"id": 1, "assignee": "nan-hunter", "status": "working", "title": "Find the **NaN**", "detail": "Run batch 3."},
+        {"id": 2, "assignee": "clamper", "status": "done", "title": "Clamp p", "detail": ""},
     ]
     script = tmp_path / "agents.js"
     script.write_text(
@@ -662,6 +719,10 @@ def test_the_agents_tab_shows_each_agent_with_its_model_and_task_and_no_rank_or_
                 cut("const plain = ", "\n"),
                 cut("const esc = ", "\n"),
                 cut("function who(name) {", "\n}\n") + "\n}",
+                cut("const openKept = ", "\n"),
+                cut("function kept(key) {", "\n}\n") + "\n}",
+                "const markdown = (text) => `<md>${esc(text)}</md>`;",  # the page's own, which needs its math
+                'const token = "secret";',
                 cut("async function viewAgents() {", "async function viewRun("),
                 f"const agents = {json.dumps(agents)};",
                 f"const api = async (path) => {{ if (path !== '/api/tasks') throw new Error(path); "
@@ -677,6 +738,13 @@ def test_the_agents_tab_shows_each_agent_with_its_model_and_task_and_no_rank_or_
     shown = found["shown"]
     assert "<th>Name</th><th>Model</th><th>Status</th><th>Task</th>" in shown
     assert shown.count("<tr><td>") == 2 and "#/u/admin" not in shown and "#/u/jang" not in shown  # its agents alone
+    given = shown.split('<tr class="agent-given">')
+    assert len(given) == 3 and 'data-keep="given:nan-hunter"' in given[1]  # a row under each, which stays open
+    assert 'Its task, as the Admin wrote it</div><div class="body md"><md>Run batch 3.</md>' in given[1]
+    assert '<a href="/?token=secret#/skills">latex</a>' in given[1]  # in the library, on the front page
+    assert '<div class="mono">Read, Bash, report</div>' in given[1]
+    assert "<md>Clamp p</md>" in given[2] and "none: the Admin gave it none" in given[2]  # no detail: its title
+    assert "not known until its process starts" in given[2]
     assert 'claude <span class="meta">high</span>' in shown and "t1</a> Find the NaN" in shown
     assert 's-working"></span>working' in shown and 's-done"></span>done' in shown and "t2</a> Clamp p" in shown
     for word in ("Rank", "Role", "Score", "member", "pts"):

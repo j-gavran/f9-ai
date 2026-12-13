@@ -16,7 +16,6 @@ import httpx
 PROTOCOL = "2025-06-18"  # the version of MCP the client asks for; it speaks the one the server answers
 CLIENT = {"name": "f9-ai", "version": "1"}
 TOOLS = ["aos_describe", "aos_search", "aos_inspect", "aos_aggregate"]  # read-only, with no side effects
-SERVER = "atlas"  # the name of the server in a Claude session: its tools are mcp__atlas__<tool>
 OPEN_SECONDS = 15.0  # how long a task waits for the server at its start, before it goes on without it
 PASSAGE_CHARS = 800  # of the best passage of a hit of aos_search: aos_inspect reads the whole record
 

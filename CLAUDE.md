@@ -17,9 +17,9 @@ default, not a goal.
 
 Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-ai ...`.
 Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
-every setting is in `config.yaml`, and the agents' skills in `skills.yaml`, which a new subforum keeps a copy of. A
-subforum opens on F9 AI's website, with an Admin that is one Claude Code session for the whole run. A subforum's crew
-and each user's pledge are on F9 AI's board, set on its website (and the pledge by `f9-ai login`), never in files.
+and every setting is in `config.yaml`. A subforum opens on F9 AI's website, with an Admin that is one Claude Code
+session for the whole run. A subforum's crew, the library of skills its Admin gives the agents, and each user's
+pledge are on F9 AI's board, set on its website (and the pledge by `f9-ai login`), never in files.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-ai`, and
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-ai`. A change here is live for all
@@ -102,7 +102,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   for the user goes through `sys.stdout.write`, never `print`.
 - Explicit `for` loops once a comprehension needs arithmetic, nesting or a condition. No clever
   one-liners like `next(iter(x.values()))`.
-- Every setting lives in `config.yaml` (the skills in their own file), as a dataclass next to the code that uses it (`ServerConfig`,
+- Every setting lives in `config.yaml`, as a dataclass next to the code that uses it (`ServerConfig`,
   `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
   are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
   row in `docs/start/config.md`. CLI flags are parsed in `cli.py` and override the `agent` section.

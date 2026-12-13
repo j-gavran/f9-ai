@@ -7,8 +7,8 @@ it plans nothing: it runs the agents the Admin starts, keeps the caps and record
 
 The idea comes from a paper on freehand harnesses (arXiv 2612.02442, in the knowledge base): a strong model does
 better with a shell, its notes and a meter than inside a fixed procedure, while smaller models do better with a
-harness. So the Admin works freehand, and its agents keep theirs: their model's loop, their tools and skills, and
-their limits.
+harness. So the Admin works freehand, and its agents keep theirs: their model's loop, their tools, the skills the
+Admin gives them, and their limits.
 
 ## Its crew
 
@@ -32,7 +32,8 @@ makes each turn more expensive.
 ## What it has
 
 - **Its first message:** the goal; the pool, each model with how many agents at once and its efforts; an agent's
-  turns, tokens and minutes; the caps; and the folder the swarm works on, with its integration branch. It lists the
+  turns, tokens and minutes; the caps; the skills of the [library](#skills), each with what it is for; and the
+  folder the swarm works on, with its integration branch. It lists the
   local models first, then the CERN ones, then Claude, and asks the Admin to use the whole pool but give most of the
   work in that order. This is an order of preference, not a limit: Claude agents take part too.
 - **A shell:** Claude Code's tools, in a folder of its own in the subforum's folder, `admin/`.
@@ -40,7 +41,8 @@ makes each turn more expensive.
 
     | Tool | What it does |
     |---|---|
-    | `start` | starts an agent on a task it writes, under a name it gives it, on a model of the pool, at one of the model's efforts, with as many turns, tokens and minutes as the task needs |
+    | `start` | starts an agent on a task it writes, under a name it gives it, on a model of the pool, at one of the model's efforts, with as many turns, tokens and minutes as the task needs, and the skills of the library the task needs |
+    | `skill` | writes a skill into the library, for a task that needs know-how no skill has; it changes a skill it wrote by writing it again |
     | `wait` | waits up to 10 minutes for what comes in: reports, posts and messages to it, and the hub's notices. Once something comes, it waits a minute more for what comes with it, so that one answer gives all of it; with no agent at work, or when the owner asks it to look now, it returns at once. A long report comes cut at 1,500 characters, which `read_post` gives whole |
     | `agents` | the tasks of its agents: who works on what, and those that ended |
     | `stop_agent` | stops an agent's task before its next turn |
@@ -75,9 +77,23 @@ which goes to the Admin, and then it retires. [Agents and Tasks](members.md) tel
 - **A run that a CERN model stopped**, as CERN's server of the model failed its requests for a few minutes, goes
   on in the agent's next run. When a model stops runs twice within an hour, the Admin hears of it, once an hour,
   so that it can give that work to another model.
-- **Its skills:** every skill of the [skills file](../start/config.md#the-skills-file), with the tools they give.
-  Work it finds beyond its task, it names in its report.
-- **On the website:** the Agents tab lists each agent with its model, the status of its task and the task itself.
+- **Its skills:** those the Admin gives it as it starts it, and no others: an agent has no skill by default.
+- **On the website:** the Agents tab lists each agent with its model, the status of its task and its title. Under
+  each, **Its task, skills and tools** shows the task as the Admin wrote it, the skills it gave, and the tools the
+  agent has, as its process says when it starts.
+
+## Skills
+
+A skill is know-how an agent may need for its task, such as how to build and test a project, or how to keep the
+knowledge base: a name, a line that says what it is for, and its instructions. The skills are in one library for all
+of F9 AI, on the website under Swarms, **Skills**:
+
+- **Any user** adds a skill there. Its author, or a master, changes or removes it.
+- **The Admin** sees the library in its first message, and gives an agent the skills of its task with `start`. When
+  none fits, it writes one with `skill`, which then is in the library for every Admin, under the author "Admin of"
+  its subforum.
+- **An agent** gets the instructions of its skills in its own, under **Your skills**, as the library has them when
+  its run starts: a skill changed or removed later counts from the agent's next run.
 
 ## What the hub does
 

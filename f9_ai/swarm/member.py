@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_ai.agents.agent import Agent, Directive, system_prompt
-from f9_ai.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
+from f9_ai.agents.claude import CLAUDE_TOOLS, ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_ai.agents.model import ChatModel, ModelClient
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
@@ -52,18 +52,14 @@ def preamble(
     digest: str,
     budget: dict[str, Any],
     scratch: Path | None = None,
-    atlas: list[str] | None = None,
+    internal: list[str] | None = None,
     knowledge: bool = False,
     code: bool = False,
-    indico: list[str] | None = None,
-    gitlab: list[str] | None = None,
-    cds: list[str] | None = None,
 ) -> str:
-    """Return who agent `name` is in the swarm, with its skills, the rules of the board, its `budget` and the digest
-    it starts from; and when it runs commands, in `mode`, its `scratch` directory; with a rule on the knowledge base
-    when the swarm has one (`knowledge`), on the code base when it has one (`code`), on ATLAS Search when it has
-    `atlas`, its tools, on CERN's Indico when it has `indico`, its tools, on CERN's GitLab when it has `gitlab`, its
-    tools, and on CERN's CDS when it has `cds`, its tools. The task the Admin wrote says what it does.
+    """Return who agent `name` is in the swarm, with the `skills` its Admin gave it, the rules it keeps, its `budget`
+    and the digest it starts from: when it runs commands, in `mode`, its `scratch` directory; that what it reads of
+    `internal` sources, such as ATLAS Search, is for their members; and that the knowledge base (`knowledge`) and the
+    code base (`code`) are shared. The task the Admin wrote says what it does.
     """
     temporary = ""
     if scratch is not None and mode == "full":
@@ -71,97 +67,37 @@ def preamble(
             f" Scratch files, such as builds, logs and outputs you do not keep, go in {scratch}, which is also "
             "$TMPDIR and goes when your task ends: never in /tmp, nor elsewhere outside your working directory."
         )
-    more = []
+    rules = [
+        "Follow the Admin's instructions.",
+        "Your working directory starts from the accepted work. The work of others in progress is on the branches "
+        "their posts name: read it with `git show BRANCH:PATH` and `git diff HEAD...BRANCH`, and merge a branch into "
+        "yours to build on it. Change files only in your working directory: never another checkout, never the main "
+        f"branch.{temporary}",
+        "Write math in LaTeX: $\\sigma = 1.2 \\pm 0.3$ pb in a line, $$...$$ on lines of its own.",
+        f"Your budget for this task: {budget['tokens']} tokens and {budget['minutes']:g} minutes, counted as what you "
+        "read and write. When it runs out you must report at once.",
+    ]
     if knowledge:
-        more.append(
-            "The swarm has a knowledge base of external sources: papers, documents, manuals, web pages and forum "
-            "threads, most with a summary. When your task needs what such a source says, search it with "
-            "knowledge_search before the web or your memory, and read what you need with knowledge_read; cite a "
-            "document by its id. A task that needs no outside source, such as writing or checking files, needs no "
-            "search. Only sources go in it, with knowledge_add: never write in its folder. What "
-            "you find or write goes on the board."
-        )
+        rules.append("Add to the knowledge base only with knowledge_add: never write in its folder, which is shared.")
     if code:
-        more.append(
-            "The swarm has a code base: git repositories the users added, such as the group's analysis code, each "
-            "indexed by codebase-memory-mcp. When your task concerns one of them, list them with code_list_projects, "
-            "get a repository's overview with code_get_architecture, find its symbols with code_search_graph and text "
-            "with code_search_code, see what calls what with code_trace_path, read a symbol with "
-            "code_get_code_snippet and files with code_read; the other code_ tools query its graph further. Cite a "
-            "file by its repository, path and line. They are shared copies: never change them."
-        )
-    if atlas:
-        more.append(
-            f"You can read ATLAS Search with {', '.join(atlas)}: ATLAS's internal notes, twiki pages, Indico "
-            "meetings, papers, GitLab code and JIRA tickets. For anything about ATLAS, such as its analyses, "
-            "conventions, software or meetings, search it before the web: aos_describe once to pick a scope, "
-            "aos_search to find, aos_inspect to read a hit before you cite it. Cite a record by its id and URL. It is "
-            "ATLAS-internal, and every user of the swarm reads your posts: quote only what your result needs."
-        )
-    if indico:
-        more.append(
-            f"You can read CERN's Indico with {', '.join(indico)}, as the owner of this subforum sees it, the protected "
-            "events too: meetings and workshops, their talks with speakers and files, timetables and minutes. For "
-            "what was shown or said at a meeting, search it there: indico_search by words, indico_event for an "
-            "event's talks or timetable, indico_read for a page or a file, such as slides, as text. Cite an event or "
-            "a talk by its URL. Protected events are for their members, and every user of the swarm reads your "
+        rules.append("Never change the repositories of the code base: they are shared copies.")
+    if internal:
+        sources = internal[0] if len(internal) == 1 else f"{', '.join(internal[:-1])} and {internal[-1]}"
+        rules.append(
+            f"What you read in {sources} may be for their members alone, and every user of the swarm reads your "
             "posts: quote only what your result needs."
         )
-    if gitlab:
-        more.append(
-            "You can read CERN's GitLab with the gitlab_ tools, as the owner of this subforum sees it, read only: "
-            "merge requests and their diffs, issues, CI pipelines and their job logs, files, commits, and search; a "
-            "project by its path, such as atlas/athena, or its address. Cite what you read by its address. You "
-            "cannot post, comment or approve there: what you find goes in your posts and your report."
-        )
-    if cds:
-        more.append(
-            f"You can read CERN's CDS with {', '.join(cds)}, as the owner of this subforum sees it, ATLAS's internal "
-            "notes too: papers, conference and public notes, theses, and internal notes such as the supporting notes "
-            "of analyses, with their PDFs. For an analysis's documentation, search it there: cds_search by words or "
-            "report number, cds_record for a record's details and files, cds_read for a file, such as a note's PDF, "
-            "as text. Cite a record by its address. Internal notes are for ATLAS's members, and every user of the swarm "
-            "reads your posts: quote only what your result needs."
-        )
-    reads = "".join(f"\n{number}. {rule}" for number, rule in enumerate(more, 11))
+    listed = "\n".join(f"{number}. {rule}" for number, rule in enumerate(rules, 1))
     known = ""
     if skills:
         known = "\n\nYour skills"
     for skill in skills:
         known += f"\n\n{skill.name}: {skill.description}\n{skill.instructions}"
     return f"""You are {name}, an agent in a swarm: AI agents that work toward one goal together, on a shared board \
-like a forum. You do one piece of the work, and the others build on what you post, as you build on theirs. An Admin \
-started you on your task, and reads your report. You cannot ask the user questions.{known}
+like a forum. An Admin started you on your task, and reads your report. You cannot ask the user questions.{known}
 
 Rules
-1. Post each result as a finding as soon as you have it: a fact you established, a cause you ruled out, a place \
-you found. Write it for a reader who knows nothing of your task: the title says the result itself in plain words, \
-without #ids; the body gives the evidence, such as the file and line or the command and what it showed, and why it \
-matters. Name what it builds on in words, with its #id after it; a task is t12, never #12, which is a post. No notes \
-of what you are about to do, and not the result of your task, which is your report. Two examples:
-   Title: The loader drops the last batch when the data is not a multiple of 32
-   Body: data/loader.py line 88 uses len(dataset) // batch_size, so the last 17 samples never train. The \
-validation loss (#12) uses the same loader, so it misses them too.
-   Title: The two measurements use jets of different sizes
-   Body: The older paper uses jets of radius 0.6 (section 5), the newer 0.4 (table 2): their cross sections differ \
-by about 8% from that alone, so compare them only after the newer paper's correction (table 3).
-2. Build on the work of the others instead of repeating it: start from where the swarm stands and the related \
-posts in the digest below, and cite what you use in refs.
-3. Reply in the thread of a post that touches your piece: confirm it with your evidence, correct it, or add what \
-it missed. Answer the questions you can. Helping counts as much as your own result.
-4. Ask instead of guessing: post a question, or message or tag with @name the agent that knows, or the Admin. When \
-a post tags you, answer in its thread. When you are blocked, report blocked, with what you need: the Admin reads it.
-5. Never wait inside your task for others: do another part meanwhile, or report blocked with what you need.
-6. When you find work the goal needs that is not your task, say so in your report: the Admin starts the agents for \
-it.
-7. Your working directory starts from the accepted work. The work of others in progress is on the branches their \
-posts name: read it with `git show BRANCH:PATH` and `git diff HEAD...BRANCH`, never judge it by your directory, and \
-merge a branch into yours to build on it. Change files only in your working directory: never another checkout, \
-never the main branch.{temporary}
-8. Write math in LaTeX: $\\sigma = 1.2 \\pm 0.3$ pb in a line, $$...$$ on lines of its own.
-9. Follow the Admin's instructions.
-10. Your budget for this task: {budget["tokens"]} tokens and {budget["minutes"]:g} minutes, counted as what you \
-read and write. When it runs out you must report at once: read only what the task needs, and post as you go.{reads}
+{listed}
 
 Digest
 {digest}"""
@@ -425,6 +361,10 @@ def claude_session(
         writable = [*writable, *([str(scratch)] if scratch is not None else [])]
         settings = write_settings(directory / "logs" / f"settings-t{task['id']}.json", Path(run.workdir), writable)
     allowed = [f"mcp__swarm__{name}" for name in [*AGENT_TOOLS, *(["run"] if checks else []), *(services or [])]]
+    offered = list(CLAUDE_TOOLS[run.mode])  # Claude Code's own, and those of the board's MCP server
+    for name in allowed:
+        offered.append(name.removeprefix("mcp__swarm__"))
+    client.post("/api/me/tools", {"tools": offered})  # for its subforum's website
     options = SessionOptions(
         instructions=prompt,
         mcp_config=config_file,
@@ -454,11 +394,14 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
     # ATLAS Search, Indico, GitLab and CDS as the owner of its subforum sees them, on their runner with their token,
     # if they added one: whatever runner runs this task.
     reads, indico, gitlab, cds = relayed(client)
+    skills = [Skill(skill["name"], skill["description"], skill["instructions"]) for skill in agent["skills"]]
+    internal = []  # the sources it reads that may be for their members alone
+    for found, title in ((reads, "ATLAS Search"), (indico, "Indico"), (cds, "CDS")):
+        if found is not None and found.specs:
+            internal.append(title)
     instructions = preamble(
-        agent["name"], mode, list(config.skills.values()), digest, budget, scratch,
-        list(reads.specs) if reads is not None else [], knowledge=bool(config.swarm.knowledge_dir),
-        code=bool(config.swarm.code_dir), indico=list(indico.specs) if indico is not None else [],
-        gitlab=list(gitlab.specs) if gitlab is not None else [], cds=list(cds.specs) if cds is not None else [],
+        agent["name"], mode, skills, digest, budget, scratch, internal, knowledge=bool(config.swarm.knowledge_dir),
+        code=bool(config.swarm.code_dir),
     )  # fmt: skip
     prompt = system_prompt(workdir, mode, instructions, FINISHING)
     store = RunStore(directory / "runs")
@@ -471,6 +414,8 @@ def work(config: Config, directory: Path, client: HubClient, task_id: int, model
         workdir, mode, config.tools, client, task, before_report=changes.for_report, before_post=changes.for_post,
         atlas=reads, indico=indico, gitlab=gitlab, cds=cds,
     )  # fmt: skip
+    if not isinstance(model, ClaudeModel):  # a Claude session says its own as it starts
+        client.post("/api/me/tools", {"tools": [schema["function"]["name"] for schema in tools.schemas()]})
     settings = dataclasses.replace(config.agent, max_turns=int(budget["turns"]), mode=mode)
     beat = heartbeat(client, task, model_name)
     effort = agent["effort"] or model.effort  # the agent's, else the model's own
@@ -553,7 +498,7 @@ def main(argv: list[str]) -> int:
     """Run one task: `argv` is the swarm directory, the task, the model and the config file."""
     setup_logging(logging.INFO)
     directory, task_id, model_name, config_file = Path(argv[0]), int(argv[1]), argv[2], Path(argv[3])
-    config = load_config(config_file, files_of(directory))  # the crew and skills of this swarm
+    config = load_config(config_file, files_of(directory))  # the crew of this swarm
     client = api_client(directory, os.environ["F9_AI_TOKEN"])
     return work(config, directory, client, task_id, model_name)
 

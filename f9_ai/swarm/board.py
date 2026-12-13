@@ -27,7 +27,6 @@ AGENT_TYPES = ("finding", "question", "blocker")
 REPORT_TYPES = ("conclusion", "finding", "blocker")
 ADMIN_TYPES = (*AGENT_TYPES, "guidance", "goal")
 USER_TYPES = ("question", "finding", "guidance")  # what the owner posts on the website
-SYSTEM_TYPES = ("decision", "report")  # written by the hub, never posted directly: the Admin's decisions, its report
 LONG = 8  # a final report may be this many times as long as a post
 VERDICTS = ("", "accepted", "rejected")
 # A task is its agent's from the start: it waits for a free slot of the agent's model, runs, and ends.
@@ -37,7 +36,6 @@ RANKS = ("admin", "agent", "user", "guest", "viewer")
 # An @-mention: the name of an agent, or admin, after an @ that no word or @ comes right before, so that an email
 # address is none.
 MENTION = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})")
-MESSAGE_KINDS = ("message", "notice")  # a notice says what was done, and waits for no answer
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet, by an
 # agent that is not retired: a retired one never answers.
 WAITING = (
@@ -72,6 +70,7 @@ ADDED = (
     ("usage", "extra_usd", "REAL NOT NULL DEFAULT 0"),
     ("pledges", "cern", "INTEGER NOT NULL DEFAULT 0"),
     ("actors", "limits", "TEXT NOT NULL DEFAULT '{}'"),
+    ("actors", "tools", "TEXT NOT NULL DEFAULT '[]'"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column. What its owner
 # said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too;
@@ -80,7 +79,6 @@ ADDED = (
 DROPPED = (
     ("tasks", "merge"), ("pledges", "daily_usd"),
     ("actors", "role"), ("actors", "until"), ("actors", "spec"), ("actors", "prompt"), ("actors", "score"),
-    ("actors", "skills"),
     ("posts", "disputes"), ("posts", "subforum"), ("posts", "state"), ("posts", "review"), ("posts", "pinned"),
     ("posts", "locked"), ("posts", "summary"), ("posts", "summarized"), ("posts", "version"),
     ("tasks", "role"), ("tasks", "priority"), ("tasks", "created_by"), ("tasks", "parent"), ("tasks", "subforum"),
@@ -128,7 +126,8 @@ CREATE TABLE IF NOT EXISTS actors (
     forum TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, rank TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
     task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, effort TEXT,
-    limits TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (forum, name)
+    skills TEXT NOT NULL DEFAULT '[]', limits TEXT NOT NULL DEFAULT '{}', tools TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (forum, name)
 );
 CREATE TABLE IF NOT EXISTS posts (
     key INTEGER PRIMARY KEY, id INTEGER NOT NULL, forum TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
@@ -170,6 +169,10 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS pledges (
     name TEXT PRIMARY KEY, models TEXT NOT NULL DEFAULT '{}', updated REAL NOT NULL, quota_pct REAL NOT NULL DEFAULT 50,
     extra_usd REAL NOT NULL DEFAULT 0, cern INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS skills (
+    name TEXT PRIMARY KEY, description TEXT NOT NULL, instructions TEXT NOT NULL, author TEXT NOT NULL,
+    created REAL NOT NULL, updated REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', runner TEXT NOT NULL DEFAULT '', time REAL NOT NULL, actor TEXT NOT NULL, role TEXT NOT NULL DEFAULT '',
@@ -229,7 +232,7 @@ def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in ("refs", "calls", "topics", "evidence", "limits"):
+    for key in ("refs", "calls", "topics", "evidence", "skills", "limits", "tools"):
         if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -739,9 +742,10 @@ class Board:
         expires: float | None = None,
         effort: str | None = None,
         limits: dict[str, float] | None = None,
+        skills: list[str] | None = None,
     ) -> str:
-        """Register `name` of `rank`, with its model and effort and the limits of its task the Admin gave it, and
-        return its new token.
+        """Register `name` of `rank`, with its model and effort, and the limits of its task and the skills the Admin
+        gave it; and return its new token.
         """
         if rank not in RANKS:
             raise BoardError(f"An actor's rank is one of {', '.join(RANKS)}, not {rank}.")
@@ -749,9 +753,20 @@ class Board:
         with self._write() as db:
             try:
                 db.execute(
-                    "INSERT INTO actors (forum, name, rank, model, token, created, expires, effort, limits)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (self.forum, name, rank, model, token, time.time(), expires, effort, json.dumps(limits or {})),
+                    "INSERT INTO actors (forum, name, rank, model, token, created, expires, effort, limits, skills)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        self.forum,
+                        name,
+                        rank,
+                        model,
+                        token,
+                        time.time(),
+                        expires,
+                        effort,
+                        json.dumps(limits or {}),
+                        json.dumps(skills or []),
+                    ),
                 )
             except sqlite3.IntegrityError as e:
                 raise BoardError(f"An actor called {name} already exists.") from e
@@ -760,7 +775,7 @@ class Board:
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
         return self._one(
-            "SELECT name, rank, model, effort, limits, status, created, expires, task FROM actors"
+            "SELECT name, rank, model, effort, skills, limits, tools, status, created, expires, task FROM actors"
             " WHERE forum = ? AND name = ?",
             self.forum,
             name,
@@ -822,7 +837,7 @@ class Board:
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
         return self._all_kept(
-            "SELECT name, rank, model, effort, limits, status, created, expires, task FROM actors"
+            "SELECT name, rank, model, effort, skills, limits, tools, status, created, expires, task FROM actors"
             " WHERE forum = ? AND rank != 'viewer' ORDER BY created, rowid",
             self.forum,
         )
@@ -1706,6 +1721,55 @@ class Board:
                 " ON CONFLICT(name) DO UPDATE SET quota_pct = excluded.quota_pct, cern = excluded.cern,"
                 " updated = excluded.updated",
                 (user, quota_pct, int(cern), time.time()),
+            )
+
+    def skills(self) -> list[dict[str, Any]]:
+        """Return the library of skills, by name: know-how that the Admin of a swarm gives the agents it starts."""
+        return self._all("SELECT name, description, instructions, author, created, updated FROM skills ORDER BY name")
+
+    def skill(self, name: str) -> dict[str, Any] | None:
+        """Return skill `name` of the library."""
+        return self._one(
+            "SELECT name, description, instructions, author, created, updated FROM skills WHERE name = ?", name
+        )
+
+    def save_skill(self, name: str, description: str, instructions: str, author: str, anyone: bool = False) -> bool:
+        """Add skill `name` to the library, written by `author`, or change it: only its author changes it, or anyone
+        with `anyone`, such as a master, and it keeps its author. Return whether it is new.
+        """
+        now = time.time()
+        with self._write() as db:
+            found = db.execute("SELECT author FROM skills WHERE name = ?", (name,)).fetchone()
+            if found is None:
+                db.execute(
+                    "INSERT INTO skills (name, description, instructions, author, created, updated)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, description, instructions, author, now, now),
+                )
+                return True
+            if found["author"] != author and not anyone:
+                raise BoardError(f"The skill {name} is {found['author']}'s: only they or a master change it.")
+            db.execute(
+                "UPDATE skills SET description = ?, instructions = ?, updated = ? WHERE name = ?",
+                (description, instructions, now, name),
+            )
+            return False
+
+    def remove_skill(self, name: str, by: str, anyone: bool = False) -> None:
+        """Remove skill `name` from the library: only its author does, or anyone with `anyone`, such as a master."""
+        with self._write() as db:
+            found = db.execute("SELECT author FROM skills WHERE name = ?", (name,)).fetchone()
+            if found is None:
+                raise BoardError(f"No skill {name}.")
+            if found["author"] != by and not anyone:
+                raise BoardError(f"The skill {name} is {found['author']}'s: only they or a master remove it.")
+            db.execute("DELETE FROM skills WHERE name = ?", (name,))
+
+    def set_tools(self, name: str, tools: list[str]) -> None:
+        """Keep the tools that agent `name` has, as its process says when it starts."""
+        with self._write() as db:
+            db.execute(
+                "UPDATE actors SET tools = ? WHERE forum = ? AND name = ?", (json.dumps(tools), self.forum, name)
             )
 
     def pledges(self) -> dict[str, dict[str, Any]]:

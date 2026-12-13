@@ -9,17 +9,13 @@ agents get theirs when they start.
 
 import getpass
 import json
-import logging
 import os
 import re
 import shutil
-import signal
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import FrameType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -28,12 +24,10 @@ import httpx
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.runs import RunStore
 from f9_ai.agents.transcript import RUN_ID, run_events
-from f9_ai.atlas.search import AtlasTools, McpError
 from f9_ai.compute.embed import embed, embedding_model
 from f9_ai.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
-from f9_ai.config import CREW_KEYS, Config, config_path, load_config, parse_crew
-from f9_ai.gitlab import GitLabError, gitlab_tools
-from f9_ai.log import logger, setup_logging
+from f9_ai.config import CREW_KEYS, Config, parse_crew
+from f9_ai.log import logger
 from f9_ai.swarm.admin import Desk
 from f9_ai.swarm.board import (
     ADMIN_TYPES,
@@ -57,14 +51,12 @@ from f9_ai.swarm.branches import (
     start_integration,
     tidy,
 )
-from f9_ai.swarm.cds import CdsError, cds_tools
 from f9_ai.swarm.crew import Crew, efforts_of
 from f9_ai.swarm.executor import Executor
-from f9_ai.swarm.indico import IndicoError, indico_tools
-from f9_ai.swarm.lifecycle import OVER_GRACE, check_time, discard, files_of, time_left
+from f9_ai.swarm.lifecycle import OVER_GRACE, check_time, discard, time_left
 from f9_ai.swarm.merges import Merges
 from f9_ai.swarm.powers import READERS, Actor, Forbidden
-from f9_ai.swarm.specs import RESERVED, CrewFile, seats
+from f9_ai.swarm.specs import RESERVED, CrewFile, Skill, seats
 from f9_ai.swarm.timeline import timeline
 from f9_ai.web import page
 
@@ -240,7 +232,6 @@ class Hub:
         board: Board | None = None,
     ) -> None:
         self.config = config
-        self._atlas: AtlasTools | None = None  # a session with ATLAS Search, on a swarm of your own, with your token
         self.settings = config.swarm
         self.directory = directory
         settings = self.settings
@@ -281,33 +272,6 @@ class Hub:
         return Actor(found["name"], found["rank"])
 
     # The state of the swarm, for the website and `f9-ai status`.
-
-    def own_service(self, service: str) -> Any:
-        """Return the tools of `service`, atlas, indico, gitlab or cds, with the token of the user this hub runs as, on
-        a swarm of your own: None when they added none, and on the daemon's hubs, whose agents' calls the daemon
-        passes to the runner of the subforum's owner itself.
-        """
-        if service not in ("atlas", "indico", "gitlab", "cds"):
-            raise NotFound(f"No service {service}: atlas, indico, gitlab or cds.")
-        if self.crew.executor.atlas() is not None:  # the daemon's hub: the daemon answers, never here
-            return None
-        if service == "indico":
-            return indico_tools(self.config.indico, self.config.cern.private())
-        if service == "gitlab":
-            return gitlab_tools(self.config.gitlab, self.config.cern.private())
-        if service == "cds":
-            return cds_tools(self.config.cds, self.config.cern)
-        token = self.config.atlas.token(self.config.cern.private())
-        if token is None:  # none, or removed since: no session of it stays
-            self._atlas = None
-            return None
-        if self._atlas is None:
-            try:
-                self._atlas = AtlasTools.connect(self.config.atlas, token)
-            except McpError as e:  # its agents go on without it
-                logger.warning(f"ATLAS Search does not answer: {e}")
-                return None
-        return self._atlas
 
     def state(self) -> dict[str, Any]:
         """Return the goal, status, caps, spend and counts of the swarm."""
@@ -663,9 +627,10 @@ class Hub:
     # The agents.
 
     def start_agent(self, actor: Actor, data: dict[str, Any]) -> dict[str, Any]:
-        """Start an agent on a task the Admin writes, on a model of the pool at an effort of its, and return the
-        agent, the task and its turns, tokens and minutes: a new agent for each task, under the name the Admin gives
-        it, which retires once the task is over. Its limits are the config's, but those the Admin gives it.
+        """Start an agent on a task the Admin writes, on a model of the pool at an effort of its, with the skills of
+        the library the Admin gives it, and return the agent, the task, its turns, tokens and minutes, and its skills:
+        a new agent for each task, under the name the Admin gives it, which retires once the task is over. Its limits
+        are the config's, but those the Admin gives it.
         """
         if actor.rank != "admin":
             raise Forbidden("Only the Admin starts agents.")
@@ -687,12 +652,19 @@ class Hub:
                 raise BoardError(f"{key} must be at least 1, got {data[key]!r}.")
         effort = str(data.get("effort") or "").strip() or None
         model = str(data.get("model", "")).strip()
-        name = self.crew.hire(actor.name, named, model, effort, limits)
+        listed = data.get("skills") or []
+        if not isinstance(listed, list):
+            raise BoardError(f"skills is a list of names of skills of the library, not {listed!r}.")
+        skills: list[str] = []
+        for skill in listed:
+            if str(skill).strip() not in skills:
+                skills.append(str(skill).strip())
+        name = self.crew.hire(actor.name, named, model, effort, limits, skills)
         task = self.board.add_task(title, detail, name)
         spec = self.crew.spec_of(name)
         return {
             "agent": name, "task": task, "turns": spec.max_turns, "tokens": spec.task_tokens,
-            "minutes": spec.task_minutes,
+            "minutes": spec.task_minutes, "skills": skills,
         }  # fmt: skip
 
     def owner_retire(self, actor: Actor, name: str) -> dict[str, Any]:
@@ -1099,19 +1071,6 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
     """Answer one API call."""
     board = hub.board
     parts = path.strip("/").split("/")[1:]  # after "api"
-    if parts[:1] == ["relay"] and len(parts) == 2:  # ATLAS Search, Indico, GitLab or CDS, on your own swarm, as you
-        service = hub.own_service(parts[1])
-        if method == "GET":
-            return {
-                "tools": {name: list(spec) for name, spec in (service.specs if service is not None else {}).items()}
-            }
-        if service is None:
-            raise BoardError(f"No {parts[1]} here: its user added no token.")
-        found = data.get("arguments")
-        try:
-            return {"text": service.call(str(data.get("name") or ""), found if isinstance(found, dict) else {})}
-        except (McpError, IndicoError, GitLabError, CdsError) as e:
-            raise BoardError(str(e)) from None
     if method == "GET":
         if parts == ["state"]:
             return hub.state()
@@ -1159,8 +1118,14 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             if agent is None or agent["rank"] != "agent":
                 return task
             return {**task, "budget": hub.crew.budget(task["assignee"])}
-        if parts == ["me"]:
-            return board.actor(actor.name) or {}
+        if parts == ["me"]:  # with the know-how of the skills of the library that the Admin gave it
+            found = board.actor(actor.name) or {}
+            skills = []
+            for name in found.get("skills") or []:
+                skill = board.skill(name)
+                if skill is not None:  # one removed from the library since goes without
+                    skills.append({key: skill[key] for key in ("name", "description", "instructions")})
+            return {**found, "skills": skills}
         if parts in (["meter"], ["admin", "news"]):
             if actor.rank != "admin":
                 raise Forbidden("Only the Admin reads its meter and what came in for it.")
@@ -1257,6 +1222,22 @@ def route(hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str],
             return {"asked": True}
         if parts == ["start"]:  # the Admin starts an agent on a task
             return hub.start_agent(actor, data)
+        if parts == ["skills"]:  # the Admin writes a skill into the library, for the agents it starts
+            if actor.rank != "admin":
+                raise Forbidden("Only the Admin writes a skill here: users add theirs on F9 AI's website.")
+            try:
+                written = Skill(str(data.get("name", "")).strip(), str(data.get("description", "")),
+                                str(data.get("instructions", "")))  # fmt: skip
+            except ValueError as e:
+                raise BoardError(str(e)) from None
+            new = board.save_skill(written.name, written.description, written.instructions, f"Admin of {hub.swarm}")
+            return {"skill": written.name, "new": new}
+        if parts == ["me", "tools"]:  # the tools an agent has, as its process says when it starts
+            tools = data.get("tools")
+            if not isinstance(tools, list):
+                raise BoardError(f"tools is a list of the names of the tools, not {tools!r}.")
+            board.set_tools(actor.name, [str(tool) for tool in tools])
+            return {"kept": True}
         if parts in (["admin", "usage"], ["admin", "seen"]):  # what the Admin's session used, and read
             if actor.rank != "admin":
                 raise Forbidden("Only the Admin reports its usage and what it read.")
@@ -1327,26 +1308,3 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  the signature of the base class
         logger.debug(f"hub: {format % args}")
-
-
-def _stop_on_signal(hub: Hub) -> None:
-    def handler(signum: int, frame: FrameType | None) -> None:
-        hub.stop()
-
-    signal.signal(signal.SIGTERM, handler)
-    signal.signal(signal.SIGINT, handler)
-
-
-def main(argv: list[str]) -> int:
-    """Run the hub of the swarm in directory `argv[0]`, with the config `argv[1]` if given."""
-    setup_logging(logging.INFO)
-    directory = Path(argv[0])
-    path = config_path(argv[1] if len(argv) > 1 else None)
-    hub = Hub(load_config(path, files_of(directory)), directory, path.resolve())
-    _stop_on_signal(hub)
-    hub.run()
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

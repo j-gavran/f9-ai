@@ -303,11 +303,6 @@ class Pool:
         with self._lock:
             return reservations.next_of(self.reserved, pc, user, time.time())
 
-    def reservations_now(self) -> list[Reservation]:
-        """Return the reservations of pcs that hold now, the earliest end first."""
-        with self._lock:
-            return reservations.current(self.reserved, time.time())
-
     def reservations_ahead(self) -> list[Reservation]:
         """Return the reservations of pcs that hold now and those to come, the earliest start first."""
         with self._lock:

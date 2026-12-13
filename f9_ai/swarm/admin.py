@@ -48,12 +48,13 @@ TIERS = {"local": "local", "cern": "CERN", "claude": "Claude"}
 TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "start": (
         "Start an agent of the pool on a task you write, under a name you give it. It works on it alone, with its "
-        "own tools and skills: files, a shell, the web, the knowledge base, and the board, where it reads what the "
+        "own tools: files, a shell, the web, the knowledge base, and the board, where it reads what the "
         "others post, posts what they should know and messages them. It ends with a report on the board, which comes "
         "to you. name: a word or two for what it does, such as nan-hunter, by which the others message it; model: "
         "one of the pool, as the meter shows its free agents; effort: one of the model's, empty for its own; turns, "
         "tokens and minutes: how far its task may go, more for a long one, fewer for a short one, each empty for the "
-        "crew's own, as your briefing gives them. To start several agents, call start for each in the same turn.",
+        "crew's own, as your briefing gives them; skills: skills of the library, whose know-how goes into its "
+        "instructions, none if you give none. To start several agents, call start for each in the same turn.",
         {
             "name": {
                 "type": "string",
@@ -66,8 +67,16 @@ TOOLS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "turns": {"type": "integer", "description": "The most model turns it takes"},
             "tokens": {"type": "integer", "description": "The most tokens it uses, cache hits not counted"},
             "minutes": {"type": "integer", "description": "The most minutes it works"},
+            "skills": {"type": "array", "items": {"type": "string"}, "description": "Names of skills of the library"},
         },
         ["name", "title", "task", "model"],
+    ),
+    "skill": (
+        "Write a skill into the library: know-how that you give the agents you start with start's skills. name: up to "
+        "32 letters, digits, - and _; description: what it is for, in a line; instructions: the know-how itself. A "
+        "skill you wrote, you change by writing it again under its name. Every user of F9 AI sees the library.",
+        {"name": {"type": "string"}, "description": {"type": "string"}, "instructions": {"type": "string"}},
+        ["name", "description", "instructions"],
     ),
     "wait": (
         f"Wait up to seconds, {WAIT_MOST:.0f} at most, for what comes in for you: the agents' reports, their posts and "
@@ -218,7 +227,7 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
     settings = crew.settings
     atlas = (
         "\nYour agents read ATLAS Search, as the swarm's owner does: ATLAS's internal notes, meetings, papers, code "
-        "and tickets, with the aos_ tools. Name it in tasks where ATLAS's own documents would help."
+        "and tickets, with the aos_ tools."
         if crew.owner_atlas()
         else ""
     )
@@ -233,6 +242,14 @@ def briefing(crew: Crew, meter: dict[str, Any], again: bool, waiting: list[dict[
         f"{settings.agent_minutes:g} minutes for its task, unless you give it others as you start it.{atlas}",
         f"# Caps\n{meter_text(meter)} The run ends when you stop the swarm, or when its time is up.",
     ]
+    library = [f"- {skill['name']}: {skill['description']}" for skill in board.skills()]
+    parts.append(
+        "# Skills\nThe skills of the library, which you give an agent with start's skills, and to which the skill "
+        "tool adds:\n" + "\n".join(library)
+        if library
+        else "# Skills\nThe library has no skill yet: the skill tool writes one, which you give an agent with start's "
+        "skills."
+    )
     workdir = board.get("workdir")
     if workdir:
         source = board.get("source")
@@ -634,16 +651,24 @@ class AdminTools(SourceTools):
         turns: int | None = None,
         tokens: int | None = None,
         minutes: int | None = None,
+        skills: list[str] | None = None,
     ) -> str:
         data = {
             "name": name, "title": title, "task": task, "model": model, "effort": effort, "turns": turns,
-            "tokens": tokens, "minutes": minutes,
+            "tokens": tokens, "minutes": minutes, "skills": skills or [],
         }  # fmt: skip
         started = self.client.post("/api/start", data)
+        given = f", with the skills {', '.join(started['skills'])}" if started["skills"] else ""
         return (
             f"Started {started['agent']} on task t{started['task']}: at most {started['turns']} turns, "
-            f"{started['tokens']} tokens and {started['minutes']:g} minutes."
+            f"{started['tokens']} tokens and {started['minutes']:g} minutes{given}."
         )
+
+    def _skill(self, name: str, description: str, instructions: str) -> str:
+        written = self.client.post(
+            "/api/skills", {"name": name, "description": description, "instructions": instructions}
+        )
+        return f"{'Added' if written['new'] else 'Changed'} skill {written['skill']} in the library."
 
     def _wait(self, seconds: float) -> str:
         seconds = float(seconds)

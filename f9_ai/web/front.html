@@ -20,6 +20,11 @@ try { const theme = localStorage.getItem("f9-ai-theme"); if (theme === "light" |
 .alloc-form label, .reserve-form label, .code-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .alloc-form label[hidden] { display: none; }
 .alloc-form label.wide, .code-form label.wide { flex: 1 1 260px; }
+.skill-form { margin-top: 10px; }
+.skill-form button { justify-self: start; padding-left: 28px; padding-right: 28px; }
+.skill-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+details.skill { padding: 6px 0; border-top: 1px solid var(--line); }
+details.skill:first-of-type { border-top: 0; }
 /* The code base: its repositories, each with its actions and its Lens. */
 .code-repo .acts { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .code-repo .acts select { font: inherit; font-size: 12px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
@@ -1077,11 +1082,73 @@ function forumCard(forum) {
       &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
 }
 
+// The Skills tab, under Swarms: the library of skills, know-how that the Admin of a swarm gives the agents it starts,
+// and to which it adds. Any user adds a skill; its author, or a master, changes or removes it.
+let skillsShown = [];  // as the tab shows them, for the form that changes one
+async function viewSkills() {
+  const {skills} = await api("/api/skills");
+  skillsShown = skills;
+  const own = (skill) => skill.author === front.user || front.master;
+  const act = (skill, label, action, danger = false) => `<a href="#"${danger ? ' class="danger"' : ""} data-skill="${esc(JSON.stringify({name: skill.name, action}))}">${label}</a>`;
+  mounts.push(() => {
+    const form = document.getElementById("skill-form");
+    if (form) form.addEventListener("input", () => { editing = true; });  // the page holds still while it is filled in
+  });
+  const head = `<div class="card goal"><div class="label"><a href="#/forums">Swarms</a> &rsaquo; Skills</div><h2>The library of skills</h2>
+    <div class="meta">Know-how an agent may need for its task, such as how to build and test a project. The Admin of a swarm gives an agent the skills of its task as it starts it, and writes a new one when none fits: an agent has no skill it was not given. Any user adds a skill here; its author, or a master, changes or removes it.</div>
+    <form class="form skill-form" id="skill-form">
+      <label>Name <input name="name" placeholder="seesawml-tests" required maxlength="32"></label>
+      <label class="wide">What it is for <input name="description" placeholder="Run SeeSawML's tests, and add one for a change" required maxlength="200"></label>
+      <label class="wide">Its instructions <textarea name="instructions" rows="8" required maxlength="6000" placeholder="The know-how itself, as the agent reads it"></textarea></label>
+      <button type="submit" class="primary">Save</button><span class="hint note">A skill of the same name is changed.</span>
+    </form></div>`;
+  const rows = skills.map((skill) => `<details class="skill"><summary><b>${esc(skill.name)}</b> <span class="meta">${esc(skill.description)}</span></summary>
+    <div class="meta">by ${esc(skill.author)}, ${ago(skill.updated)}${own(skill) ? ` &middot; ${act(skill, "Change", "change")} &middot; ${act(skill, "Remove", "remove", true)}` : ""}</div>
+    <div class="md">${kbMarkdown(skill.instructions)}</div></details>`).join("");
+  return head + (rows ? `<div class="card"><h3>Skills <span class="meta">${skills.length}</span></h3>${rows}</div>`
+    : '<div class="card empty">No skill yet: add the first above.</div>');
+}
+document.addEventListener("submit", async (event) => {
+  const form = event.target.closest("#skill-form");
+  if (!form) return;
+  event.preventDefault();
+  const fields = Object.fromEntries(new FormData(form));
+  try {
+    await api("/api/skills", {name: fields.name, description: fields.description, instructions: fields.instructions});
+    editing = false;
+    refresh(true);
+  } catch (error) {
+    form.querySelector(".note").textContent = error.message;
+  }
+});
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("[data-skill]");
+  if (!link) return;
+  event.preventDefault();
+  const {name, action} = JSON.parse(link.dataset.skill);
+  const form = document.getElementById("skill-form");
+  const skill = skillsShown.find((found) => found.name === name);
+  if (action === "change" && form && skill) {  // into the form, which saves it under its name
+    for (const key of ["name", "description", "instructions"]) form.elements.namedItem(key).value = skill[key];
+    editing = true;
+    form.scrollIntoView({behavior: "smooth"});
+    return;
+  }
+  if (action !== "remove" || !confirm(`Remove the skill ${name} from the library? The Admins can no longer give it, and the agents that have it lose it at their next run.`)) return;
+  try {
+    await api("/api/skills/remove", {name});
+  } catch (error) {
+    alert(error.message);
+  }
+  refresh(true);
+});
+
 // The subforums, the newest first, a page of them at a time.
 // The Swarms tab: every subforum, under the button that starts a new one and the topics of their posts.
 function viewForums() {
   const bar = `<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:12px"><a class="button" href="#/new">+ New swarm</a>
-    <span><a href="#/topics">All topics</a> <span class="meta">${front.topics.length}</span></span></div>`;
+    <span><a href="#/topics">All topics</a> <span class="meta">${front.topics.length}</span></span>
+    <span><a href="#/skills">Skills</a> <span class="meta">what the Admins give their agents</span></span></div>`;
   const recurring = recurringCard();
   if (!front.forums.length) return `${bar}${recurring}<div class="empty">No swarm yet: start one with <a href="#/new">New swarm</a>.</div>`;
   const {shown, controls} = Pager.slice("forums", front.forums);
@@ -1303,8 +1370,8 @@ async function viewPledge() {
 
 // A new subforum: its title and description, the folder it works on, its crew with its Admin, and its caps. Your
 // runner makes its folder, as you; then its page opens.
-// The name the form suggests for a subforum, from its title, as the daemon suggests one from a goal: its first
-// words, cut at a word and without a filler word at the end, starting with a letter. Its owner may change it.
+// The name the form suggests for a subforum, from its title: its first words, cut at a word and without a filler
+// word at the end, starting with a letter. Its owner may change it.
 const FILLERS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on", "or", "so", "that", "the", "to"]);
 function suggestName(title) {
   const words = title.toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -3616,12 +3683,13 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = ["new", "topics", "topic", "recurring"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
+  const view = ["new", "topics", "topic", "recurring", "skills"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
+  if (parts[0] === "skills") return viewSkills();
   if (parts[0] === "pledges") return viewPledges();
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();
