@@ -57,8 +57,8 @@ then **Your pledge**. The page shows what your runner gives now: what you and F9
 when your eduVPN session to CERN lasts.
 
 F9 pledges the GPU pcs: they need no pledge of yours, and F9 AI shares them fairly between the users. Nor does
-your own Admin, which on Claude wakes on your Claude account whatever you pledge, and on another's pledge only when
-your runner has no Claude. Your runner gives your pledge while it runs; `f9-ai runner start` starts it again, and `f9-ai runner status`
+your own Admin, whose session runs on your Claude account whatever you pledge, and on another's pledge only when
+your runner has no Claude, or your login met its limit. Your runner gives your pledge while it runs; `f9-ai runner start` starts it again, and `f9-ai runner status`
 shows yours and every other.
 
 ## 5. The website

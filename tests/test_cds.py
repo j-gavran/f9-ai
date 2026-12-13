@@ -39,7 +39,6 @@ from f9_ai.swarm.knowledge import KnowledgeError, Page
 from f9_ai.swarm.mcp import BoardServer
 from f9_ai.swarm.pool import CDS, Pool
 from f9_ai.swarm.resources import ResourceTools
-from f9_ai.swarm.roles import CrewAgent
 from f9_ai.swarm.tools import SwarmTools
 
 SETTINGS = CdsConfig()
@@ -672,11 +671,10 @@ def test_the_agents_tools_carry_cdss_when_their_user_added_their_cern_login(tmp_
     assert (
         set(SPECS) <= {schema["function"]["name"] for schema in sources.schemas()} and GUIDE in sources.instructions()
     )
-    agent_spec = CrewAgent("worker-1", "worker", "m", None, "work", "read", 10, 1000, 30.0, "")
-    actor = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
-    rule = member.preamble(actor, agent_spec, [], "Digest", cds=list(SPECS))
-    assert "You can read CERN's CDS with cds_search, cds_record, cds_read, as the owner of this subforum" in rule
-    assert "cds_search" not in member.preamble(actor, agent_spec, [], "Digest")
+    budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
+    rule = member.preamble("worker-1", "read", [], "Digest", budget, internal=["CDS"])
+    assert "What you read in CDS may be for their members alone, and every user of the swarm reads your posts" in rule
+    assert "CDS" not in member.preamble("worker-1", "read", [], "Digest", budget)  # what its tools are, they say
 
 
 def test_a_claude_agent_gets_cdss_tools_from_its_boards_server_as_its_owner_sees_them(tmp_path):

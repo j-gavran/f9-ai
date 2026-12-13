@@ -28,10 +28,10 @@ class Merges:
         self._waiting: list[dict[str, Any]] = json.loads(board.get(WAITING) or "[]")
         self._thread: threading.Thread | None = None
 
-    def add(self, post: int, decider: str, closes: list[str] | None) -> None:
+    def add(self, post: int, decider: str) -> None:
         """Merge the work of conclusion `post`, which `decider` accepted, once the merges before it are done."""
         with self._changed:
-            self._waiting.append({"post": post, "decider": decider, "closes": closes})
+            self._waiting.append({"post": post, "decider": decider})
             self._keep()
             self._start()
 

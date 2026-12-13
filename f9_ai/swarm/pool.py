@@ -34,7 +34,7 @@ from f9_ai.swarm.executor import Executor
 from f9_ai.swarm.knowledge import MAX_BYTES
 from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, QUOTA_SECONDS, WEEK, attribute, blocked, clock, hold
 from f9_ai.swarm.reservations import Reservation
-from f9_ai.swarm.roles import seats
+from f9_ai.swarm.specs import seats
 
 SILENT_SECONDS = 90.0  # a runner that has not polled for this long is gone, and the processes it ran with it
 DEMAND_SECONDS = 30.0  # a subforum refused a model this recently waits for it
@@ -178,7 +178,7 @@ class Process:
     user: str  # whose runner, whose pledge pays
     code: int | None = None  # its exit code, once over
     delivered: bool = False  # its runner fetched the job that starts it
-    own: bool = False  # on its owner's own account, such as the Admin's wake: no pledge pays for it
+    own: bool = False  # on its owner's own account, such as the Admin's session: no pledge pays for it
     owner: str = ""  # the owner of its subforum, in whose fair share it counts
     started: float = field(default_factory=time.time)  # when the pool handed it to its runner
     lease: bool = False  # a slot leased to a request of its user's own session, which their runner makes itself
@@ -302,11 +302,6 @@ class Pool:
         """Return the reservation of pc `pc` by `user` that holds now, else their next one; None without one."""
         with self._lock:
             return reservations.next_of(self.reserved, pc, user, time.time())
-
-    def reservations_now(self) -> list[Reservation]:
-        """Return the reservations of pcs that hold now, the earliest end first."""
-        with self._lock:
-            return reservations.current(self.reserved, time.time())
 
     def reservations_ahead(self) -> list[Reservation]:
         """Return the reservations of pcs that hold now and those to come, the earliest start first."""
@@ -490,7 +485,7 @@ class Pool:
                 return None
             runner.seen = time.time()
             limits = report.get("limits") or {}
-            ran = False  # an agent that a pledge pays for, on the login: not the Admin's wake, on its owner's account
+            ran = False  # an agent that a pledge pays for: not the Admin's session, on its owner's account
             for key, code in (report.get("exits") or {}).items():
                 process = self.processes.get(key)
                 if process is not None and process.runner == token and process.code is None:
@@ -793,8 +788,8 @@ class Pool:
 
     def _paid(self, model: str) -> int:
         """Return how many processes on `model` the masters' budget counts, under the lock: those that run but on an
-        owner's own account, such as the Admin's wake; of a local model, the slots users lease for their own sessions
-        neither, which what its servers take alone bounds.
+        owner's own account, such as the Admin's session; of a local model, the slots users lease for their own
+        sessions neither, which what its servers take alone bounds.
         """
         local = isinstance(self.models.get(model), LocalModel)
         count = 0
@@ -812,7 +807,7 @@ class Pool:
 
     def _pledged_agents(self, runner: Runner) -> int:
         """Return how many processes on a Claude model run on the pledge of `runner` now, under the lock: not those on
-        its user's own account, such as their Admin's wake.
+        its user's own account, such as their Admin's session.
         """
         count = 0
         for process in self.processes.values():
@@ -851,7 +846,7 @@ class Pool:
     def _barred(self, runner: Runner, model: str, own: bool = False) -> str | None:
         """Return why the Claude login of `runner` takes no agent on `model` now, None when it does or when `model` is
         no Claude model: the share of the week its user pledges or more is used, or all of it for a process `own` of
-        theirs, such as their Admin's wake; or its subscription is spent: F9 AI pays nothing beyond it.
+        theirs, such as their Admin's session; or its subscription is spent: F9 AI pays nothing beyond it.
         """
         if not self._claude(model):
             return None
@@ -874,7 +869,8 @@ class Pool:
 
     def _share(self, model: str, forum: str | None = None, owner: str | None = None) -> int:
         """Return how many processes on `model` count in a fair share, under the lock: those of subforum `forum`, or of
-        every subforum of `owner`; none on an owner's own account, such as the Admin's wake, which is outside the shares.
+        every subforum of `owner`; none on an owner's own account, such as the Admin's session, which is outside the
+        shares.
         """
         count = 0
         for process in self.processes.values():
@@ -1036,7 +1032,8 @@ class Pool:
     def meter(self) -> dict[tuple[str, str], float]:
         """Return the GPU-seconds of the local models' slots, since the last meter, that no hub counts as its tasks', by
         (forum, model): of the work outside the boards, the users' subagents and their sessions' requests; and of the
-        Admins' wakes. A process that holds a slot of a server with n slots for t seconds takes t/n of its GPU's time.
+        Admins' sessions. A process that holds a slot of a server with n slots for t seconds takes t/n of its GPU's
+        time.
         """
         with self._lock:
             for process in self.processes.values():
@@ -1129,24 +1126,9 @@ class Pool:
         status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
         return status, output, b"".join(found.parts)
 
-    def sharers(self, model: str, forum: str) -> int:
-        """Return how many subforums share `model` now: those that run a process on it, or waited for it lately, and
-        `forum` besides.
-        """
-        with self._lock:
-            now = time.time()
-            found = {forum}
-            for process in self.processes.values():
-                if process.model == model and process.code is None and not process.own:
-                    found.add(process.forum)
-            for (other, wanted), (when, _) in self.demand.items():
-                if wanted == model and now - when < DEMAND_SECONDS:
-                    found.add(other)
-            return len(found)
-
     def _held(self, who: str, model: str) -> int:
         """Return how many processes user or subforum `who` runs on `model`, or on every model for ALL, under the
-        lock; none on an owner's own account, such as the Admin's wake.
+        lock; none on an owner's own account, such as the Admin's session.
         """
         count = 0
         for process in self.processes.values():
@@ -1174,9 +1156,9 @@ class Pool:
         """Hand process `key` of subforum `forum` to a runner, and return the runner's user: on a Claude model, to the
         login of a pledge that F9 AI used the least of its week, then to the one that runs the fewest Claude agents now,
         so that every pledge drains at the same rate; else to the owner's first, then the one with the most room. A
-        process `own` runs on the owner's runner and account, such as the Admin's wake: it needs the model ready there,
-        and no pledge. On another user's runner it is sandboxed, and writes the subforum's folder alone, or the folder
-        `sandbox` when given, such as the copy of a subagent; on the owner's too when `confine`.
+        process `own` runs on the owner's runner and account, such as the Admin's session: it needs the model ready
+        there, and no pledge. On another user's runner it is sandboxed, and writes the subforum's folder alone, or the
+        folder `sandbox` when given, such as the copy of a subagent; on the owner's too when `confine`.
         """
         name = f"{forum}/{key}"
         with self._changed:
@@ -1189,7 +1171,7 @@ class Pool:
             for runner in self.runners.values():
                 if ((owner_only or own) and runner.user != owner) or runner.draining:
                     continue
-                # Its own, such as the Admin's wake: on its owner's login while any of the week is left.
+                # Its own, such as the Admin's session: on its owner's login while any of the week is left.
                 barred = self._barred(runner, model, own)
                 if barred is not None and (own or self._gives(runner, model)):
                     spent.append(f"the Claude login of {runner.user}: {barred}")
@@ -1266,11 +1248,6 @@ class Pool:
         """Return whether a runner of `owner` is connected."""
         with self._lock:
             return any(runner.user == owner for runner in self.runners.values())
-
-    def run(self, forum: str, owner: str, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
-        """Run shell `command` in `cwd` on the runner of `owner`, and return how it ended."""
-        job = {"kind": "run", "command": command, "cwd": str(cwd), "timeout": timeout}
-        return self.ask(forum, owner, job, timeout, f"No runner of {owner} runs: the check waits for it.")
 
     def embed(self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS) -> list[bytes] | None:
         """Return the vectors of `texts` from F9 AI's embedding model, of searches if `query`, as a runner that
@@ -1453,15 +1430,6 @@ class Pool:
                 self.jobs.pop(found.id, None)
         return found
 
-    def stop_runs(self, forum: str) -> None:
-        """Tell the runners to kill the shell commands they run for `forum`."""
-        with self._changed:
-            for job in list(self.jobs.values()):
-                runner = self.runners.get(job.runner)
-                if job.forum == forum and runner is not None:
-                    runner.jobs.append({"kind": "stop_runs"})
-            self._changed.notify_all()
-
     def states(self, hosts: list[Host]) -> list[HostState]:
         """Return the latest probe of each of `hosts`, by the runners: its pc as the latest probe saw it, and each of
         its servers as the latest probe that knows it saw it, within PROBE_SECONDS, as a runner of an older config
@@ -1505,7 +1473,7 @@ def has_indico(runner: Runner) -> bool:
 
 class PoolExecutor(Executor):
     """Run the work of subforum `forum`, of `owner`, on the runners of the pool: anywhere, or on the owner's runner
-    alone for what needs the owner's account, such as the Admin's wake, or for every process when the subforum's
+    alone for what needs the owner's account, such as the Admin's session, or for every process when the subforum's
     `run_on` setting says owner.
     """
 
@@ -1525,7 +1493,7 @@ class PoolExecutor(Executor):
         self, key: str, module: str, args: list[str], env: dict[str, str], log: Path, model: str = "",
         owner: bool = False,
     ) -> None:  # fmt: skip
-        confine = not owner and self.board.get("confined") == "1"  # all but the Admin's wake, on its owner's account
+        confine = not owner and self.board.get("confined") == "1"  # all but the Admin's session, on its owner's account
         self.pool.start(
             self.forum, self.owner, key, module, args, env, log, model, self.owner_only(owner), own=owner,
             confine=confine,
@@ -1549,12 +1517,6 @@ class PoolExecutor(Executor):
     def forget(self, key: str) -> None:
         self.pool.forget(self.forum, key)
 
-    def run(self, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
-        return self.pool.run(self.forum, self.owner, command, cwd, timeout)
-
-    def stop_runs(self) -> None:
-        self.pool.stop_runs(self.forum)
-
     def probe(self, hosts: list[Host]) -> list[HostState]:
         return self.pool.states(hosts)
 
@@ -1572,9 +1534,6 @@ class PoolExecutor(Executor):
 
     def taken_out(self) -> dict[str, list[str]]:
         return self.pool.out_now()
-
-    def sharers(self, model: str) -> int:
-        return self.pool.sharers(model, self.forum)
 
     def atlas(self) -> bool | None:
         return self.pool.atlas_user(self.owner)

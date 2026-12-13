@@ -34,7 +34,7 @@ OVERRUN = (
     "make your next tool call, or give your final report if you are done."
 )
 ASK_REPORT = "Please give your final report now."
-HAND_IN = "Hand that report in with the {tool} tool now: your work counts only from there, and a review's verdict too."
+HAND_IN = "Hand that report in with the {tool} tool now: your work counts only from there."
 WRAP_UP_NOTE = "Only {left} turns remain. Check only what is essential, then give your final report."
 TURN_LIMIT = "Turn limit reached. Do not call any more tools. Give your final report now, including what is unfinished."
 FULL = "Your context is full. Do not call any more tools. Give your final report now, including what is unfinished."
@@ -504,8 +504,8 @@ class Agent:
     def _run_tools(self, reply: Reply, only_finishing: bool = False) -> bool:
         """Run the tool calls of `reply`, append their outputs and save. Return whether a call handed the report in.
 
-        With `only_finishing`, when the final report is due, every call is refused but the report and what the run
-        delivers, such as the tasks a planner creates.
+        With `only_finishing`, when the final report is due, every call is refused but the report and what must come
+        before it, such as the answers to messages.
         """
         finished = False
         for call in reply.tool_calls:

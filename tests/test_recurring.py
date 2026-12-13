@@ -40,8 +40,7 @@ from f9_ai.swarm.recurring import (
     upcoming,
 )
 
-CREW = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
-        "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
+CREW = {"admin": {"model": "claude", "effort": "high"}, "models": [{"model": "m", "agents": 1}]}
 FORM = {
     "title": "New HEP ML papers", "description": "Add the new HEP ML papers of the day to the knowledge base.",
     "name": "hep-ml-papers", "crew": CREW, "workdir": "", "times": [{"day": "day", "at": "06:00"}],
@@ -512,7 +511,7 @@ def test_the_message_to_a_channel_is_the_report_alone(board):
     other.set("goal_post", str(other.post("admin", "goal", "Hunt the NaN", "Find it.", whole=True)))
     assert report_text(other, "hunt") == "**Hunt the NaN**\n\nIt ended with no final report."
     found = other.post("worker-1", "conclusion", "The loss is NaN from step 40", "It is.")
-    other.update_post(found, verdict="accepted")
+    other.set_verdict(found, "accepted")
     other.post("worker-2", "conclusion", "The data are fine", "They are.")
     assert report_text(other, "hunt") == (
         "**Hunt the NaN**\n\nIt ended with no final report. What it found:\n\n- The loss is NaN from step 40"
@@ -885,7 +884,7 @@ def test_a_recurring_swarm_posts_and_mails_the_report_of_each_run(swarm, runner,
     assert httpx.post(address, params={"token": token}, json={**edit, "times": []}).status_code == 400
     edited = httpx.post(address, params={"token": token}, json=edit, timeout=60)
     assert edited.status_code == 200 and edited.json()["when"] == "every Monday at 05:00"
-    crew = {**CREW, "agents": [{"role": "worker", "model": "m", "count": 2}]}
+    crew = {**CREW, "models": [{"model": "m", "agents": 2}]}
     by_master = httpx.post(address, params={"token": carol}, json={**edit, "crew": crew}, timeout=60)
     assert by_master.status_code == 200 and by_master.json()["owner"] == edited.json()["owner"]
     assert daemon.schedules.entries["hep-ml-papers"].form["crew"] == crew

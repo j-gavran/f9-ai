@@ -5,17 +5,14 @@ import time
 from pathlib import Path
 
 import pytest
-from test_crew import ROLES, make_swarm
-from test_shared_work import Script, call, git, work
-from test_teamwork import Direct
+from test_crew import ADMIN, Direct, make_swarm, reporting, start
+from test_shared_work import call, git, work
 
 from f9_ai.cli.swarm import show_diff
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
 from f9_ai.swarm import branches as branches_module
-from f9_ai.swarm import checks as checks_module
 from f9_ai.swarm import hub as hub_module
-from f9_ai.swarm import member
 from f9_ai.swarm.admin import briefing
 from f9_ai.swarm.branches import (
     CONFLICT,
@@ -31,27 +28,15 @@ from f9_ai.swarm.hub import Hub, route
 from f9_ai.swarm.merges import Merges
 from f9_ai.swarm.powers import Actor
 
-ADMIN = Actor("admin", "admin")
 START = "x = 1\ny = 1\n"
 
 
 @pytest.fixture
 def team(config_file, tmp_path, monkeypatch):
-    """Return a hub whose workers change files in a git repository, with its integration branch."""
-    hub = make_team(config_file, tmp_path, monkeypatch)
-    yield hub
-    hub.board.close()
-
-
-def make_team(config_file, tmp_path, monkeypatch, roles=None, roster=None):
-    """Return a hub whose workers change files in a git repository, with its integration branch, and the agents
-    of `roles` and `roster` besides.
-    """
-    worker = {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 6}
-    roles = {**ROLES, "worker": worker, **(roles or {})}
-    hub = make_swarm(
-        config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1), **(roster or {})}
-    )
+    """Return a hub whose agents change files in a git repository, with its integration branch."""
+    crew = {"admin": {"model": "claude"}, "models": [{"model": "m", "agents": 2}]}
+    limits = {"agent_mode": "write", "agent_tokens": 100_000, "agent_minutes": 30, "agent_turns": 6}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, crew, swarm=limits)
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -60,21 +45,25 @@ def make_team(config_file, tmp_path, monkeypatch, roles=None, roster=None):
     git(repo, "commit", "-q", "-m", "Start")
     hub.board.set("workdir", str(repo))
     hub.start_integration()
-    return hub
+    yield hub
+    hub.board.close()
 
 
 def repo_of(hub):
     return Path(hub.board.get("workdir"))
 
 
-def change(hub, monkeypatch, title, path, content, after=()):
-    """Have a worker do a task that writes `content` to `path`; return the task and its conclusion."""
-    task = hub.add_task(ADMIN, {"title": title, "role": "worker", "after": list(after)})
+def change(hub, monkeypatch, title, path, content):
+    """Have an agent do a task that writes `content` to `path`; return the task and its conclusion. Its agent retires,
+    as the hub's next tick retires it.
+    """
+    task = start(hub, title)
     work(
         hub, monkeypatch, task,
         call("write_file", path=path, content=content),
         call("report", outcome="done", title=title, body="Done."),
     )  # fmt: skip
+    hub.retire_done()
     return task, hub.board.get_task(task)["result"]
 
 
@@ -106,39 +95,28 @@ def test_accepted_work_goes_on_the_integration_branch_where_new_work_starts(team
     assert git(repo, "show", f"{integration}:z.py") == "z = 1\n"
     assert (integration_tree(hub.directory) / "z.py").read_text() == "z = 1\n"  # its worktree follows
     assert f"The accepted work is on the branch `{integration}` of {repo}." in hub.report()
-    assert f"Accepted work: on the integration branch {integration}, checked out in" in briefing(hub.crew)
-    ground = f"The crew works on {repo}: 2 file(s), at its top calc.py, z.py. The files tool lists its folders."
-    assert ground in briefing(hub.crew)  # the accepted work, as the first wake reads it
+    told = briefing(hub.crew, hub.desk.meter(), False, [])  # the first message of the Admin's session
+    assert (
+        f"# The work\nThe swarm works on {repo}. The accepted work is on its integration branch {integration}, "
+        f"checked out in {integration_tree(hub.directory)}: accepting a result merges the work of its task there."
+    ) in told
     # Once merged, the diff of a task is still what it changed.
     assert show_diff(Direct(hub, ADMIN), hub.directory, first) == 0
     out = capsys.readouterr().out
     assert "+x = 2" in out and "z.py" not in out
 
 
-def test_the_tasks_that_only_read_work_on_the_integration_branch(team, monkeypatch):
+def test_agents_that_only_read_read_the_accepted_work_on_the_integration_branch(team, monkeypatch):
     hub = team
-    hub.crew.hire("admin", "worker", "m", name="busy-1")
-    round_task = hub.board.add_task(
-        "hub", "Vote on and answer the new posts of others", "- #1", role="worker", priority=3, kind="discuss",
-        assignee="busy-1",
-    )  # fmt: skip
-    hub.crew.schedule()
-    monkeypatch.setattr(member, "connect", lambda *args: Script(call("report", body="Nothing to vote on.")))
-    assert member.work(hub.config, hub.directory, Direct(hub, Actor("busy-1", "member")), round_task, "m") == 0
-    run = run_of(hub, round_task)
+    monkeypatch.setattr(hub.config.swarm, "agent_mode", "read")
+    task = start(hub, "Read calc")
+    work(hub, monkeypatch, task, call("report", outcome="done", title="x is one", body="Read it."))
+    run = run_of(hub, task)
     assert (run["workdir"], run["mode"]) == (str(integration_tree(hub.directory)), "read")
-    # An agent that writes reads there too, on a task that is not its own work.
-    rollup = hub.board.add_task("hub", "Roll up s1", role="worker", kind="rollup", subforum="s1")
-    hub.crew.schedule()
-    agent = Actor(hub.board.get_task(rollup)["assignee"], "member")
-    report = call("report", outcome="done", title="Rolled up", body="Nothing yet.")
-    monkeypatch.setattr(member, "connect", lambda *args: Script(report))
-    assert member.work(hub.config, hub.directory, Direct(hub, agent), rollup, "m") == 0
-    run = run_of(hub, rollup)
-    assert (run["workdir"], run["mode"]) == (str(integration_tree(hub.directory)), "read")
+    assert branch_of(repo_of(hub), hub.directory, hub.board.get_task(task)) is None  # it kept no work
 
 
-def test_work_that_conflicts_becomes_a_task_that_merges_it(team, monkeypatch):
+def test_work_that_conflicts_comes_in_for_the_admin_which_may_start_an_agent_to_merge_it(team, monkeypatch):
     hub = team
     repo = repo_of(hub)
     integration = hub.board.get("integration")
@@ -149,11 +127,14 @@ def test_work_that_conflicts_becomes_a_task_that_merges_it(team, monkeypatch):
     assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
     assert git(integration_tree(hub.directory), "status", "--porcelain") == ""  # no merge left half done
     branch = branch_of(repo, hub.directory, hub.board.get_task(three_task))
-    found = [task for task in hub.board.tasks("open") if task["title"].startswith(f"Merge the work of #{three}")]
-    assert len(found) == 1 and found[0]["priority"] == 1 and f"`git merge {branch}`" in found[0]["detail"]
-    # Its agent merges in a worktree that starts from the integration branch, resolves, and reports.
+    [item] = [item for item in hub.board.inbox() if item["kind"] == "conflict"]
+    assert (
+        item["post"] == three and f"on {branch} conflicts with the integration branch {integration}" in item["subject"]
+    )
+    # An agent it starts merges in a worktree that starts from the integration branch, resolves, and reports.
+    task_id = start(hub, "Merge the work of x three")
     hub.crew.schedule()
-    task = hub.board.get_task(found[0]["id"])
+    task = hub.board.get_task(task_id)
     path, _ = worktree(repo, hub.directory, task, task["assignee"])
     assert (path / "calc.py").read_text() == "x = 2\ny = 1\n"
     clash = subprocess.run(["git", "-C", str(path), "merge", branch], capture_output=True, text=True)
@@ -162,58 +143,12 @@ def test_work_that_conflicts_becomes_a_task_that_merges_it(team, monkeypatch):
     git(path, "add", "-A")
     git(path, "commit", "-q", "--no-edit")
     done = hub.crew.report(
-        Actor(task["assignee"], "member"), {"task": task["id"], "outcome": "done", "title": "Merged", "body": "x = 5"},
-        hub.post,
+        Actor(task["assignee"], "agent"), {"task": task_id, "outcome": "done", "title": "Merged", "body": "x = 5"},
+        reporting(hub),
     )  # fmt: skip
     accept(hub, done["post"])
     assert git(repo, "show", f"{integration}:calc.py") == "x = 5\ny = 1\n"
     assert merged(repo, branch, integration)
-
-
-def test_a_task_that_builds_on_others_starts_with_their_work(team, monkeypatch):
-    hub = team
-    two_task, _ = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
-    z_task, _ = change(hub, monkeypatch, "Add z", "z.py", "z = 1\n")
-    both = hub.add_task(ADMIN, {"title": "Check x and z", "role": "worker", "after": [two_task, z_task]})
-    work(hub, monkeypatch, both, call("report", outcome="done", title="Both there", body="Read them."))
-    both_branch = branch_of(repo_of(hub), hub.directory, hub.board.get_task(both))
-    assert git(repo_of(hub), "show", f"{both_branch}:calc.py") == "x = 2\ny = 1\n"
-    assert git(repo_of(hub), "show", f"{both_branch}:z.py") == "z = 1\n"
-    assert (
-        f"Task t{both}: Check x and z\n\nYour working directory has the work of task t{two_task}, t{z_task} merged in."
-        in run_of(hub, both)["messages"][1]["content"]
-    )
-    # Work that conflicts is left to the agent, with what to run.
-    seven_task, _ = change(hub, monkeypatch, "Make x seven", "calc.py", "x = 7\ny = 1\n")
-    clash = hub.add_task(ADMIN, {"title": "Check x", "role": "worker", "after": [two_task, seven_task]})
-    work(hub, monkeypatch, clash, call("report", outcome="done", title="Checked", body="x"))
-    seven = branch_of(repo_of(hub), hub.directory, hub.board.get_task(seven_task))
-    assert (
-        f"Your working directory has the work of task t{two_task} merged in. Merging the work of others "
-        f"conflicted: run `git merge {seven}` (task t{seven_task}) and resolve the conflicts."
-    ) in run_of(hub, clash)["messages"][1]["content"]
-
-
-def test_an_accepted_roll_up_brings_in_the_work_of_its_subforum(team, monkeypatch):
-    hub = team
-    repo = repo_of(hub)
-    parts = []
-    for title, path, content in (("Make x two", "calc.py", "x = 2\ny = 1\n"), ("Add z", "z.py", "z = 1\n")):
-        task = hub.board.add_task("admin", title, role="worker", subforum="s1")
-        work(hub, monkeypatch, task, call("write_file", path=path, content=content),
-             call("report", outcome="done", title=title, body="Done."))  # fmt: skip
-        parts.append(hub.board.get_task(task)["result"])
-    rollup = hub.board.add_task("hub", "Roll up s1", role="worker", kind="rollup", subforum="s1")
-    hub.crew.schedule()
-    lead = Actor(hub.board.get_task(rollup)["assignee"], "member")
-    done = hub.crew.report(
-        lead, {"task": rollup, "outcome": "done", "title": "x is two, z is one", "body": "Both.", "refs": parts},
-        hub.post,
-    )  # fmt: skip
-    accept(hub, done["post"])
-    integration = hub.board.get("integration")
-    assert git(repo, "show", f"{integration}:calc.py") == "x = 2\ny = 1\n"
-    assert git(repo, "show", f"{integration}:z.py") == "z = 1\n"
 
 
 def test_a_resumed_swarm_goes_on_with_its_integration_branch(team, monkeypatch):
@@ -227,7 +162,7 @@ def test_a_resumed_swarm_goes_on_with_its_integration_branch(team, monkeypatch):
 
 
 def test_a_swarm_outside_git_has_no_integration_branch(config_file, tmp_path, monkeypatch):
-    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)})
+    hub = make_swarm(config_file, tmp_path, monkeypatch)
     try:
         hub.start_integration()
         assert hub.state()["integration"] == "" and not integration_tree(hub.directory).exists()
@@ -235,33 +170,20 @@ def test_a_swarm_outside_git_has_no_integration_branch(config_file, tmp_path, mo
         hub.board.close()
 
 
-def test_a_worktree_lasts_as_long_as_its_task(team, monkeypatch):
+def test_a_worktree_lasts_as_long_as_its_task_and_its_next_run_goes_on_with_its_branch(team, monkeypatch):
     hub = team
     repo = repo_of(hub)
-    task, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
+    task, _ = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
     work = hub.board.get_task(task)
     assert not tree_of(hub.directory, work).exists()  # its work is on its branch
-    # The review reads that work in a checkout of its own, gone when the review ends.
-    assert hub.checker.step()  # the hub's check of the work comes first
-    review = next(t for t in hub.board.tasks() if t["kind"] == "review" and t["post"] == conclusion)
-    hub.crew.schedule()
-    reviewer = hub.board.get_task(review["id"])["assignee"]
-    verdict = call("report", verdict="endorse", title="Holds", body="calc.py sets x = 2.")
-    monkeypatch.setattr(member, "connect", lambda *args: Script(verdict))
-    assert member.work(hub.config, hub.directory, Direct(hub, Actor(reviewer, "member")), review["id"], "small") == 0
-    run = run_of(hub, review["id"])
-    assert run["workdir"] == str(hub.directory / "worktrees" / f"r{review['id']}")
-    assert not (hub.directory / "worktrees" / f"r{review['id']}").exists()
-    # A fix of the work goes on with its branch, in a worktree made again from it.
-    fix = {"id": 99, "kind": "revise", "parent": task, "title": "Fix x"}
-    path, branch = worktree(repo, hub.directory, fix, "worker-2")
+    path, branch = worktree(repo, hub.directory, work, "make-x-two")  # as for its next run
     assert branch == branch_of(repo, hub.directory, work) and (path / "calc.py").read_text() == "x = 2\ny = 1\n"
 
 
 def test_what_a_worktree_holds_when_the_swarm_stops_stays_on_its_branch(team):
     hub = team
     repo = repo_of(hub)
-    task = {"id": 7, "kind": "work", "title": "Make y two", "parent": None}
+    task = {"id": 7, "title": "Make y two"}
     path, branch = worktree(repo, hub.directory, task, "worker-1")
     (path / "calc.py").write_text("x = 1\ny = 2\n")  # its agent was stopped before it reported
     remove_worktrees(repo, hub.directory)
@@ -450,8 +372,8 @@ def test_reading_a_post_or_its_thread_runs_no_git_once_the_hub_knows_its_branch(
     _, conclusion = change(hub, monkeypatch, "Make x two", "calc.py", "x = 2\ny = 1\n")
     accept(hub, conclusion)
     ran = []
-    real = checks_module.git
-    monkeypatch.setattr(checks_module, "git", lambda *args: ran.append(args) or real(*args))
+    real = branches_module.git
+    monkeypatch.setattr(branches_module, "git", lambda *args: ran.append(args) or real(*args))
     thread = hub.board.get_post(conclusion)["thread"]
     assert route(hub, ADMIN, "GET", f"/api/posts/{conclusion}", {}, {})["id"] == conclusion
     assert route(hub, ADMIN, "GET", f"/api/threads/{thread}", {}, {})

@@ -68,12 +68,12 @@ class ClaudeModel:
     """A Claude model, from the `models` section of the config. Prices are dollars per million tokens."""
 
     name: str
-    family: str
+    family: str  # its line, which also names the weekly share of a Claude login that it counts against
     id: str  # the model id, such as the one `claude --model` takes
     input_usd: float = 0.0
     output_usd: float = 0.0
     cache_read_usd: float = 0.0
-    effort: str | None = None  # its default effort, when the role sets none
+    effort: str | None = None  # its default effort, when the crew and the Admin set none
     backend: str = "claude"
 
     def __post_init__(self) -> None:
@@ -96,7 +96,7 @@ class ClaudeConfig:
 
     command: str = "claude"
     # The most one run of Claude Code may spend, where it stops; 0 for no cap of its own: a task stops at its budget of
-    # tokens, a subagent at its cap of dollars, and an Admin's wake at what is left of its subforum's budget.
+    # tokens, and the Admin's session at what is left of its subforum's budget.
     run_usd: float = 0.0
     # The sites WebFetch may read: ["*"] every one, without opening the sandbox's network to them; a list of domains,
     # such as arxiv.org or *.cern.ch, only those, which the sandbox then opens to Bash too; [] no WebFetch.

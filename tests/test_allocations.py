@@ -160,11 +160,11 @@ def test_a_pc_taken_out_of_a_model_takes_no_new_agent_of_it(pool, config_file, t
 
 
 def test_two_agents_take_turns_on_each_slot_of_a_model_that_shares_them(pool, config_file, tmp_path, monkeypatch):
-    from test_crew import ROLES, make_swarm
+    from test_crew import make_swarm
 
     pool.models["m"].agents_per_slot = 2
     assert (pool.supply()["m"]["agents"], pool.supply()["m"]["free"]) == (4, 4)  # one slot on each of a and b
-    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    hub = make_swarm(config_file, tmp_path, monkeypatch)
     m = hub.config.models["m"]
     m.agents_per_slot = 2
     assert hub.crew.capacity(m) == 4  # before a probe
@@ -172,23 +172,23 @@ def test_two_agents_take_turns_on_each_slot_of_a_model_that_shares_them(pool, co
         {"name": name, "error": None, "servers": [{"name": "m", "healthy": True, "capacity": 1, "usable": True}]}
         for name in ("a", "b")
     ]  # fmt: skip
-    assert hub.crew.capacity(m) == 4 and hub.crew.slots_up(m) == 4
+    assert hub.crew.capacity(m) == 4  # its pcs' slots, each for two agents
     hub.board.close()
 
 
 def test_the_crew_counts_no_slot_on_a_pc_taken_out_of_a_model(config_file, tmp_path, monkeypatch):
-    from test_crew import ROLES, make_swarm
+    from test_crew import make_swarm
 
-    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {})
+    hub = make_swarm(config_file, tmp_path, monkeypatch)
     m = hub.config.models["m"]
     assert hub.crew.capacity(m) == 2  # one slot on each of a and b, before a probe
     monkeypatch.setattr(hub.crew.executor, "taken_out", lambda: {"a": ["m"]})
-    assert hub.crew.capacity(m) == 1 and hub.crew.free_gpus([m]) == {"b": ["m"]}
+    assert hub.crew.capacity(m) == 1
     hub.crew.hosts_report = [
         {"name": name, "error": None, "servers": [{"name": "m", "healthy": True, "capacity": 4, "usable": True}]}
         for name in ("a", "b")
     ]  # fmt: skip
-    assert hub.crew.capacity(m) == 4 and hub.crew.slots_up(m) == 4  # b alone
+    assert hub.crew.capacity(m) == 4  # b alone
     hub.board.close()
 
 
@@ -269,21 +269,6 @@ def test_a_master_allocates_with_a_reason_and_everyone_reads_the_allocations(mas
     args = argparse.Namespace(master_command="alloc", alloc_command="hours", pc="a", span="any", reason="any hour")
     assert master_commands._act(args, link, master.mine) == 0
     assert daemon.pool.allocations.hours == {} and "a" not in daemon.pool.allocations.out_now()
-
-
-def test_the_pool_counts_the_subforums_that_share_a_model(pool):
-    assert pool.sharers("m", "x") == 1  # alone
-    run(pool, "x", ME, "t1")
-    run(pool, "y", "bob", "t2")
-    run(pool, "z", "bob", "t3", "small")  # another model
-    pool.start("w", ME, "wake", "f9_ai.swarm.wake", [], {}, pool.board.path, "m", False, own=True)
-    assert pool.sharers("m", "x") == 2 and pool.sharers("m", "v") == 3  # not the Admin's wake, which is outside
-    assert PoolExecutor(pool, "x", ME, pool.board).sharers("m") == 2  # what its crew sees
-    pool.demand[("u", "m")] = (time.time(), "carol")  # u waits for it
-    assert pool.sharers("m", "x") == 3
-    pool.processes["y/t2"].code = 0
-    pool.demand[("u", "m")] = (time.time() - 3600, "carol")  # no longer
-    assert pool.sharers("m", "x") == 1
 
 
 def test_the_agents_of_an_owner_who_added_atlas_search_run_where_there_is_room_and_read_it_on_her_runner(pool):

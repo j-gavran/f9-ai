@@ -84,7 +84,7 @@ models. Their agents run on the pledges of the users, as many at once as the mas
 reads them as *CERN AI Gateway, free*, with
 the efforts each takes. Without a key or a tunnel, a runner does not give them, and their agents wait until one
 does: while no runner gives one, the Admin reads it as *unusable now*, with the runners' reason, such as a tunnel
-that does not run, and hires no agent on it. That is the runners' tunnels and keys, never the daemon's machine.
+that does not run, and starts no agent on it. That is the runners' tunnels and keys, never the daemon's machine.
 
 The shipped config has these:
 
@@ -98,7 +98,7 @@ The shipped config has these:
 A request that the gateway drops, refuses as too many or fails on its side is sent again 5, 15, 30, 60 and 90
 seconds later, about three and a half minutes in all, since CERN's server of a model sometimes drops requests for
 a while. Then the run stops, and its message says which failed: the gateway, when it does not answer either, or
-the model, while the gateway answers. In a freehand swarm, the Admin hears when a model stopped runs that way more
+the model, while the gateway answers. In a swarm, the Admin hears when a model stopped runs that way more
 than once within an hour, so that it can move their work to another model.
 
 An agent keeps to the context of the config, compacting its transcript before it fills: a request of nearly a

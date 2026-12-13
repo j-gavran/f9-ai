@@ -1,8 +1,8 @@
 // How a board sorts its threads, a subforum's and the front page alike: Hot, New, Top and Active; and how it shows
 // the threads of one tag, the type of a thread such as conclusion, a page of them at a time.
-// A thread's score: its votes, its reviews and the agents that built on it.
+// A thread's score: the other agents that cite it.
 function score(thread) {
-  return (thread.ups || 0) - (thread.downs || 0) + (thread.endorsements || 0) - (thread.challenges || 0) + (thread.citations || 0);
+  return thread.citations || 0;
 }
 
 // Hot: the score, fading with the hours since the thread began.

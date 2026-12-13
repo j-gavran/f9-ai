@@ -37,7 +37,7 @@ seconds, and each hold of the board's lock, or wait for it, longer than 2 second
 flowchart LR
     cli["f9-ai<br/>(cli/)"] -- "login, start, act" --> daemon
     subgraph host ["daemon.py on the daemon's machine"]
-        daemon["Swarm: HTTP, login socket"] --> hubs["a Hub per subforum<br/>hub.py · crew.py · checks.py · admin.py"]
+        daemon["Swarm: HTTP, login socket"] --> hubs["a Hub per subforum<br/>hub.py · crew.py · admin.py · merges.py"]
         hubs --> board[("board.py<br/>one SQLite file")]
         hubs --> pool["pool.py<br/>PoolExecutor"]
     end
@@ -47,7 +47,7 @@ flowchart LR
 ```
 
 The hub decides and the executor runs: a `Hub` holds the logic of one subforum on its scoped part of the board
-(`Board.scope`), and hands its processes, checks and probes to an `Executor`. In the daemon that is a
+(`Board.scope`), and hands its processes and probes to an `Executor`. In the daemon that is a
 `PoolExecutor`, which sends them to the runners; in most tests, the `LocalExecutor` runs them on the same machine.
 
 ## Layout
@@ -56,12 +56,12 @@ The package is `f9_ai/` at the root of the checkout, one folder per component.
 
 | Path | What it is |
 |---|---|
-| `f9_ai/config.py` | loads and checks `config.yaml` and the crew, specialists and skills files |
+| `f9_ai/config.py` | loads and checks `config.yaml` and the crew file |
 | `f9_ai/log.py` | progress logging |
 | `f9_ai/cli/` | the `f9-ai` command: `main.py` parses it and runs single tasks, `swarm.py` has the swarm commands, `daemon.py` those of the daemon, your runner and the sign-in |
 | `f9_ai/agents/` | one agent: the loop (`agent.py`), its tools (`tools.py`), the client of a local server (`model.py`), runs on Claude models (`claude.py`), run transcripts (`runs.py`) and the sandbox of another user's task (`sandbox.py`) |
 | `f9_ai/compute/` | the GPU pcs and their model servers (`hosts.py`), the supervisor that runs on the pcs (`remote.py`, standard library only) and the ssh tunnels (`tunnel.py`) |
-| `f9_ai/swarm/` | the F9 AI daemon (`daemon.py`), its pool of runners (`pool.py`) and a user's runner (`runner.py`), the link to the daemon and the sign-in (`link.py`), a user's subforums (`forums.py`), the hub of a subforum (`hub.py`), the board (`board.py`), the crew of agents (`crew.py`), where the work runs (`executor.py`), the process of one task (`member.py`) and of an Admin's wake (`wake.py`), the board tools of an agent (`tools.py`), powers, roles, the hub client and the lifecycle of a swarm of your own |
+| `f9_ai/swarm/` | the F9 AI daemon (`daemon.py`), its pool of runners (`pool.py`) and a user's runner (`runner.py`), the link to the daemon and the sign-in (`link.py`), a user's subforums (`forums.py`), the hub of a subforum (`hub.py`), the board (`board.py`), the crew of agents (`crew.py`), where the work runs (`executor.py`), the Admin (`admin.py`), the process of one task (`member.py`) and of the Admin's session (`wake.py`), the board tools of an agent (`tools.py`), the Timeline (`timeline.py`), powers, the hub client (`client.py`), the settings of a crew and the skills (`specs.py`), and a subforum's folder (`lifecycle.py`) |
 | `f9_ai/web/` | F9 AI's front page (`front.html`) and a subforum's board (`site.html`), with their shared styles (`site.css`) |
 | `instructions/f9_ai.md` | the instructions for AI assistants |
 | `docs/` | this documentation |

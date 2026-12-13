@@ -1,6 +1,4 @@
-"""The executor runs the swarm's processes and shell commands, and the hub takes in what they leave."""
-
-import time
+"""The executor runs the swarm's processes, and the hub takes in what they leave."""
 
 import pytest
 
@@ -33,16 +31,6 @@ def test_processes_run_by_key_until_they_end_and_are_forgotten(local, tmp_path):
     executor.start("t3", "sleeper", ["60", "0"], env, tmp_path / "t3.log")
     executor.terminate("t3")
     assert executor.wait("t3", 30) == -15
-
-
-def test_shell_commands_pass_fail_and_run_out_of_time(tmp_path):
-    executor = LocalExecutor()
-    assert executor.run("echo ok", tmp_path, 30) == ("pass", 0, "ok\n")
-    status, code, output = executor.run("echo bad >&2; exit 2", tmp_path, 30)
-    assert (status, code, output) == ("fail", 2, "bad\n")
-    started = time.monotonic()
-    status, code, _ = executor.run("sleep 60", tmp_path, 0.5)
-    assert (status, code) == ("timeout", None) and time.monotonic() - started < 30
 
 
 def test_the_key_of_a_task_names_it():

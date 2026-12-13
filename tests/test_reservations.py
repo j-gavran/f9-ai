@@ -158,7 +158,7 @@ def test_a_pc_is_out_of_every_model_while_its_reservation_holds_for_whatever_sta
     now = time.time()
     made = pool.reserve("a", "bob", now, now + 1800)
     coming = pool.reserve("b", "carol", now + HOUR, now + 2 * HOUR)  # to come: b is in until then
-    assert pool.out_now() == {"a": ["*"]} and pool.reservations_now() == [made]
+    assert pool.out_now() == {"a": ["*"]}
     assert pool.reservations_ahead() == [made, coming]
     answer = pool.out_answer()
     assert answer["out"] == {"a": ["*"]} and answer["reserved"] == {"a": {"user": "bob", "until": made.until}}
@@ -289,7 +289,7 @@ def test_a_user_reserves_a_pc_on_the_website_from_now_or_later_and_a_master_rele
     assert complain_commands.complain("2", link, master.bob) == 1  # no pc 2
     assert "2 is not a GPU pc of F9 AI: a, b.\n" in capsys.readouterr().err  # the daemon's threads log there too
     assert complain_commands.complain("a", link, master.bob) == 0
-    [kept] = daemon.pool.reservations_now()
+    [kept] = daemon.pool.reservations_ahead()  # the others were released
     assert (kept.pc, kept.user, round(kept.until - kept.since)) == ("a", "bob", 1800)
     assert capsys.readouterr().out == (
         f"F9 AI keeps off a until {when(kept.until)}: it starts nothing there.\n"

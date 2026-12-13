@@ -39,7 +39,7 @@ from f9_ai.log import logger
 from f9_ai.swarm.allocations import hosts_for, taken_out, why_out
 from f9_ai.swarm.board import client_name
 from f9_ai.swarm.client import HubError
-from f9_ai.swarm.roles import slots
+from f9_ai.swarm.specs import slots
 from f9_ai.swarm.translate import (
     called_tools,
     count_tokens,

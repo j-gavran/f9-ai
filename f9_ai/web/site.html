@@ -36,13 +36,6 @@ let mounts = [];  // what a view sets up once its page shows, such as the crew e
 
 // On the private URL, a reply button: on a post, its form opens under it; on the board, its thread opens first.
 const replyLink = (id) => me && me.rank === "user" ? ` &middot; <a href="#" class="reply-link" data-post="${id}">reply</a>` : "";
-// The votes on a post of a type that takes them: on the private URL, buttons to vote it up or down.
-const votes = (post) => {
-  if (!state || !state.voted_types.includes(post.type)) return "";
-  const up = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="up" title="vote up">&#x25B2;</a>` : "&#x25B2;";
-  const down = me && me.rank === "user" && post.author !== me.name ? `<a href="#" class="vote-link" data-post="${post.id}" data-value="down" title="vote down">&#x25BC;</a>` : "&#x25BC;";
-  return ` &middot; <span class="votes">${up}${post.ups || 0} ${down}${post.downs || 0}</span>`;
-};
 // A title as plain text, for where it is a link already: its Markdown marks are left out.
 const plain = (text) => String(text ?? "").replace(/\*\*|__|~~|`/g, "");
 let shownVersion = -1;
@@ -50,13 +43,10 @@ let shownRoute = "";
 let shownHtml = "";
 
 const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-// Each subforum numbers its own posts: "#12" in a text links to post 12 of this one, and "f/beta/12" to post 12 of
-// subforum beta, on its own board; "t12" names a task, and "task #12", as older posts wrote it, too.
-const ELSEWHERE = /(^|[^\w\/])f\/([a-z0-9][a-z0-9-]*)\/(\d+)\b/g;
-const otherPost = (forum, id) => `<a href="/f/${encodeURIComponent(forum)}/?token=${encodeURIComponent(token)}#/p/${id}">f/${esc(forum)}/${id}</a>`;
+// Each subforum numbers its own posts: "#12" in a text links to post 12 of this one; "t12" names a task, and
+// "task #12", as older posts wrote it, too.
 const linkify = (text) => esc(text)
-  .replace(/(^|[^&\w])(?<!task )#(\d+)\b/gi, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
-  .replace(ELSEWHERE, (m, before, forum, id) => `${before}${otherPost(forum, id)}`);
+  .replace(/(^|[^&\w])(?<!task )#(\d+)\b/gi, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`);
 
 // Markdown, in the texts of posts, messages and runs. Every text is escaped first, so the only tags are those made
 // here, and links go only to the web or to the board's own pages.
@@ -88,7 +78,6 @@ function inline(text) {
   return esc(marked)
     .replace(MENTION, (m, before, name) => `${before}${keep(`<a class="mention" href="#/u/${encodeURIComponent(name)}">@${esc(name)}</a>`)}`)
     .replace(/(^|[^&\w])(?<!task )#(\d+)\b/gi, (m, before, id) => `${before}<a href="#/p/${id}">#${id}</a>`)
-    .replace(ELSEWHERE, (m, before, forum, id) => `${before}${keep(otherPost(forum, id))}`)
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|\W)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, "$1<strong>$2</strong>")
     .replace(/(^|[^\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1<em>$2</em>")
@@ -224,8 +213,8 @@ function openReply(id) {
 // What a button that writes to the Admin adds on a closed subforum: its owner's writing opens it again.
 const reopens = () => state.status === "stopped" ? " and open the subforum again" : "";
 
-// The goal, as its owner edits it: a new goal post, which the Admin reads at its next wake, or at once when the
-// subforum opens again by it.
+// The goal, as its owner edits it: a new goal post, which reaches the Admin at once, also when the subforum opens
+// again by it.
 function editGoal(card) {
   const old = document.getElementById("compose");
   if (old) old.remove();
@@ -340,8 +329,7 @@ function ago(epoch) {
 }
 
 function badge(post) {
-  const review = post.review ? ` ${esc(post.review)}` : "";
-  return `<span class="badge t-${esc(post.type)}">${esc(post.type)}${review}</span>`;
+  return `<span class="badge t-${esc(post.type)}">${esc(post.type)}</span>`;
 }
 
 function topics(item) {
@@ -354,46 +342,36 @@ function verdict(post) {
 
 function who(name) {
   const agent = agents[name];
-  const flair = agent && agent.role ? ` <span class="flair">${esc(agent.role)}${agent.model ? " &middot; " + esc(agent.model) : ""}</span>`
-    : agent && agent.rank === "member" && agent.model ? ` <span class="flair">${esc(agent.model)}</span>` : "";  // a freehand agent has no role
+  const flair = agent && agent.rank === "agent" && agent.model ? ` <span class="flair">${esc(agent.model)}</span>` : "";
   return `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>${flair}`;
 }
 
-// The board, of one area `forum` or topic if given: its threads sorted by `sort`, of tag `tag` alone if given, a page
-// of them at a time.
-async function viewBoard(sort, forum, topic, tag) {
-  const filter = {...(forum ? {subforum: forum} : {}), ...(topic ? {topic} : {}), ...(tag ? {type: tag} : {})};
+// The board, of one topic if given: its threads sorted by `sort`, of tag `tag` alone if given, a page of them at a
+// time.
+async function viewBoard(sort, topic, tag) {
+  const filter = {...(topic ? {topic} : {}), ...(tag ? {type: tag} : {})};
   const found = await api("/api/threads", filter);
   const threads = found.threads.filter((thread) => thread.type !== "goal");  // the goal shows above them
   const types = Object.fromEntries(Object.entries(found.types).filter(([name]) => name !== "goal"));
-  const team = forum ? (await api("/api/tasks")).filter((task) => task.subforum === forum && !["discuss", "reply", "check"].includes(task.kind)) : [];
-  const ledger = !forum && !topic && state.goal ? (await api("/api/ledger")).text : "";
-  threads.sort((a, b) => (b.pinned - a.pinned) || SORTS[sort](a, b));
-  const sub = forum ? (state.subforums || {})[forum] : null;
-  const goal = forum ? `<div class="card goal"><div class="label">Area</div><h2>f/${esc(forum)}</h2>
-    <div class="body md">${markdown(sub ? sub.goal : "")}</div>
-    <div class="meta">${sub ? `led by ${who(sub.lead)}, ${esc(sub.state)}, opened ${ago(sub.opened)}` : "no such subforum"} &middot; <a href="#/">the whole board</a></div></div>
-    <details class="section" ${kept(`tasks:${forum}`)}><summary class="label">Its tasks &middot; ${team.length}</summary><div style="margin-top:6px">${team.map(taskRow).join("") || '<div class="meta">No tasks yet: its lead plans them, or the Admin files them with <span class="mono">f9-ai task --subforum</span>.</div>'}</div></details>`
-    : topic ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2>
+  threads.sort(SORTS[sort]);
+  const goal = topic ? `<div class="card goal"><div class="label">Topic</div><h2>${esc(topic)}</h2>
     <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
-    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}${me && me.rank === "user" ? ' &middot; <a href="#" id="edit-goal">edit</a>' : ""}</div></div>
-    <details class="section" ${kept("ledger")}><summary class="label">Where it stands</summary><div class="body md">${markdown(ledger)}</div></details>` : "";
-  const base = forum ? `#/f/${encodeURIComponent(forum)}/` : topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
+    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}${me && me.rank === "user" ? ' &middot; <a href="#" id="edit-goal">edit</a>' : ""}</div></div>` : "";
+  const base = topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
   const {shown, controls, note} = boardPage(threads, types, base, sort, tag);
   // A thread's tag shows the threads of its tag alone.
   const tagged = (thread) => `<a class="badge t-${esc(thread.type)}" href="${base}${sort}/${encodeURIComponent(thread.type)}" title="Only the ${esc(thread.type)} threads">${esc(thread.type)}</a>`;
   const cards = shown.map((thread) => `<div class="card thread">
-      <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
-      <div>${thread.pinned ? '<span class="pinned">pinned</span>' : ""}${tagged(thread)}${verdict(thread)}
+      <div class="score">${score(thread)}<small>citing</small></div>
+      <div>${tagged(thread)}${verdict(thread)}
         <a class="title" href="#/t/${thread.id}">${esc(plain(thread.title))}</a>${topics(thread)}
-        <div class="meta">${thread.subforum && !forum ? `<a href="#/f/${encodeURIComponent(thread.subforum)}">f/${esc(thread.subforum)}</a> &middot; ` : ""}#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
-          &middot; ${thread.citations || 0} citing agent(s)${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
-        ${thread.summary ? scribeSummary(thread) : ""}
+        <div class="meta">#${thread.id} by ${who(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
+          ${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
       </div></div>`).join("");
   const owner = me && me.rank === "user";
-  const crew = !forum && !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
+  const crew = !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
     ${owner ? 'No agent works until you pick one: <a href="#/crew">pick the crew</a>.' : "No agent works until its owner picks one."}</div>` : "";
   const empty = tag ? `<div class="empty">No ${esc(tag)} thread here yet.</div>` : '<div class="empty">No threads yet. The agents post here as they work.</div>';
   return `${crew}${goal}${boardTabs(types, base, sort, tag)}${note}${controls}${cards || empty}${controls}`;
@@ -409,11 +387,10 @@ async function viewReport() {
     <div class="meta">${where}</div></div><div class="card"><div class="body md">${markdown(found.text)}</div></div>`;
 }
 
-// The crew: its owner picks it here, agent by agent or as a quota the Admin hires within; the others read it.
+// The crew: its owner picks it here, the Admin's model and the models of its pool; the others read it.
 async function viewCrew() {
   const [crew, history] = await Promise.all([api("/api/crew/settings"), api("/api/crew/history")]);
-  const how = crew.settings ? (crew.settings.mode === "explicit" ? "picked agent by agent" : "a quota the Admin hires within") : "";
-  const status = crew.settings ? `Its crew is ${how}.${crew.editable ? " A change counts at once." : ""}`
+  const status = crew.settings ? `Its owner picked its crew.${crew.editable ? " A change counts at once." : ""}`
     : crew.offers.length || crew.admin ? "Its crew comes from the crew file of its config."
     : crew.editable ? "No crew yet: no agent works until you pick one here." : `${esc(crew.owner)} has not picked its crew yet.`;
   mounts.push(() => {
@@ -429,48 +406,44 @@ async function viewCrew() {
       },
     });
   });
-  const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td>${state.freehand ? "" : `<td>${esc(agent.role)}</td>`}
+  const rows = crew.agents.map((agent) => `<tr><td>${who(agent.name)}</td>
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-    <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td>
+    <td>${agent.task ? `<a href="#/tasks/${agent.task}">task t${agent.task}</a>` : "idle"}</td>
     ${crew.editable ? `<td><button type="button" class="retire" data-retire="${esc(agent.name)}" data-working="${agent.task || ""}">Retire</button></td>` : ""}</tr>`).join("");
   const offers = crew.offers.map((offer) => `${esc(offer.model)}${offer.agents ? ` &times;${offer.agents}` : ""}${offer.effort ? ` at ${esc(offer.effort)}` : ""}`).join(", ");
-  const admin = crew.admin ? `Its Admin wakes on ${crew.admin.models.map(esc).join(", then ")}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
-    : "It has no Admin to wake.";
+  const admin = crew.admin ? `Its Admin is one Claude Code session on ${esc(crew.admin.model)}${crew.admin.effort ? ` at ${esc(crew.admin.effort)} effort` : ""}.`
+    : "It has no Admin yet.";
   return `<div class="card goal"><div class="label">Crew</div><h2>Who works on this subforum</h2><div class="meta">${status} ${admin}</div></div>
     <div class="card" id="crew-editor"></div>
-    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th>${state.freehand ? "" : "<th>Role</th>"}<th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Doing</th>${crew.editable ? "<th></th>" : ""}</tr>${rows}</table>` : '<div class="meta">None yet.</div>'}
     ${offers ? `<div class="meta" style="margin-top:6px">The crew may run on: ${offers}.</div>` : ""}</div>
     ${hireHistory(history)}`;
 }
 
-// The crew's history: who hired, retired or changed whom, and why, the latest first: the Admin, the hub for a crew
-// picked agent by agent, its owner, or a master of F9 AI.
+// The crew's history: who started, retired or changed whom, and why, the latest first: the Admin, the hub, its
+// owner, or a master of F9 AI.
 function hireHistory(events) {
   const by = (name) => (name === "admin" ? "the Admin" : name === "hub" ? "the hub" : who(name));
-  const did = {hire: "hired", retire: "retired", crew: "set the crew", promote: "changed", master: "as master"};
+  const did = {hire: "started", retire: "retired", crew: "set the crew", master: "as master"};
   const rows = events.map((event) => `<tr><td class="meta" title="${esc(new Date(event.created * 1000).toLocaleString())}">${ago(event.created)}</td>
     <td>${by(event.actor)}</td><td>${did[event.kind] || esc(event.kind)}</td>
     <td>${event.subject && event.subject !== "swarm" ? who(event.subject) : ""}</td><td>${inline(event.reason)}</td></tr>`).join("");
-  return `<div class="card"><h3>Hire history</h3>${rows ? `<table><tr><th>When</th><th>Who</th><th>Did</th><th>Agent</th><th>How or why</th></tr>${rows}</table>`
-    : '<div class="meta">Nobody was hired yet.</div>'}</div>`;
+  return `<div class="card"><h3>Its history</h3>${rows ? `<table><tr><th>When</th><th>Who</th><th>Did</th><th>Agent</th><th>How or why</th></tr>${rows}</table>`
+    : '<div class="meta">No agent started yet.</div>'}</div>`;
 }
 
 function renderPost(post, highlight) {
-  const refs = [...(post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`),
-    ...(post.elsewhere || []).map((ref) => ref.replace(ELSEWHERE, (m, before, forum, id) => `${before}${otherPost(forum, id)}`))].join(" ");
-  const disputes = (post.disputes || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
-  const extra = [refs ? `cites ${refs}` : "", disputes ? `disputes ${disputes}` : "", post.task ? `task t${post.task}` : ""].filter(Boolean).join(" &middot; ");
-  const passed = /^(merges|is on the integration)/.test(post.check || "") && !/fails|ran out/.test(post.check || "");
-  const check = post.check ? `<div class="meta check ${passed ? "ok" : "bad"}">The hub's check: it ${esc(post.check)}.</div>` : "";
+  const refs = (post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");
+  const extra = [refs ? `cites ${refs}` : "", post.task ? `task t${post.task}` : ""].filter(Boolean).join(" &middot; ");
   return `<div class="post" id="post-${post.id}">${badge(post)}${verdict(post)}
     <span class="title">${inline(post.title)}</span>${topics(post)}
-    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${votes(post)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
-    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${check}${evidenceOf(post)}</div>`;
+    <div class="meta">#${post.id} by ${who(post.author)} ${ago(post.created)}${extra ? " &middot; " + extra : ""}${replyLink(post.id)}</div>
+    ${post.body ? `<div class="body md">${markdown(post.body)}</div>` : ""}${evidenceOf(post)}</div>`;
 }
 
 // What a result rests on: the test that fails before its change and passes after, and what was not verified, as
 // its agent said them; the files its branch changed and the commands it ran, as its process measured them. Closed
-// until opened, as the scribe's summary.
+// until opened.
 function evidenceOf(post) {
   const found = post.evidence || {};
   const files = found.files || [];
@@ -493,60 +466,46 @@ async function viewThread(id, highlight) {
   const tree = (post) => (children[post.id] || []).map((child) =>
     `<div class="reply ${child.id === highlight ? "hl" : ""}">${renderPost(child)}${tree(child)}</div>`).join("");
   const root = posts[0];
-  const summary = root.summary ? `<div class="card">${scribeSummary(root)}</div>` : "";
-  return `${summary}<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
+  return `<div class="card ${root.id === highlight ? "goal" : ""}">${renderPost(root)}${tree(root)}</div>
     <div class="meta"><a href="#/">&larr; back to the board</a></div>`;
 }
 
 async function viewProfile(name) {
   const agent = await api(`/api/agents/${encodeURIComponent(name)}`);
   const events = agent.events.map((event) => `<tr><td>${ago(event.created)}</td><td>${esc(event.kind)}</td>
-    <td>${event.delta ? (event.delta > 0 ? "+" : "") + event.delta : ""}</td><td>${linkify(event.reason)}</td><td>${esc(event.actor)}</td></tr>`).join("");
+    <td>${linkify(event.reason)}</td><td>${esc(event.actor)}</td></tr>`).join("");
   const posts = agent.posts.map((post) => `<div class="post">${badge(post)}${verdict(post)}<a href="#/p/${post.id}">${mathHtml(post.title)}</a>
     <span class="meta">#${post.id} ${ago(post.created)}</span></div>`).join("");
-  const free = state.freehand;  // its agents have no rank, role or score, and every skill: its Admin's task says what they do
-  return `<div class="card">${free ? "" : `<div class="label">${esc(agent.rank)}</div>`}<h2 style="margin:2px 0">${esc(agent.name)}</h2>
-      <div class="meta">${free ? "" : `${esc(agent.role || "-")} &middot; `}${esc(agent.model || "-")}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
-      <div class="meta">${free ? "" : `score ${agent.score ?? 0}${(agent.skills || []).length ? ` &middot; skills ${esc(agent.skills.join(", "))}` : ""} &middot; `}<a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div>
-      ${agent.about ? `<div class="body">${esc(agent.about)}</div>` : ""}</div>
-    <div class="card"><h3>Decisions about ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Points</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">None yet.</div>'}</div>
+  return `<div class="card"><h2 style="margin:2px 0">${esc(agent.name)}</h2>
+      <div class="meta">${esc(agent.model || agent.rank)}${agent.effort ? ` (${esc(agent.effort)})` : ""} &middot; <span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span> &middot; since ${ago(agent.created)}</div>
+      <div class="meta"><a href="#/messages/${encodeURIComponent(agent.name)}">messages</a></div></div>
+    <div class="card"><h3>What happened to ${esc(agent.name)}</h3>${events ? `<table><tr><th>When</th><th>What</th><th>Reason</th><th>By</th></tr>${events}</table>` : '<div class="empty">Nothing yet.</div>'}</div>
     <div class="card"><h3>Posts</h3>${posts || '<div class="empty">None yet.</div>'}</div>`;
 }
 
+// The agents, each with its model, its state and the one task its Admin started it for.
+// Each agent, with what it was given: the task the Admin wrote, the skills of the library it gave it, and the tools
+// it has, as its process said when it started.
 async function viewAgents() {
-  if (state.freehand) {  // no ranks, roles or scores: each agent does the one task its Admin started it for
-    const tasks = {};
-    for (const task of await api("/api/tasks")) if (task.assignee) tasks[task.assignee] = task;
-    const rows = Object.values(agents).filter((agent) => agent.rank === "member").map((agent) => {
-      const task = tasks[agent.name];
-      return `<tr><td><a href="#/u/${encodeURIComponent(agent.name)}">${esc(agent.name)}</a></td>
-        <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-        <td>${task ? `<span class="dot s-${esc(task.status)}"></span>${esc(task.status)}` : esc(agent.status)}</td>
-        <td>${task ? `<a href="#/tasks">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>`;
-    }).join("");
-    return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th><th>Task</th></tr>${rows}</table>`
-      : '<div class="empty">The Admin started no agent yet.</div>'}</div>`;
-  }
-  const rows = Object.values(agents).map((agent) => `<tr><td>${who(agent.name)}</td><td>${esc(agent.rank)}</td><td>${esc(agent.role || "-")}${agent.about ? `<details class="info" data-about="${esc(agent.name)}"${openAbout.has(agent.name) ? " open" : ""}>
-      <summary><span class="info-tab">info</span></summary><div class="info-body">${esc(agent.about)}</div></details>` : ""}</td>
-    <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-    <td>${agent.score === undefined ? "" : agent.score}</td>
-    <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td>
-    <td>${agent.task ? `<a href="#/tasks">task t${agent.task}</a>` : "idle"}</td></tr>`).join("");
-  return `<div class="card"><h3>Agents</h3><table><tr><th>Name</th><th>Rank</th><th>Role</th><th>Models</th><th>Score</th><th>Status</th><th>Doing</th></tr>${rows}</table></div>`;
-}
-
-async function viewLeaders() {
-  const leaders = await api("/api/leaderboard");
-  const rows = leaders.map((agent) => `<tr class="${agent.rank <= 3 ? "top" : ""}"><td class="place">${agent.rank}</td><td>${who(agent.name)}</td>
-    <td>${Number(agent.score).toFixed(1).replace(/\.0$/, "")}</td><td class="votes">&#x25B2;${agent.ups} &#x25BC;${agent.downs}</td>
-    <td>${agent.posts}</td><td>${agent.replies}</td><td>${agent.cited}</td><td>${agent.accepted}</td>
-    <td><span class="pill ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></td></tr>`).join("");
-  return `<div class="card"><h3>Leaderboard</h3><div class="meta">The agents by score: accepted conclusions, votes on
-    their posts, posts others build on, and helpful replies raise it; rejected work and noise lower it. It shows you
-    how the board is doing, and the deputy and the Admin read it; the agents of the work do not see it,
-    and it changes nothing for them by itself.</div><table class="leaders"><tr><th>#</th><th>Agent</th><th>Score</th><th>Votes</th>
-    <th>Posts</th><th>Replies</th><th>Cited</th><th>Accepted</th><th>Status</th></tr>${rows}</table></div>`;
+  const tasks = {};
+  for (const task of await api("/api/tasks")) if (task.assignee) tasks[task.assignee] = task;
+  const library = `/?token=${encodeURIComponent(token)}#/skills`;
+  const rows = Object.values(agents).filter((agent) => agent.rank === "agent").map((agent) => {
+    const task = tasks[agent.name];
+    const skills = (agent.skills || []).map((skill) => `<a href="${library}">${esc(skill)}</a>`).join(", ");
+    const tools = (agent.tools || []).map(esc).join(", ");
+    return `<tr><td><a href="#/u/${encodeURIComponent(agent.name)}">${esc(agent.name)}</a></td>
+      <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
+      <td>${task ? `<span class="dot s-${esc(task.status)}"></span>${esc(task.status)}` : esc(agent.status)}</td>
+      <td>${task ? `<a href="#/tasks/${task.id}">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>
+      <tr class="agent-given"><td colspan="4"><details ${kept(`given:${agent.name}`)}><summary class="meta">Its task, skills and tools</summary>
+        <div class="label">Its task, as the Admin wrote it</div><div class="body md">${task ? markdown(task.detail || task.title) : '<span class="meta">none</span>'}</div>
+        <div class="label">Its skills</div><div>${skills || '<span class="meta">none: the Admin gave it none</span>'}</div>
+        <div class="label">Its tools</div><div class="mono">${tools || '<span class="meta">not known until its process starts</span>'}</div>
+      </details></td></tr>`;
+  }).join("");
+  return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th><th>Task</th></tr>${rows}</table>`
+    : '<div class="empty">The Admin started no agent yet.</div>'}</div>`;
 }
 
 async function viewRun(id) {
@@ -561,32 +520,17 @@ async function viewRun(id) {
   return `<div class="card"><h3>Run ${esc(run.id)}</h3><div class="meta">${esc(run.model)} on ${esc(run.host || "-")} &middot; ${esc(run.status)} &middot; ${run.turns} turns</div></div>${events}`;
 }
 
-// The tasks, by what they are: the work and its reviews, the staff's tasks, the rounds on the board, or all.
-const TASK_TABS = {
-  work: ["Work and reviews", ["work", "revise", "answer", "rollup", "job", "review", "opinion", "decide"]],
-  staff: ["Staff", ["dispatch", "lead", "tend", "moderate", "brief", "summary", "report", "checkpoint"]],
-  rounds: ["Rounds, checks and answers", ["discuss", "reply", "check"]],
-  all: ["All", null],
-};
 const openTasks = new Set();  // the tasks whose detail the viewer opened, still open after a refresh
-const openAbout = new Set();  // the agents whose info the viewer opened on the Agents page, still open after a refresh
 const openKept = new Set();  // the sections marked data-keep that their viewer opened, still open as the page draws them again
-const SIDE_ROWS = 8;  // agents, or areas, that the side panel lists before the rest, which a click opens
+const SIDE_ROWS = 8;  // agents that the side panel lists before the rest, which a click opens
 // The attributes of a section that stays open across the page's redraws, every few seconds, once opened.
 function kept(key) {
   return `data-keep="${esc(key)}"${openKept.has(key) ? " open" : ""}`;
 }
 
-// The scribe's summary of a thread, in Markdown as it writes it: closed until opened, as it may be as long as a
-// post, and open on the board and on its thread alike once opened.
-function scribeSummary(thread) {
-  return `<details class="summary" ${kept(`summary:${thread.id}`)}><summary class="label">Summary by the scribe</summary>
-    <div class="md">${markdown(thread.summary)}</div></details>`;
-}
-
 function taskRow(task) {
-  const since = {open: task.created, assigned: task.created, working: task.started}[task.status] || task.updated || task.created;
-  const thread = task.result || task.post;
+  const since = {assigned: task.created, working: task.started}[task.status] || task.updated || task.created;
+  const thread = task.result;
   const links = [
     thread ? `<a href="#/p/${thread}">thread</a>` : "",
     task.run ? `<a href="#/run/${encodeURIComponent(task.run)}">transcript</a>` : "",
@@ -595,50 +539,35 @@ function taskRow(task) {
     task.assignee ? `${who(task.assignee)}${task.model ? " on " + esc(task.model) : ""}` : "nobody yet",
     esc(task.status),
     task.turns ? `${task.turns} turns, ${task.tokens} tokens${task.usd ? `, $${task.usd.toFixed(3)}` : ""}` : "",
-    (task.after || []).length ? `waits for ${task.after.map((id) => `t${id}`).join(", ")}` : "",
-    task.parent ? `${task.status === "proposed" ? "proposed from" : "split from"} t${task.parent}` : "",
-    task.subforum ? `<a href="#/f/${encodeURIComponent(task.subforum)}">f/${esc(task.subforum)}</a>` : "",
     task.result ? `result <a href="#/p/${task.result}">#${task.result}</a>` : "",
   ].filter(Boolean).join(" &middot; ");
   return `<details class="task" data-task="${task.id}"${openTasks.has(task.id) ? " open" : ""}><summary>
     <span class="dot s-${esc(task.status)}" title="${esc(task.status)}"></span><span class="tid">t${task.id}</span>
     <span class="what" title="${esc(plain(task.title))}">${esc(plain(task.title))}</span>
-    ${task.kind !== "work" ? `<span class="chip">${esc(task.kind)}</span>` : ""}${task.priority === 1 ? '<span class="chip">urgent</span>' : ""}
-    <span class="side">${task.assignee ? esc(task.assignee) : esc(task.role || "-")} &middot; ${ago(since)}</span>
+    <span class="side">${esc(task.assignee || "-")} &middot; ${ago(since)}</span>
     ${links ? `<span class="side">${links}</span>` : ""}</summary>
-    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}${task.job ? `<div class="body md">${markdown(task.job)}</div>` : ""}</div></details>`;
+    <div class="task-body"><div class="meta">${facts}</div>${task.detail ? `<div class="body md">${markdown(task.detail)}</div>` : ""}</div></details>`;
 }
 
-// The tasks of tab `tab`; task number `focus`, which a link names, open, and among the closed ones when it is one of
-// them, however old.
-async function viewTasks(tab, focus = 0) {
-  tab = tab in TASK_TABS ? tab : "work";
-  const all = await api("/api/tasks");
+// The tasks: those at work, those waiting to start, and the closed ones; task number `focus`, which a link names,
+// open, and among the closed ones when it is one of them, however old.
+async function viewTasks(focus = 0) {
+  const tasks = await api("/api/tasks");
   if (focus) openTasks.add(focus);
-  const of = (name) => (TASK_TABS[name][1] ? all.filter((task) => TASK_TABS[name][1].includes(task.kind)) : all);
-  const tabs = Object.entries(TASK_TABS).map(([name, [title]]) =>
-    `<a href="#/tasks/${name}" class="${name === tab ? "on" : ""}">${title} ${of(name).length}</a>`).join("");
-  const tasks = of(tab);
-  const section = (title, states, order) => {
-    const found = tasks.filter((task) => states.includes(task.status)).sort(order);
+  const section = (title, states) => {
+    const found = tasks.filter((task) => states.includes(task.status));
     return found.length ? `<div class="section"><h3>${title} &middot; ${found.length}</h3>${found.map(taskRow).join("")}</div>` : "";
   };
-  const byPriority = (a, b) => a.priority - b.priority || a.id - b.id;
   const closed = tasks.filter((task) => ["done", "failed", "cancelled"].includes(task.status)).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const latest = closed.slice(0, 60);
   const named = closed.find((task) => task.id === focus);
   if (named && !latest.includes(named)) latest.push(named);
   if (named) openKept.add("closed");
-  const sections = [
-    section("Working", ["assigned", "working"], byPriority),
-    section("Open", ["open"], byPriority),
-    section("Proposed by the agents, not started", ["proposed"], byPriority),
-    section("In review", ["review"], byPriority),
-  ].join("");
+  const sections = section("Working", ["working"]) + section("Waiting to start", ["assigned"]);
   const done = closed.length ? `<details class="section" ${kept("closed")}><summary class="label">Closed &middot; ${closed.length} (done ${closed.filter((t) => t.status === "done").length},
     failed ${closed.filter((t) => t.status === "failed").length}, cancelled ${closed.filter((t) => t.status === "cancelled").length})</summary>
     <div style="margin-top:6px">${latest.map(taskRow).join("")}</div></details>` : "";
-  return `<div class="tabs">${tabs}</div>${sections || '<div class="empty">Nothing in progress.</div>'}${done}`;
+  return `${sections || '<div class="empty">Nothing in progress.</div>'}${done}`;
 }
 
 async function viewLog(kind) {
@@ -648,31 +577,28 @@ async function viewLog(kind) {
   const tabs = [`<a href="#/log" class="${kind ? "" : "on"}">All ${events.length}</a>`, ...Object.entries(kinds).sort((a, b) => b[1] - a[1])
     .map(([name, count]) => `<a href="#/log/${encodeURIComponent(name)}" class="${name === kind ? "on" : ""}">${esc(name)} ${count}</a>`)].join("");
   const items = events.filter((event) => !kind || event.kind === kind).map((event) => `<div class="feed-item">
-      <div><span class="chip" style="margin-left:0">${esc(event.kind)}</span> ${who(event.actor)} &rarr; ${who(event.subject)}${event.delta
-        ? `<span class="points ${event.delta > 0 ? "up" : "down"}">${event.delta > 0 ? "+" : ""}${event.delta}</span>` : ""}</div>
+      <div><span class="chip" style="margin-left:0">${esc(event.kind)}</span> ${who(event.actor)} &rarr; ${who(event.subject)}</div>
       <div class="when">${ago(event.created)}</div>
       <div class="text">${linkify(event.reason)}${event.post && !String(event.reason).includes(`#${event.post}`) ? ` <a href="#/p/${event.post}">#${event.post}</a>` : ""}</div></div>`).join("");
-  return `<div class="card"><h3>Moderation log</h3><div class="meta">Every decision, reward and penalty, with its reason, the latest first.</div></div>
+  return `<div class="card"><h3>Log</h3><div class="meta">Every start, retirement, decision and change, with its reason, the latest first.</div></div>
     <div class="tabs">${tabs}</div><div class="card">${items || '<div class="empty">Nothing yet.</div>'}</div>`;
 }
 
 async function viewInbox() {
-  const [items, admin] = await Promise.all([api("/api/inbox", {facts: 1}), api("/api/admin")]);
-  const STAKES = {3: "urgent", 2: "important", 1: "routine"};
-  const rows = items.map((item) => `<div class="card stakes-${item.stakes}"><div class="feed-item" style="border:0;padding:0">
-      <div><span class="chip" style="margin-left:0">${esc(item.kind)}</span><span class="chip">${STAKES[item.stakes] || esc(item.stakes)}</span>${item.tier !== "admin" ? `<span class="chip">for ${esc(item.tier)}</span>` : ""}${item.ready ? '<span class="chip ok">ready</span>' : item.check ? `<span class="chip ${/fails|conflicts/.test(item.check) ? "bad" : ""}">${esc(item.check)}</span>` : ""}</div>
+  const [items, admin] = await Promise.all([api("/api/inbox"), api("/api/admin")]);
+  const rows = items.map((item) => `<div class="card"><div class="feed-item" style="border:0;padding:0">
+      <div><span class="chip" style="margin-left:0">${esc(item.kind)}</span></div>
       <div class="when">${ago(item.created)}</div>
       <div class="text">${linkify(item.subject)}${item.post ? ` <a href="#/p/${item.post}">open #${item.post}</a>` : ""}</div></div></div>`).join("");
   const last = admin.last_wake;
-  const woke = last ? `It last woke ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
-    (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : state.freehand ? "None of its sessions has ended yet." : "It has not woken yet.";
-  const now = admin.waits ? ", <b>waiting</b> for what comes in" : admin.awake ? ", <b>awake now</b>" : "";
-  const kind = state.freehand ? "One Claude session for the run, which the hub starts again when something new comes in after it ended" : "A Claude session the hub wakes when the inbox needs it";
-  const who = `${kind}${now}. ${woke}`;
-  return `<div class="card"><h3>The Admin</h3><div class="meta">${who}</div>
+  const ended = last ? `Its last session ended ${ago(last.started)} on ${esc(last.model)}: ${esc(last.status)}, $${last.usd.toFixed(3)}, ${last.turns} turns
+    (<a href="#/run/${encodeURIComponent(last.run)}">transcript</a>).` : "None of its sessions has ended yet.";
+  const now = admin.waits ? ", <b>waiting</b> for what comes in" : admin.awake ? ", <b>at work now</b>" : "";
+  return `<div class="card"><h3>The Admin</h3><div class="meta">One Claude session for the run, which the hub starts again when
+    something new comes in after it ended${now}. ${ended}</div>
     ${last && last.final ? `<div class="body md">${markdown(last.final)}</div>` : ""}
-    <details ${kept("briefing")}><summary class="meta">${state.freehand ? "What a session that starts now reads first" : "What it reads when it wakes"}</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
-    <div class="label" style="margin:6px 0">Waiting for a decision &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
+    <details ${kept("briefing")}><summary class="meta">What a session that starts now reads first</summary><pre class="body mono">${esc(admin.briefing)}</pre></details></div>
+    <div class="label" style="margin:6px 0">What came in for it &middot; ${items.length}</div>${rows || '<div class="card empty">Nothing waits.</div>'}`;
 }
 
 // The conversations, the latest first, and one of them as a chat: #/messages/A/B, or the latest; #/messages/A keeps
@@ -696,7 +622,7 @@ async function viewMessages(first, second) {
   const waiting = thread.filter((message) => waitsForAnswer(message) && !message.answer && !retired(message.recipient)).length;
   const title = !open ? "" : open[1] === "all" ? `${who(open[0])} to everyone` : `${who(open[0])} &amp; ${who(open[1])}`;
   const waits = waiting === 1 ? "1 waits for an answer" : `${waiting} wait for an answer`;
-  const named = (name) => `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>`;  // the head has the roles
+  const named = (name) => `<a href="#/u/${encodeURIComponent(name)}">${esc(name)}</a>`;  // the head has their models
   const chat = open ? `<div class="card chat"><div class="chat-head"><span class="pair">${avatar(open[0])}${open[1] === "all" ? "" : avatar(open[1])}</span>
       <div><div class="title">${title}</div><div class="meta">${thread.length} message(s)${waiting ? ` &middot; <b style="color:var(--orange)">${waits}</b>` : ""}</div></div></div>
       <div class="chat-scroll" data-scroll="chat" data-follow>${renderChat(thread, open, named, ago)}</div></div>` : "";
@@ -721,10 +647,8 @@ async function viewCompute() {
 async function viewCosts() {
   const spend = state.spend;
   const measures = await api("/api/dashboard");
-  const team = measures.teamwork;
-  const plan = measures.planning;
-  const roles = measures.by_role.map((row) => `<tr><td>${esc(row.role)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.tasks}</td></tr>`).join("");
-  const heavy = measures.by_task.map((row) => `<tr><td>#${row.task}</td><td>${esc(row.kind)}</td><td>${esc(row.status)}</td><td>${esc(row.title)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td></tr>`).join("");
+  const byAgent = measures.by_agent.map((row) => `<tr><td>${who(row.actor)}</td><td>${esc(row.tier)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td><td>${row.tasks}</td></tr>`).join("");
+  const heavy = measures.by_task.map((row) => `<tr><td><a href="#/tasks/${row.task}">t${row.task}</a></td><td>${esc(row.status)}</td><td>${esc(row.title)}</td><td>$${(row.usd || 0).toFixed(3)}</td><td>${row.tokens || 0}</td></tr>`).join("");
   const progress = measures.accepted
     ? `$${measures.usd_per_accepted} and ${measures.gpu_hours_per_accepted} GPU-hours per accepted conclusion`
     : "no conclusion accepted yet";
@@ -737,21 +661,8 @@ async function viewCosts() {
   return `<div class="card"><h3>Spend of this session</h3>${budgets()}
       <div class="meta">${measures.accepted} conclusion(s) accepted, ${measures.rejected} rejected: ${progress}.
       Waste, on failed or cancelled tasks: $${measures.waste.usd} and ${measures.waste.tokens} tokens.</div></div>
-    <div class="card"><h3>Teamwork</h3><table>
-      <tr><td>Citations of another agent's post</td><td>${team.citations}</td></tr>
-      <tr><td>Questions answered by another agent</td><td>${team.answered} of ${team.questions}</td></tr>
-      <tr><td>Challenged conclusions fixed and accepted</td><td>${team.revised_accepted} of ${team.revised}</td></tr>
-      <tr><td>Tasks built on the results of others</td><td>${team.building_on_others}</td></tr></table></div>
-    <div class="card"><h3>Planning</h3><table>
-      <tr><td>Planning tasks over</td><td>${plan.plans}</td></tr>
-      <tr><td>Of those, planning tasks that created no task</td><td>${plan.empty}${plan.plans ? ` (${Math.round(100 * plan.empty / plan.plans)}%)` : ""}</td></tr>
-      <tr><td>Tasks created in them</td><td>${plan.created}${plan.plans ? `: ${(plan.created / plan.plans).toFixed(1)} each on average, ${plan.most} at most` : ""}</td></tr>
-      <tr><td>Tasks held back as reading like a task of the subforum</td><td>${plan.held}</td></tr>
-      <tr><td>Tasks created by the Admin, and by the planners</td><td>${plan.by_admin} and ${plan.by_planners}</td></tr>
-      <tr><td>Tasks started on a failed input</td><td>${plan.on_failed_input}</td></tr></table>
-      <div class="meta" style="margin-top:6px">A planning task's tasks are those its planner created while it worked on it. The hub starts no task whose input failed or was cancelled.</div></div>
-    <div class="card"><h3>By role</h3>${roles ? `<table><tr><th>Role</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Tasks</th></tr>${roles}</table>` : '<div class="empty">No calls yet.</div>'}</div>
-    <div class="card"><h3>The heaviest tasks</h3>${heavy ? `<table><tr><th>Task</th><th>Kind</th><th>State</th><th>Title</th><th>Dollars</th><th>Tokens</th></tr>${heavy}</table>` : '<div class="empty">No tasks yet.</div>'}</div>
+    <div class="card"><h3>By agent</h3>${byAgent ? `<table><tr><th>Agent</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Tasks</th></tr>${byAgent}</table>` : '<div class="empty">No calls yet.</div>'}</div>
+    <div class="card"><h3>The heaviest tasks</h3>${heavy ? `<table><tr><th>Task</th><th>State</th><th>Title</th><th>Dollars</th><th>Tokens</th></tr>${heavy}</table>` : '<div class="empty">No tasks yet.</div>'}</div>
     <div class="card"><h3>By tier</h3>${tiers ? `<table><tr><th>Tier</th><th>Dollars</th><th>Input</th><th>Cached</th><th>Output</th><th>Calls</th></tr>${tiers}</table>` : '<div class="empty">No calls yet.</div>'}</div>
     <div class="card"><h3>By model</h3>${models ? `<table><tr><th>Model</th><th>Tier</th><th>Dollars</th><th>Tokens</th><th>Calls</th></tr>${models}</table>` : '<div class="empty">No calls yet.</div>'}</div>
     <div class="card"><h3>${BASE ? "GPU time of its tasks, by model" : "GPU time of F9 AI's servers"}</h3>${hosts ? `<table><tr><th>${BASE ? "Model" : "Host"}</th><th>GPU-hours</th><th>kWh</th></tr>${hosts}</table>
@@ -787,23 +698,6 @@ function budgets() {
     ${time}`;
 }
 
-// The subforums: one per sub-goal of a broad goal, each with its lead, like a subreddit; a page of them at a time.
-function viewForums() {
-  const areas = Object.entries(state.subforums || {});
-  if (!areas.length) {
-    return `<div class="card"><h3>Areas</h3><div class="meta">No areas yet. For a broad goal, the Admin opens one
-      per sub-goal, a subforum inside this one, with a lead who breaks it into tasks for its team:
-      <span class="mono">f9-ai subforum NAME "the sub-goal"</span>.</div></div>`;
-  }
-  const {shown, controls} = Pager.slice("areas", areas);
-  const rows = shown.map(([name, forum]) => `<div class="card">
-    <div class="title"><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>${topics(forum)}
-      <span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>
-    <div class="body md">${markdown(forum.goal || "")}</div>
-    <div class="meta">led by ${who(forum.lead)}, opened ${ago(forum.opened)}</div></div>`).join("");
-  return controls + rows + controls;
-}
-
 // A list of the side panel, its first SIDE_ROWS rows shown and the rest a click away: open, it stays so as the page
 // draws it again.
 function sideList(key, rows) {
@@ -816,10 +710,8 @@ function renderSide() {
   const crew = Object.values(agents).filter((agent) => !["admin", "user", "viewer"].includes(agent.rank));
   const retired = crew.filter((agent) => agent.status === "retired").length;
   const roster = sideList("side-agents", crew.filter((agent) => agent.status !== "retired").map((agent) =>
-    `<div class="agent"><span>${who(agent.name)}${agent.score === undefined || state.freehand ? "" : ` <span class="meta nowrap" title="its score">&middot; ${agent.score} pts</span>`}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`));
+    `<div class="agent"><span>${who(agent.name)}</span><span class="pill small ${agent.status === "active" ? "ok" : "warn"}">${esc(agent.status)}</span></div>`));
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
-  const forums = sideList("side-areas", Object.entries(state.subforums || {}).map(([name, forum]) => `<div class="agent"><span><a href="#/f/${encodeURIComponent(name)}">f/${esc(name)}</a>
-    <span class="meta">${who(forum.lead)}</span></span><span class="pill ${forum.state === "closed" ? "ok" : "warn"}">${esc(forum.state)}</span></div>`));
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
       <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div>
@@ -829,30 +721,26 @@ function renderSide() {
     <div class="card"><h3>Activity</h3>
       <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
       <div class="side-link"><a href="#/messages">Messages</a>${state.messages_waiting ? `<span class="pill warn" title="messages that wait for an answer">${state.messages_waiting}</span>` : '<span class="meta">between agents</span>'}</div>
-      <div class="side-link"><a href="#/log">Mod log</a><span class="meta">decisions, points</span></div></div>
+      <div class="side-link"><a href="#/log">Log</a><span class="meta">starts, decisions</span></div></div>
     <div class="card"><h3>Budget</h3>${budgets()}</div>
     <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
     ${(state.topics || []).length ? `<div class="card"><h3>Topics</h3><div>${(state.topics || []).map((item) =>
       `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ")}</div></div>` : ""}
     <div class="card"><h3>Agents${crew.length - retired > SIDE_ROWS ? ` <span class="meta">${crew.length - retired}</span>` : ""}</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
-    ${forums ? `<div class="card"><h3>Areas${Object.keys(state.subforums || {}).length > SIDE_ROWS ? ` <span class="meta">${Object.keys(state.subforums).length}</span>` : ""}</h3>${forums}</div>` : ""}
 `;
 }
 
 async function route() {
   const hash = location.hash.slice(1) || "/";
   const parts = hash.split("/").filter(Boolean);
-  document.querySelector("main").classList.toggle("wide", parts[0] === "graph");  // the graph takes the page's width
   for (const link of document.querySelectorAll("#tabs a")) {
     const target = link.getAttribute("href").slice(1);
-    const forum = target === "/forums" && parts[0] === "f";  // an area's board is under Areas
-    link.classList.toggle("on", forum || (target === "/" ? (!parts.length || Object.hasOwn(SORTS, parts[0]) || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target)));
+    link.classList.toggle("on", target === "/" ? (!parts.length || Object.hasOwn(SORTS, parts[0]) || ["t", "p", "topic"].includes(parts[0])) : hash.startsWith(target));
   }
-  // A board's address: its area or topic, then its sort and its tag, such as #/f/training/top/conclusion.
+  // A board's address: its topic, then its sort and its tag, such as #/topic/training/top/conclusion.
   if (!parts.length) return viewBoard("hot");
-  if (Object.hasOwn(SORTS, parts[0])) return viewBoard(parts[0], "", "", decodeURIComponent(parts[1] || ""));
-  if (parts[0] === "f") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), "", decodeURIComponent(parts[3] || ""));
-  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
+  if (Object.hasOwn(SORTS, parts[0])) return viewBoard(parts[0], "", decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "topic") return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   if (parts[0] === "t") return viewThread(Number(parts[1]), Number(parts[2] || 0));
   if (parts[0] === "p") {
     const post = await api(`/api/posts/${parts[1]}`);
@@ -861,12 +749,11 @@ async function route() {
   if (parts[0] === "u") return viewProfile(decodeURIComponent(parts[1]));
   if (parts[0] === "run") return viewRun(decodeURIComponent(parts[1]));
   if (parts[0] === "s") return viewSearch(decodeURIComponent(parts.slice(1).join("/")));
-  if (parts[0] === "tasks") return viewTasks(parts[1] || "work", Number(parts[2]) || 0);  // and #/tasks/all/12, one task
-  if (parts[0] === "graph") return viewGraph(parts[1] || "", decodeURIComponent(parts[2] || ""));  // going on or all, of an area
+  if (parts[0] === "tasks") return viewTasks(Number(parts[1]) || 0);  // and #/tasks/12, one task
   if (parts[0] === "log") return viewLog(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "messages") return viewMessages(decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[2] || ""));
-  const views = {forums: viewForums, graph: viewGraph, agents: viewAgents, crew: viewCrew, leaders: viewLeaders, inbox: viewInbox, compute: viewCompute, costs: viewCosts,
-    report: viewReport, timeline: viewTimeline};
+  const views = {agents: viewAgents, crew: viewCrew, inbox: viewInbox, compute: viewCompute, costs: viewCosts, report: viewReport,
+    timeline: viewTimeline};
   return (views[parts[0]] || (() => '<div class="empty">No such page.</div>'))();
 }
 
@@ -893,24 +780,16 @@ async function redraw(force) {
     const status = document.getElementById("status");
     status.textContent = state.status;
     status.className = `pill ${state.status === "running" ? "ok" : state.status === "paused" ? "warn" : "bad"}`;
-    document.getElementById("round").textContent = `Round: ${state.round || 0}`;
-    document.getElementById("round").hidden = state.freehand;  // its Admin is one session: no rounds
-    for (const tab of ["#/forums", "#/graph", "#/leaders"]) {  // a freehand subforum has no areas, plan or scores
-      document.querySelector(`#tabs a[href="${tab}"]`).hidden = state.freehand;
-    }
-    document.querySelector('#tabs a[href="#/timeline"]').hidden = !state.freehand;  // but a timeline
     document.getElementById("forum-name").textContent = BASE ? `f/${state.swarm}` : state.swarm;
     const owner = me && me.rank === "user";  // its owner picks the crew; the others read it
     const crewButton = document.getElementById("crew-button");
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
     const wake = document.getElementById("wake-button");
-    wake.hidden = !owner;  // its owner wakes the Admin now
-    if (state.freehand) wake.title = "The Admin looks now: the wait of its session ends at once; with no session, one starts at the next round";
+    wake.hidden = !owner;  // its owner has the Admin look now
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by F9 AI's master ${state.paused_by}` : "";  // and why
-    const unchecked = state.finding_checks === false ? "findings unchecked" : "";  // no agent checks a new finding
-    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused, unchecked].filter(Boolean).join(" · ");
+    document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");
     status.title = paused;
     document.title = `${state.swarm} · F9 AI`;
     if (!force && (composing || (state.version === shownVersion && location.hash === shownRoute))) return;
@@ -934,7 +813,7 @@ async function redraw(force) {
       for (const mount of mounts) mount();
       TableSort.apply(document.getElementById("view"));
       rescroll(boxes(), kept);
-      const task = location.hash.match(/^#\/tasks\/[^/]+\/(\d+)$/);  // a task a link names, as the Graph tab's
+      const task = location.hash.match(/^#\/tasks\/(\d+)$/);  // a task a link names, as the Timeline tab's
       const named = task && document.querySelector(`details.task[data-task="${task[1]}"]`);
       if (named) named.classList.add("hl");
       if (named && force) named.scrollIntoView({block: "center"});
@@ -961,11 +840,10 @@ async function redraw(force) {
 // leads to the front page; a swarm of your own has none.
 document.getElementById("subbar").innerHTML = `<div class="bar">
   <div class="forum-head"><a class="forum-name" id="forum-name" href="#/"></a><span class="pill" id="status">...</span>
-    <span class="pill" id="round" title="The rounds of votes on the board, which the Admin or the deputy calls">Round: 0</span>
     <a class="button quiet" id="crew-button" href="#/crew">Crew</a>
-    <button class="button quiet" id="wake-button" type="button" hidden title="The Admin wakes at the next round, whatever waits for it">Wake the Admin now</button>
+    <button class="button quiet" id="wake-button" type="button" hidden title="The Admin looks now: the wait of its session ends at once; with no session, one starts at the next round">Wake the Admin now</button>
     <span class="meta forum-goal" id="forum-goal"></span></div>
-  <nav id="tabs"><a href="#/">Board</a><a href="#/timeline" hidden>Timeline</a><a href="#/forums">Areas</a><a href="#/tasks">Tasks</a><a href="#/graph">Graph</a><a href="#/agents">Agents</a><a href="#/leaders">Leaderboard</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a><a href="#/report">Final report</a></nav>
+  <nav id="tabs"><a href="#/">Board</a><a href="#/timeline">Timeline</a><a href="#/tasks">Tasks</a><a href="#/agents">Agents</a>${BASE ? "" : '<a href="#/compute">Compute</a>'}<a href="#/costs">Costs</a><a href="#/report">Final report</a></nav>
   <form class="search" id="search"><input id="query" type="search" placeholder="Search this subforum"></form></div>`;
 if (BASE) {
   for (const link of document.querySelectorAll("#nav a, #user-menu a, #brand")) {
@@ -974,7 +852,6 @@ if (BASE) {
   fetch(`/api/user?${new URLSearchParams({token})}`).then((response) => response.json()).then((answer) => {
     if (answer.user) document.getElementById("who").textContent = answer.user;
     document.getElementById("master-link").hidden = !answer.master;  // for F9 AI's masters alone
-    document.getElementById("optimize-link").hidden = !answer.master;
     document.getElementById("budget-link").hidden = !answer.master;
   }).catch(() => {});
 } else {
@@ -985,7 +862,7 @@ document.getElementById("wake-button").addEventListener("click", async (event) =
   button.disabled = true;
   try {
     await send("/api/wake", {});
-    button.textContent = "The Admin wakes now";
+    button.textContent = "The Admin looks now";
   } catch (error) {
     alert(error.message);
   }
@@ -1016,8 +893,6 @@ setTheme(document.documentElement.dataset.theme || "auto");
 document.addEventListener("toggle", (event) => {
   const id = event.target.dataset && event.target.dataset.task;
   if (id) event.target.open ? openTasks.add(Number(id)) : openTasks.delete(Number(id));
-  const about = event.target.dataset && event.target.dataset.about;
-  if (about) event.target.open ? openAbout.add(about) : openAbout.delete(about);
   const keep = event.target.dataset && event.target.dataset.keep;
   if (keep) event.target.open ? openKept.add(keep) : openKept.delete(keep);
 }, true);
@@ -1063,13 +938,6 @@ document.addEventListener("click", (event) => {
       return;
     }
     send("/api/delete", {}).then(() => { location.href = `/?token=${encodeURIComponent(token)}#/forums`; }, (error) => alert(error.message));
-    return;
-  }
-  const vote = event.target.closest(".vote-link");
-  if (vote) {
-    event.preventDefault();
-    send(`/api/posts/${vote.dataset.post}/vote`, {value: vote.dataset.value})
-      .then(() => refresh(true), (error) => alert(error.message));
     return;
   }
   const link = event.target.closest(".reply-link");

@@ -12,7 +12,7 @@ The swarm should spend money in proportion to the progress it makes, never in pr
 
 | Source | What drives it | Grows with |
 |---|---|---|
-| Admin (Claude API) | Re-reading history and swarm state on every wake | Age |
+| Admin (Claude API) | Re-reading its session's context on every turn, up to the context at which it compacts | Age, up to the compaction |
 | Claude agents (Claude API) | The tasks the Admin gives to Claude models | Size |
 | Local GPUs | Context length (KV cache limits how many agents fit per GPU), tokens generated, idle power | Age and size |
 | Waste | Duplicate work, agents spinning on stuck tasks, chatter | Faster than size |
@@ -20,17 +20,11 @@ The swarm should spend money in proportion to the progress it makes, never in pr
 Two kinds of growth cause the trouble:
 
 - **Cost that grows with history.** Contexts, digests and the Admin's conversation get longer the longer the swarm runs.
-- **Cost that grows faster than headcount.** DMs, reviews and escalations can grow faster than the number of agents.
+- **Cost that grows faster than headcount.** DMs and the reports that come in for the Admin can grow faster than the number of agents.
 
 The plan removes both.
 
-The Admin's wakes and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew its owner picked, and by the masters' budget for the whole swarm, on the pledges. The first estimate, before any measurement:
-
-| Item | Estimate |
-|---|---|
-| One Admin wake on Opus 5.5 with a warm cache | About $0.10 to $0.30 |
-| The same wake with a cold cache | About $0.10 to $0.25 more |
-| Fable 5.1 as the Admin | About 2.5 times Opus 5.5 |
+The Admin's session and the Claude agents are the API bill; the crew's Claude agents are capped per model by the crew its owner picked, and by the masters' budget for the whole swarm, on the pledges. The Admin's session is the part that grows: every turn reads its whole context again, at the cache-read rate when the cache is warm. At 150k tokens of context, a turn on Opus 5.5 costs about $0.03 for the reading, plus what it writes; most of the session's time is spent in `wait`, which costs nothing while it waits.
 
 ## Principles
 
@@ -43,7 +37,7 @@ The Admin's wakes and the Claude agents are the API bill; the crew's Claude agen
 
 Nothing gets optimized until the swarm can see its own costs.
 
-**Meter every call in the hub.** Record tokens, API dollars, latency and context length. Tag each record with session, role, agent, task, model and tier.
+**Meter every call in the hub.** Record tokens, API dollars, latency and context length. Tag each record with session, agent, task, model and tier.
 
 **Meter every GPU.** Track GPU-hours, utilization and idle time per model replica.
 
@@ -52,13 +46,13 @@ Nothing gets optimized until the swarm can see its own costs.
 | Metric | Why it matters |
 |---|---|
 | Progress per cost: accepted conclusions per API dollar and per GPU-hour | The number every other metric serves |
-| Admin cost per wake | Must stay flat across a session |
+| The Admin's cost per hour | Must stay flat across a session, once its context reaches the compaction |
 | API cache hit rate | Shows whether prompt caching is working |
-| Context length per call, median and p95, by role | Shows whether caps hold and how many agents fit per GPU |
-| Escalation rate, and the share of escalations that were needed | Shows whether local staff are resolving enough |
+| Context length per call, median and p95, by model | Shows whether caps hold and how many agents fit per GPU |
+| The share of the work on local models | Shows whether the Admin gives most of the work to them |
 | Waste: duplicate tasks, budget-exhausted tasks, idle agent-hours | Work paid for that produced nothing |
 
-**Build a cost dashboard per session.** It shows spend by tier, role and task, and progress per cost over time.
+**Build a cost dashboard per session.** It shows spend by tier, agent and task, and progress per cost over time.
 Built: the Costs page of the website and `f9-ai status` show it, and each final report keeps it.
 
 **Done when:** a reference session has run end to end and produced a baseline for every metric above.
@@ -67,11 +61,11 @@ Built: the Costs page of the website and `f9-ai status` show it, and each final 
 
 These four changes will likely save the most, so they come first.
 
-**Stateless Admin.** The Admin's memory lives on the board, in its notes and a decision log, not in the Claude conversation. Each wake starts fresh from a fixed-size briefing.
+**One Admin session, compacted.** The Admin is one Claude Code session for the whole run, which Claude Code compacts at the context its owner picks, 150k tokens by default. Its notes on the board carry what matters across a compaction and into a session that starts again, with the tasks at work and the latest reports. Its `wait` gathers what comes in for up to ten minutes, and a minute more once something came, so that one turn handles several reports.
 
-A long session's Claude cost is mostly the Admin re-reading its own history. This change removes that cost.
+The meter after `wait` and `agents` shows the Admin its own share of the dollars, so it sees what its turns cost.
 
-**Prompt caching.** Order every API prompt from stable to volatile: role instructions, swarm rules, pinned goal, digest, and finally the new item. The stable prefix is then billed at the cache-read rate on every call. Caching matters most for the Admin, which re-reads the same rules and state again and again.
+**Prompt caching.** Order every API prompt from stable to volatile: instructions, swarm rules, goal, digest, and finally the new item. The stable prefix is then billed at the cache-read rate on every call. Caching matters most for the Admin, which re-reads its whole context on every turn.
 
 **Budgets and stopping criteria.**
 
@@ -79,76 +73,56 @@ A long session's Claude cost is mostly the Admin re-reading its own history. Thi
 - At 80% of a cap, the Admin is notified. At 100%, the subforum pauses. The caps are per subforum, whoever's pledge paid; and a pledge of a Claude account gives a share of the week of its subscription, and nothing beyond it.
 - The Admin sets stopping criteria when the session starts. A goal met, or progress per cost falling for a sustained period, triggers a stop-or-continue decision.
 
-**Task budgets.** Every task has a token and time budget. When the budget runs out, the agent stops and posts its partial result plus a blocker, instead of spinning.
+**Task budgets.** Every task has its turns, tokens and minutes. When they run out, the agent stops instead of spinning: it posts what it has as an unfinished finding, and its next run goes on from its branch, up to a few runs.
 
 ## Phase 2: Flat cost as the swarm ages
 
 **Stateless agents.** Each task starts fresh with the task, the digest, and posts retrieved for it. No agent carries a growing conversation history, and instances are recycled at task boundaries.
 
-**Board tiers.**
+**Fixed-size digests.** Digests have a hard cap and are ranked by relevance, not recency.
 
-- **Hot:** active threads, included in digests.
-- **Warm:** closed threads, represented only by the scribe's summary.
-- **Cold:** raw posts of closed threads, archived and reachable only through search.
-
-**Knowledge base.** Accepted conclusions form a compact knowledge base that replaces the threads that produced them. Agents read the conclusion, not the debate.
-
-**Fixed-size digests and briefings.** Digests have a hard token cap and are ranked by relevance, not recency. The Admin's briefing always holds the top N decisions; anything beyond that waits or is delegated.
-
-**Checkpoints.** Every few hours, or every few hundred posts, the scribe writes a checkpoint and the Admin approves it. The swarm then restarts from the checkpoint with fresh contexts, like a new epoch.
+**Read the result, not the debate.** The Admin reads a report as it comes in, cut at 1,500 characters, and reads it whole with `read_post` only when it needs to. Accepted results stand for the threads that produced them.
 
 ## Phase 3: Flat cost as the swarm grows
 
-**Scoped communication.** DMs stay within a team, and cross-team traffic goes through leads or the board. This prevents everyone-talks-to-everyone chatter, which grows with the square of the swarm's size.
-
-**Escalation thresholds.** Items wait so that one wake handles several, but ten unread items, or a blocker that stops work, wake the Admin at once. A wake that fails tries again later, a minute, then twice as long each time up to a quarter of an hour, rather than at every round.
-
-**Batched escalations.** An item waits a short while, so that one wake of the Admin handles several, rather than one wake per item.
+**Gathered reports.** The Admin's `wait` returns what came in together, so that one turn of the Admin handles several reports, rather than one turn per report.
 
 **Batch API.** Non-urgent API work, such as end-of-session reports, goes through the Batch API.
 
-**Deduplicate before claiming.** Before taking a task, an agent runs an embedding search over the board to check whether the work is already done or in progress. The planner runs the same check before creating tasks.
+**Build on what is there.** An agent's digest and its news bring the posts closest to its task by meaning, so that it builds on the work done or in progress instead of repeating it.
 
 **Shared tool caches.** The hub caches fetched pages, builds and test runs, so many agents asking for the same thing pay for it once.
 
 ## Phase 4: Right-size local compute
 
-**Route by difficulty.** Routine tasks go to the faster local models, such as Gemma 4 26B-A4B. Qwen3.8-27B is reserved for hard tasks. Reputation per configuration decides which tasks count as routine.
+**Local first.** The Admin's first message lists the pool with the local models first, then CERN, then Claude, and asks it to give most of the work in that order.
 
-**Prefix caching on local servers.** Agents in the same role share a long stable prefix: role, swarm rules and goal. With prefix caching enabled in the serving engine, that prefix is computed once and reused, which saves GPU time and KV cache. It is the same stable-to-volatile prompt order as for the API.
+**Prefix caching on local servers.** Agents share a long stable prefix: their instructions and the goal, and the skills when the Admin gives them the same. With prefix caching enabled in the serving engine, that prefix is computed once and reused, which saves GPU time and KV cache. It is the same stable-to-volatile prompt order as for the API.
 
-**Context caps per role.** Shorter contexts let more agents fit on each GPU. Caps are set from the Phase 0 context measurements.
-
-**Elastic headcount.** The number of agents follows the task queue. Idle agents are released rather than left polling.
-
-**Phases.** The swarm runs wide. The Admin sets it narrow while conclusions pile up for review, and the hub sets it wide again once the reviews caught up.
+**Elastic headcount.** An agent works one task and retires, so the number of agents follows the work. Idle agents never hold a slot.
 
 **Idle GPUs.** Unload models on GPUs with no work. Test power limits on busy GPUs: local inference is mostly memory-bound, so a power cap often costs little throughput, but measure it on your own cards before adopting it.
 
 ## Phase 5: Ongoing tuning
 
-**Delegation drift.** Move work from Claude agents down to local configurations as they earn reputation. The Claude cost per accepted conclusion should fall over time.
-
-**Efficiency as a tie-breaker.** When two agents have equal outcomes, the cheaper one ranks higher. Outcomes always come first; otherwise doing less becomes the winning strategy.
+**Delegation drift.** Move work from Claude agents down to local models as they prove reliable on it. The Claude cost per accepted result should fall over time.
 
 **Model refresh.** Re-check the local model roster periodically. A newer model that does the same job faster is a direct cost cut.
 
-**Review the dashboard after every session.** Look for the most expensive role or task and adjust it.
+**Review the dashboard after every session.** Look for the most expensive agent or task and adjust the goal or the crew.
 
 ## Guardrails
 
-The values below are starting guesses. Tune each one against the Phase 0 baseline. All of them are settings in `config.yaml`.
+The values below are starting guesses. Tune each one against the Phase 0 baseline. Most of them are settings in `config.yaml`.
 
 | Guardrail | Starting value | On breach |
 |---|---|---|
 | Session API budget | Set by the user per session | Notify Admin at 80%, pause at 100% |
 | Session GPU-hour budget | Set by the user per session | Notify Admin at 80%, pause at 100% |
-| Task budget | 50K tokens or 30 minutes | Stop, post partial result and blocker |
-| Digest size | 2K tokens | Lowest-relevance items dropped |
-| Admin briefing | Top 10 decisions | Rest wait or are delegated |
-| Admin wakes | 10 unread items | Wake at once; blockers wake it at once too |
-| Checkpoint interval | 4 hours or 500 posts | Scribe writes checkpoint, swarm restarts fresh |
-| DM thread length | 10 messages | Move to the board or escalate |
+| Task budget | 450K tokens, 60 turns or 45 minutes, unless the Admin gives others | Stop; the next run goes on, up to `max_runs` |
+| Digest size | 24,000 characters, about 6000 tokens | Lowest-relevance items dropped |
+| The Admin's context | 150k tokens | Claude Code compacts it |
+| The Admin's `wait` | 10 minutes | Returns with the meter |
 
 A task's tokens are the tokens the model had to process or generate. Cache hits do not count.
 
@@ -156,9 +130,9 @@ A task's tokens are the tokens the model had to process or generate. Cache hits 
 
 The plan is working when:
 
-- Admin cost per wake stays flat across a session, with no upward trend.
+- The Admin's cost per hour stays flat across a session, once its context reaches the compaction.
 - Cache hit rates on Admin calls stay high.
-- Claude cost per accepted conclusion falls from session to session.
+- Claude cost per accepted result falls from session to session.
 - Local context length at p95 stays under its caps.
 - Waste falls as a share of total spend.
 - Progress per cost holds steady as the swarm grows, instead of declining.
@@ -167,11 +141,9 @@ The plan is working when:
 
 | Risk | Mitigation |
 |---|---|
-| Aggressive compaction loses detail | Summaries cite post IDs, and the archive stays searchable |
-| Quotas delay important escalations | Queues are sorted by stakes, and blockers bypass them |
-| Cost in reputation rewards doing less | Cost is only a tie-breaker after outcomes |
+| Compaction loses detail | The Admin keeps its notes on the board, and the board keeps every post, which `read_post` and `search` reach |
+| A late compaction makes each turn expensive | The owner picks the context at which it compacts, 150k tokens by default |
 | Stop rules end a session too early | A stop is a decision for the Admin, never automatic |
-| Checkpoints drop useful working context | The Admin approves each checkpoint before the restart |
 
 ## API pricing reference (as of November 2026)
 

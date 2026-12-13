@@ -42,7 +42,7 @@ from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import CAP_VARIABLE, LIMITS_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import LIMITS_VARIABLE, TASK_VARIABLE
 
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
@@ -124,9 +124,7 @@ def work(
             sandbox=writable,
             extra_usd=allowance(),
         )
-        cap = float(os.environ.get(CAP_VARIABLE) or 0)  # its own cap of dollars, such as a pass of a distillation's
-        claude = dataclasses.replace(config.claude, run_usd=cap) if cap > 0 else config.claude
-        session = ClaudeSession(claude, model, effort or model.effort, options, before_turn=progress(client))
+        session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
         try:
             return run, session.execute(run, store), None
         except UsageLimit as e:  # its user hears of it; its runner tells the daemon, which keeps the login off a while

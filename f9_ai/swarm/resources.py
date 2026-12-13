@@ -1,7 +1,7 @@
 """F9 AI's resources without a board: its models, its knowledge base, arXiv and ATLAS Search, used the classical
 way, by one agent of `f9-ai run`, by your own Claude Code through `f9-ai mcp`, and by `f9-ai chat`.
 
-Nothing here is a subforum: no Admin, no crew, no reviews. The tools read the shared sources as you, with the
+Nothing here is a subforum: no Admin, no crew. The tools read the shared sources as you, with the
 token of your login, and an agent you start here runs as `f9-ai run` does, on a model of the GPU pcs, of the CERN
 AI Gateway or of Claude.
 """
@@ -38,8 +38,8 @@ from f9_ai.swarm.tools import (
     ARXIV_GUIDE,
     CODE_GUIDE,
     CODE_TOOLS,
+    KEEP_SPECS,
     KNOWLEDGE_GUIDE,
-    SKILL_SPECS,
     SPECS,
     SourceTools,
 )
@@ -54,7 +54,7 @@ SOURCE_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         SPECS["knowledge_search"][2],
     ),
     "knowledge_read": SPECS["knowledge_read"],
-    "arxiv_search": SKILL_SPECS["arxiv_search"],
+    "arxiv_search": KEEP_SPECS["arxiv_search"],
     **{name: SPECS[name] for name in CODE_TOOLS},  # the code base, with codebase-memory-mcp's tools
 }
 # What a client of `f9-ai mcp` is told, besides the guides of the knowledge base and the code base: of ATLAS Search,
@@ -96,8 +96,8 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
             "source": {"type": "string", "description": "With file: an address it links to, or the DOI it is"},
             "file": {"type": "string", "description": "Its path here, such as notes/fit.md"},
             "title": {"type": "string"},
-            "summary": SKILL_SPECS["knowledge_summarize"][1]["summary"],
-            "conclusions": SKILL_SPECS["knowledge_summarize"][1]["conclusions"],
+            "summary": KEEP_SPECS["knowledge_summarize"][1]["summary"],
+            "conclusions": KEEP_SPECS["knowledge_summarize"][1]["conclusions"],
             "topics": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -106,15 +106,15 @@ YOUR_KNOWLEDGE: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": f"{FEWEST_TOPICS} to {TOPICS}: the topics of the base where they fit, as knowledge_topics "
                 "lists them; new ones of a few words only where none does",
             },
-            "authors": SKILL_SPECS["knowledge_edit"][1]["authors"],
+            "authors": KEEP_SPECS["knowledge_edit"][1]["authors"],
             "date": {"type": "string", "description": "Its year, or its month or day, such as 2026 or 2026-11-19"},
         },
         [],
     ),
-    "knowledge_topics": SKILL_SPECS["knowledge_topics"],
-    "knowledge_edit": SKILL_SPECS["knowledge_edit"],
-    "knowledge_tag": SKILL_SPECS["knowledge_tag"],
-    "knowledge_merge": SKILL_SPECS["knowledge_merge"],
+    "knowledge_topics": KEEP_SPECS["knowledge_topics"],
+    "knowledge_edit": KEEP_SPECS["knowledge_edit"],
+    "knowledge_tag": KEEP_SPECS["knowledge_tag"],
+    "knowledge_merge": KEEP_SPECS["knowledge_merge"],
     "knowledge_remove": (
         "Remove a document you added from the knowledge base, with the reason: it goes to the trash, where it can be "
         "taken back.",
@@ -128,7 +128,6 @@ YOUR_KNOWLEDGE_GUIDE = (
     "authors and year; knowledge_edit and knowledge_tag correct a document's title, authors, date and topics, "
     "knowledge_merge merges one topic into another for good, and knowledge_remove removes one you added."
 )
-AGENT_STATES = ("running", "done", "failed", "stopped")
 WAIT_MAX = 600.0  # seconds that agent_status waits at most for agents to end
 TASK_CHARS = 160  # of an agent's task in the list of agent_status
 POLL = 2.0  # seconds between looks at the agents it waits for

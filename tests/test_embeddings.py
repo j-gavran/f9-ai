@@ -1,4 +1,4 @@
-"""The board by meaning: the vectors of its posts and tasks, for its search, its news and the planners' duplicates."""
+"""The board by meaning: the vectors of its posts and tasks, for its search and the agents' news."""
 
 import base64
 import json
@@ -9,23 +9,20 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from test_crew import ROLES, STAFF, make_swarm
+from test_crew import Direct, beat, make_swarm, start
 from test_daemon import ME, wait_for
-from test_teamwork import ADMIN, Direct, beat
 
 from f9_ai.compute import embed as embed_module
 from f9_ai.config import load_config
-from f9_ai.swarm import hub as hub_module
-from f9_ai.swarm.board import Board, BoardError
+from f9_ai.swarm.board import Board
 from f9_ai.swarm.pool import Pool
 from f9_ai.swarm.powers import Actor
 
 
 @pytest.fixture
 def team(config_file, tmp_path, monkeypatch):
-    """Return a hub with three workers on Claude, a reviewer on another family, and a dispatcher."""
-    roster = {"worker": ("claude", 3), "reviewer": ("small", 1), "dispatcher": ("m", 1)}
-    hub = make_swarm(config_file, tmp_path, monkeypatch, {**ROLES, **STAFF}, roster)
+    """Return a hub whose Admin starts agents on Claude, which needs no slot."""
+    hub = make_swarm(config_file, tmp_path, monkeypatch, {"admin": {"model": "claude"}, "models": ["claude"]})
     yield hub
     hub.board.close()
 
@@ -57,10 +54,8 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
     mine = board.post("worker-1", "finding", "The loss is NaN", "At epoch 3.")
     theirs = other.post("worker-2", "finding", "The loader is slow")
     assert mine == theirs  # each subforum numbers its own posts: the vectors go by the board's keys
-    hidden = board.post("worker-1", "finding", "Noise")
-    board.update_post(hidden, state="hidden")
     key_mine, key_theirs = board.get_post(mine)["key"], other.get_post(theirs)["key"]
-    assert [row["ref"] for row in board.unembedded("post", 10)] == [key_theirs, key_mine]  # the newest first, visible
+    assert [row["ref"] for row in board.unembedded("post", 10)] == [key_theirs, key_mine]  # the newest first
     assert board.unembedded("post", 10)[1]["text"] == "The loss is NaN\n\nAt epoch 3."
     assert board.nearest("post", vec(1, 0, 0), 5) == [] and board.vector_of("post", mine) is None  # none yet
     version = board.everywhere_version
@@ -68,11 +63,12 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
     assert board.everywhere_version == version  # nothing the website shows changed
     assert board.unembedded("post", 10) == []
     assert [ref for ref, _ in board.nearest("post", vec(1, 0, 0), 5)] == [mine]  # of its subforum alone, by its id
-    near = board.nearest_posts(vec(1, 0, 0), 5, everywhere=True)
-    assert [(post["forum"], post["id"]) for post, _ in near] == [("a", mine), ("b", theirs)]
+    near = board.nearest_posts(vec(1, 0, 0), 5)
+    assert [(post["forum"], post["id"]) for post, _ in near] == [("a", mine)]  # its own swarm's alone
     assert near[0][1] == pytest.approx(1.0)
+    assert [(post["forum"], post["id"]) for post, _ in other.nearest_posts(vec(1, 0, 0), 5)] == [("b", theirs)]
     assert board.vector_of("post", mine) == vec(1, 0, 0) and other.vector_of("post", theirs) == vec(0.9, 0.1, 0)
-    task = board.add_task("admin", "Find the NaN")
+    task = board.add_task("Find the NaN", "", "worker-1")
     board.store_vectors("task", [(board.get_task(task)["key"], "a", vec(0, 1, 0))], "small")
     assert board.nearest("task", vec(0, 1, 0), 5) == [(task, pytest.approx(1.0))]
     board.store_vectors("post", [(key_mine, "a", vec(1, 0, 0, 0))], "large")  # another model: everything anew
@@ -80,7 +76,7 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
         key_theirs
     ]
     board.delete_forum("a")
-    assert board.nearest_posts(vec(1, 0, 0, 0), 5, everywhere=True) == []  # its vectors go with it
+    assert board.nearest_posts(vec(1, 0, 0, 0), 5) == []  # its vectors go with it
     other.store_vectors("post", [(key_theirs, "b", vec(0, 0, 1, 0))], "large")
     other.keep_vectors_of("large")  # the model that made them: they stay
     assert other.vector_of("post", theirs) == vec(0, 0, 1, 0)
@@ -93,7 +89,7 @@ def test_the_board_keeps_the_vectors_of_posts_and_tasks_per_subforum(tmp_path):
 
 
 def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):
-    worker = Actor("worker-1", "member")
+    worker = Actor("worker-1", "agent")
     blow = team.post(worker, {"type": "finding", "title": "The focal term underflows at epoch 3"})
     slow = team.post(worker, {"type": "finding", "title": "The data loader is slow"})
     team.post(worker, {"type": "finding", "title": "The median of two values"})
@@ -113,46 +109,25 @@ def test_a_search_finds_posts_by_meaning_and_by_words(team, monkeypatch):
     other = team.board.scope("other")
     for number in range(1, slow):
         other.post("worker-9", "finding", f"Note {number}")
-    assert other.post("worker-9", "finding", "Their loader is slow") == slow  # the same number in another subforum
-    found = {(post["forum"], post["id"]) for post in Direct(team, worker).get("/api/search", q="loader", everywhere=1)}
-    assert {(team.board.forum, slow), (team.board.forum, drops), ("other", slow)} <= found  # by words and meaning
+    their = other.post("worker-9", "finding", "Their loader is slow")
+    rows = team.board.unembedded("post", 10)
+    team.board.store_vectors("post", [(row["ref"], row["forum"], meaning(row["text"])) for row in rows], "fake")
+    found = Direct(team, worker).get("/api/search", q="loader", everywhere=1)
+    assert [post["id"] for post in found[:2]] == [slow, drops]  # by words and meaning: those with the words first
+    assert {post["forum"] for post in found} == {team.board.forum}  # its own swarm's alone
+    assert other.get_post(their)["title"] == "Their loader is slow"  # though another's is as close
     monkeypatch.setattr(team, "embed", lambda texts, query=False: None)  # no embedding model now
     assert Direct(team, worker).get("/api/search", q="why does training blow up") == []  # by words alone
 
 
-def test_a_planners_task_that_reads_like_one_of_the_subforum_is_held_back_once(team, monkeypatch):
-    monkeypatch.setattr(team, "embed", lambda texts, query=False: [meaning(text) for text in texts])
-    monkeypatch.setattr(hub_module, "embedding_model", lambda models: SimpleNamespace(name="fake"))
-    for number in range(3):  # the board numbers the tasks of every subforum: here a task's key is not its number
-        team.board.scope("other").add_task("admin", f"Theirs {number}")
-    known = team.add_task(ADMIN, {"title": "Fix the median for even counts", "role": "worker"})  # the Admin's: no hold
-    key = team.board.get_task(known)["key"]
-    team.board.store_vectors("task", [(key, team.board.forum, meaning("Fix the median for even counts"))], "fake")
-    plan = team.add_task(ADMIN, {"title": "Plan the fixes", "role": "dispatcher"})
-    team.crew.schedule()
-    planner = Direct(team, Actor(team.board.get_task(plan)["assignee"], "staff"))
-    same = {"title": "Median: take the middle two", "detail": "For an even count.", "role": "worker", "parent": plan}
-    with pytest.raises(BoardError, match=rf"Not created yet: it reads like task t{known} \[working\] Fix the median"):
-        planner.post("/api/tasks", same)
-    created = planner.post("/api/tasks", same)["id"]  # said again, unchanged: other work
-    assert team.board.vector_of("task", created) == meaning("Median: take the middle two\n\nFor an even count.")
-    other = {"title": "Speed up the input pipeline", "detail": "", "role": "worker", "parent": plan}
-    assert planner.post("/api/tasks", other)["id"]  # not like any: created at once
-    for task in (known, created):
-        team.crew.cancel(task, "admin", "Not needed")
-    again = {"title": "Median of the middles", "detail": "Even counts.", "role": "worker", "parent": plan}
-    assert planner.post("/api/tasks", again)["id"]  # a cancelled task holds nothing back
-    monkeypatch.setattr(team, "embed", lambda texts, query=False: None)
-    assert planner.post("/api/tasks", {**again, "title": "Median once more"})[
-        "id"
-    ]  # without vectors, the planner's own reading
-
-
 def test_an_agent_hears_of_the_posts_and_tasks_closest_in_meaning_to_its_task(team):
-    task = team.add_task(ADMIN, {"title": "Find why training blows up", "role": "worker"})
+    task, theirs = (
+        start(team, "Find why training blows up", model="claude"),
+        start(team, "Read the logs", model="claude"),
+    )
     team.crew.schedule()
     me = team.board.get_task(task)["assignee"]
-    other = Actor(next(name for name in ("worker-1", "worker-2", "worker-3") if name != me), "member")
+    other = Actor(team.board.get_task(theirs)["assignee"], "agent")
     time.sleep(0.01)
     near = team.post(other, {"type": "finding", "title": "NaN from log(0) in the focal term"})  # no word in common
     far = team.post(other, {"type": "finding", "title": "The data loader is slow"})

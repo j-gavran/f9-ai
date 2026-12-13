@@ -75,7 +75,7 @@ class CernModel:
     """A model of the CERN AI Gateway, from the `models` section of the config."""
 
     name: str
-    family: str  # a review goes to a model of another family than the work's when one is free
+    family: str  # the line it belongs to, which the lists of models show
     id: str  # the gateway's name of the model, such as glm-5.3-flash-int4
     context: int  # tokens of one request, its prompt and its output together
     max_tokens: int = 8192  # output tokens of one request at most

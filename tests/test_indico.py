@@ -674,7 +674,6 @@ def test_an_event_is_added_once_at_a_time_and_the_agents_hear_of_it(kb, web, tmp
     kb.imports["1691500"].join(10)
     said = {"event": "1691500", "title": "IML", "talks": 7, "adding": 3, "there": 0, "left_out": []}
     client = SimpleNamespace(post=lambda path, data, timeout=0: {"import": said})
-    task = {"id": 1, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add"]}
-    agent = SwarmTools(tmp_path, "read", ToolsConfig(), client, task)  # a researcher's, whose skill gives it
+    agent = SwarmTools(tmp_path, "read", ToolsConfig(), client, {"id": 1})  # every agent has knowledge_add
     assert agent.call("knowledge_add", json.dumps({"source": f"{IML}/"})) == knowledge_module.import_said(said)
     assert knowledge_module.import_said(said).startswith("Adding 3 file(s) of the 7 talks of IML 1691500")

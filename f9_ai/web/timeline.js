@@ -1,4 +1,4 @@
-// The Timeline tab of a freehand subforum: the Admin's sessions on top, and under them a lane for each agent's task,
+// The Timeline tab of a subforum: the Admin's sessions on top, and under them a lane for each agent's task,
 // from the start the Admin gave it to its report: its runs, its posts and how it ended, the links from a post to the
 // posts and tasks that build on it, and the messages between them. Under it, on the same time axis, the agents at work
 // by where their models run, and the dollars spent.
@@ -232,13 +232,13 @@ async function viewTimeline() {
     const to = lane.end ?? data.now;
     const name = `t${lane.task} ${lane.title}`;
     const who = lane.agent ? `${lane.agent} on ${lane.model}${lane.effort ? `, ${lane.effort}` : ""}` : lane.model;
-    parts.push(`<g data-lane="${row}"><a href="#/tasks/all/${lane.task}"><text class="lane-name" x="${TL.left - 10}" y="${y(row) + 4}" text-anchor="end"><title>${esc(name)}</title>${esc(name.length > TL_NAME ? `${name.slice(0, TL_NAME - 1)}…` : name)}</text></a>`);
+    parts.push(`<g data-lane="${row}"><a href="#/tasks/${lane.task}"><text class="lane-name" x="${TL.left - 10}" y="${y(row) + 4}" text-anchor="end"><title>${esc(name)}</title>${esc(name.length > TL_NAME ? `${name.slice(0, TL_NAME - 1)}…` : name)}</text></a>`);
     parts.push(`<line class="tl-wait" x1="${x(lane.created)}" x2="${x(to)}" y1="${y(row)}" y2="${y(row)}"${tlTip(`t${lane.task} waits for its model`, [["", who, ""], ["", "started by the Admin at", tlClock(lane.created, withDay)]])}></line>`);
     lane.runs.forEach((run, number) => {
       const stop = run.end ?? data.now;
       if (!seen(run.start, stop)) return;
       const rows = [["", who, ""], ["", `run ${number + 1} of ${lane.runs.length}`, ""], ["", "lasted", tlLasted(stop - run.start)]];
-      parts.push(bar(run.start, stop, lane.tier, row, tlTip(name, rows), `#/tasks/all/${lane.task}`));
+      parts.push(bar(run.start, stop, lane.tier, row, tlTip(name, rows), `#/tasks/${lane.task}`));
     });
     for (const post of data.posts) {
       if (laneOf[post.author] === row && post.id !== lane.report && seen(post.created, post.created)) parts.push(dot(post, row));

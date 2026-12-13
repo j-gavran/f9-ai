@@ -20,15 +20,12 @@ from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
 from f9_ai.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_ai.swarm.link import DaemonConfig
-from f9_ai.swarm.powers import PowersConfig
-from f9_ai.swarm.reputation import ReputationConfig
-from f9_ai.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, Specialist
+from f9_ai.swarm.specs import AdminModel, CrewFile, CrewModel
 
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
-    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "indico", "gitlab", "cds",
-    "docling", "optimize",
+    "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "crew", "state_dir",
+    "daemon", "atlas", "indico", "gitlab", "cds", "docling",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-ai"  # per user, the config may be shared
@@ -38,58 +35,6 @@ BACKENDS: dict[str, type[LocalModel] | type[ClaudeModel] | type[CernModel]] = {
 }  # fmt: skip
 
 Model = LocalModel | ClaudeModel | CernModel
-
-
-@dataclass
-class PromptsFile:
-    """The prompts of a version of the prompt optimization that a subforum runs with, by the path of their file as
-    the versions keep them: admin.md, roles/<role>.md, specialists/<name>.md, skills/<name>.md. The config's stand
-    where it has none.
-    """
-
-    version: str = "config"
-    files: dict[str, str] = dataclasses.field(default_factory=dict)
-
-    def text(self, path: str) -> str:
-        """Return the prompt at `path` of the version, "" for none."""
-        return self.files.get(path, "").strip()
-
-
-def load_prompts(path: Path) -> PromptsFile:
-    """Read the prompts file at `path`, as the daemon writes it for a subforum: its version and its files."""
-    data = _mapping(yaml.safe_load(path.read_text()), str(path))
-    files = _mapping(data.get("files"), "files")
-    if not str(data.get("version") or ""):
-        raise ValueError("A prompts file names its version.")
-    return PromptsFile(str(data["version"]), {str(name): str(text) for name, text in files.items()})
-
-
-@dataclass
-class OptimizeConfig:
-    """The defaults of the prompt optimization, which F9 AI's masters change on its page: the model that distills
-    the board into prompts, its effort, its dollars a pass, and the words a prompt may have.
-    """
-
-    distill_model: str = ""  # reads the corpus of the board and writes better prompts
-    distill_effort: str = "high"
-    pass_usd: float = 20.0  # the dollars of one pass of the distillation, at most
-    role_words: int = 1500  # the words of a role's or a specialist's prompt, at most
-    admin_words: int = 3000  # the words of the Admin's manual, at most
-    skill_words: int = 5000  # the words of a skill's know-how, at most: swarm-architect has some 4000
-
-    def check(self, models: dict[str, "Model"]) -> None:
-        """Check that the models named are chat models of `models`, and the numbers."""
-        for key in ("distill_model",):
-            name = getattr(self, key)
-            model = models.get(name)
-            if name and (model is None or (isinstance(model, LocalModel) and model.kind != "chat")):
-                raise ValueError(f"optimize.{key} names {name}, which is not a chat model of models.")
-        for key in ("distill_effort",):
-            if getattr(self, key) not in EFFORTS:
-                raise ValueError(f"optimize.{key} is one of {', '.join(EFFORTS)}, not {getattr(self, key)}.")
-        for key in ("pass_usd", "role_words", "admin_words", "skill_words"):
-            if not isinstance(getattr(self, key), (int, float)) or getattr(self, key) <= 0:
-                raise ValueError(f"optimize.{key} must be a number above 0, not {getattr(self, key)!r}.")
 
 
 @dataclass
@@ -104,13 +49,8 @@ class Config:
     claude: ClaudeConfig
     cern: CernConfig
     swarm: SwarmConfig
-    powers: PowersConfig
-    reputation: ReputationConfig
-    roles: dict[str, Role]  # what the Admin may hire agents for, by name
-    crew: CrewFile  # who decides, who helps, and the models the Admin may hire agents on
-    specialists: dict[str, Specialist]  # roles for jobs that recur, which the Admin hires by name
-    skills: dict[str, Skill]  # know-how for the agents of given roles and specialists, by name
-    files: dict[str, Path]  # the crew, specialists and skills files, by name: a swarm keeps a copy of each
+    crew: CrewFile  # the Admin's model, and the models of the pool it starts agents on
+    files: dict[str, Path]  # the crew file, by name, if the config names one: a swarm keeps a copy
     state_dir: Path
     daemon: DaemonConfig = dataclasses.field(default_factory=DaemonConfig)  # the F9 AI daemon, if any
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
@@ -118,8 +58,6 @@ class Config:
     gitlab: GitLabConfig = dataclasses.field(default_factory=GitLabConfig)  # GitLab's merge requests, read only
     cds: CdsConfig = dataclasses.field(default_factory=CdsConfig)  # CDS, ATLAS's internal notes too, the same
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
-    optimize: OptimizeConfig = dataclasses.field(default_factory=OptimizeConfig)  # the prompt optimization's defaults
-    prompts: PromptsFile = dataclasses.field(default_factory=PromptsFile)  # a subforum's version of the prompts
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -233,21 +171,17 @@ def check_effort(effort: str | None, names: list[str], models: dict[str, Model],
             raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {takes}.")
 
 
-def _desk(entry: Any, where: str, models: dict[str, Model]) -> DeskModels | None:
-    """Build the models of the Admin: any models agents run on, of Claude, of CERN or local."""
+def _admin(entry: Any, where: str, models: dict[str, Model]) -> AdminModel | None:
+    """Build the Admin's model: a Claude one, since the Admin is a Claude Code session, and its effort."""
     if entry is None:
         return None
-    desk = _build(DeskModels, _mapping(entry, where), where)
-    for model in desk.models:
-        if model not in models:
-            raise ValueError(f"{where}.models names {model}, which is not in models.")
-        found = models[model]
-        if isinstance(found, LocalModel) and found.kind != "chat":
-            raise ValueError(f"{where} runs on models agents run on, and {model} is not one.")
-    check_effort(desk.effort, desk.models, models, where)
-    for model, effort in desk.efforts.items():
-        check_effort(effort, [model], models, f"{where}.efforts")
-    return desk
+    admin = _build(AdminModel, _mapping(entry, where), where)
+    if admin.model not in models:
+        raise ValueError(f"{where}.model names {admin.model}, which is not in models.")
+    if not isinstance(models[admin.model], ClaudeModel):
+        raise ValueError(f"{where}.model names {admin.model}: the Admin is a Claude Code session, on a Claude model.")
+    check_effort(admin.effort, [admin.model], models, where)
+    return admin
 
 
 def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
@@ -256,20 +190,20 @@ def load_crew(path: Path, models: dict[str, Model]) -> CrewFile:
 
 
 def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
-    """Validate the crew `data`: the models of the Admin, and the models the Admin may hire agents on.
+    """Validate the crew `data`: the Admin's model, and the models of the pool the Admin starts agents on.
 
     `local` in its models stands for every local chat model of the config, and `all` for every model an agent runs
     on, the Claude and CERN models too, unless an entry of its own names it.
     """
     data = _mapping(data, "crew")
-    if "helper" in data:
-        raise ValueError("helper: F9 AI has no helpers any more; remove the entry.")
     unknown = sorted(set(data) - CREW_KEYS)
     if unknown:
         raise ValueError(f"Unknown key(s) {', '.join(unknown)} at the top.")
     entries = data.get("models") or []
     if not isinstance(entries, list):
-        raise ValueError(f"models of the crew file must be a list of models the Admin may hire on, got {entries!r}.")
+        raise ValueError(
+            f"models of the crew must be a list of the models the Admin starts agents on, not {entries!r}."
+        )
     given: dict[str, list[CrewModel]] = {}
     order: list[CrewModel | str] = []  # a str stands for `local` or `all`
     for index, entry in enumerate(entries):
@@ -306,79 +240,11 @@ def parse_crew(data: dict[str, Any], models: dict[str, Model]) -> CrewFile:
             if model.name not in given and model.name not in grouped:
                 grouped.add(model.name)
                 crew_models.append(CrewModel(model.name))
-    return CrewFile(
-        admin=_desk(data.get("admin"), "admin", models),
-        models=crew_models,
-    )
-
-
-def load_specialists(path: Path, roles: dict[str, Role], models: dict[str, Model]) -> dict[str, Specialist]:
-    """Read and validate the specialists file at `path`: the specialists the Admin may hire, by name.
-
-    `local` in the models of a specialist stands for every local chat model of the config, and no models for every
-    model an agent runs on.
-    """
-    found = {}
-    for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
-        specialist = _build(Specialist, {**_mapping(entry, str(name)), "name": name}, str(name))
-        if specialist.name in roles:
-            raise ValueError(f"Specialist {specialist.name} has the name of a role of the config.")
-        if specialist.like not in roles:
-            raise ValueError(f"{specialist.name}.like names {specialist.like}, which is not a role of the config.")
-        allowed: list[str] = []
-        if not specialist.models:
-            for model_name, candidate in models.items():
-                if not isinstance(candidate, LocalModel) or candidate.kind == "chat":
-                    allowed.append(model_name)
-        for model in specialist.models:
-            if model == "local":
-                for local in models.values():
-                    if isinstance(local, LocalModel) and local.kind == "chat" and local.name not in allowed:
-                        allowed.append(local.name)
-                continue
-            found_model = models.get(model)
-            if found_model is None:
-                raise ValueError(f"{specialist.name}.models names {model}, which is not in models.")
-            if isinstance(found_model, LocalModel) and found_model.kind != "chat":
-                raise ValueError(
-                    f"{specialist.name}.models names {model}, an {found_model.kind} model, which no agent runs on."
-                )
-            if model not in allowed:
-                allowed.append(model)
-        specialist.models = allowed
-        found[specialist.name] = specialist
-    return found
-
-
-def load_skills(path: Path, roles: dict[str, Role], specialists: dict[str, Specialist]) -> dict[str, Skill]:
-    """Read and validate the skills file at `path`: know-how for the agents of the roles and specialists each names,
-    and for the Admin, when it names admin.
-    """
-    found = {}
-    for name, entry in _mapping(yaml.safe_load(path.read_text()), str(path)).items():
-        skill = _build(Skill, {**_mapping(entry, str(name)), "name": name}, str(name))
-        for agent in skill.agents:
-            if agent not in roles and agent not in specialists and agent != "admin":
-                raise ValueError(
-                    f"{skill.name}.agents names {agent}, which is neither a role of the config, nor a specialist, "
-                    "nor admin."
-                )
-        found[skill.name] = skill
-    return found
-
-
-def _roles(data: dict[str, Any]) -> dict[str, Role]:
-    """Build the roles of the config, by name."""
-    roles = {}
-    for name, entry in data.items():
-        roles[str(name)] = _build(Role, {**_mapping(entry, f"roles.{name}"), "name": name}, f"roles.{name}")
-    return roles
+    return CrewFile(admin=_admin(data.get("admin"), "admin", models), models=crew_models)
 
 
 def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
-    """Read and validate the config at `path`, with the crew, specialists and skills files it names, or those of
-    `files` instead.
-    """
+    """Read and validate the config at `path`, with the crew file it names, or that of `files` instead."""
     data = _mapping(yaml.safe_load(path.read_text()), str(path))
     unknown = sorted(set(data) - TOP_LEVEL_KEYS)
     if unknown:
@@ -418,7 +284,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
     for name in swarm.skip_hosts:
         if name not in names:
             raise ValueError(f"swarm.skip_hosts names {name}, which is not in hosts.")
-    roles = _roles(_mapping(data.get("roles"), "roles"))
     found: dict[str, Path] = {}
     for name in SWARM_FILES:
         file = (files or {}).get(name)
@@ -429,33 +294,13 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         if file is not None:
             found[name] = file
     crew = CrewFile(None, [])
-    specialists: dict[str, Specialist] = {}
-    skills: dict[str, Skill] = {}
-    prompts = PromptsFile()
-    for name, file in found.items():  # in the order of SWARM_FILES: skills name specialists
+    for name, file in found.items():
         if not file.is_file():
             raise ValueError(f"The {name} file {file} does not exist.")
         try:
-            if name == "crew":
-                crew = load_crew(file, models)
-            elif name == "specialists":
-                specialists = load_specialists(file, roles, models)
-            elif name == "skills":
-                skills = load_skills(file, roles, specialists)
-            else:
-                prompts = load_prompts(file)
+            crew = load_crew(file, models)
         except (ValueError, yaml.YAMLError) as e:
             raise ValueError(f"In the {name} file {file}: {e}") from e
-    # A version of the optimized prompts stands for the prompts of the roles and the specialists it has.
-    for name, role in list(roles.items()):
-        if prompts.text(f"roles/{name}.md"):
-            roles[name] = dataclasses.replace(role, prompt=prompts.text(f"roles/{name}.md"))
-    for name, specialist in list(specialists.items()):
-        if prompts.text(f"specialists/{name}.md"):
-            specialists[name] = dataclasses.replace(specialist, prompt=prompts.text(f"specialists/{name}.md"))
-    for name, skill in list(skills.items()):
-        if prompts.text(f"skills/{name}.md"):
-            skills[name] = dataclasses.replace(skill, instructions=prompts.text(f"skills/{name}.md"))
     agent = _build(AgentConfig, _mapping(data.get("agent"), "agent"), "agent")
     cern = _build(CernConfig, _mapping(data.get("cern"), "cern"), "cern")
     if "/" in cern.wireproxy:  # a path, which may be relative to the config, as the swarm files are
@@ -471,8 +316,6 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         raise ValueError(f"docling.model names {docling.model}, which is not a local model of kind document.")
     if docling.enabled and not docling.preset:
         raise ValueError("docling.preset names none of Docling's presets, which says how docling.model is asked.")
-    optimize = _build(OptimizeConfig, _mapping(data.get("optimize"), "optimize"), "optimize")
-    optimize.check(models)
     return Config(
         hosts=hosts,
         models=models,
@@ -482,12 +325,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         claude=_build(ClaudeConfig, _mapping(data.get("claude"), "claude"), "claude"),
         cern=cern,
         swarm=swarm,
-        powers=_build(PowersConfig, _mapping(data.get("powers"), "powers"), "powers"),
-        reputation=_build(ReputationConfig, _mapping(data.get("reputation"), "reputation"), "reputation"),
-        roles=roles,
         crew=crew,
-        specialists=specialists,
-        skills=skills,
         files=found,
         state_dir=state_dir,
         daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
@@ -496,6 +334,4 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         gitlab=_build(GitLabConfig, _mapping(data.get("gitlab"), "gitlab"), "gitlab"),
         cds=_build(CdsConfig, _mapping(data.get("cds"), "cds"), "cds"),
         docling=docling,
-        optimize=optimize,
-        prompts=prompts,
     )

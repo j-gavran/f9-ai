@@ -31,16 +31,9 @@ from f9_ai.swarm.knowledge import Knowledge, Page
 from f9_ai.swarm.link import DaemonLink
 from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.resources import YOUR_KNOWLEDGE_GUIDE, AssistantTools, ResourceTools
-from f9_ai.swarm.roles import Skill
 from f9_ai.swarm.runner import Runner
 from f9_ai.swarm.services import Relayed
-from f9_ai.swarm.tools import KNOWLEDGE_GUIDE, SKILL_SPECS, TEXTS_HINT, SwarmTools, board_tools
-
-RESEARCH = Skill(
-    "research", "Keep the knowledge base.", "Search it first.", tools=["arxiv_search", "knowledge_add",
-                                                                         "knowledge_summarize", "knowledge_tag",
-                                                                         "knowledge_remove"],
-)  # fmt: skip
+from f9_ai.swarm.tools import AGENT_TOOLS, KEEP_SPECS, KNOWLEDGE_GUIDE, TEXTS_HINT, SwarmTools
 
 
 @pytest.fixture
@@ -117,21 +110,16 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert call(url, "not-a-token", "GET", "/api/knowledge/documents")[0] == 403
 
 
-def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(base, tmp_path):
+def test_every_agent_of_a_subforum_reads_and_keeps_it_for_the_subforums_owner(base, tmp_path):
     daemon, config, url = base
     token = sign_in(daemon)
     forum = join(daemon, config, token, repository(tmp_path / "proj"))
     hub = daemon.hubs[forum]
-    hub.crew.config.skills["research"] = RESEARCH
-    hub.crew.hire("admin", "worker", "claude")
-    [researcher] = hub.crew.hire("admin", "worker", "claude", skills=["research"])
-    reader = hub.board.token("worker-1")
+    researcher = hub.crew.hire("admin", "researcher", "claude")
     keeper = hub.board.token(researcher)
-    assert call(url, reader, "GET", "/api/knowledge/search", q="charm")[0] == 200  # every agent reads
-    assert call(url, reader, "POST", "/api/knowledge/prefetch", {"arxiv": ["2401.00001"]})[0] == 403
-    assert call(url, reader, "GET", "/api/knowledge/arxiv", q="ti:charm")[0] == 403  # its skills give no arXiv
-    status, error = call(url, reader, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
-    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_add."
+    assert call(url, keeper, "GET", "/api/knowledge/search", q="charm")[0] == 200
+    assert call(url, keeper, "GET", "/api/knowledge/arxiv", q="ti:charm")[0] == 200
+    assert call(url, keeper, "POST", "/api/knowledge/prefetch", {"arxiv": ["2401.00001"]})[0] == 200
     status, found = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     assert status == 200 and (found["added_by"], found["added_in"], found["user"]) == (researcher, forum, ME)
     summary = {"summary": "Charm is measured.", "conclusions": "- 1.2 times the SM.", "topics": []}
@@ -141,19 +129,14 @@ def test_agents_read_it_and_keep_it_only_with_a_skill_that_gives_them_the_tools(
     status, kept = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/summary", summary)
     assert status == 200 and kept["topics"] == ["charm", "lhc", "yukawa"]
     assert f"_By {researcher} in {forum}" in kept["summary"]
-    assert call(url, reader, "POST", f"/api/knowledge/documents/{found['id']}/topics", {"topics": ["x"]})[0] == 403
     status, tagged = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/topics", {"topics": ["Top"]})
     assert status == 200 and tagged == {"topics": ["charm", "lhc", "yukawa", "top"]}
     replaced = {"topics": ["Top", "charm"], "replace": True}
     assert call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/topics", replaced)[1] == {
         "topics": ["top", "charm"]
     }
-    assert call(url, reader, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "x"})[0] == 403
     status, said = call(url, keeper, "POST", f"/api/knowledge/documents/{found['id']}/remove", {"reason": "A test."})
     assert status == 200 and said.startswith(f"{found['id']} went to .trash/")
-    task = hub.board.add_task("admin", "Read on charm", role="worker", assignee=researcher)
-    hub.board.update_task(task, status="working")
-    assert call(url, keeper, "GET", f"/api/tasks/{task}")[1]["skill_tools"] == RESEARCH.tools  # for its tools
 
 
 def test_a_users_subagent_searches_arxiv_and_keeps_nothing(base, monkeypatch):
@@ -163,7 +146,7 @@ def test_a_users_subagent_searches_arxiv_and_keeps_nothing(base, monkeypatch):
     status, papers = call(url, "sub-1", "GET", "/api/knowledge/arxiv", q="ti:charm")
     assert status == 200 and [paper["id"] for paper in papers] == ["2401.00001", "2501.00009"]
     status, error = call(url, "sub-1", "POST", "/api/knowledge/documents", {"source": "2401.00001"})
-    assert status == 403 and error["error"] == f"subagent a1 of {ME} has no skill that gives knowledge_add."
+    assert status == 403 and error["error"] == f"subagent a1 of {ME} may not use knowledge_add."
 
 
 def test_the_daemon_serves_katex_for_the_math_of_the_knowledge_base(base):
@@ -215,17 +198,13 @@ def test_the_list_comes_in_pages_and_the_documents_get_topics_through_the_daemon
     assert int(packed.headers["content-length"]) < int(plain.headers["content-length"])
 
 
-def test_the_tools_of_a_skill_are_offered_to_its_agents_alone():
-    with pytest.raises(ValueError, match="Skill x gives rm_rf, not of arxiv_search"):
-        Skill("x", "Unsafe.", "Anything.", tools=["rm_rf"])
-    assert "knowledge_search" in board_tools("work") and "knowledge_add" not in board_tools("work")
-    assert set(SKILL_SPECS) <= set(board_tools("work", ["work"], list(SKILL_SPECS)))
-    task = {"kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add"]}
-    names = {schema["function"]["name"] for schema in SwarmTools(None, "none", ToolsConfig(), None, task).schemas()}
-    assert {"knowledge_search", "knowledge_read", "knowledge_add"} <= names and "knowledge_remove" not in names
+def test_every_agent_of_a_subforum_has_the_tools_that_keep_the_knowledge_base():
+    assert set(KEEP_SPECS) <= set(AGENT_TOOLS) and "knowledge_search" in AGENT_TOOLS
+    names = {schema["function"]["name"] for schema in SwarmTools(None, "none", ToolsConfig(), None, {}).schemas()}
+    assert {"knowledge_search", "knowledge_read", "knowledge_add", "knowledge_remove", "arxiv_search"} <= names
 
 
-def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skills(config_file, tmp_path, monkeypatch):
+def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_that_keep_it(config_file, tmp_path, monkeypatch):
     sessions = []
 
     class Session:
@@ -239,8 +218,12 @@ def test_a_claude_agent_reads_the_knowledge_base_and_calls_the_tools_of_its_skil
     (tmp_path / "knowledge_base").mkdir()
     config = load_config(config_file(swarm={"knowledge_dir": str(tmp_path / "knowledge_base")}))
     (tmp_path / "logs").mkdir()
-    task = {"id": 3, "kind": "work", "role_kinds": ["work"], "skill_tools": ["knowledge_add", "knowledge_summarize"]}
-    client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106
+    task = {"id": 3}
+    client = SimpleNamespace(  # the session never starts
+        token="not-a-token",  # noqa: S106
+        get=lambda path: {},
+        post=lambda path, data: {"kept": True},  # the tools it has, for the website
+    )
     member.claude_session(
         config,
         config.model("claude"),
@@ -426,7 +409,7 @@ def test_an_agent_reads_the_topics_of_a_document():
     found = {"id": "arxiv-1", "kind": "arxiv", "title": "Jets", "topics": ["graphs", "jet-images"], "folder": "/kb/x",
              "summary": "", "files": [], "links": []}  # fmt: skip
     client = SimpleNamespace(get=lambda path, **params: found)
-    tools = SwarmTools(None, "none", ToolsConfig(), client, {"kind": "work"})
+    tools = SwarmTools(None, "none", ToolsConfig(), client, {})
     assert "\ntopics: graphs, jet-images\n" in tools.call("knowledge_read", '{"document": "arxiv-1"}')
 
 
@@ -443,7 +426,7 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
         asked.append((path, params))
         return passages if path.endswith("/find") else hits
 
-    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {"kind": "work"})
+    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {})
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
         "arxiv-1 2024-03 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
     )
@@ -478,7 +461,7 @@ def test_a_claude_session_reads_a_documents_whole_text_where_it_is():
             return passages
         return document if path.startswith("/api/knowledge/documents/") else hits
 
-    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {"kind": "work"})
+    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {})
     read = '{"document": "arxiv-1"}'
     assert "/base/" not in tools.call("knowledge_search", '{"query": "jets"}')  # a local agent's tools reach no further
     assert "read or grep" not in tools.call("knowledge_read", read)  # than its folder: it reads in pages
@@ -538,7 +521,7 @@ def test_the_import_files_the_papers_under_the_topics_of_a_review(capsys):
     ]
 
 
-def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topics_and_todo(base):
+def test_agents_keep_the_knowledge_base_with_its_topics_and_todo(base):
     daemon, _, url = base
     token = sign_in(daemon)
     call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001", "topics": ["Charm"]})
@@ -551,23 +534,15 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
     )
     status, found = call(url, token, "GET", "/api/knowledge/todo", topic="charm", most=5)
     assert status == 200 and [entry["id"] for entry in found["unsummarized"]] == ["arxiv-2401.00001"]
-    config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    research, sources, curate = (config.skills[name] for name in ("research", "find-sources", "curate-knowledge"))
-    assert "researcher" in research.agents and not research.tools  # research in the base, which every agent reads
-    assert "researcher" in sources.agents and {"arxiv_search", "knowledge_add", "knowledge_todo"} <= set(sources.tools)
-    assert "librarian" in curate.agents
-    assert {"knowledge_summarize", "knowledge_tag", "knowledge_add", "knowledge_list"} <= set(curate.tools)
-    for skill in config.skills.values():  # the researcher finds and adds, the librarian summarizes and files
-        assert not ("researcher" in skill.agents and {"knowledge_summarize", "knowledge_tag"} & set(skill.tools))
     reader = SimpleNamespace(get=lambda path, **params: call(url, token, "GET", path, **params)[1])
-    listing = SwarmTools(None, "none", ToolsConfig(), reader, {"kind": "work", "skill_tools": ["knowledge_list"]})
+    listing = SwarmTools(None, "none", ToolsConfig(), reader, {})
     assert listing.call("knowledge_list", '{"topic": "charm"}') == (
         "Page 1 of 1, of 1 documents of topic charm:\n  arxiv-2401.00001 (2024, arxiv) Charm at the LHC [charm]: no "
         "summary yet"
     )
     posted = []
     keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or {"topics": ["charm", "lhc", "top"]})
-    tagging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_tag"]})
+    tagging = SwarmTools(None, "none", ToolsConfig(), keeper, {})
     one = '{"document": "arxiv-2401.00001", "topics": ["top"], "replace": true}'
     assert tagging.call("knowledge_tag", one) == "arxiv-2401.00001 has topics charm, lhc, top."  # as the base said
     sent = {"topics": ["top"], "drop": [], "replace": True}
@@ -592,18 +567,17 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
         ["arxiv-2401.00001"],
     )
     assert call(url, token, "GET", "/api/knowledge/aliases") == (200, {"charm": "charm-physics"})
-    topics = SwarmTools(None, "none", ToolsConfig(), reader, {"kind": "work", "skill_tools": ["knowledge_topics"]})
+    topics = SwarmTools(None, "none", ToolsConfig(), reader, {})
     assert topics.call("knowledge_topics", '{"match": "charm"}') == (
         "charm-physics (1)\nMerged into others, so filed under the kept one: charm -> charm-physics."
     )
-    merging = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_merge"]})
+    merging = SwarmTools(None, "none", ToolsConfig(), keeper, {})
     keeper.post = lambda path, data: posted.append((path, data)) or {**merged, "moved": ["a", "b"], "short": ["b"]}
     assert merging.call("knowledge_merge", '{"old": "jet", "kept": "jets", "reason": "Plural."}') == (
         "charm is merged into charm-physics: 2 document(s) moved, and every write of charm files under charm-physics "
         "from now on. These have fewer than 3 topics now: b."
     )
     assert posted[-1] == ("/api/knowledge/topics/merge", {"old": "jet", "kept": "jets", "reason": "Plural."})
-    assert "knowledge_merge" in set(curate.tools)
     counts = {"documents": 2, "without_summary": 1, "old_summary": 1, "few_topics": 1, "topics": 3, "small_topics": 2}
     answers = {
         "/api/knowledge/topics": [{"topic": "charm", "documents": 2}, {"topic": "jets", "documents": 1}],
@@ -617,7 +591,7 @@ def test_the_researcher_and_the_librarian_keep_the_knowledge_base_with_its_topic
         },
     }
     client = SimpleNamespace(get=lambda path, **params: answers[path])
-    task = {"kind": "work", "skill_tools": ["knowledge_topics", "knowledge_todo"]}
+    task: dict[str, Any] = {}
     tools = SwarmTools(None, "none", ToolsConfig(), client, task)
     assert tools.call("knowledge_topics", "{}") == "charm (2), jets (1)"
     assert tools.call("knowledge_todo", '{"topic": "charm"}') == (
@@ -636,8 +610,7 @@ def test_the_knowledge_base_keeps_the_sources_and_what_a_subforum_found_stays_on
     token = sign_in(daemon)
     forum = join(daemon, config, token, repository(tmp_path / "proj"), goal="Find the charm coupling", topics=["charm"])
     hub = daemon.hubs[forum]
-    post = hub.board.post("scribe-1", "report", "What we found", body="The coupling is 1.2 times the SM.")
-    hub.sign_off(Actor("admin", "admin"), post, "It answers the goal.")
+    hub.write_final_report(Actor("admin", "admin"), "What we found", "The coupling is 1.2 times the SM.", "It answers.")
     hub.stop()
     daemon.tick()
     wait_for(lambda: not any(thread.name == f"close-{forum}" for thread in threading.enumerate()))
@@ -646,7 +619,7 @@ def test_the_knowledge_base_keeps_the_sources_and_what_a_subforum_found_stays_on
     note = {"source": "", "title": "What we found", "text": "The coupling is 1.2 times the SM."}
     status, error = call(url, token, "POST", "/api/knowledge/documents", note)
     assert status == 400 and "external sources only" in error["error"]  # no notes, of people or agents
-    assert "title" not in SKILL_SPECS["knowledge_add"][1] and "text" not in SKILL_SPECS["knowledge_add"][1]
+    assert "title" not in KEEP_SPECS["knowledge_add"][1] and "text" not in KEEP_SPECS["knowledge_add"][1]
 
 
 def test_a_runner_reads_the_pdfs_without_a_tex_source_with_docling_for_the_daemon(base, monkeypatch):
@@ -747,10 +720,7 @@ def test_a_document_is_removed_by_whoever_added_it_or_by_a_master(base, tmp_path
     assert status == 403 and error["error"] == f"{ME} added {doc}: only they, or a master, may remove it."
     forum = join(daemon, config, bob, repository(tmp_path / "proj"))  # bob's: its agents act for bob
     hub = daemon.hubs[forum]
-    tools = ["knowledge_add", "knowledge_remove"]
-    hub.crew.config.skills["curate"] = Skill("curate", "Keep it in order.", "Remove duplicates.", tools=tools)
-    [librarian] = hub.crew.hire("admin", "worker", "claude", skills=["curate"])
-    keeper = hub.board.token(librarian)
+    keeper = hub.board.token(hub.crew.hire("admin", "librarian", "claude"))
     assert call(url, keeper, "POST", f"/api/knowledge/documents/{doc}/remove", gone)[0] == 403  # not for bob
     theirs = call(url, keeper, "POST", "/api/knowledge/documents", {"source": "2401.00001"})[1]
     assert theirs["user"] == "bob"
@@ -848,20 +818,16 @@ def test_your_claude_code_adds_a_document_with_its_summary_topics_authors_and_ye
     )
 
 
-def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(base, tmp_path):
+def test_an_agent_corrects_a_title_with_knowledge_edit(base, tmp_path):
     daemon, config, url = base
     token = sign_in(daemon)
     page = {"source": "https://root-forum.cern.ch/t/slow-draw/123"}
     doc = call(url, token, "POST", "/api/knowledge/documents", page)[1]["id"]
     forum = join(daemon, config, token, repository(tmp_path / "proj"))
     hub = daemon.hubs[forum]
-    hub.crew.config.skills["curate"] = Skill("curate", "Keep it in order.", "Correct titles.", tools=["knowledge_edit"])
-    hub.crew.hire("admin", "worker", "claude")
-    [librarian] = hub.crew.hire("admin", "worker", "claude", skills=["curate"])
+    librarian = hub.crew.hire("admin", "librarian", "claude")
     edit = {"title": "Why TTree::Draw is slow", "reason": "Its first post says so."}
     path = f"/api/knowledge/documents/{doc}/edit"
-    status, error = call(url, hub.board.token("worker-1"), "POST", path, edit)
-    assert status == 403 and error["error"] == "worker-1 has no skill that gives knowledge_edit."
     status, edited = call(url, hub.board.token(librarian), "POST", path, edit)
     assert status == 200 and edited["title"] == "Why TTree::Draw is slow" and edited["edited"] == ["title"]
     status, error = call(url, token, "POST", path, {"journal": "Phys. Rev. D", "reason": "r"})  # a user's too
@@ -869,8 +835,8 @@ def test_an_agent_corrects_a_title_only_with_a_skill_that_gives_knowledge_edit(b
     posted = []
     answer = {"id": doc, "title": "Why", "authors": ["A", "B", "C", "D"], "year": "2024", "date": "2024-03-05"}
     keeper = SimpleNamespace(post=lambda path, data: posted.append((path, data)) or answer)
-    tools = SwarmTools(None, "none", ToolsConfig(), keeper, {"kind": "work", "skill_tools": ["knowledge_edit"]})
-    assert "knowledge_edit" in board_tools("work", [], ["knowledge_edit"]) and "knowledge_edit" in SKILL_SPECS
+    tools = SwarmTools(None, "none", ToolsConfig(), keeper, {})
+    assert "knowledge_edit" in KEEP_SPECS
     assert tools.call("knowledge_edit", f'{{"document": "{doc}", "reason": "r"}}') == (
         "Error: Give the title, the authors or the date that you correct."
     )
@@ -934,9 +900,7 @@ def test_an_agents_add_waits_as_long_as_an_add_takes():
         posted.append((path, timeout))
         return {"id": "arxiv-2401.00001", "title": "Charm", "files": []}
 
-    tools = SwarmTools(
-        None, "none", ToolsConfig(), SimpleNamespace(post=post), {"kind": "work", "skill_tools": ["knowledge_add"]}
-    )
+    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(post=post), {})
     assert tools.call("knowledge_add", '{"source": "2401.00001"}').startswith("Kept arxiv-2401.00001")
     assert posted == [("/api/knowledge/documents", 600.0)]  # a TeX source, Docling and images take minutes
 
@@ -1027,8 +991,7 @@ def test_an_agents_calls_of_atlas_search_and_indico_go_to_its_owners_runner_with
     token = sign_in(daemon)
     forum = join(daemon, config, token, repository(tmp_path / "proj"))
     hub = daemon.hubs[forum]
-    hub.crew.hire("admin", "worker", "claude")
-    worker = hub.board.token("worker-1")
+    worker = hub.board.token(hub.crew.hire("admin", "worker-1", "claude"))
     assert call(url, worker, "GET", "/api/relay/indico") == (200, {"tools": {}})  # no runner of its owner runs
     running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
     thread = threading.Thread(target=running.run, daemon=True)

@@ -122,7 +122,7 @@ class LocalModel:
     """A model served by llama.cpp on the GPU hosts, from the `models` section of the config."""
 
     name: str
-    family: str  # a review goes to a model of another family than the work's when one is free
+    family: str  # the line it belongs to, which the lists of models show
     file: str  # the model file, as seen from the hosts
     port: int  # of its server on each host, bound to 127.0.0.1
     hosts: list[str]  # the hosts that may serve it, best first

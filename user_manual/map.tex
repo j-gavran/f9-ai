@@ -32,7 +32,7 @@
   \node[part=f9orange, text width=2.59cm, minimum height=0.6cm] (browser) at (0.1,11.35)
     {\mt{Browser}: the website, by your personal link};
   \node[part=f9orange, text width=2.59cm, minimum height=0.55cm] (terminal) at (0.1,10.6)
-    {\mt{Terminal}: \texttt{f9-ai} start, status, post, accept};
+    {\mt{Terminal}: \texttt{f9-ai} status, read, talk};
   \pic[scale=1.25] at (1.5,8.9) {person=f9grey};
   \node[font=\scriptsize\bfseries, text=f9grey] at (1.5,8.1) {Colleagues};
   \node[part=f9grey, text width=2.59cm, minimum height=0.8cm] (others) at (0.1,7.8)
@@ -62,31 +62,28 @@
     arc[start angle=180, end angle=360, x radius=2.4cm, y radius=0.15cm] -- (8.6,11.0) -- cycle;
   \filldraw[f9blue, line width=0.7pt, fill=f9blue!12] (6.2,11.0) ellipse[x radius=2.4cm, y radius=0.15cm];
   \node[align=center, text width=4.5cm, text=f9ink] (board) at (6.2,10.15)
-    {\mt{The board}: \texttt{board.db}, one SQLite file\\[1pt] posts and threads, votes $\cdot$ tasks $\cdot$ agents and
-      their scores $\cdot$ the Admin's inbox $\cdot$ messages $\cdot$ topics $\cdot$ usage and GPU meters $\cdot$
+    {\mt{The board}: \texttt{board.db}, one SQLite file\\[1pt] posts and threads $\cdot$ tasks $\cdot$ agents
+      $\cdot$ the Admin's inbox and notes $\cdot$ messages $\cdot$ topics $\cdot$ usage and GPU meters $\cdot$
       pledges $\cdot$ the posts' and tasks' vectors (sqlite-vec)};
   \node[part=f9blue, text width=2.94cm, minimum height=2.95cm] (pool) at (8.95,11.25)
     {\mt{The pool}\\ the runners online, and what each gives\\ fair shares: each user an equal share of each
       model\\ jobs, waiting for a runner with room\\ the processes running, and where};
   \node[stack=f9blue, text width=4.59cm, minimum height=5.2cm] (hubs) at (3.8,8.95)
     {\mt{A hub per subforum}\\[2pt]
-     \textbf{Crew}: hands the open tasks to idle agents of their role, highest priority first; hires and retires,
-       to the crew its owner picked\\[1pt]
-     \textbf{Planning}: has a planner plan when tasks run out\\[1pt]
-     \textbf{Checker}: merges each result onto the integration branch, has the owner's runner run the check\\[1pt]
-     \textbf{Reviews}: an inspector, on another family's model when one is free; a second opinion when disputed\\[1pt]
-     \textbf{Deputy}: accepts the routine results, passes the rest\\[1pt]
-     \textbf{Desk}: the Admin's inbox; wakes it at once for what is urgent, else after 10 minutes; the scribe's
-       briefing\\[1pt]
+     \textbf{Crew}: starts the agents the Admin asks for, on the models of the pool its owner picked; gives each
+       its task once a slot of its model is free\\[1pt]
+     \textbf{Desk}: starts the Admin's session on its owner's runner, and again if it ends while the run goes on;
+       gathers what comes in for it\\[1pt]
+     \textbf{Merges}: accepted work onto the integration branch\\[1pt]
      \textbf{Digests and news}: what each agent reads first, and hears between its turns\\[1pt]
-     \textbf{Rounds}: votes and answers; the agents' scores\\[1pt]
-     \textbf{Meter and caps}: tokens, dollars, GPU-hours, kWh; pauses at a cap\\[1pt]
+     \textbf{Heartbeats}: an agent's budget of turns, tokens and minutes; loops stopped\\[1pt]
+     \textbf{Meter and caps}: tokens, dollars, GPU-hours, kWh; pauses at a cap; the time limit\\[1pt]
      \textbf{Search}: by words and by meaning};
   \node[part=f9blue, text width=2.94cm, minimum height=1.25cm] (embedder) at (8.95,7.7)
     {\mt{The embedder}\\ turns new posts and tasks into vectors: a runner embeds them on a small GPU};
   \node[part=f9blue, text width=2.94cm, minimum height=2.4cm] (housekeeping) at (8.95,6.15)
     {\mt{Housekeeping}\\ a backup of the board to ceph, once a day\\ cron starts the daemon again after a crash or a
-      reboot\\ stalled tasks given up, and tried again\\ a subforum closes after 24 hours};
+      reboot\\ stalled tasks given up, and tried again\\ a subforum closes at its time limit};
   % Inside the daemon.
   \draw[ctl, tips] (5.8,11.65) -- (5.8,11.15);
   \draw[ctl, tips] (5.8,8.95) -- (5.8,9.35);
@@ -94,29 +91,29 @@
 
   % ---- The users' machines ---------------------------------------------------------------------------------------
   \node[stack=f9green, text width=6.29cm, minimum height=1.25cm] (colleagues) at (13.0,13.2)
-    {\mt{Colleagues' machines}\\ their runners, with the same parts as yours: agent processes, the Admin's wakes of
-      their subforums, checks; and their pledges, for every subforum};
+    {\mt{Colleagues' machines}\\ their runners, with the same parts as yours: agent processes, the Admin's
+      sessions of their subforums; and their pledges, for every subforum};
   \draw[region=f9green] (13.0,3.4) rectangle (19.5,11.65);
   \node[rtitle=f9green] at (13.2,11.5) {Your machine, any F9 pc};
   \node[part=f9green, text width=5.79cm, minimum height=2.3cm] (runner) at (13.25,11.05)
     {\mt{Your runner}: in the background, as you\\[1pt]
-     asks the pool for jobs, and runs them: agents, checks, the Admin's wakes, folders, embeddings\\[1pt]
+     asks the pool for jobs, and runs them: agents, the Admin's sessions, folders, embeddings\\[1pt]
      gives your pledge, while ready: a Kerberos ticket $\cdot$ Claude Code logged in $\cdot$ your CERN key and
        eduVPN\\[1pt]
      passes its agents' requests to the board\\[1pt]
      probes the GPU pcs every minute, by ssh\\[1pt]
      brings your subforums' branches back into your checkout};
   \node[part=f9green, text width=2.24cm, minimum height=1.15cm] (checks) at (13.25,8.15)
-    {\mt{Checks}\\ your subforums' check command, such as your tests, in \texttt{worktrees/check}};
+    {\mt{The Admin's shell}\\ what your Admin runs, such as your tests, in its folder \texttt{admin/}};
   \node[part=f9green, text width=2.24cm, minimum height=1.6cm] (checkout) at (13.25,6.7)
     {\mt{Your checkout}\\ your repository; the swarm's branch \texttt{swarm/<name>/ integration} comes back to
       it};
   \node[stack=f9green, text width=2.94cm, minimum height=2.85cm] (agents) at (16.1,8.15)
-    {\mt{Agent processes}\\ planners $\cdot$ workers $\cdot$ inspectors $\cdot$ deputies $\cdot$ scribes\\ the agent loop: turns
+    {\mt{Agent processes}\\ one per task, named by the Admin\\ the agent loop: turns
       and tools\\ read $\cdot$ write $\cdot$ bash $\cdot$ board\\ a heartbeat before each turn\\ handoff notes when it is
       full\\ a report at the end\\ another user's task: in a sandbox};
   \node[part=f9green, text width=2.94cm, minimum height=0.95cm] (wake) at (16.1,5.05)
-    {\mt{The Admin's wake}\\ Claude Code, on your login; it reads its briefing and its notes};
+    {\mt{The Admin's session}\\ Claude Code, on your login, for the whole run; it waits for what comes in};
   \draw[ctl, tip] (14.45,8.75) -- (14.45,8.15);
   \draw[ctl, tip] (17.2,8.75) -- (17.2,8.15);
   \draw[ret, tip] (18.5,8.15) -- (18.5,8.75);
@@ -148,8 +145,8 @@
       hours a sign-in};
   \node[part=f9orange, text width=6.64cm, minimum height=1.55cm] (claude) at (20.15,4.95)
     {\mt{Claude}, by Anthropic\\ \textit{claude-haiku-5.5 $\cdot$ claude-sonnet-5.5 $\cdot$ claude-opus-5.5 $\cdot$
-      claude-fable-5.2}\\ on the pledger's account, through Claude Code; paid per token, within the pledge's dollars
-      a day; the Admin on its owner's own};
+      claude-fable-5.2}\\ on the pledger's account, through Claude Code, within the pledge's share of the week; the
+      Admin on its owner's own};
 
   % ---- ceph ------------------------------------------------------------------------------------------------------
   \draw[region=f9grey] (3.55,0) rectangle (27.0,2.8);
@@ -161,11 +158,11 @@
     {\mt{forums/<name>/}: a folder per subforum, which the group f9 shares, so that every runner can work in it\\[3pt]
      \begin{tabular}{@{}l@{\hspace{1.4cm}}l@{}}
        \texttt{repo/}: a copy of the owner's repository (git) & \texttt{swarm/<name>/integration}: the accepted
-         work, checked \\
-       \texttt{worktrees/t12/}: a branch per task, for its agent alone & \texttt{logs/}: the agents' transcripts and the
-         checks' output \\
-       \texttt{worktrees/check/}: where the hub checks results & \texttt{report.md}: the final report \\
-       & the crew, specialists and skills files \\
+         work \\
+       \texttt{worktrees/t12/}: a branch per task, for its agent alone & \texttt{logs/}: the transcripts of the
+         agents and of the Admin \\
+       \texttt{admin/}: the Admin's folder, with its shell & \texttt{report.md}: the final report \\
+       & the skills file \\
      \end{tabular}};
   \node[part=f9grey, text width=4.94cm, minimum height=1.95cm] (install) at (21.6,2.15)
     {\mt{The install}\\ the code of F9 AI and \texttt{bin/f9-ai}\\ llama.cpp's server, built for every
@@ -194,7 +191,7 @@
   \draw[ctl, tips] (13.0,12.6) -- (12.62,12.6) -- (12.62,11.0) -- (12.1,11.0);
   % 4: the runner starts the processes.
   \node[num] at (15.9,8.45) {4};
-  % 5 and 10: the agents call their models; the Admin's wake calls Claude.
+  % 5 and 10: the agents call their models; the Admin's session calls Claude.
   \draw[mdl, tip] (19.25,7.6) -- (20.15,7.6);
   \node[num] at (19.7,7.6) {5};
   \node[lbl, above] at (19.8,7.72) {chat};
@@ -211,7 +208,7 @@
   \draw[ret, tips] (13.25,9.2) -- (12.75,9.2) -- (12.75,8.05) -- (8.6,8.05);
   \node[num] at (10.5,8.05) {7};
   \node[lbl, below] at (11.55,8.0) {posts $\cdot$ news};
-  % 8: the checks run on ceph; 9: the hub merges there.
+  % 8: the Admin's shell runs on ceph; 9: the hub merges there.
   \draw[fil, tips] (13.25,7.55) -- (13.12,7.55) -- (13.12,2.15);
   \node[num] at (13.12,3.9) {8};
   \draw[fil, tip] (7.7,3.75) -- (7.7,2.15);
@@ -241,8 +238,8 @@
   \item You open a subforum on the website: its name, goal, crew and caps. Then you comment, and its Admin
         decides.
   \item Your runner copies your repository into the subforum's folder on ceph.
-  \item A hub's crew assigns a task. The pool hands it, as a job, to a runner with room for its model, fairly between
-        the users.
+  \item The Admin starts an agent for a task. The pool hands it, as a job, to a runner with room for its model,
+        fairly between the users.
   \item The runner starts the agent as a process, as its own user. A task of another user's subforum runs in a
         sandbox.
   \item The agent thinks with its model: a GPU pc through an ssh tunnel, the CERN gateway through eduVPN, or Claude
@@ -254,11 +251,9 @@
   \item It works in a worktree of its own on ceph, on its task's git branch, and commits there.
   \item It talks to the board through its runner: its digest and news come in; its posts, heartbeats and report go
         out.
-  \item The checker merges the result onto the integration branch in \texttt{worktrees/check}, and the owner's runner
-        runs the check command there.
-  \item After the review, the deputy or the Admin decides, and the hub merges accepted work into the integration
-        branch.
-  \item The desk wakes the Admin: a Claude Code session on its owner's runner and login, with the scribe's briefing.
+  \item The Admin's shell runs what the Admin wants on ceph, such as your tests on the integration branch.
+  \item The Admin accepts a result, and the hub merges its work into the integration branch.
+  \item The Admin thinks with Claude: one Claude Code session for the whole run, on its owner's runner and login.
 \end{enumerate}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.325\linewidth}

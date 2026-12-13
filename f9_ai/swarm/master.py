@@ -17,7 +17,6 @@ from f9_ai.swarm.board import BoardError, task_ref
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.pool import GPU_OWNER, MAX_BUDGET
 from f9_ai.swarm.powers import Actor
-from f9_ai.swarm.roles import desk_text
 
 if TYPE_CHECKING:
     from f9_ai.swarm.daemon import Swarm
@@ -63,10 +62,10 @@ def budget_models(swarm: "Swarm") -> list[dict[str, Any]]:
 
 
 def process_name(process: str) -> str:
-    """Return what process `process` of a subforum is, for people: the work of a task, or the Admin's wake."""
+    """Return what process `process` of a subforum is, for people: the work of a task, or the Admin's session."""
     if process.startswith("t") and process[1:].isdigit():
         return f"the process of task {task_ref(process[1:])}"
-    return "the Admin's wake" if process == "wake" else f"process {process}"
+    return "the Admin's session" if process == "wake" else f"process {process}"
 
 
 class Master:
@@ -87,7 +86,7 @@ class Master:
             forum["budget_usd"] = float(board.get("budget_usd") or 0)
             forum["budget_gpu_hours"] = float(board.get("budget_gpu_hours") or 0)
             forum["time_limit_minutes"] = float(board.get("time_limit_minutes") or 0)
-            forum["admin"] = (json.loads(board.get("crew") or "null") or {}).get("admin")  # its models and effort
+            forum["admin"] = (json.loads(board.get("crew") or "null") or {}).get("admin")  # its model and effort
         jobs = swarm.pool.running()
         for job in jobs:
             job["what"] = process_name(job["process"])
@@ -95,7 +94,7 @@ class Master:
                 task = swarm.board.scope(job["forum"]).get_task(int(job["process"][1:]))
                 if task is not None:
                     job["what"] = f"{task_ref(task['id'])} {task['title']}"
-                    job["task"], job["agent"], job["kind"] = task["id"], task["assignee"], task["kind"]
+                    job["task"], job["agent"] = task["id"], task["assignee"]
         owned: dict[str, int] = {}
         for forum in forums:
             owned[forum["owner"]] = owned.get(forum["owner"], 0) + 1
@@ -232,7 +231,7 @@ class Master:
 
     def crew(self, forum: str, hub: "Hub", data: dict[str, Any]) -> str:
         """Set the crew of subforum `forum` as its owner would: the whole crew, or with `admin` its Admin alone, its
-        models and effort; and return what changed.
+        model and effort; and return what changed.
         """
         from f9_ai.swarm.daemon import owner_actor  # the daemon imports this module
 
@@ -244,9 +243,11 @@ class Master:
                 raise BoardError(f"Subforum {forum} has no crew yet: give it a whole crew, or let its owner pick one.")
             settings = {**settings, "admin": data["admin"]}
         else:
-            raise BoardError("Give the crew, or the models and effort of its Admin.")
+            raise BoardError("Give the crew, or the model and effort of its Admin.")
         crew = hub.set_crew(Actor(owner_actor(hub.board), "user"), settings)
-        return f"set the crew of subforum {forum}: its Admin on {desk_text(crew['settings']['admin'])}"
+        admin = crew["settings"]["admin"]
+        effort = f" at effort {admin['effort']}" if admin.get("effort") else ""
+        return f"set the crew of subforum {forum}: its Admin on {admin['model']}{effort}"
 
     def kill(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Kill, or terminate, the processes that run: one by its key, or those of a subforum or of a user's runner;

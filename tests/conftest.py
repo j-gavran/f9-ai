@@ -78,12 +78,6 @@ def repository_untouched() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def plan_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Plan for idle agents without the grace a live swarm gives the Admin's setup: a test of the grace sets it."""
-    monkeypatch.setattr("f9_ai.swarm.crew.PLAN_GRACE", 0.0)
-
-
-@pytest.fixture(autouse=True)
 def away_from_the_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Run every test in its own directory: a swarm started in the current directory works on it, and makes
     branches in its git repository, which must never be the one the tests run from.
@@ -163,17 +157,10 @@ def config_file(tmp_path: Path) -> Callable[..., Path]:
     """Return a function that writes the base config, with top-level keys replaced, and returns its path."""
 
     def write(**changes: Any) -> Path:
-        """Write the config, with `crew` as its crew file: by default every local model and Claude, for `roles`;
-        and `specialists` and `skills` as theirs, when given.
-        """
-        if "roles" in changes or "crew" in changes:
-            crew = changes.pop("crew", {"models": ["local", "claude"]})
-            (tmp_path / "crew.yaml").write_text(yaml.safe_dump(crew, sort_keys=False))
+        """Write the config, with `crew`, when given, as its crew file."""
+        if "crew" in changes:
+            (tmp_path / "crew.yaml").write_text(yaml.safe_dump(changes["crew"], sort_keys=False))
             changes["crew"] = "crew.yaml"
-        for name in ("specialists", "skills"):
-            if name in changes:
-                (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(changes[name], sort_keys=False))
-                changes[name] = f"{name}.yaml"
         data: dict[str, Any] = {**BASE, "state_dir": str(tmp_path / "state"), **changes}
         # A private folder of the test's own, never yours: it holds your runner's endpoint, your token and keys.
         data["cern"] = {"private_dir": str(tmp_path / "private"), **(changes.get("cern") or {})}

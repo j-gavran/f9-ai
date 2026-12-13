@@ -16,14 +16,16 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.hub import LIST_DETAIL, Hub
 
 
-def member(hub: Hub, admin: HubClient, name: str = "worker-1", rank: str = "member") -> HubClient:
-    return HubClient(admin.port, hub.board.add_actor(name, rank, role="worker"))
+def member(hub: Hub, admin: HubClient, name: str = "worker-1", rank: str = "agent") -> HubClient:
+    """Return a client of a new agent of `hub` called `name`, or of an actor of `rank`."""
+    return HubClient(admin.port, hub.board.add_actor(name, rank))
 
 
-def test_the_goal_is_pinned_and_the_state_reported(running):
-    _, admin, _ = running
+def test_the_state_reports_the_goal_and_the_caps(running):
+    hub, admin, _ = running
     state = admin.get("/api/state")
-    assert (state["status"], state["goal"]["type"], state["goal"]["pinned"]) == ("running", "goal", 1)
+    assert (state["status"], state["goal"]["type"]) == ("running", "goal")
+    assert state["goal"]["id"] == int(hub.board.get("goal_post"))
     assert (state["budget_usd"], state["budget_gpu_hours"]) == (1.0, 2.0)
     assert admin.get("/api/threads")["threads"][0]["id"] == state["goal"]["id"]
 
@@ -48,8 +50,13 @@ def test_a_conclusion_waits_for_the_admin_who_accepts_it_with_a_reason(running):
     hub, admin, _ = running
     worker = member(hub, admin)
     finding = worker.post("/api/posts", {"type": "finding", "title": "log(0) in the focal loss"})["id"]
-    conclusion = worker.post("/api/posts", {"type": "conclusion", "title": "Clamp p", "refs": [finding]})["id"]
-    inbox = admin.get("/api/inbox", tier="admin")
+    with pytest.raises(HubError, match="may post finding, question, blocker, not conclusion"):
+        worker.post("/api/posts", {"type": "conclusion", "title": "Clamp p"})  # a conclusion is a task's report
+    task = hub.board.add_task("Fix the focal loss", "Clamp p.", "worker-1")
+    hub.board.update_task(task, status="working")
+    data = {"task": task, "outcome": "done", "title": "Clamp p", "body": "Checked.", "refs": [finding]}
+    conclusion = worker.post("/api/report", data)["post"]
+    inbox = admin.get("/api/inbox")
     assert [(item["kind"], item["post"]) for item in inbox] == [("conclusion", conclusion)]
     with pytest.raises(HubError, match="needs a reason"):
         admin.post("/api/decide", {"posts": [conclusion], "verdict": "accepted", "reason": " "})
@@ -58,9 +65,8 @@ def test_a_conclusion_waits_for_the_admin_who_accepts_it_with_a_reason(running):
     thread = admin.get(f"/api/threads/{conclusion}")
     assert [post["id"] for post in thread] == [conclusion, *decision["decisions"]]
     assert thread[1]["type"] == "decision"
-    assert admin.get("/api/log")[0]["kind"] == "accept"
-    assert admin.get("/api/inbox", tier="admin") == []
-    with pytest.raises(HubError, match="is not a conclusion"):
+    assert admin.get("/api/inbox") == []
+    with pytest.raises(HubError, match="is no result of an agent's task"):
         admin.post("/api/decide", {"posts": [finding], "verdict": "rejected", "reason": "no"})
 
 
@@ -68,59 +74,50 @@ def test_powers_are_checked_on_every_call(running):
     hub, admin, directory = running
     worker = member(hub, admin)
     viewer = HubClient(admin.port, (directory / "viewer.token").read_text())
+    started = {"name": "helper", "title": "Do it", "task": "Do it.", "model": "m"}
     for client, path, data, message in [
-        (worker, "/api/posts", {"type": "goal", "title": "Mine now"}, "may post action"),
-        (worker, "/api/tasks", {"title": "Do it"}, "Split only the task you work on"),
-        (worker, "/api/decide", {"posts": [1], "verdict": "accepted", "reason": "x"}, "may not accept"),
+        (worker, "/api/posts", {"type": "goal", "title": "Mine now"}, "may post finding, question, blocker, not goal"),
+        (worker, "/api/start", started, "Only the Admin starts agents"),
+        (worker, "/api/decide", {"posts": [1], "verdict": "accepted", "reason": "x"}, "Only the Admin accepts"),
         (worker, "/api/stop", {}, "may not stop"),
-        (worker, "/api/messages", {"to": "all", "body": "hi"}, "may not nudge"),
+        (worker, "/api/messages", {"to": "all", "body": "hi"}, "Only the Admin writes to all the agents at once"),
         (viewer, "/api/posts", {"type": "finding", "title": "x"}, "may not post"),
         (HubClient(admin.port, "wrong"), "/api/posts", {}, "Unknown or expired token"),
     ]:
         with pytest.raises(HubError, match=message):
             client.post(path, data)
-    with pytest.raises(HubError, match="Only the Admin reads its inbox"):
+    with pytest.raises(HubError, match="Only the Admin, its owner and the viewer read what came in"):
         worker.get("/api/inbox")
-    staff = member(hub, admin, "dispatcher", "staff")
-    task = staff.post("/api/tasks", {"title": "Find the NaN", "to": "worker-1"})["id"]
-    assert admin.get("/api/tasks")[0] == {
-        **admin.get("/api/tasks")[0],
-        "id": task,
-        "assignee": "worker-1",
-        "status": "assigned",
-    }
-    briefing = "Item 1: the briefing of the Admin, whole. " * 500  # as the scribe's task holds it, 20 kB
-    long = hub.board.add_task("hub", "Brief the Admin", briefing, role="worker")
+    detail = "Step 1: read the logs of every run, whole. " * 500  # a long task, as the Admin may write one, 20 kB
+    long = hub.board.add_task("Read the logs", detail, "worker-1")
     [listed] = [found for found in admin.get("/api/tasks") if found["id"] == long]
     assert listed["detail"].endswith(f"(cut at {LIST_DETAIL} characters)") and len(listed["detail"]) < LIST_DETAIL + 40
-    assert admin.get(f"/api/tasks/{long}")["detail"] == briefing  # whole
+    assert admin.get(f"/api/tasks/{long}")["detail"] == detail  # whole
 
 
 def test_blockers_and_mentions_go_to_the_inbox(running):
     hub, admin, _ = running
     worker = member(hub, admin)
-    worker.post("/api/posts", {"type": "blocker", "title": "No GPU free", "body": "@admin, may I use pc04?"})
-    worker.post("/api/posts", {"type": "blocker", "title": "No data"})  # the crew helps first, see check_questions
-    worker.post("/api/posts", {"type": "question", "title": "Which loss?", "body": "@admin, the focal one?"})
-    worker.post("/api/posts", {"type": "question", "title": "To the scribe", "body": "mail@admin.example"})
-    assert [(item["kind"], item["stakes"]) for item in admin.get("/api/inbox", tier="admin")] == [
-        ("blocker", 3),
-        ("mention", 2),
+    blocker = worker.post("/api/posts", {"type": "blocker", "title": "No GPU", "body": "@admin, may I use pc04?"})["id"]
+    worker.post("/api/posts", {"type": "blocker", "title": "No data"})  # names nobody: on the board, for all to read
+    question = worker.post("/api/posts", {"type": "question", "title": "Which loss?", "body": "@admin, the focal one?"})
+    worker.post("/api/posts", {"type": "question", "title": "To a mailbox", "body": "mail@admin.example"})
+    assert [(item["kind"], item["post"]) for item in admin.get("/api/inbox")] == [
+        ("blocker", blocker),
+        ("mention", question["id"]),
     ]
 
 
-def test_a_low_score_holds_no_post_and_muting_silences(running):
+def test_a_retired_agent_posts_no_more_and_nobody_keeps_scores(running):
     hub, admin, _ = running
     worker = member(hub, admin)
-    hub.board.reward("reject", "admin", "worker-1", "Wrong", -20.0)
-    shown = worker.post("/api/posts", {"type": "finding", "title": "Posted all the same"})["id"]
-    assert worker.get(f"/api/threads/{shown}")[0]["state"] == "visible"  # a score holds nothing back
-    with pytest.raises(HubError, match="The leaderboard is for the staff, the Admin and the user"):
-        worker.get("/api/leaderboard")
-    assert isinstance(admin.get("/api/leaderboard"), list)  # the Admin reads it
-    hub.board.set_status("worker-1", "muted")
-    with pytest.raises(HubError, match="is muted"):
-        worker.post("/api/posts", {"type": "finding", "title": "Silenced"})
+    shown = worker.post("/api/posts", {"type": "finding", "title": "Posted"})["id"]
+    assert worker.get(f"/api/threads/{shown}")[0]["title"] == "Posted"
+    hub.board.set_status("worker-1", "retired")
+    with pytest.raises(HubError, match="worker-1 is retired"):
+        worker.post("/api/posts", {"type": "finding", "title": "Too late"})
+    with pytest.raises(HubError, match="No GET /api/leaderboard"):
+        admin.get("/api/leaderboard")  # the Admin reads the work, not a score of it
 
 
 def test_the_caps_tell_the_admin_then_pause_the_swarm(running):
@@ -178,11 +175,11 @@ def test_stopping_archives_the_board_and_stops_its_own_servers_alone(running, tm
 
 def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_file, tmp_path, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
-    crew = {"models": ["m", {"model": "claude", "agents": 1}]}
-    path = config_file(roles={"worker": {}}, crew=crew, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
+    crew = {"admin": {"model": "claude", "effort": "high"}, "models": ["m", {"model": "claude", "agents": 1}]}
+    path = config_file(crew=crew, swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.2})
     config = load_config(path)
     directory = lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files)
-    (tmp_path / "crew.yaml").write_text("models: []\n")  # a later change of the file does not reach the swarm
+    (tmp_path / "crew.yaml").write_text("admin: {model: m}\nmodels: []\n")  # a later change does not reach the swarm
     hub = Hub(load_config(path, lifecycle.files_of(directory)), directory, path)
     thread = threading.Thread(target=hub.run, daemon=True)
     thread.start()
@@ -193,22 +190,10 @@ def test_a_swarm_keeps_a_copy_of_its_crew_file_and_starts_without_agents(config_
         admin = HubClient.admin(directory)
         admin.post("/api/goal", {"text": "Find the NaN"})
         assert admin.get("/api/state")["agents"] == 0
-        item = admin.get("/api/inbox", tier="admin")[0]
-        assert (item["kind"], item["stakes"]) == ("crew", 3)  # it wakes the Admin at once, to hire
-        text = admin.get("/api/crew")["text"]
-        assert "- worker (work, read tools, member)" in text
-        assert "- m (local" in text and "- claude (Claude" in text and "0 of 1 agent(s)" in text
-        with pytest.raises(HubError, match="Design the swarm before you hire its crew"):
-            admin.post("/api/agents", {"role": "worker", "model": "claude"})  # the hub's own Admin designs first
-        with pytest.raises(HubError, match="The design needs its text"):
-            admin.post("/api/design", {"text": " "})
-        assert admin.post("/api/design", {"text": "One part: find the NaN. One role: worker."}) == {"saved": True}
-        assert admin.post("/api/agents", {"role": "worker", "model": "claude"}) == {"agents": ["worker-1"], "note": ""}
-        assert admin.get("/api/inbox", tier="admin") == []
-        with pytest.raises(HubError, match="may have 1 agent"):
-            admin.post("/api/agents", {"role": "worker", "model": "claude"})
-        assert admin.post("/api/agents/worker-1/retire", {"reason": "Not needed"}) == {"retired": "worker-1"}
-        assert admin.get("/api/state")["agents"] == 0
+        settings = admin.get("/api/crew/settings")
+        assert settings["admin"] == {"model": "claude", "effort": "high"}
+        assert [(offer["model"], offer["agents"]) for offer in settings["offers"]] == [("m", None), ("claude", 1)]
+        assert settings["agents"] == []
     finally:
         hub.stop()
         thread.join(timeout=10)
@@ -225,12 +210,11 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
     finding = worker.post("/api/posts", {"type": "finding", "title": "log(0) in the loss"})["id"]
     reply = user.post("/api/posts", {"type": "question", "title": "Did you check epoch 3?", "reply_to": finding})["id"]
     assert admin.get(f"/api/posts/{reply}")["parent"] == finding
-    item = admin.get("/api/inbox", tier="admin")[0]
-    assert (item["kind"], item["stakes"], item["post"]) == ("user", 3, reply)  # it wakes the Admin at once
+    item = admin.get("/api/inbox")[0]
+    assert (item["kind"], item["post"]) == ("user", reply)  # for the Admin, at its next look
     for path, data, message in [
         ("/api/posts", {"type": "conclusion", "title": "Mine"}, "may post question, finding, guidance"),
-        ("/api/posts", {"type": "guidance", "title": "Pinned", "pin": True}, "may not pin"),
-        ("/api/decide", {"posts": [finding], "verdict": "accepted", "reason": "x"}, "may not accept"),
+        ("/api/decide", {"posts": [finding], "verdict": "accepted", "reason": "x"}, "Only the Admin accepts"),
     ]:
         with pytest.raises(HubError, match=message):
             user.post(path, data)
@@ -242,23 +226,23 @@ def test_the_user_comments_on_posts_from_a_private_url(running, tmp_path):
         user.post("/api/budget", {"time_limit_minutes": -60})
     assert admin.get("/api/state")["time_limit_minutes"] == 1800.0
     assert user.get("/api/inbox")  # the user reads what the viewer reads
-    assert admin.get("/api/state")["agents"] == 0  # the user is no agent of the crew
+    assert admin.get("/api/state")["agents"] == 1  # worker-1 alone: the user is no agent of the crew
     page = httpx.get(f"{admin.base}/", params={"token": token.read_text()}, timeout=5).text
     assert "reply-link" in page and "openReply" in page
 
 
-def test_the_owner_changes_the_goal_which_the_admin_reads_at_its_next_wake(running):
+def test_the_owner_changes_the_goal_which_the_admin_hears_of(running):
     hub, admin, directory = running
     user = HubClient(admin.port, (directory / "user.token").read_text())
     first = int(hub.board.get("goal_post"))
     text = "Find the NaN in the loss, then the inf in the gradient."
     goal = user.post("/api/goal", {"title": "Find the NaN, then the inf", "text": text})["id"]
     shown = admin.get("/api/state")["goal"]
-    assert (shown["id"], shown["author"], shown["body"], shown["pinned"]) == (goal, getpass.getuser(), text, 1)
-    assert hub.board.get_post(first)["pinned"] == 0  # the old goal stays, as it was
+    assert (shown["id"], shown["author"], shown["body"]) == (goal, getpass.getuser(), text)
+    assert hub.board.get_post(first)["body"] == "Find the NaN"  # the old goal stays, as it was
     assert hub.board.get("goal") == f"Find the NaN, then the inf\n\n{text}"  # the briefing's and the digests'
-    items = [item for item in admin.get("/api/inbox", tier="admin") if item["kind"] == "goal"]
-    assert [(item["stakes"], item["post"]) for item in items] == [(2, goal)]  # at its next wake, not at once
+    items = [item for item in admin.get("/api/inbox") if item["kind"] == "goal"]
+    assert [item["post"] for item in items] == [goal]  # for the Admin, which reads it with read_post
     with pytest.raises(HubError, match="Describe the goal"):
         user.post("/api/goal", {"text": " "})
     assert int(hub.board.get("goal_post")) == goal
@@ -268,12 +252,12 @@ def test_the_owner_changes_the_goal_which_the_admin_reads_at_its_next_wake(runni
     assert 'id="edit-goal"' in page and "function editGoal" in page
 
 
-def test_the_user_keeps_their_name_from_the_agents_the_admin_hires(config_file, tmp_path, monkeypatch):
-    path = config_file(roles={"worker": {}}, swarm={"dir": str(tmp_path / "swarms")})
+def test_the_user_keeps_their_name_from_the_agents_the_admin_starts(config_file, tmp_path, monkeypatch):
+    path = config_file(swarm={"dir": str(tmp_path / "swarms")})
     config = load_config(path)
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files), path)
     with pytest.raises(BoardError, match="new name"):
-        hub.crew.hire("admin", "worker", "m", name=getpass.getuser())
+        hub.crew.hire("admin", getpass.getuser(), "m")
     hub.board.close()
     monkeypatch.setattr(getpass, "getuser", lambda: "admin")
     hub = Hub(config, lifecycle.create(config.swarm, "Find the NaN", tmp_path, 1.0, 2.0, config.files), path)
@@ -289,9 +273,9 @@ def test_the_admin_writes_the_final_report_as_long_as_it_is_and_hears_where_its_
     answer = admin.post("/api/report/write", {"title": "  The NaN  hunt ", "text": text, "reason": "Goal met"})
     assert answer["path"] == str(hub.report_file()) and Path(answer["path"]).read_text().count("fp16 softmax") == 2000
     post = hub.board.get_post(answer["post"])
-    assert (post["type"], post["author"], post["title"], post["verdict"], post["pinned"]) == (
-        "report", "admin", "The NaN hunt", "accepted", 1,
-    )  # fmt: skip  # signed off, and pinned on the board
+    assert (post["type"], post["author"], post["title"], post["verdict"]) == (
+        "report", "admin", "The NaN hunt", "accepted",
+    )  # fmt: skip  # signed off
     report = admin.get("/api/report")
     assert report["signed"] and report["path"] == answer["path"] and "## What the swarm found" in report["text"]
     with pytest.raises(HubError, match="needs its text"):

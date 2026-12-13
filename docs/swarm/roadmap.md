@@ -15,10 +15,12 @@ The swarm is built in phases. Each phase is one merge request, and each is measu
 | 8. Tuning | A reference session as the baseline, then routing by difficulty, cached test results and the guardrail values, each measured against it | the dashboard is built; the tuning needs real sessions |
 | 9. One swarm for all users | One board, scoped by subforum, with topics, read everywhere and written in your own; the hub's work through an executor; the daemon on one machine, always on, with a hub per subforum; the users' runners and their pledges; the pool's fair shares in place of the lease; the sandbox of another user's task | done |
 | 10. The website | The crew of a subforum picked on its website, agent by agent or as a quota for the Admin; pledges on the board, asked by `login` and changed by clicking your name; a new subforum from the website, its folder made by your runner, with a Claude Admin on the group's guide | done |
+| 11. Freehand | The Admin as one Claude Code session for the whole run, with a shell, its notes and a meter, which starts an agent for each task it writes; agents without roles; the roles, specialists, reviews, votes, rounds, areas, work graph, scores, the page of roles and skills and tuned prompts removed; skills in a library that any user adds to on the website, which the Admin gives the agents it starts and adds to; each swarm reads its own board alone; the Timeline tab | done |
 
-## Since the phases
+## Between phases 10 and 11
 
-Live swarms then showed where the Admin spent its time, and the swarm took that work over:
+Live swarms showed where the Admin spent its time, and the swarm took that work over. Phase 11 then removed all of it
+but the integration branch, fair budgets and the messages that wait for their answer:
 
 - **The integration branch.** Accepted work is merged into `swarm/<swarm>/integration`, where new work starts.
 - **The hub's check.** The work of each conclusion is test-merged and built before its review; what fails
@@ -50,8 +52,7 @@ Live swarms then showed where the Admin spent its time, and the swarm took that 
   batch shared among them, since a big import of the knowledge base outran one.
   Since the owner of each subforum picks its crew's models, the 24 GB pcs serve Gemma 4 31B, Gemma 4 26B-A4B
   and Nanbeige4.3-33B too, one model at a time, for the crews that pick them.
-- **Stateless agents and Admin.** Every task starts a fresh agent instance, and every Admin wake starts a
-  fresh Claude session from a fixed-size briefing, so no cost grows with the age of the swarm.
-- **Haiku as single-shot calls.** The hub assembles each case for Haiku itself, so several cases share
-  one call and its cached prefix, and cases nobody waits for can use the Batch API.
+- **Stateless agents.** Every task starts a fresh agent instance, so no agent's cost grows with the age of the
+  swarm. The Admin was stateless too, a fresh Claude session from a fixed-size briefing at each wake, until phase
+  11 made it one session for the whole run, which Claude Code compacts.
 - **No backward compatibility** with Local Agents: no old command name, flags or file formats.

@@ -47,7 +47,6 @@ from f9_ai.swarm.link import DaemonLink
 from f9_ai.swarm.member import preamble
 from f9_ai.swarm.pool import Runner
 from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
-from f9_ai.swarm.roles import CrewAgent
 from f9_ai.swarm.tools import CODE_TOOLS, SPECS, SourceTools, repo_line
 
 GITLAB = "ssh://git@gitlab.cern.ch:7999/ijs-f9-ljubljana/{}.git"
@@ -790,11 +789,10 @@ def test_the_agents_tools_list_read_and_ask_codebase_memory_mcp_through_the_daem
     adr = specs["code_manage_adr"]
     assert adr[1]["mode"]["enum"] == ["outline", "get", "sections"] and not {"content", "section_updates"} & set(adr[1])
     assert "The users write it, in Lens." in adr[0] and "update" not in adr[0]
-    agent = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
-    spec = CrewAgent("worker-1", "worker", "m", None, "work", "read", 10, 1000, 30.0, "")
-    told = preamble(agent, spec, [], "", code=True)
-    assert "The swarm has a code base" in told and "code_list_projects" in told and "never change them." in told
-    assert "The swarm has a code base" not in preamble(agent, spec, [], "")
+    budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
+    told = preamble("worker-1", "read", [], "", budget, code=True)
+    assert "\n5. Never change the repositories of the code base: they are shared copies." in told
+    assert "code base" not in preamble("worker-1", "read", [], "", budget)  # what its tools do, CODE_GUIDE says
 
 
 def test_the_tools_schemas_are_those_of_the_codebase_memory_mcp_of_the_config(tmp_path):
@@ -838,36 +836,3 @@ def test_the_runner_says_whether_it_clones_and_does_the_code_bases_jobs(tmp_path
     (tmp_path / "code" / "proj").mkdir(parents=True)
     runner_module.Runner.code(fake, {"id": "j2", "action": "remove", "dir": str(tmp_path / "code" / "proj")})
     assert posted[1][1] == {"id": "j2", "result": ["done", 0, "{}"]} and not (tmp_path / "code" / "proj").exists()
-
-
-def test_the_admin_reads_the_code_base_too_and_its_manual_says_so_when_the_swarm_has_one(config_file, tmp_path):
-    from f9_ai.config import load_config
-    from f9_ai.swarm import wake
-    from f9_ai.swarm.admin import CODE_BASE, SPECS, AdminTools, manual_of
-
-    asked_of = []
-
-    def got(path, **params):
-        asked_of.append((path, params))
-        return {"repos": []} if path == "/api/code" else f"{path} {params}"
-
-    def posted(path, data, timeout=30.0):
-        return f"{path} {data}"
-
-    tools = AdminTools(SimpleNamespace(get=got, post=posted))
-    assert set(CODE_TOOLS) <= set(SPECS) and set(CODE_TOOLS) <= {
-        schema["function"]["name"] for schema in tools.schemas()
-    }
-    assert (
-        tools.call("code_list_projects", "{}")
-        == "The code base has no repository yet: a user adds one on its page of the website."
-    )
-    assert tools.call("code_search_graph", json.dumps({"project": "SeeSawML", "query": "fit"})) == (
-        "/api/code/tool {'tool': 'search_graph', 'arguments': {'project': 'SeeSawML', 'query': 'fit'}}"
-    )
-    assert tools.call("code_read", json.dumps({"project": "SeeSawML", "path": "src/fit.py"})) == (
-        "/api/code/read {'repo': 'SeeSawML', 'file': 'src/fit.py', 'offset': 0, 'branch': ''}"
-    )
-    with_code = load_config(config_file(swarm={"code_dir": str(tmp_path / "code")}))
-    assert CODE_BASE in manual_of(with_code) and CODE_BASE in wake.instructions(with_code)  # Claude's and the others'
-    assert CODE_BASE not in manual_of(load_config(config_file()))

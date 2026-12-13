@@ -126,16 +126,6 @@ def integration_tree(directory: Path) -> Path:
     return directory / "worktrees" / "integration"
 
 
-def accepted_tree(workdir: str, directory: Path) -> Path | None:
-    """Return where the accepted work of the swarm in `directory` is to read: the worktree of its integration
-    branch, or without one the folder it works on, `workdir`; None when that is not a folder here.
-    """
-    tree = integration_tree(directory)
-    if tree.is_dir():
-        return tree.resolve()
-    return Path(workdir).resolve() if workdir and Path(workdir).is_dir() else None
-
-
 def base_of(workdir: Path, directory: Path) -> str:
     """Return what new work starts from: the integration branch, or without one, the commit of the checkout."""
     branch = integration_branch(directory)
@@ -224,17 +214,16 @@ def merged(path: Path, branch: str, into: str = "HEAD") -> bool:
 
 
 def tree_of(directory: Path, task: dict[str, Any]) -> Path:
-    """Return where the worktree of `task` is: its own, or for a fix, that of the work it fixes."""
-    tree = task["parent"] if task["kind"] == "revise" and task["parent"] else task["id"]
-    return directory / "worktrees" / f"t{tree}"
+    """Return where the worktree of `task` is."""
+    return directory / "worktrees" / f"t{task['id']}"
 
 
 def worktree(workdir: Path, directory: Path, task: dict[str, Any], agent: str) -> tuple[Path, str] | None:
     """Return a git worktree of `workdir` for `task`, and its branch, or None outside git.
 
-    New work gets a new branch from the integration branch, which the Admin's acceptance merges it into. A retry,
-    or a fix of the work done there, goes on with the branch of the work: in its worktree when it is still there,
-    or in a new one, since a worktree goes when its task ends.
+    New work gets a new branch from the integration branch, which the Admin's acceptance merges it into. The next
+    run of the task goes on with the branch of its work: in its worktree when it is still there, or in a new one,
+    since a worktree goes when its task ends.
     """
     if not is_repository(workdir):
         return None
@@ -273,7 +262,7 @@ def start_ref(directory: Path, tree: str) -> str:
 def branch_of(workdir: Path, directory: Path, task: dict[str, Any]) -> str | None:
     """Return the branch with the work of `task`, or None when it has none.
 
-    It is named after the agent of the first attempt, and a fix works on the branch of the work it fixes.
+    It is named after the task and its agent.
     """
     pattern = f"refs/heads/swarm/{directory.name}/{tree_of(directory, task).name}-*"
     found = git(workdir, "for-each-ref", "--format=%(refname:short)", pattern).stdout.split()
@@ -298,20 +287,6 @@ def diff_of(workdir: Path, directory: Path, task: dict[str, Any]) -> str | None:
     ):
         return git(workdir, "diff", start, branch).stdout
     return git(workdir, "diff", f"{base}...{branch}").stdout
-
-
-def checkout(workdir: Path, directory: Path, name: str, branch: str) -> Path:
-    """Check `branch` out, detached, into a worktree of its own named `name`, such as a review's look at the work
-    of the task it reviews, and return it. What is done there is not kept.
-    """
-    path = directory / "worktrees" / name
-    git(workdir, "worktree", "prune")
-    if not path.exists():
-        added = git(workdir, "worktree", "add", "-q", "--detach", str(path), branch)
-        if added.returncode != 0:
-            raise RuntimeError(f"Cannot check out {branch}: {added.stderr.strip()[:300]}")
-        submodules(path)
-    return path
 
 
 def drop(workdir: Path, path: Path) -> None:

@@ -9,7 +9,7 @@ from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import DEFAULT_PATH, check_effort, load_config, nearest_effort
 from f9_ai.swarm.crew import efforts_of
 from f9_ai.swarm.resources import efforts_text
-from f9_ai.swarm.roles import CrewFile
+from f9_ai.swarm.specs import AdminModel, CrewFile
 
 
 def test_repo_config_loads():
@@ -61,14 +61,8 @@ def test_repo_config_loads():
     assert set(firsts) == {"pc04", "pc13", "pc14", "pc16", "pc18"}
     assert all(config.models[name].hosts[-2:] == ["pc17", "pc12"] for name in big[1:])  # pc17 late, its owner's too
     assert not any("maya" in name for name in config.models)  # Project Maya is no longer supported
-    assert list(config.roles) == ["planner", "gardener", "inspector", "deputy", "scribe", "worker"]
-    kinds = {name: role.kinds for name, role in config.roles.items()}
-    assert kinds == {
-        "planner": ["dispatch", "lead"], "gardener": ["tend"], "inspector": ["review"], "deputy": ["decide", "moderate"],
-        "scribe": ["summary", "brief"], "worker": ["work"],
-    }  # fmt: skip
-    assert all(role.description for role in config.roles.values())  # each role's profile says what it does
-    assert all(found.description and found.prompt for found in config.specialists.values())  # as each specialist's
+    assert "roles" not in yaml.safe_load(DEFAULT_PATH.read_text())  # an agent does what its task says
+    assert "skills" not in yaml.safe_load(DEFAULT_PATH.read_text())  # the library of skills is on the website
     assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
     assert "crew" not in config.files and "pledge" not in yaml.safe_load(DEFAULT_PATH.read_text())
     model = config.model("Qwen3.8-27B")  # on the hosts' own llama.cpp, with JSON in its arguments
@@ -156,45 +150,24 @@ def test_all_in_the_crew_file_offers_every_model_an_agent_runs_on_once(config_fi
     assert [offer.model for offer in local.crew.models] == ["m", "small"]  # local: the local models alone
 
 
-def test_the_specialists_and_the_skills_files_say_whom_the_admin_may_hire_and_what_agents_know(config_file):
-    roles = {"worker": {}, "reviewer": {"kinds": ["review"]}}
-    specialists = {
-        "numerics": {
-            "description": "Knows floating point:\n traces where a loss turns NaN.",
-            "models": ["claude", "local"],
-        },
-        "auditor": {"description": "Audits the numbers.", "like": "reviewer", "models": ["small", "small"]},
-        "generalist": {"description": "Does anything."},
-        "anyone": {"description": "Does anything too.", "models": []},
-    }
-    skills = {
-        "kahan": {"description": "Sum floats exactly.", "instructions": "Use math.fsum.\n", "agents": ["numerics"]}
-    }
-    config = load_config(config_file(roles=roles, specialists=specialists, skills=skills))
-    numerics, auditor = config.specialists["numerics"], config.specialists["auditor"]
-    assert (numerics.like, numerics.models) == ("worker", ["claude", "m", "small"])  # local: every local chat model
-    assert numerics.description == "Knows floating point: traces where a loss turns NaN."
-    assert (auditor.like, auditor.models) == ("reviewer", ["small"])
-    assert config.specialists["generalist"].models == ["m", "small", "claude"]  # no models: any an agent runs on
-    assert config.specialists["anyone"].models == ["m", "small", "claude"]
-    embedding = models(small={"kind": "embedding"})
-    other = load_config(config_file(models=embedding, roles=roles, specialists={"g": {"description": "Any."}}))
-    assert other.specialists["g"].models == ["m", "claude"]  # never a model no agent runs on
-    assert (config.skills["kahan"].agents, config.skills["kahan"].instructions) == (["numerics"], "Use math.fsum.")
-    assert list(config.files) == ["crew", "specialists", "skills"]
+def test_the_crew_file_names_the_admins_claude_model(config_file):
+    crew = {"admin": {"model": "claude", "effort": "high"}, "models": ["local"]}
+    config = load_config(config_file(crew=crew))
+    assert config.crew.admin == AdminModel("claude", "high")
+    assert list(config.files) == ["crew"]
 
 
-def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itself(config_file, tmp_path):
-    path = config_file(roles={"worker": {}}, specialists={"numerics": {"description": "Floats.", "models": ["m"]}})
+def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itself(config_file, tmp_path):
+    path = config_file(crew={"admin": {"model": "claude"}, "models": ["local"]})
     other = tmp_path / "mine.yaml"
-    other.write_text("tester:\n  description: Writes tests.\n  models: [small]\n")
-    config = load_config(path, {"specialists": other})
-    assert (list(config.specialists), config.files["specialists"]) == (["tester"], other)
+    other.write_text("admin:\n  model: claude\n  effort: high\nmodels: [m]\n")
+    config = load_config(path, {"crew": other})
+    assert (config.crew.admin, config.files["crew"]) == (AdminModel("claude", "high"), other)
     with pytest.raises(ValueError, match=r"The crew file .*nope.yaml does not exist"):
         load_config(path, {"crew": tmp_path / "nope.yaml"})
-    other.write_text("tester: [unclosed\n")
-    with pytest.raises(ValueError, match=r"In the specialists file .*mine.yaml: while parsing"):
-        load_config(path, {"specialists": other})
+    other.write_text("admin: [unclosed\n")
+    with pytest.raises(ValueError, match=r"In the crew file .*mine.yaml: while parsing"):
+        load_config(path, {"crew": other})
 
 
 @pytest.mark.parametrize(
@@ -204,21 +177,14 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
         ({"agent": {"max_step": 3}}, r"Unknown key\(s\) max_step in agent"),
         ({"agent": {"mode": "root"}}, "agent.mode"),
         ({"agent": {"model": "m"}}, r"Unknown key\(s\) model in agent"),
-        ({"roles": {"w": {"models": ["m"]}}}, r"Unknown key\(s\) models in roles.w"),
-        ({"roles": {"w": {"kinds": ["admin"]}}}, "roles.w.kinds names 'admin', which is not one of work"),
-        ({"roles": {"w": {"kinds": "work"}}}, "roles.w.kinds must be a list of the kinds of tasks it takes"),
-        ({"roles": {"w": {"rank": "helper"}}}, "roles.w.rank 'helper' is not one of member, staff, lead"),
-        ({"roles": {"w": {"mode": "root"}}}, "roles.w.mode 'root'"),
-        ({"roles": {"w": {"max_turns": 0}}}, "roles.w: max_turns, task_tokens and task_minutes must be positive"),
-        ({"roles": {"all": {}}}, "Role name 'all' must be"),
-        ({"roles": {"x y": {}}}, "Role name 'x y' must be"),
+        ({"roles": {"w": {}}}, r"Unknown key\(s\) roles at the top of the config"),
+        ({"specialists": "specialists.yaml"}, r"Unknown key\(s\) specialists at the top of the config"),
         ({"crew": {"agents": []}}, r"In the crew file .*crew.yaml: Unknown key\(s\) agents at the top"),
-        ({"crew": {"models": {"m": 1}}}, "models of the crew file must be a list"),
+        ({"crew": {"models": {"m": 1}}}, "models of the crew must be a list"),
         ({"crew": {"models": ["nope"]}}, r"models\[0\] names nope, which is not in models"),
         ({"crew": {"models": [{"model": "m", "seats": 2}]}}, r"Unknown key\(s\) seats in models\[0\]"),
         ({"crew": {"models": [{"model": "m", "agents": 0}]}}, "allows 0 agents"),
-        ({"swarm": {"check_before": "pytest -q"}}, r"swarm.check_before must name the test files to run as \{tests\}"),
-        ({"swarm": {"test_files": "test_(.py"}}, "swarm.test_files is not a regular expression"),
+        ({"swarm": {"check_before": "pytest -q"}}, r"Unknown key\(s\) check_before in swarm"),
         ({"crew": {"models": [{"model": "m", "effort": "max"}]}}, r"models\[0\].effort 'max' does not suit m"),
         (
             {"crew": {"models": ["claude", {"model": "claude", "effort": "low"}]}},
@@ -228,68 +194,19 @@ def test_other_swarm_files_replace_those_of_the_config_and_a_bad_one_names_itsel
             {"models": models(small={"kind": "embedding"}), "crew": {"models": ["small"]}},
             "names small, an embedding model, which no agent runs on",
         ),
-        (
-            {"models": models(small={"kind": "embedding"}), "crew": {"admin": {"models": ["small"]}}},
-            "admin runs on models agents run on, and small is not one",
-        ),
-        ({"crew": {"admin": {"models": []}}}, "models must be a non-empty list"),
-        ({"crew": {"admin": {"models": ["claude"], "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
-        ({"crew": {"helper": {"models": ["claude"]}}}, "helper: F9 AI has no helpers any more"),
-        (
-            {"roles": {"worker": {}}, "specialists": {"worker": {"description": "x", "models": ["m"]}}},
-            "Specialist worker has the name of a role of the config",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["m"], "like": "boss"}}},
-            "s.like names boss, which is not a role of the config",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"s": {"description": " ", "models": ["m"]}}},
-            "s needs a description",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": "m"}}},
-            "models of specialist s must be a list of models, or left out for any model",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["nope"]}}},
-            "s.models names nope, which is not in models",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"s": {"description": "x", "models": ["m"], "tools": "all"}}},
-            r"Unknown key\(s\) tools in s",
-        ),
-        (
-            {"roles": {"worker": {}}, "specialists": {"admin": {"description": "x", "models": ["m"]}}},
-            "Specialist name 'admin' must be",
-        ),
-        (
-            {
-                "models": models(small={"kind": "embedding"}),
-                "roles": {"worker": {}},
-                "specialists": {"s": {"description": "x", "models": ["small"]}},
-            },
-            "s.models names small, an embedding model",
-        ),
-        (
-            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": "y", "agents": ["boss"]}}},
-            "k.agents names boss, which is neither a role of the config, nor a specialist, nor admin",
-        ),
-        (
-            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": ""}}},
-            "Skill k needs a description and instructions",
-        ),
-        (
-            {"roles": {"worker": {}}, "skills": {"k": {"description": "x", "instructions": "y", "agents": "worker"}}},
-            "agents of skill k must be a list",
-        ),
-        ({"roles": {"worker": {}}, "skills": {"k y": {"description": "x", "instructions": "y"}}}, "Skill name 'k y'"),
+        ({"crew": {"admin": {"model": "nope"}}}, "admin.model names nope, which is not in models"),
+        ({"crew": {"admin": {"model": "m"}}}, "the Admin is a Claude Code session, on a Claude model"),
+        ({"crew": {"admin": {"models": ["claude"]}}}, r"Unknown key\(s\) models in admin"),
+        ({"crew": {"admin": {"model": "claude", "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
+        ({"skills": "skills.yaml"}, r"Unknown key\(s\) skills at the top of the config"),  # on the website now
         ({"agent": {"models": "m"}}, "agent.models must be a list"),
         ({"agent": {"models": ["claude"]}}, "agent.models names claude, which is not a local chat model"),
-        ({"swarm": {"admin_max_unread": 0}}, "admin_max_unread must be positive"),
+        ({"swarm": {"agent_turns": 0}}, "swarm.agent_turns, agent_tokens and agent_minutes must be positive"),
+        ({"swarm": {"agent_mode": "root"}}, "swarm.agent_mode is one of"),
+        ({"swarm": {"compact_tokens": 1000}}, "swarm.compact_tokens must be at least"),
         ({"swarm": {"budget_usd": -1}}, "swarm.budget_usd must not be negative, 0 for no cap"),
         ({"swarm": {"news_similarity": 1.5}}, "swarm.news_similarity is a closeness in meaning, above 0 and at most 1"),
-        ({"swarm": {"round_posts": -1}}, "swarm.post_every, max_splits and round_posts must be 0"),
+        ({"swarm": {"post_every": -1}}, "swarm.post_every must be 0, which turns it off, or more"),
         ({"swarm": {"body_chars": 3000, "admin_body_chars": 2000}}, "admin_body_chars must be at least body_chars"),
         ({"tools": {"guard": "yes"}}, "tools.guard"),
         ({"hosts": []}, "non-empty list"),

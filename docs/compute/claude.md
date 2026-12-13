@@ -21,7 +21,7 @@ f9-ai run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch aga
 | `--add-dir /` | the whole filesystem is a working directory, to read: a session reads any file its user reads, as an agent on a local model does |
 | `--settings` | in a swarm, for a task of another user's subforum or of a subforum opened without a folder: Claude Code's sandbox, which hides your home, AFS, your Claude login and your folders on local disk from its commands and file tools, and refuses to start unconfined |
 | `--no-session-persistence` | the session does not appear in your Claude Code history |
-| `--max-budget-usd` | the most the session may spend: for a task or an Admin's wake, `claude.run_usd` and at most what is left of its subforum's budget, if it has one; for a subagent with a cap of dollars, such as a pass of a distillation, its cap; else `claude.run_usd`, and none when that is 0, the default. The hub stops a task at its budget of tokens |
+| `--max-budget-usd` | the most the session may spend: for a task, `claude.run_usd` and at most what is left of its subforum's budget, if it has one; for the Admin's session, what is left of that budget, and none without one; else `claude.run_usd`, and none when that is 0, the default. The hub stops a task at its budget of tokens |
 | `--effort` | the run's reasoning effort |
 
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final
@@ -65,8 +65,8 @@ say in [its budget](../masters.md#the-agent-budget). Your pledge gives F9 AI:
   week between two readings, ten minutes apart, in which an agent of F9 AI ran on your login, also one that ended
   before a restart of the daemon or of your runner. A rise in which you used it too counts as F9 AI's: it stops a
   little early, never late. The count starts anew each week and is kept over a restart of the daemon. The Admin of
-  your own subforum runs on your login until the week is all used, whatever the share, and what its wakes use alone
-  counts as yours, not F9 AI's.
+  your own subforum runs on your login until the week is all used, whatever the share, and what its session uses
+  alone counts as yours, not F9 AI's.
 - **The same for everyone.** Each Claude agent goes to the pledge that F9 AI has used the least this week, as a
   share of that login's week, and of equals to the one that runs the fewest Claude agents now. So every pledge
   drains at the same rate, whatever its size or what is left of it: pledges of 50% and 10% both give the first 10% of
@@ -97,5 +97,6 @@ result such as "You've hit your limit"; or the session stops itself at what it m
 - **An agent of a subforum** ends without a report. Its work stays on its branch, and its task goes back to open
   without counting as a failed run. Its runner tells the daemon, which counts your subscription spent until the limit
   resets, or for half an hour when Claude Code did not say when: the task goes on on another user's pledge, or waits.
-- **The Admin's wake** fails, and the next round wakes the Admin on a pledge of its model if one has room.
+- **The Admin's session** fails, and a later round starts it again: on a pledge of its model, if its owner's login
+  met its limit and a pledge has room.
 - **A subagent** of `hire_agent` ends, and its report says your login met its limit.

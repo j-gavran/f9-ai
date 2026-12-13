@@ -8,8 +8,8 @@ import pytest
 
 from f9_ai.swarm import board as board_module
 from f9_ai.swarm import watched
-from f9_ai.swarm.board import SAMPLE_DAYS, Board, BoardError, counted, mentioned, plural
-from f9_ai.swarm.powers import ADMIN_ONLY, POWERS, Actor, Forbidden, PowersConfig
+from f9_ai.swarm.board import DROPPED, SAMPLE_DAYS, Board, BoardError, mentioned
+from f9_ai.swarm.powers import POWERS, Actor, Forbidden
 from f9_ai.swarm.watched import WatchedLock, WatchedRLock
 
 
@@ -70,19 +70,15 @@ def test_a_reentrant_watched_lock_logs_once_the_whole_hold_from_its_first_with_t
     assert re.search(r"waited 0\.0 s for the lock of the knowledge base and held it 0\.[2-9] s", caplog.text)
 
 
-def test_plurals_of_roles_and_counts():
-    words = ["worker", "deputy", "boss", "day", "inspector", "match"]
-    assert [plural(word) for word in words] == ["workers", "deputies", "bosses", "days", "inspectors", "matches"]
-    assert (counted(1, "deputy"), counted(5, "deputy"), counted(0, "item")) == ("1 deputy", "5 deputies", "0 items")
-
-
 def test_actors_are_found_by_their_token(board):
-    token = board.add_actor("worker-1", "member", role="worker", model="m")
+    token = board.add_actor("worker-1", "agent", model="m")
     assert board.actor_by_token(token)["name"] == "worker-1"
     assert board.actor_by_token("nope") is None
     with pytest.raises(BoardError, match="already exists"):
-        board.add_actor("worker-1", "member")
-    expired = board.add_actor("worker-2", "member", expires=time.time() - 1)
+        board.add_actor("worker-1", "agent")
+    with pytest.raises(BoardError, match="rank is one of admin, agent, user, guest, viewer, not member"):
+        board.add_actor("worker-3", "member")  # the swarms of roles' ranks are gone
+    expired = board.add_actor("worker-2", "agent", expires=time.time() - 1)
     assert board.actor_by_token(expired) is None
 
 
@@ -120,16 +116,15 @@ def test_the_admin_may_post_more(tmp_path):
 
 
 def test_the_website_hears_of_a_change_at_once_and_of_progress_alone_at_most_every_progress_seconds(board, monkeypatch):
-    board.add_actor("worker-1", "member")
-    task = board.add_task("admin", "Fix the loss")
+    board.add_actor("worker-1", "agent")
+    task = board.add_task("Fix the loss", "", "worker-1")
     other = board.scope("other")
-    other.add_task("admin", "Theirs")
+    other.add_task("Theirs", "", "worker-1")
     versions = (board.version, board.everywhere_version, other.version)
     board.update_task(task, heartbeat=time.time(), turns=3, tokens=900)
     board.record_usage("worker-1", "claude", "claude", input_tokens=10, usd=0.01, task=task)
     board.record_gpu("pc1", 2.0, True, None, 300.0)
     board.unseen("worker-1")  # what an agent has seen is never on the website
-    board.expire_statuses()  # nothing to expire: no row changes
     assert (board.version, board.everywhere_version, other.version) == versions  # progress alone, just after a change
     assert board.get_task(task)["turns"] == 3 and board.spend()["usd"] == 0.01  # kept all the same
     board.update_task(task, status="working")
@@ -141,24 +136,15 @@ def test_the_website_hears_of_a_change_at_once_and_of_progress_alone_at_most_eve
     assert board.version == versions[0] + 2 and other.version == versions[2]
 
 
-def test_a_locked_thread_takes_no_replies(board):
-    root = board.post("a", "question", "Why?")
-    board.update_post(root, locked=1)
-    with pytest.raises(BoardError, match="locked"):
-        board.post("b", "finding", "Because", reply_to=root)
-
-
-def test_threads_count_replies_reviews_and_citations(board):
+def test_threads_count_replies_and_citations(board):
     root = board.post("a", "conclusion", "Clamp the probabilities")
-    board.post("b", "review", "Checked the clamp", reply_to=root, review="endorse")
-    board.post("c", "review", "The test is missing", reply_to=root, review="challenge")
+    board.post("b", "finding", "Checked the clamp", reply_to=root)
+    board.post("c", "question", "Is a test missing?", reply_to=root)
     board.post("d", "finding", "Clamping fixed my run too", refs=[root])
     board.post("a", "finding", "Self-citation", refs=[root])  # the author's own citation does not count
-    board.post("e", "finding", "Hidden", reply_to=root)
-    board.update_post(6, state="hidden")
     thread = board.threads()[-1]
     assert thread["id"] == root
-    assert (thread["replies"], thread["endorsements"], thread["challenges"], thread["citations"]) == (2, 1, 1, 1)
+    assert (thread["replies"], thread["citations"]) == (2, 1)
     assert "body" not in thread and "evidence" not in thread  # a list shows titles; its thread shows the rest
     assert "evidence" in board.thread(root)[0]
 
@@ -166,43 +152,38 @@ def test_threads_count_replies_reviews_and_citations(board):
 def test_threads_of_one_type_and_how_many_threads_have_each_type(board):
     nan = board.post("a", "finding", "Loss is NaN", body="In epoch 3.")
     board.post("b", "conclusion", "Clamp the probabilities", topics=["nan"])
-    board.post("c", "finding", "Slow GPU", subforum="gpu", topics=["nan"])
-    board.post("b", "review", "Checked", reply_to=nan, review="endorse")  # a reply starts no thread
+    board.post("c", "finding", "Slow GPU", topics=["gpu"])
+    board.post("b", "finding", "Checked", reply_to=nan)  # a reply starts no thread
     board.scope("other").post("d", "finding", "Theirs", topics=["nan"])
     assert list(board.thread_types().items()) == [("finding", 2), ("conclusion", 1)]  # the most first
-    assert board.thread_types(subforum="gpu") == {"finding": 1}
-    assert board.thread_types(topic="nan") == {"conclusion": 1, "finding": 1}
-    assert board.thread_types(topic="nan", everywhere=True) == {"finding": 2, "conclusion": 1}
+    assert board.thread_types(topic="nan") == {"conclusion": 1}
+    assert board.thread_types(topic="nan", everywhere=True) == {"finding": 1, "conclusion": 1}
     assert [thread["title"] for thread in board.threads(kind="finding")] == ["Loss is NaN", "Slow GPU"]  # latest active
-    assert [thread["title"] for thread in board.threads(kind="finding", subforum="gpu")] == ["Slow GPU"]
     assert all("body" not in thread for thread in board.threads())  # a list shows their titles
 
 
-def test_threads_count_each_citing_agent_once_of_any_post_of_the_thread_and_any_subforum(board):
+def test_threads_count_each_citing_agent_once_of_any_post_of_the_thread(board):
     mine, other = board.scope("mine"), board.scope("other")
     root = mine.post("a", "conclusion", "Clamp the probabilities")
-    reply = mine.post("b", "review", "Checked", reply_to=root, review="endorse")
-    mine.post("c", "finding", "Built on the review", refs=[reply])  # a reply of the thread counts for it
+    reply = mine.post("b", "finding", "Checked", reply_to=root)
+    mine.post("c", "finding", "Built on the check", refs=[reply])  # a reply of the thread counts for it
     mine.post("d", "finding", "Clamping fixed my run too", refs=[root, reply])  # once an agent
-    theirs = other.post("e", "finding", "Ours too", refs=[f"f/mine/{root}"])  # of any subforum
+    with pytest.raises(BoardError, match="no post: name one as #12, of your subforum"):
+        other.post("e", "finding", "Ours too", refs=[f"f/mine/{root}"])  # a swarm cites its own board alone
+    theirs = other.post("e", "finding", "Ours too")
     for author in ("f", "g", "f"):
         other.post(author, "finding", "Note", refs=[theirs])  # their #1 shares no count with our #1
-    assert theirs == root and {thread["id"]: thread["citations"] for thread in mine.threads()}[root] == 3
+    assert theirs == root and {thread["id"]: thread["citations"] for thread in mine.threads()}[root] == 2
     assert {thread["id"]: thread["citations"] for thread in other.threads()}[theirs] == 2
     question = mine.post("b", "question", "And the scheduler?")
     assert mine.threads()[0]["id"] == question  # the latest active first
-    mine.update_post(root, pinned=1)
-    assert [thread["id"] for thread in mine.threads(limit=2)] == [root, question]  # the pinned before them
-    assert mine.threads(limit=1)[0]["citations"] == 3  # counted for the threads it returns
     assert {thread["forum"] for thread in mine.threads(everywhere=True)} == {"mine", "other"}
-    assert [thread["id"] for thread in mine.threads(limit=1, everywhere=True)] == [question]  # a pin is its subforum's
+    assert [thread["id"] for thread in mine.threads(limit=1, everywhere=True)] == [question]
 
 
-def test_search_matches_word_prefixes_in_visible_posts(board):
+def test_search_matches_word_prefixes(board):
     board.post("a", "finding", "Focal loss underflows", body="log(0) when p is tiny")
     board.post("a", "finding", "Unrelated", body="nothing here")
-    hidden = board.post("a", "finding", "Focal again")
-    board.update_post(hidden, state="hidden")
     assert [post["id"] for post in board.search("focal")] == [1]
     assert [post["id"] for post in board.search("underflow")] == [1]
     assert board.search("tiny") and not board.search("absent")
@@ -227,65 +208,53 @@ def test_a_search_matches_its_words_once_and_finds_each_post_by_its_key(board, m
 
 
 def test_tasks_messages_events_and_inbox(board):
-    task = board.add_task("admin", "Find the NaN", role="worker", priority=1)
-    assert board.get_task(task)["status"] == "open"
-    board.update_task(task, status="working", assignee="worker-1")
+    task = board.add_task("Find the NaN", "It shows in epoch 3.", "worker-1")
+    assert (board.get_task(task)["status"], board.get_task(task)["assignee"]) == ("assigned", "worker-1")
+    with pytest.raises(BoardError, match="needs a title"):
+        board.add_task("  ", "", "worker-1")
+    board.update_task(task, status="working")
     assert board.tasks("working")[0]["assignee"] == "worker-1"
     with pytest.raises(BoardError, match="not one of"):
         board.update_task(task, status="lost")
-    with pytest.raises(BoardError, match="Priority 5"):
-        board.add_task("admin", "x", priority=5)
+    with pytest.raises(BoardError, match="Only attempts"):
+        board.update_task(task, assignee="worker-2")  # a task is its agent's for good
     board.message("worker-1", "worker-2", "Can you check the clamp?")
     board.message("admin", "all", "Focus on the loss.")
     assert len(board.messages("worker-2")) == 2  # its own and the one to all
     with pytest.raises(BoardError, match="needs a reason"):
         board.log("accept", "admin", "worker-1", " ")
-    board.log("accept", "admin", "worker-1", "Verified by test", delta=3, post=1)
-    assert board.events("worker-1")[0]["delta"] == 3
-    item = board.raise_item("admin", "blocker", "worker-1 is stuck", stakes=3, post=1)
-    board.raise_item("admin", "question", "low", stakes=1)
-    assert [entry["id"] for entry in board.inbox("admin")] == [item, item + 1]
+    board.log("accept", "admin", "worker-1", "Verified by test", post=1)
+    assert board.events("worker-1")[0]["post"] == 1
+    item = board.raise_item("blocker", "worker-1 is stuck", post=1)
+    board.raise_item("question", "Which loss?", agent="worker-1")
+    assert [entry["id"] for entry in board.inbox()] == [item, item + 1]
     board.resolve_post(1, "handled")
-    assert [entry["id"] for entry in board.inbox("admin")] == [item + 1]
+    assert [entry["id"] for entry in board.inbox()] == [item + 1]
+    assert [entry["id"] for entry in board.inbox(resolved=True)] == [item]
 
 
-def test_the_task_list_a_round_reads_again_and_again_is_read_anew_after_any_write(board):
-    first = board.add_task("admin", "Find the NaN", role="worker")
+def test_the_task_list_the_hub_reads_again_and_again_is_read_anew_after_any_write(board):
+    first = board.add_task("Find the NaN", "", "worker-1")
     assert [task["title"] for task in board.tasks()] == ["Find the NaN"]
     listed = board.tasks()
     listed[0]["title"] = "changed by a reader"
     listed.append({"id": 0})
     assert [task["title"] for task in board.tasks()] == ["Find the NaN"]  # each read is a copy of its own
-    board.update_task(first, status="working", assignee="worker-1")
-    assert board.tasks()[0]["assignee"] == "worker-1"  # the same read again, anew after the write
-    assert board.tasks("working")[0]["assignee"] == "worker-1" and board.tasks("open") == []
-    assert board.busy_times().keys() == {"worker-1"}
+    board.update_task(first, status="working")
+    assert board.tasks()[0]["status"] == "working"  # the same read again, anew after the write
+    assert board.tasks("working")[0]["assignee"] == "worker-1" and board.tasks("assigned") == []
     board.update_task(first, calls=["read_file({})"] * 5)
     assert "calls" not in board.tasks()[0] and board.get_task(first)["calls"] == ["read_file({})"] * 5
     with board._write() as db:  # any write, as a test or a migration makes it
         db.execute("UPDATE tasks SET title = 'Find the batch' WHERE id = ? AND forum = ?", (first, board.forum))
     assert [task["title"] for task in board.tasks()] == ["Find the batch"]
     assert [actor["name"] for actor in board.actors()] == []
-    board.add_actor("worker-2", "member", role="worker")
+    board.add_actor("worker-2", "agent")
     assert [actor["name"] for actor in board.actors()] == ["worker-2"]
     other = board.scope("other")  # another subforum, on the same connection and its kept reads
-    other.add_task("admin", "Elsewhere", role="worker")
+    other.add_task("Elsewhere", "", "worker-3")
     assert [task["title"] for task in other.tasks()] == ["Elsewhere"]
     assert [task["title"] for task in board.tasks()] == ["Find the batch"]
-
-
-def test_the_dashboard_finds_each_input_and_result_by_its_key_not_among_every_task_and_post(board, monkeypatch):
-    plans = []
-    one = board._one
-
-    def explained(query, *args):
-        plans.append(" | ".join(str(row["detail"]) for row in board._all(f"EXPLAIN QUERY PLAN {query}", *args)))
-        return one(query, *args)
-
-    monkeypatch.setattr(board, "_one", explained)
-    board.teamwork()
-    assert "SEARCH d USING INDEX sqlite_autoindex_tasks_1 (forum=? AND id=?)" in plans[3]  # 4 s for 2200 tasks
-    assert "SEARCH a EXISTS USING INDEX sqlite_autoindex_posts_1 (forum=? AND id=?)" in plans[2]
 
 
 def test_a_board_made_before_a_column_gets_it_when_it_opens(tmp_path):
@@ -294,7 +263,7 @@ def test_a_board_made_before_a_column_gets_it_when_it_opens(tmp_path):
     with sqlite3.connect(path) as db:
         db.execute("ALTER TABLE tasks DROP COLUMN failures")  # as on a board made before it
     board = Board(path)
-    task = board.add_task("admin", "Find the NaN")
+    task = board.add_task("Find the NaN", "", "worker-1")
     board.update_task(task, failures=1)
     assert board.get_task(task)["failures"] == 1
     board.close()
@@ -306,7 +275,7 @@ def test_a_board_made_before_a_column_was_taken_out_goes_without_it_when_it_open
     with sqlite3.connect(path) as db:
         db.execute("ALTER TABLE tasks ADD COLUMN merge TEXT NOT NULL DEFAULT ''")  # what its owner said they merged
         db.execute(
-            "INSERT INTO tasks (forum, id, title, created_by, created, updated) VALUES ('', 1, 'Fix it', 'admin', 0, 0)"
+            "INSERT INTO tasks (forum, id, title, assignee, created, updated) VALUES ('', 1, 'Fix it', 'worker-1', 0, 0)"
         )
     board = Board(path)
     assert "merge" not in board.get_task(1)  # its tasks keep the rest
@@ -328,6 +297,31 @@ def test_a_board_made_before_the_audits_were_taken_out_goes_without_them_when_it
     board.close()
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT 1 FROM sqlite_master WHERE name = 'audits'").fetchone() is None
+
+
+def test_a_board_of_the_swarms_of_roles_goes_without_their_columns_tables_and_ranks_when_it_opens(tmp_path):
+    path = tmp_path / "swarm.db"
+    Board(path).close()
+    with sqlite3.connect(path) as db:  # as a board of before: every column of theirs, their votes and a lead
+        for table, column in DROPPED:
+            if column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN "{column}" TEXT')
+        db.execute("CREATE TABLE votes (forum TEXT, post INTEGER, voter TEXT, value INTEGER, created REAL)")
+        db.execute("INSERT INTO actors (forum, name, rank, token, created) VALUES ('f', 'lead-1', 'lead', 't', 0)")
+        for number, status in enumerate(("open", "review", "proposed", "done", "failed"), 1):
+            db.execute(
+                "INSERT INTO tasks (forum, id, title, status, created, updated) VALUES ('f', ?, 'T', ?, 0, 0)",
+                (number, status),
+            )
+    board = Board(path)
+    old = board.scope("f")
+    assert old.actor("lead-1")["rank"] == "agent"  # an agent like any other
+    assert [task["status"] for task in old.tasks()] == ["cancelled", "cancelled", "cancelled", "done", "failed"]
+    board.close()
+    with sqlite3.connect(path) as db:
+        for table, column in DROPPED:
+            assert column not in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}, (table, column)
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name = 'votes'").fetchone() is None
 
 
 def test_every_write_bumps_the_version(board):
@@ -358,7 +352,7 @@ def test_the_subforums_settings_task_counts_and_spend_are_read_for_all_at_once(b
     board.scope("~ann").record_usage("ann", "opus", "claude", usd=5.0)  # outside the boards: no subforum
     board.set_swarm_setting("owner", "nobody")  # of the whole board: no subforum either
     for title in ("a", "b", "c"):
-        first.add_task("admin", title)
+        first.add_task(title, "", "worker-1")
     first.update_task(2, status="done")
     first.record_usage("admin", "opus", "admin", input_tokens=4000, usd=0.12)
     first.record_usage("worker-1", "opus", "claude", output_tokens=10, usd=0.03)
@@ -368,104 +362,29 @@ def test_the_subforums_settings_task_counts_and_spend_are_read_for_all_at_once(b
         "first": {"owner": "ann", "status": "running"},
         "second": {"owner": "bob"},  # what it has
     }
-    assert first.task_counts() == {"open": 2, "done": 1} and second.task_counts() == {}
+    assert first.task_counts() == {"assigned": 2, "done": 1} and second.task_counts() == {}
     spent = board.spent_by_forum()
     assert spent["first"] == {"usd": 0.15, "gpu_hours": 0.5}
     assert (first.spend()["usd"], first.spend()["gpu_hours"]) == (0.15, 0.5)  # as spend totals them
     assert "second" not in spent and spent["~ann"]["usd"] == 5.0  # the subforums that spent, and each user's own use
 
 
-def test_ranks_have_their_powers_and_the_admin_has_all():
-    powers = PowersConfig()
-    assert powers.allows(Actor("worker-1", "member"), "post")
-    assert not powers.allows(Actor("worker-1", "member"), "assign")
-    assert powers.allows(Actor("dispatcher", "staff"), "assign")
-    assert not powers.allows(Actor("dispatcher", "staff"), "hear_appeal")
-    assert not powers.allows(Actor("you", "viewer"), "post")
-    for power in POWERS | ADMIN_ONLY:
-        assert powers.allows(Actor("admin", "admin"), power)
-    with pytest.raises(Forbidden, match=r"moderator \(staff\) may not accept"):
-        powers.check(Actor("moderator", "staff"), "accept")
-
-
-def test_the_config_cannot_give_away_the_admins_powers():
-    with pytest.raises(ValueError, match="only the Admin has"):
-        PowersConfig(staff=["post", "accept"])
-    with pytest.raises(ValueError, match="not a power"):
-        PowersConfig(member=["fly"])
+def test_each_rank_has_its_powers_and_the_admin_has_all():
+    agent, owner = Actor("worker-1", "agent"), Actor("ann", "user")
+    assert agent.may("report") and agent.may("message") and not agent.may("goal")
+    assert owner.may("caps") and owner.may("stop") and not owner.may("report")
+    assert Actor("bob", "guest").may("message") and not Actor("bob", "guest").may("post")
+    assert not Actor("you", "viewer").may("post")
+    for power in set().union(*POWERS.values()):
+        assert Actor("admin", "admin").may(power)
+    with pytest.raises(Forbidden, match=r"worker-1 \(agent\) may not stop"):
+        agent.check("stop")
 
 
 def test_mentions_are_names_after_an_at_and_never_an_email():
     text = "@worker-1, @worker-10 and @admin: which loss? Mail jan@ijs.si, or @@nobody; (@scribe-1)."
     assert mentioned(text) == {"worker-1", "worker-10", "admin", "scribe-1"}
     assert mentioned("Ask @deep_inspector-2.") == {"deep_inspector-2"} and mentioned("no tags here") == set()
-
-
-OLD_TABLES = """
-CREATE TABLE posts (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '', thread INTEGER, parent INTEGER, refs TEXT NOT NULL DEFAULT '[]',
-    disputes TEXT NOT NULL DEFAULT '[]', task INTEGER, subforum TEXT NOT NULL DEFAULT '',
-    state TEXT NOT NULL DEFAULT 'visible', verdict TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '',
-    pinned INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
-    summary TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]'
-);
-CREATE INDEX posts_thread ON posts(thread);
-CREATE INDEX posts_forum ON posts(forum, id);
-CREATE VIRTUAL TABLE posts_fts USING fts5(title, body, topics, content='posts', content_rowid='id');
-CREATE TRIGGER posts_ai AFTER INSERT ON posts BEGIN
-    INSERT INTO posts_fts(rowid, title, body, topics) VALUES (new.id, new.title, new.body, new.topics);
-END;
-CREATE TABLE votes (
-    forum TEXT NOT NULL DEFAULT '', post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
-    PRIMARY KEY (post, voter)
-);
-CREATE TABLE tasks (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', assignee TEXT,
-    created_by TEXT NOT NULL, parent INTEGER, subforum TEXT NOT NULL DEFAULT '', run TEXT, result INTEGER,
-    created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
-    model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
-    tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
-    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
-    closes TEXT NOT NULL DEFAULT '[]'
-);
-CREATE INDEX tasks_forum ON tasks(forum, status);
-"""
-
-
-def test_a_board_from_before_keeps_the_numbers_of_its_posts_and_tasks_and_numbers_the_new_ones_per_subforum(tmp_path):
-    path = tmp_path / "board.db"
-    db = sqlite3.connect(path)
-    db.executescript(OLD_TABLES)
-    rows = [(1, "a", "The loss is NaN", 1, None, "[]"), (2, "b", "The loader is slow", 2, None, "[5]"),
-            (5, "a", "In epoch 3?", 1, 1, "[]")]  # fmt: skip  # 3 and 4 deleted with their subforum
-    for number, forum, title, thread, parent, refs in rows:
-        db.execute(
-            "INSERT INTO posts (id, forum, author, type, title, thread, parent, refs, created) VALUES (?, ?, 'w', 'finding', ?, ?, ?, ?, 1)",
-            (number, forum, title, thread, parent, refs),
-        )
-    db.execute("INSERT INTO votes (forum, post, voter, value, created) VALUES ('b', 2, 'w2', 1, 1)")
-    for number, forum in ((1, "a"), (2, "b"), (3, "b")):
-        db.execute(
-            "INSERT INTO tasks (id, forum, title, created_by, created, updated) VALUES (?, ?, 'T', 'admin', 1, 1)",
-            (number, forum),
-        )
-    db.commit()
-    db.close()
-    board = Board(path, 100, 1500)
-    a, b = board.scope("a"), board.scope("b")
-    assert [(post["id"], post["key"]) for post in reversed(a.latest_posts())] == [(1, 1), (5, 5)]  # as they were
-    assert b.get_post(2)["elsewhere"] == ["f/a/5"]  # what it cites, by its number of before
-    assert [post["id"] for post in a.thread(1)] == [1, 5] and [post["id"] for post in a.search("loss")] == [1]
-    assert b.votes_on(2) == {"up": 1, "down": 0} and [task["id"] for task in b.tasks()] == [2, 3]
-    assert a.post("w", "finding", "A new one") == 6 and b.post("w", "finding", "A new one") == 3  # on from there
-    assert board.scope("c").post("w", "finding", "The first of c") == 1 and board.scope("c").add_task("admin", "T") == 1
-    assert [post["id"] for post in a.search("new")] == [6]  # its words are found, as before
-    board.close()
-    again = Board(path, 100, 1500)  # once moved, it stays
-    assert [post["id"] for post in again.scope("a").latest_posts()] == [6, 5, 1]
-    again.close()
 
 
 def test_the_board_keeps_the_samples_of_the_pcs_and_the_models_for_90_days(tmp_path):

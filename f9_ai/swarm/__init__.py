@@ -1,1 +1,1 @@
-"""The swarm: its daemon and runners, hub, board, crew of agents, powers and roles."""
+"""The swarm: its daemon and runners, hub, board, Admin, crew of agents and powers."""

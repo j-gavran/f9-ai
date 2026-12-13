@@ -5,7 +5,7 @@ runs, and a change counts at once.
 
 It runs as you, with your Kerberos ticket, your Claude login and your CERN key:
 - the agents of tasks from any subforum, on the models you pledged and on the GPU pcs, which F9 pledges;
-- the Admin's wakes and the checks of your own subforums;
+- the Admin's sessions of your own subforums;
 - probes of the GPU pcs, when the daemon asks;
 - readings of what your Claude login used of its quota, while you pledge Claude: see `quota`.
 
@@ -80,7 +80,6 @@ from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
 from f9_ai.swarm.subagents import KEEP_SECONDS
 from f9_ai.swarm.translate import usage_of
 
-OUTPUT_CHARS = 200_000  # of a check's output, sent back
 RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
 # The longest path of a task's scratch, its TMPDIR: Claude Code's sandbox makes its sockets there, such as
 # claude-socks-<16 hex digits>.sock, and the path of a socket holds 107 characters at most.
@@ -256,7 +255,6 @@ class Runner:
         self.exits: dict[str, int] = {}
         self.results: dict[str, list[Any]] = {}
         self.probed: tuple[list[dict[str, Any]], list[str]] | None = None
-        self.shells: dict[str, LocalExecutor] = {}  # the shell commands that run, by job
         self.making: set[str] = set()  # the folders of new subforums it makes, by job
         self.runner = ""  # its token with the daemon
         self.proxy: Proxy | None = None
@@ -421,7 +419,7 @@ class Runner:
             report: dict[str, Any] = {"running": running, "exits": dict(self.exits), "results": dict(self.results)}
             if self.limits:
                 report["limits"] = dict(self.limits)
-            report["wait"] = BUSY_WAIT if running or self.shells or self.making else self.config.daemon.poll_seconds
+            report["wait"] = BUSY_WAIT if running or self.making else self.config.daemon.poll_seconds
             if self.probed is not None:
                 report["probe"], report["hosts"] = self.probed
         if time.time() - self._renewed > RENEW_SECONDS:
@@ -517,11 +515,6 @@ class Runner:
                     self.executor.kill(key)
                 else:
                     self.executor.terminate(key)
-        elif kind == "run":
-            threading.Thread(target=self.shell, args=(job,), daemon=True, name=f"run-{job['id']}").start()
-        elif kind == "stop_runs":
-            for shell in list(self.shells.values()):
-                shell.stop_runs()
         elif kind == "folder":
             self.making.add(str(job["id"]))
             threading.Thread(target=self.folder, args=(job,), daemon=True, name=f"folder-{job['id']}").start()
@@ -713,8 +706,8 @@ class Runner:
         return self.scratch / name
 
     def start(self, job: dict[str, Any]) -> None:
-        """Start the process of a job: an agent's or a wake, with the API, a scratch of its own, and the sandbox
-        when its subforum is another user's, or one of yours that confines your agents too.
+        """Start the process of a job: an agent's or the Admin's session, with the API, a scratch of its own, and the
+        sandbox when its subforum is another user's, or one of yours that confines your agents too.
         """
         key = str(job["key"])
         env = {str(name): str(value) for name, value in (job.get("env") or {}).items()}
@@ -756,22 +749,9 @@ class Runner:
             else:
                 logger.info(f"{key} ended with code {code}")
 
-    def shell(self, job: dict[str, Any]) -> None:
-        """Run the shell command of a job, such as a check, and keep its result for the next poll."""
-        shell = LocalExecutor()
-        self.shells[job["id"]] = shell
-        try:
-            status, code, output = shell.run(str(job["command"]), Path(job["cwd"]), float(job["timeout"]))
-        except OSError as e:
-            status, code, output = "fail", None, f"The command did not start: {e}"
-        finally:
-            self.shells.pop(job["id"], None)
-        with self._lock:
-            self.results[job["id"]] = [status, code, output[-OUTPUT_CHARS:]]
-
     def embed(self, job: dict[str, Any]) -> None:
         """Embed the texts of a job with F9 AI's embedding model on the GPU pcs, and send the vectors back at once:
-        the board waits for them, for a search or a planner's new task.
+        the board waits for them, for a search.
         """
         try:
             texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
@@ -914,8 +894,6 @@ class Runner:
         for key in keys:
             if self.executor.wait(key, max(0.0, deadline - time.monotonic())) is None:
                 self.executor.kill(key)
-        for shell in list(self.shells.values()):
-            shell.stop_runs()
         if self.runner:
             with contextlib.suppress(HubError):
                 self.link.call("POST", "/runner/bye", self.runner, {}, timeout=10)
