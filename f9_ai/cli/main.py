@@ -75,8 +75,7 @@ RESULT_FIELDS = (
 OVERRIDES = ("max_turns", "max_tokens")  # flags that override the agent config
 # The subforum commands: they read a subforum, and talk to its Admin; a subforum opens and is steered on the website.
 SWARM_COMMANDS = {
-    "manual", "status", "board", "tasks", "agents", "roles", "skills", "diff", "read", "search", "leaderboard", "inbox",
-    "checks", "closures", "brief", "report", "talk",
+    "status", "board", "tasks", "agents", "diff", "read", "search", "inbox", "brief", "report", "talk",
 }  # fmt: skip
 
 
@@ -452,8 +451,6 @@ def main(argv: list[str] | None = None) -> int:
                 return commands.talk(args, config)
             if args.command == "board":
                 return commands.board(config)
-            if args.command == "manual":  # of a subforum: its skills and its version of the prompts
-                return commands.manual(commands.subforum_config(config, path, args.swarm))
             if args.command == "report" and args.swarm is None and not commands.has_current(config):
                 return commands.last_report(config)
             directory = commands.find_swarm(config, args.swarm)

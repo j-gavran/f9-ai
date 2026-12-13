@@ -17,7 +17,7 @@ FORUM_ACTIONS = {
     "pause": "pause a subforum: what runs finishes, and nothing new starts",
     "resume": "resume a paused subforum",
     "stop": "stop a subforum",
-    "wake": "wake the Admin of a subforum now",
+    "wake": "have the Admin of a subforum look now: its session stops waiting, or one starts",
     "delete": "delete a subforum for good: its board and its folder go, what it spent stays in the books",
 }
 
@@ -44,10 +44,10 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         "--wrap-up", type=float, metavar="PERCENT", help="the share of the time limit from which it wraps up"
     )
     caps.add_argument("--reason", required=True, help=REASON)
-    admin = actions.add_parser("admin", parents=[common], help="set the Admin of a subforum: its models and effort")
+    admin = actions.add_parser("admin", parents=[common], help="set the Admin of a subforum: its model and effort")
     admin.add_argument("forum")
-    admin.add_argument("models", nargs="+", help="any models agents run on, the routine one first")
-    admin.add_argument("--effort", default=None, help="its effort, such as high (default: each model's own)")
+    admin.add_argument("model", help="a Claude model, as the Admin is a Claude Code session")
+    admin.add_argument("--effort", default=None, help="its effort, such as high (default: the model's own)")
     admin.add_argument("--reason", required=True, help=REASON)
     alloc = actions.add_parser(
         "alloc",
@@ -131,12 +131,6 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="a model and its agents at once, 0 for none; a local model =slots for as many as its servers take",
     )
     budget.add_argument("--reason", required=True, help=REASON)
-    corpus = actions.add_parser(
-        "corpus", parents=[common], help="export the board as the corpus that the prompt optimization learns from"
-    )
-    corpus.add_argument("--since", default="", help="only the subforums made since this day, YYYY-MM-DD")
-    corpus.add_argument("--leave-out", default="", help="subforums to leave out, by name, separated by commas")
-    corpus.add_argument("--no-transcripts", action="store_true", help="without the transcripts of the runs")
 
 
 def _print(text: str) -> None:
@@ -168,20 +162,13 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
     if action == "status":
         status(link.call("GET", "/api/master", token))
         return 0
-    if action == "corpus":
-        since = time.mktime(time.strptime(args.since, "%Y-%m-%d")) if args.since else 0.0
-        payload = {"since": since, "leave_out": args.leave_out, "transcripts": not args.no_transcripts}
-        found = link.call("POST", "/api/optimize/corpus", token, payload)
-        _print(f"The corpus is in {found['path']}: {found['subforums']} subforums, {found['tasks']} tasks, "
-               f"{found['posts']} posts, {found['wakes']} wakes, {found['transcripts']} transcripts.")  # fmt: skip
-        return 0
     data: dict[str, Any] = {"reason": args.reason}
     if action in FORUM_ACTIONS:
         if action == "delete":
             data["confirm"] = args.forum  # typed on the command line
         answer = link.call("POST", f"/api/master/forums/{quote(args.forum)}/{action}", token, data)
         if action == "wake":
-            _print(f"The Admin of {args.forum} wakes at the next round.")
+            _print(f"The Admin of {args.forum} looks now: its session stops waiting, or one starts at the next round.")
         else:
             _print(f"Subforum {args.forum}: {answer.get('status') or 'deleted'}.")
     elif action == "caps":
@@ -190,11 +177,9 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         link.call("POST", f"/api/master/forums/{quote(args.forum)}/budget", token, data)
         _print(f"The caps of {args.forum} are set.")
     elif action == "admin":
-        data["admin"] = {"models": args.models, "effort": args.effort}
+        data["admin"] = {"model": args.model, "effort": args.effort}
         link.call("POST", f"/api/master/forums/{quote(args.forum)}/crew", token, data)
-        _print(
-            f"The Admin of {args.forum} wakes on {', '.join(args.models)}{f' at effort {args.effort}' if args.effort else ''}."
-        )
+        _print(f"The Admin of {args.forum} runs on {args.model}{f' at effort {args.effort}' if args.effort else ''}.")
     elif action == "alloc":
         kind = args.alloc_command
         if kind == "weight":

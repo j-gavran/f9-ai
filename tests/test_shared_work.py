@@ -4,8 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_crew import ROLES, add_task, end_processes, make_swarm
-from test_teamwork import Direct
+from test_crew import ADMIN, Direct, end_processes, make_swarm, start
 
 from f9_ai.agents.model import Reply, ToolCall
 from f9_ai.agents.runs import Run
@@ -31,9 +30,10 @@ def git(repo, *args):
 
 @pytest.fixture
 def team(config_file, tmp_path, monkeypatch):
-    """Return a hub whose workers change files in a git repository, its working directory."""
-    roles = {**ROLES, "worker": {"mode": "write", "task_tokens": 100_000, "task_minutes": 30, "max_turns": 4}}
-    hub = make_swarm(config_file, tmp_path, monkeypatch, roles, {"worker": ("m", 2), "reviewer": ("small", 1)})
+    """Return a hub whose agents change files in a git repository, its working directory."""
+    crew = {"admin": {"model": "claude"}, "models": [{"model": "m", "agents": 2}]}
+    limits = {"agent_mode": "write", "agent_tokens": 100_000, "agent_minutes": 30, "agent_turns": 4}
+    hub = make_swarm(config_file, tmp_path, monkeypatch, crew, swarm=limits)
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q")
@@ -66,7 +66,7 @@ def work(hub, monkeypatch, task, *replies):
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
     monkeypatch.setattr(member, "connect", lambda *args: Script(*replies))
-    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "agent")), task, "m") == 0
     end_processes()  # the member ends after its work
     return agent
 
@@ -74,7 +74,7 @@ def work(hub, monkeypatch, task, *replies):
 def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, capsys):
     hub = team
     repo = Path(hub.board.get("workdir"))
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     agent = work(
         hub, monkeypatch, task,
         call("write_file", path="calc.py", content="x = 2\n"),
@@ -83,7 +83,7 @@ def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, cap
         call("post", type="finding", title="More after the report", body="The task is over."),
     )  # fmt: skip
     assert [post["title"] for post in hub.board.posts_by(agent)] == ["x is two", "x was 1 in calc.py"]  # no more
-    answer = hub.crew.heartbeat(Actor(agent, "member"), {"task": task, "attempt": 1})
+    answer = hub.crew.heartbeat(Actor(agent, "agent"), {"task": task, "attempt": 1})
     assert (answer["stop"], answer["cancelled"]) == ("Your report is in: your task is over.", True)
     branch = f"swarm/{hub.directory.name}/t{task}-{agent}"
     finding = hub.board.posts_by(agent)[1]
@@ -96,31 +96,29 @@ def test_a_post_shares_the_work_so_far_on_the_task_branch(team, monkeypatch, cap
     # Nothing changed after the post: the report still names the commit of the work.
     conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
     assert conclusion["body"].endswith(f"Changes: commit {head} on branch {branch}, see them with `f9-ai diff {task}`.")
-    hub.board.update_task(task, assignee="worker-9")  # as after a retry: the branch keeps the first agent's name
-    assert show_diff(Direct(hub, Actor("admin", "admin")), hub.directory, task) == 0
+    assert show_diff(Direct(hub, ADMIN), hub.directory, task) == 0
     assert "+x = 2" in capsys.readouterr().out
 
 
 def test_unfinished_work_opens_again_and_the_next_run_goes_on_from_it_up_to_max_runs(team, monkeypatch):
     hub = team
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     looking = [call("list_dir") for _ in range(4)]
     agent = work(hub, monkeypatch, task, *looking, Reply(content="Half done: x is next.", prompt_tokens=10))
     found = hub.board.get_task(task)
-    assert (found["status"], found["assignee"]) == ("open", None)  # its turns ran out on the first attempt
+    assert (found["status"], found["assignee"]) == ("assigned", agent)  # its turns ran out on its first run
     unfinished = hub.board.get_post(found["result"])
     title = "Unfinished, its next run goes on: Half done: x is next."
     assert (unfinished["type"], unfinished["title"], unfinished["author"]) == ("finding", title, agent)
-    assert [item for item in hub.board.inbox("admin") if item["kind"] == "blocker"] == []  # nothing for the Admin
-    hub.crew.schedule()
-    second = hub.board.get_task(task)["assignee"]
-    digest = hub.crew.digest(Actor(second, "member"), task)
-    assert "An earlier attempt at your task posted these" in digest
+    assert hub.board.inbox() == []  # nothing for the Admin
+    assert hub.crew.schedule() == [task]  # its agent goes on with it
+    digest = hub.crew.digest(Actor(agent, "agent"), task)
+    assert "An earlier run of your task posted these" in digest
     assert f"#{unfinished['id']} [finding] {title} (by {agent})" in digest
     # On its last run, of max_runs, unfinished work fails: the third, after the one given up above.
     hub.settings.max_runs = 3
-    hub.board.update_task(task, status="open", assignee=None)
-    hub.board.set_task(second, None)
+    hub.board.update_task(task, status="assigned")
+    hub.board.set_task(agent, None)
     end_processes()  # the second run's, given up above
     work(hub, monkeypatch, task, *looking, Reply(content="Still not done.", prompt_tokens=10))
     found = hub.board.get_task(task)
@@ -134,49 +132,21 @@ def test_an_agent_hears_of_the_scratch_directory_its_runner_gave_it(team, monkey
     monkeypatch.setenv("TMPDIR", str(local))
     heard = []
     preamble = member.preamble
-    monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((args[4], kw)) or preamble(*args, **kw))
+    monkeypatch.setattr(member, "preamble", lambda *args, **kw: heard.append((args[5], kw)) or preamble(*args, **kw))
     monkeypatch.setattr(team.config.swarm, "knowledge_dir", str(tmp_path))  # a swarm with a knowledge base
     indico = SimpleNamespace(specs=INDICO_SPECS)  # the owner of the subforum added an Indico token
     cds = SimpleNamespace(specs=CDS_SPECS)  # and their CERN login
     monkeypatch.setattr(member, "relayed", lambda client: (None, indico, None, cds))
-    task = add_task(team, "Make x two")
+    task = start(team, "Make x two")
     work(team, monkeypatch, task, call("report", outcome="done", title="x is two", body="Nothing changed."))
-    said = {
-        "knowledge": True, "code": False, "indico": list(INDICO_SPECS), "gitlab": [], "cds": list(CDS_SPECS),
-        "freehand": False,
-    }  # fmt: skip
+    said = {"knowledge": True, "code": False, "indico": list(INDICO_SPECS), "gitlab": [], "cds": list(CDS_SPECS)}
     assert heard == [(local, said)]  # and that it has a knowledge base, Indico and CDS: a rule says so of each
-
-
-def test_a_review_reads_the_work_in_a_checkout_of_its_own(team, monkeypatch):
-    hub = team
-    repo = Path(hub.board.get("workdir"))
-    task = add_task(hub, "Make x two")
-    report = call("report", outcome="done", title="x is two", body="calc.py sets x = 2.")
-    agent = work(hub, monkeypatch, task, call("write_file", path="calc.py", content="x = 2\n"), report)
-    conclusion = hub.board.get_task(task)["result"]
-    tree, _ = worktree(repo, hub.directory, hub.board.get_task(task), agent) or (None, None)
-    assert tree == tree_of(hub.directory, hub.board.get_task(task)) and tree.is_dir()  # as while its process ends
-    hub.crew.schedule()
-    reviews = [found for found in hub.board.tasks() if found["kind"] == "review" and found["post"] == conclusion]
-    review = (
-        reviews[0]
-        if reviews
-        else hub.board.get_task(
-            hub.board.add_task("hub", f"Review #{conclusion}", role="reviewer", kind="review", post=conclusion)
-        )
-    )
-    spec = hub.crew.spec_of("reviewer-1")
-    client = Direct(hub, Actor("reviewer-1", "member"))
-    path, _, _, _, temporary = member.workplace(client, hub.directory, review, "reviewer-1", spec)
-    assert path == temporary == hub.directory / "worktrees" / f"r{review['id']}"  # never the work's worktree
-    assert (path / "calc.py").read_text() == "x = 2\n"
 
 
 def test_a_worktree_that_is_a_plain_directory_now_is_made_again_from_its_branch(team, monkeypatch):
     hub = team
     repo = Path(hub.board.get("workdir"))
-    task = hub.board.get_task(add_task(hub, "Make x two"))
+    task = hub.board.get_task(start(hub, "Make x two"))
     path, branch = worktree(repo, hub.directory, task, "worker-1") or (None, None)
     (path / "calc.py").write_text("x = 2\n")
     commit(path, task, "worker-1")
@@ -193,7 +163,7 @@ def test_a_worktree_that_is_a_plain_directory_now_is_made_again_from_its_branch(
 def test_a_commit_leaves_out_the_empty_files_that_claude_codes_sandbox_made(team):
     hub = team
     repo = Path(hub.board.get("workdir"))
-    task = hub.board.get_task(add_task(hub, "Make x two"))
+    task = hub.board.get_task(start(hub, "Make x two"))
     path, _ = worktree(repo, hub.directory, task, "worker-1") or (None, None)
     for name in GUARDED:
         (path / name).touch()  # as the sandbox makes them, to mount over
@@ -204,7 +174,7 @@ def test_a_commit_leaves_out_the_empty_files_that_claude_codes_sandbox_made(team
     assert commit(path, task, "worker-1") is not None
     kept = git(path, "ls-tree", "-r", "--name-only", "HEAD").split()
     assert sorted(kept) == ["calc.py", "pkg/__init__.py", "pkg/package.json"]
-    task2 = hub.board.get_task(add_task(hub, "Look only"))
+    task2 = hub.board.get_task(start(hub, "Look only"))
     path2, _ = worktree(repo, hub.directory, task2, "worker-2") or (None, None)
     (path2 / ".env").touch()
     assert commit(path2, task2, "worker-2") is None  # nothing but what the sandbox made: no work to commit
@@ -217,7 +187,7 @@ def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
         script = repo / ".git" / "hooks" / hook
         script.write_text("#!/bin/sh\necho 'pre-commit not found' >&2\nexit 1\n")
         script.chmod(0o755)
-    task = hub.board.get_task(add_task(hub, "Make x two"))
+    task = hub.board.get_task(start(hub, "Make x two"))
     path, branch = worktree(repo, hub.directory, task, "worker-1") or (None, None)
     (path / "calc.py").write_text("x = 2\n")
     assert commit(path, task, "worker-1") is not None  # the hub's check holds the work to the rules instead
@@ -228,84 +198,59 @@ def test_the_swarm_commits_and_merges_past_the_hooks_of_the_repository(team):
 
 def test_the_report_goes_in_when_the_turns_run_out(team, monkeypatch):
     hub = team
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     looking = [call("list_dir") for _ in range(4)]
     report = call("report", outcome="done", title="x is two", body="Checked calc.py.")
     work(hub, monkeypatch, task, *looking, report, Reply(content="Reported.", prompt_tokens=10))
     found = hub.board.get_task(task)
-    assert found["status"] == "review"  # the report of the model, not one made from its last reply
+    assert found["status"] == "done"  # the report of the model, not one made from its last reply
     assert hub.board.get_post(found["result"])["title"] == "x is two"
 
 
-def test_a_second_opinion_without_a_verdict_flags_the_conclusion(team, monkeypatch):
-    hub = team
-    conclusion = hub.board.post("worker-2", "conclusion", "x is two", "calc.py sets it.")
-    task = hub.board.add_task(
-        "hub", f"Second opinion on #{conclusion}", role="reviewer", kind="opinion", post=conclusion
-    )
-    hub.crew.schedule()
-    agent = hub.board.get_task(task)["assignee"]
-    asked = hub.board.message("worker-1", agent, "Which file did you read?")
-    monkeypatch.setattr(member, "connect", lambda *args: Script(Reply(content="I cannot tell.", prompt_tokens=10)))
-    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "small") == 0
-    review = hub.board.get_post(hub.board.get_task(task)["result"])
-    assert (review["review"], review["title"]) == ("flag", "No verdict: I cannot tell.")  # made for it all the same
-    assert [message["id"] for message in hub.crew.unanswered(agent)] == [asked]  # for its next task
-
-
-def test_the_digest_lists_the_work_that_waits_for_a_decision(team):
+def test_the_digest_lists_the_latest_results_of_the_others_with_the_admins_verdict(team):
     hub = team
     waiting = hub.board.post("worker-2", "conclusion", "x is two", "Changes: commit abc on branch swarm/s/t1-w")
-    accepted = hub.board.post("worker-2", "conclusion", "y is three")
-    hub.board.update_post(accepted, verdict="accepted")
-    task = add_task(hub, "Make x two")
+    rejected = hub.board.post("worker-2", "conclusion", "y is three")
+    hub.board.set_verdict(rejected, "rejected")
+    task = start(hub, "Make x two")
     hub.crew.schedule()
-    digest = hub.crew.digest(Actor(hub.board.get_task(task)["assignee"], "member"), task)
-    done = digest.split("Waiting for a review or a decision")[1].split("Under way")[0]
-    assert f"#{waiting} x is two (worker-2, in review)" in done and "y is three" not in done
+    digest = hub.crew.digest(Actor(hub.board.get_task(task)["assignee"], "agent"), task)
+    latest = digest.split("The latest results of the swarm; do not repeat one the Admin rejected:")[1]
+    assert f"#{waiting} [conclusion] x is two (by worker-2)" in latest
+    assert f"#{rejected} [conclusion, rejected] y is three (by worker-2)" in latest
 
 
-def test_the_closing_beat_after_a_report_that_opened_the_task_again_leaves_the_next_attempt_alone(team):
+def test_the_closing_beat_after_a_report_that_opened_the_task_again_leaves_the_next_run_alone(team):
     hub = team
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     hub.crew.schedule()
-    first = Actor(hub.board.get_task(task)["assignee"], "member")
+    first = Actor(hub.board.get_task(task)["assignee"], "agent")
     beat = {"task": task, "attempt": 1, "model": "m", "run": "r1", "turns": 3, "prompt_tokens": 100}
     hub.crew.heartbeat(first, beat)
-    blocked = {"task": task, "outcome": "blocked", "title": "Half done", "body": "x is next."}
-    hub.crew.report(first, blocked, hub.post)
-    hub.crew.schedule()
-    assert hub.board.get_task(task)["attempts"] == 1  # the first attempt's process still ends: nothing starts yet
+    stopped = {"task": task, "outcome": "blocked", "stopped": True, "title": "Half done", "body": "x is next."}
+    hub.crew.report(first, stopped, hub.post)
+    assert hub.crew.schedule() == []  # the first run's process still ends: nothing starts yet
     answer = hub.crew.heartbeat(first, {**beat, "turns": 4, "prompt_tokens": 150})  # its closing beat
-    assert answer == {"messages": [], "stop": None, "cancelled": False}
+    assert (answer["stop"], answer["cancelled"]) == ("Your report is in: your task is over.", True)
     end_processes()
-    hub.crew.schedule()  # the next attempt starts, maybe with the same agent
-    assert hub.board.get_task(task)["attempts"] == 2
-    assert hub.board.get_task(task)["turns"] == 0  # the next attempt's
-    assert hub.board.spend()["by_tier"][0]["input_tokens"] == 150  # each token once
+    assert hub.crew.schedule() == [task]  # the next run starts
+    assert (hub.board.get_task(task)["attempts"], hub.board.get_task(task)["turns"]) == (2, 0)
+    late = hub.crew.heartbeat(first, {**beat, "turns": 5, "prompt_tokens": 170})  # the first run's, later still
+    assert late == {"messages": [], "stop": None, "cancelled": False}
+    assert hub.board.get_task(task)["turns"] == 0  # the next run's, left alone
+    assert hub.board.spend()["by_tier"][0]["input_tokens"] == 170  # each token once
 
 
 def test_a_long_last_reply_still_reports_with_its_changes(team, monkeypatch):
     hub = team
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     long_reply = Reply(content="x is two. " + "y" * 5000, prompt_tokens=10)
     work(hub, monkeypatch, task, call("write_file", path="calc.py", content="x = 2\n"), long_reply)
     conclusion = hub.board.get_post(hub.board.get_task(task)["result"])
     assert len(conclusion["body"]) <= hub.settings.body_chars and "\n\nChanges: commit " in conclusion["body"]
 
 
-@pytest.mark.parametrize(
-    ("kind", "role_kinds", "staff"),
-    [
-        ("dispatch", ["dispatch", "lead"], "create_task"), ("lead", ["dispatch", "lead"], "create_task"),
-        ("work", ["work"], "split_task"), ("moderate", ["decide", "moderate"], "mute"),
-        ("decide", ["decide", "moderate"], "leaderboard"), ("decide", ["decide", "moderate"], "round"),
-        ("reply", ["decide", "moderate"], "mute"), ("reply", ["decide", "moderate"], "leaderboard"),
-    ],
-)  # fmt: skip
-def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
-    config_file, tmp_path, monkeypatch, kind, role_kinds, staff
-):
+def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(config_file, tmp_path, monkeypatch):
     sessions = []
     servers = []
 
@@ -321,17 +266,17 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
     monkeypatch.setenv(EXTRA_VARIABLE, "0.5")  # what the pool gave it to pay on top of the Claude subscription
     config = load_config(config_file())
     (tmp_path / "logs").mkdir()
-    task = {"id": 3, "kind": kind, "role_kinds": role_kinds}  # as the hub gives it
+    task = {"id": 3}  # as the hub gives it
     client = SimpleNamespace(token="not-a-token", get=lambda path: {})  # noqa: S106  the session never starts
     run = Run.new("Work.", "full", tmp_path, "Work.")
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, run, None, None, "Work.")
     offered = SwarmTools(tmp_path, "none", ToolsConfig(), client, task).schemas()  # what its MCP server serves
     assert sessions[0].mcp_tools == [f"mcp__swarm__{schema['function']['name']}" for schema in offered]
-    assert f"mcp__swarm__{staff}" in sessions[0].mcp_tools and RUN_VARIABLE not in servers[0]  # its Bash runs them
+    assert "mcp__swarm__knowledge_add" in sessions[0].mcp_tools and RUN_VARIABLE not in servers[0]  # its Bash runs
     assert sessions[0].write_dirs == []  # no scratch here: it writes in its working directory alone
     assert sessions[0].extra_usd == 0.5  # and it stops itself there
     assert sessions[0].settings is None and sessions[0].sandbox is None  # a task of its own user's: unconfined
-    read = Run.new("Check it.", "read", tmp_path, "Check it.")  # a review, say: its server gives it run
+    read = Run.new("Check it.", "read", tmp_path, "Check it.")  # an agent that only reads: its server gives it run
     member.claude_session(config, config.model("claude"), None, tmp_path, client, task, read, None, None, "Check it.")
     assert sessions[1].mcp_tools[-1] == "mcp__swarm__run" and servers[1][RUN_VARIABLE] == str(tmp_path)
     monkeypatch.setenv(SANDBOX_VARIABLE, str(tmp_path))  # on the runner of another user: its subforum's folder
@@ -344,18 +289,18 @@ def test_an_agent_on_claude_may_call_every_tool_its_mcp_server_offers(
 
 def test_a_task_cancelled_while_its_server_loads_frees_its_agent_at_once(team, monkeypatch):
     hub = team
-    task = add_task(hub, "Make x two")
+    task = start(hub, "Make x two")
     hub.crew.schedule()
     agent = hub.board.get_task(task)["assignee"]
 
     def loading(config, model_name, effort, run, store, abort, out):
         assert abort() is False  # still needed while the task works
-        hub.crew.cancel(task, "hub", "A review waits for its agent.")
+        hub.crew.cancel(task, "admin", "The Admin stopped it.")
         assert abort() is True
         raise hosts.Aborted("Stopped waiting for m on a: the run no longer needs it.")
 
     monkeypatch.setattr(member, "connect", loading)
-    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "member")), task, "m") == 0
+    assert member.work(hub.config, hub.directory, Direct(hub, Actor(agent, "agent")), task, "m") == 0
     found = hub.board.get_task(task)
     assert (found["status"], found["result"]) == ("cancelled", None)  # nothing reported
     assert not tree_of(hub.directory, found).exists()  # its worktree is gone, as after any task

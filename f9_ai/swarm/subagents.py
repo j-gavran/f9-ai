@@ -34,7 +34,6 @@ from f9_ai.swarm.powers import Forbidden
 
 MODULE = "f9_ai.swarm.subagent"  # the process of a subagent, on the runner the pool picks
 TASK_VARIABLE = "F9_AI_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
-CAP_VARIABLE = "F9_AI_SUBAGENT_CAP"  # its cap of dollars, when it has one: a Claude session stops itself there
 LIMITS_VARIABLE = "F9_AI_SUBAGENT_LIMITS"  # the limits of its run its hirer gave, as JSON: those of the agent section
 LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float}  # that a hirer may give a local or CERN agent
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
@@ -69,7 +68,6 @@ class Subagent:
     # Tokens in, cached and out, dollars, requests, and the dollars paid on top of a Claude subscription: as told.
     used: tuple[int, int, int, float, int, float] = (0, 0, 0, 0.0, 0, 0.0)
     tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
-    cap_usd: float = 0.0  # it stops at its next turn once it spent this, such as a pass of a distillation; 0: no cap
     limits: dict[str, Any] = field(default_factory=dict)  # of its run, of LIMITS, those its hirer gave
 
     def shown(self) -> dict[str, Any]:
@@ -172,10 +170,6 @@ class Subagents:
             raise BoardError(f"The folder {subdir} is not inside its copy.")
         if mode == "none":
             copy, subdir = "", ""
-        try:
-            cap = float(data.get("cap_usd") or 0.0)
-        except (TypeError, ValueError):
-            raise BoardError(f"The cap of a subagent's dollars is a number, not {data.get('cap_usd')!r}.") from None
         limits: dict[str, Any] = {}
         for key, kind in LIMITS.items():
             if data.get(key) is None:
@@ -190,7 +184,7 @@ class Subagents:
             raise BoardError(str(e)) from e
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
-            subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], cap_usd=max(0.0, cap), limits=limits,
+            subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], limits=limits,
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -209,8 +203,6 @@ class Subagents:
             return
         args = [agent.id, agent.model, agent.mode, agent.copy or "-", agent.effort or "-", agent.subdir or "."]
         env = {"F9_AI_TOKEN": agent.token, TASK_VARIABLE: agent.task}
-        if agent.cap_usd > 0:
-            env[CAP_VARIABLE] = f"{agent.cap_usd:g}"
         if agent.limits:
             env[LIMITS_VARIABLE] = json.dumps(agent.limits)
         log = Path(f"/tmp/f9-ai-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
@@ -293,15 +285,13 @@ class Subagents:
         return {"taken": True}
 
     def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Take what the subagent whose token is `token` used so far, and tell it whether to stop: once it spent its
-        cap, or a Claude session took the turns its hirer gave it.
+        """Take what the subagent whose token is `token` used so far, and tell it whether to stop: once a Claude
+        session took the turns its hirer gave it.
         """
         agent = self.of_token(token)
         if agent is None:
             raise Forbidden("No subagent has this token.")
         self.meter(agent, data)
-        if agent.cap_usd and agent.used[3] >= agent.cap_usd:
-            return {"stop": f"You spent ${agent.used[3]:.2f}, your cap of ${agent.cap_usd:.2f}: write what you have."}
         turns = int(agent.limits.get("max_turns") or 0)  # a Claude session's, which counts no turns of its own
         if turns and int(data.get("turns") or 0) >= turns and isinstance(self.config.models[agent.model], ClaudeModel):
             return {"stop": f"You took {turns} turns, as many as you were given: write what you have."}

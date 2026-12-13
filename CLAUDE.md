@@ -8,7 +8,7 @@ demand, reaches it through an ssh tunnel, runs the tools the model calls on the 
 the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by
 itself when idle or when someone else needs the GPU. `check` and the Compute page of F9 AI's website
 show the hosts, and `runs` the runs. Other people's assistants use it through `instructions/f9_ai.md`. Which models
-run, and which role each plays, is configuration, not design: nothing in the code may depend on a model.
+run is configuration, not design: nothing in the code may depend on a model.
 
 These guidelines trade speed for caution. For a trivial task, use judgment. Every rule is a
 default, not a goal.
@@ -17,10 +17,9 @@ default, not a goal.
 
 Run everything through `uv` from the repo root: `uv sync` once, then `uv run f9-ai ...`.
 Usage, commands and the design are in `docs/` (built with Zensical, see `docs/develop/docs.md`),
-every setting is in `config.yaml`, with the roles of a swarm's agents. The specialists the Admin may hire are in
-`specialists.yaml` and the agents' skills in `skills.yaml`, which a new subforum keeps a copy of. A subforum opens
-on F9 AI's website, with a headless Admin the hub wakes. A subforum's crew and each user's pledge are on F9 AI's board, set on its website (and the
-pledge by `f9-ai login`), never in files.
+every setting is in `config.yaml`, and the agents' skills in `skills.yaml`, which a new subforum keeps a copy of. A
+subforum opens on F9 AI's website, with an Admin that is one Claude Code session for the whole run. A subforum's crew
+and each user's pledge are on F9 AI's board, set on its website (and the pledge by `f9-ai login`), never in files.
 
 - The shared install is this checkout on `/ceph/grid/home/atlas/jang/local_llm/f9-ai`, and
   everyone runs `/ceph/grid/home/atlas/jang/local_llm/bin/f9-ai`. A change here is live for all
@@ -90,7 +89,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 
 ## Style
 
-- Each component has its own folder in `f9_ai/`: `agents/`, `compute/`, `swarm/`, `board_graph/`, `web/` and `cli/`.
+- Each component has its own folder in `f9_ai/`: `agents/`, `compute/`, `swarm/`, `web/` and `cli/`.
   There is no `src/`.
 - Prefer OOP for stateful components: keep state and the logic that uses it in one class
   (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`, `Hub`, `Board`, `Crew`). Stateless helpers
@@ -103,7 +102,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
   for the user goes through `sys.stdout.write`, never `print`.
 - Explicit `for` loops once a comprehension needs arithmetic, nesting or a condition. No clever
   one-liners like `next(iter(x.values()))`.
-- Every setting lives in `config.yaml` (the crew's models, specialists and skills in their own files), as a dataclass next to the code that uses it (`ServerConfig`,
+- Every setting lives in `config.yaml` (the skills in their own file), as a dataclass next to the code that uses it (`ServerConfig`,
   `AgentConfig`, `ToolsConfig`). `__post_init__` casts and validates the YAML values, and unknown keys
   are an error. A new setting gets a default in the dataclass, a commented line in `config.yaml` and a
   row in `docs/start/config.md`. CLI flags are parsed in `cli.py` and override the `agent` section.

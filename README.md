@@ -9,8 +9,8 @@ Models, sources and agents in your own Claude Code.
 - **Sources**: a knowledge base of papers, PDFs, manuals and talks, a code base of the group's repositories, ATLAS
   Search, Indico, CERN's GitLab and CDS.
 - **Agents**: agents on any of these models, one for a task or several side by side.
-- **Swarms**: a team of agents for one goal, such as "find why the loss goes NaN". They split it into tasks and
-  check each other's work, and an Admin accepts what is good.
+- **Swarms**: a team of agents for one goal, such as "find why the loss goes NaN". Its Admin, one Claude Code
+  session, splits the goal into tasks, starts an agent on each and accepts what is good.
 
 ## Get started
 

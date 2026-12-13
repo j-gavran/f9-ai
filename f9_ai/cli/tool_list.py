@@ -13,7 +13,6 @@ from typing import Any
 from f9_ai.agents.tools import MODE_TOOLS, TOOL_SPECS, ToolsConfig
 from f9_ai.config import Config, config_path
 from f9_ai.gitlab import gitlab_tools
-from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
 from f9_ai.swarm.admin import AdminTools
 from f9_ai.swarm.board import ADMIN_SERVER
 from f9_ai.swarm.cds import cds_tools
@@ -28,7 +27,7 @@ from f9_ai.swarm.resources import (
     atlas_tools,
     tool_schema,
 )
-from f9_ai.swarm.tools import LEADERBOARD, REPORTS, SKILL_SPECS, SPECS, STAFF, SwarmTools, board_tools
+from f9_ai.swarm.tools import AGENT_TOOLS, KEEP_SPECS, REPORT, SPECS, SwarmTools
 
 CHARS_PER_TOKEN = 4  # a rough count of a definition's tokens: a model's own tokenizer makes it exact
 WIDTH = 120  # of a line of the lists
@@ -86,19 +85,15 @@ def groups_of(atlas: Tools, indico: Tools, gitlab: Tools, cds: Tools) -> list[Gr
             modes.append(f"{mode} {'adds' if before else 'has'} {', '.join(more)}")
         before.update(names)
     groups: list[Group] = [
-        (f"File tools: every agent, by the mode of its role ({'; '.join(modes)})", files_of("full"), ""),
+        (f"File tools: every agent, by its mode ({'; '.join(modes)})", files_of("full"), ""),
         ("The board's: every agent of a subforum, with the knowledge base and the code base", definitions(SPECS), ""),
+        (
+            "The knowledge base's, to keep it: every agent of a subforum, besides the board's",
+            definitions(KEEP_SPECS),
+            "",
+        ),
+        ("The report: every agent of a subforum, which ends its task with it", definitions({"report": REPORT}), ""),
     ]
-    for kind, specs in STAFF.items():
-        groups.append((f"Tasks of {kind}: an agent on a task of {kind}, besides the board's", definitions(specs), ""))
-    reports = {}
-    for kind, spec in REPORTS.items():
-        reports[f"report ({kind})"] = definitions({"report": spec})["report"]
-    groups.append(("Reports: an agent on a task, the report of its kind, which ends it", reports, ""))
-    groups.append(("Skills: an agent whose skills give them, such as research", definitions(SKILL_SPECS), ""))
-    leaderboard = definitions({"leaderboard": LEADERBOARD})
-    groups.append(("The leaderboard: the roles that moderate or decide", leaderboard, ""))
-    groups.append(("The Admin's: the Admin of a subforum", definitions(ADMIN_SPECS), ""))
     groups.append(("Without a board: f9-ai run, chat and mcp, when you are logged in", definitions(SOURCE_SPECS), ""))
     groups.append(("f9-ai mcp's own: your Claude Code and VS Code, besides those", definitions(ASSISTANT_SPECS), ""))
     if atlas:
@@ -119,11 +114,7 @@ def carried(atlas: Tools, indico: Tools, gitlab: Tools, cds: Tools) -> list[tupl
     GitLab's `gitlab` and CDS's `cds`: who, and its tools.
     """
     found = [(f"file tools of mode {mode}", files_of(mode)) for mode in MODE_TOOLS]
-    for kind in REPORTS:
-        found.append(
-            (f"a subforum's agent on a task of {kind}, besides its file tools", definitions(board_tools(kind, [kind])))
-        )
-    found.append(("the Admin of a subforum", definitions(ADMIN_SPECS)))
+    found.append(("a subforum's agent, besides its file tools", definitions(AGENT_TOOLS)))
     found.append(("f9-ai run and chat, besides the file tools", definitions(SOURCE_SPECS)))
     found.append(("f9-ai mcp", definitions({**SOURCE_SPECS, **ASSISTANT_SPECS})))
     if atlas:
@@ -303,15 +294,9 @@ def mcp_main(args: argparse.Namespace, config: Config) -> int:
         (f"Server {YOURS} of a subagent on Claude", listed(sources_tools), sources_tools.instructions()),
     ]
     rows = [("your own Claude Code and VS Code: f9-ai mcp", groups[0]), ("a subagent on Claude", groups[1])]
-    for kind in REPORTS:
-        tools = SwarmTools(folder, "none", ToolsConfig(), nobody, {"kind": kind, "role_kinds": [kind]})
-        group = (
-            f"Server {BOARD} of a Claude agent of a subforum, on a task of {kind}",
-            listed(tools),
-            tools.instructions(),
-        )
-        groups.append(group)
-        rows.append((f"a subforum's Claude agent on a task of {kind}", group))
+    tools = SwarmTools(folder, "none", ToolsConfig(), nobody, {})
+    groups.append((f"Server {BOARD} of a Claude agent of a subforum", listed(tools), tools.instructions()))
+    rows.append(("a subforum's Claude agent", groups[-1]))
     groups.append(
         (f"Server {ADMIN_SERVER} of the Admin of a subforum on Claude", listed(admin_tools), admin_tools.instructions())
     )

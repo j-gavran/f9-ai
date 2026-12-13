@@ -59,10 +59,9 @@ CASES = [
         "not <code>@code</code>.</p>",
     ),
     (
-        "Like f/beta-2/12 (or f/x/3_y), not https://e.org/f/beta/12 or #/f/a/1; **f/c/4**",
-        '<p>Like <a href="/f/beta-2/?token=a-_k_-z#/p/12">f/beta-2/12</a> (or f/x/3_y), not <a href="https://e.org/f/beta/12" '
-        'target="_blank" rel="noopener">https://e.org/f/beta/12</a> or #/f/a/1; <strong><a href="/f/c/?token=a-_k_-z#/p/4">'
-        "f/c/4</a></strong></p>",
+        "Not f/beta-2/12, a post of another swarm, which no swarm reads; https://e.org/f/beta/12 is a link.",
+        '<p>Not f/beta-2/12, a post of another swarm, which no swarm reads; <a href="https://e.org/f/beta/12" '
+        'target="_blank" rel="noopener">https://e.org/f/beta/12</a> is a link.</p>',
     ),
     (
         'a [x](https://e.org/"onmouseover=alert(1)) b',
@@ -94,19 +93,20 @@ def test_the_board_renders_markdown_and_escapes_everything_else(tmp_path):
     assert render(texts, tmp_path) == expected
 
 
-def test_a_post_links_what_it_cites_of_another_subforum_on_that_board():
+def test_a_post_links_the_posts_of_its_board_it_cites():
     page = SITE.read_text()
     shown = page[page.index("function renderPost(") :]
-    assert "(post.elsewhere || []).map((ref) => ref.replace(ELSEWHERE," in shown[: shown.index("const extra")]
+    assert 'const refs = (post.refs || []).map((id) => `<a href="#/p/${id}">#${id}</a>`).join(" ");' in shown
+    assert "elsewhere" not in page and "ELSEWHERE" not in page  # no swarm cites another's
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
     now = time.time()
     threads = [
-        {"id": 1, "created": now - 48 * 3600, "active": now - 60, "ups": 1, "citations": 5},  # old, the top, active now
-        {"id": 2, "created": now - 600, "ups": 3, "challenges": 3},  # the newest: its challenges undo its votes
-        {"id": 3, "created": now - 5 * 3600, "active": now - 3600, "downs": 1, "endorsements": 6},  # the hot
+        {"id": 1, "created": now - 48 * 3600, "active": now - 60, "citations": 9},  # old, the most cited, active now
+        {"id": 2, "created": now - 600},  # the newest, which nobody cites yet
+        {"id": 3, "created": now - 5 * 3600, "active": now - 3600, "citations": 6},  # the hot
     ]
     script = tmp_path / "sorts.js"
     script.write_text(
@@ -117,7 +117,7 @@ def test_the_boards_sort_threads_hot_new_top_and_active(tmp_path):
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     assert json.loads(done.stdout) == {
-        "hot": [3, 2, 1],  # the score, fading with the hours since the thread began
+        "hot": [3, 2, 1],  # the agents that cite it, fading with the hours since the thread began
         "new": [2, 3, 1],
         "top": [1, 3, 2],
         "active": [1, 2, 3],
@@ -174,10 +174,9 @@ process.stdout.write(JSON.stringify({sorts, chips: chips(tabs), gone: chips(boar
     assert not found["hostile"]  # a tag from the address is escaped
     board = page[page.index("async function viewBoard(") : page.index("// The crew: its owner picks it here")]
     assert "boardTabs(types, base, sort, tag)" in board and "shown.map(" in board  # a page of the board's threads
-    for address in (  # the whole board's, an area's and a topic's, each with its sort and its tag
-        'return viewBoard(parts[0], "", "", decodeURIComponent(parts[1] || ""));',
-        'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), "", decodeURIComponent(parts[3] || ""));',
-        'return viewBoard(sortOf(parts[2]), "", decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));',
+    for address in (  # the whole board's and a topic's, each with its sort and its tag
+        'return viewBoard(parts[0], "", decodeURIComponent(parts[1] || ""));',
+        'return viewBoard(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));',
     ):
         assert address in page
     assert "const openKept = new Set();" in page  # where it stands is closed until its viewer opens it
@@ -218,17 +217,42 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "const paused = state.paused_by ? `paused by F9 AI's master" in SITE.read_text()  # its page says why
 
 
-def test_the_crew_editor_offers_every_model_for_the_admin_and_saves_no_crew_without_one():
-    editor = (SITE.parent / "crew.js").read_text()
-    admin = editor[editor.index("function adminPart(") : editor.index("// Show the editor in")]
-    # Every model, but Claude alone for the Admin of a freehand subforum, which is a Claude Code session
-    assert 'const models = [...options.models].filter((item) => !freehand || item.backend === "claude")' in admin
-    assert '<select data-field="admin-model"' in admin and '<select data-field="admin-high"' in admin  # lists
-    assert '<div class="hint error">A Claude model is recommended for the Admin role.</div>' in admin
-    assert "{models: [...state.admin.models], efforts: {...state.admin.efforts}}" in editor  # in the order picked
-    assert "With none, you are the Admin" not in editor and "Every crew has an Admin" in admin
-    save = editor[editor.index("} else if (target.dataset.save !== undefined) {") :]
-    assert save.index("if (!state.admin.models.length) {") < save.index("await config.onSave(value());")
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_admin_is_one_of_the_claude_models_and_no_crew_is_saved_without_one(tmp_path):
+    script = tmp_path / "crew.js"
+    script.write_text(
+        (SITE.parent / "crew.js").read_text()
+        + """
+const handlers = {};
+const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler) => { handlers[type] = handler; }};
+const claude = ["low", "medium", "high", "xhigh", "max"];
+const models = [{name: "fable", backend: "claude", efforts: claude, effort: "high", price: [10, 50]},
+  {name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
+  {name: "glm", backend: "cern", efforts: ["none", "low", "high"], effort: "high"}];
+const saved = [];
+const editor = CrewEditor.mount(root, {models, suggested: {admin: {model: "", effort: null}, models: ["local"]}},
+  {settings: null, editable: true, onSave: async (crew) => { saved.push(crew); }});
+const list = (root.innerHTML.match(/<select data-field="admin-model"[^]*?<\/select>/) || [""])[0];
+const save = () => handlers.click({target: {closest: () => ({dataset: {save: ""}})}});
+(async () => {
+  await save();
+  const refused = [root.innerHTML.includes("Pick the Admin&#39;s model: every crew has an Admin."), saved.length];
+  handlers.change({target: {dataset: {field: "admin-model"}, value: "opus"}});
+  await save();
+  const bare = {innerHTML: "", addEventListener() {}};
+  CrewEditor.mount(bare, {models: models.slice(2), suggested: {models: []}}, {settings: null, editable: true});
+  process.stdout.write(JSON.stringify({list, refused, saved, note: root.innerHTML.includes("Saved."),
+    none: bare.innerHTML.includes("F9 AI has no Claude model for the Admin.")}));
+})();
+"""
+    )
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
+    found = json.loads(done.stdout)
+    assert '<option value="" selected>Pick its model</option>' in found["list"] and "glm" not in found["list"]
+    assert found["list"].index("opus ($4 in, $20 out)") < found["list"].index("fable")  # the least expensive first
+    assert found["refused"] == [True, 0]  # the daemon refuses a crew without an Admin too
+    assert found["saved"] == [{"admin": {"model": "opus", "effort": None}, "models": ["local"]}] and found["note"]
+    assert found["none"]  # a Claude Code session: no Claude model, no Admin
 
 
 def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_reason():
@@ -279,7 +303,7 @@ process.stdout.write(JSON.stringify(seen));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_each_model_of_the_admin_has_its_effort_beside_it(tmp_path):
+def test_the_admins_effort_is_one_of_its_models_own_levels(tmp_path):
     script = tmp_path / "crew.js"
     script.write_text(
         (SITE.parent / "crew.js").read_text()
@@ -287,72 +311,34 @@ def test_each_model_of_the_admin_has_its_effort_beside_it(tmp_path):
 const handlers = {};
 const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler) => { handlers[type] = handler; }};
 const claude = ["low", "medium", "high", "xhigh", "max"];
-const options = {roles: [{name: "worker", kinds: ["work"]}], specialists: [], models: [
-  {name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
+const options = {models: [{name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
   {name: "fable", backend: "claude", efforts: claude, effort: "high", price: [10, 50]},
-  {name: "glm", backend: "cern", efforts: ["none", "low", "high", "max"], effort: "high"},
   {name: "gemma", backend: "local", efforts: [], effort: null}],
-  suggested: {mode: "quota", admin: {models: ["opus", "fable"], effort: "max"}, agents: [], models: [{model: "local"}]}};
+  suggested: {admin: {model: "opus", effort: "max"}, models: [{model: "local"}]}};
 const editor = CrewEditor.mount(root, options, {settings: null, editable: true});
-const selects = (html, field) => (html.match(new RegExp(`<select data-field="${field}"[^]*?</select>`)) || [""])[0];
-const pick = (field, value) => handlers.change({target: {dataset: {field}, value, type: "select-one", name: ""}});
+const efforts = () => (root.innerHTML.match(/<select data-field="admin-effort"[^]*?<\/select>/) || [""])[0];
+const pick = (field, value) => handlers.change({target: {dataset: {field}, value}});
 const steps = [editor.value().admin];
-const first = [selects(root.innerHTML, "admin-effort"), selects(root.innerHTML, "admin-high-effort")];
-pick("admin-effort", "low"); pick("admin-high-effort", ""); steps.push(editor.value().admin);
-pick("admin-high", "glm"); steps.push(editor.value().admin);
-pick("admin-high-effort", "none"); steps.push(editor.value().admin);
-pick("admin-model", "gemma"); steps.push(editor.value().admin);
-process.stdout.write(JSON.stringify({steps, first, gemma: selects(root.innerHTML, "admin-effort")}));
+const first = efforts();
+pick("admin-effort", "low"); steps.push(editor.value().admin);
+pick("admin-effort", ""); steps.push(editor.value().admin);
+pick("admin-model", "fable"); steps.push(editor.value().admin);
+process.stdout.write(JSON.stringify({steps, first, fable: efforts()}));
 """
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     found = json.loads(done.stdout)
     assert found["steps"] == [
-        {"models": ["opus", "fable"], "efforts": {"opus": "max", "fable": "max"}},  # one effort of both, now each's
-        {"models": ["opus", "fable"], "efforts": {"opus": "low"}},  # fable at its own
-        {"models": ["opus", "glm"], "efforts": {"opus": "low"}},  # a model picked anew at its own
-        {"models": ["opus", "glm"], "efforts": {"opus": "low", "glm": "none"}},  # each from its own levels
-        {"models": ["gemma", "glm"], "efforts": {"glm": "none"}},
+        {"model": "opus", "effort": "max"},
+        {"model": "opus", "effort": "low"},
+        {"model": "opus", "effort": None},  # its own default
+        {"model": "fable", "effort": None},  # another model: its own levels, at its own default
     ]
-    routine, high = found["first"]
-    assert '<option value="">its default: medium</option>' in routine and "<option selected>max</option>" in routine
-    assert '<option value="">its default: high</option>' in high  # beside each model, its own default named
-    assert "disabled><option>no effort levels</option>" in found["gemma"]  # a model without effort levels
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_a_switch_of_the_crew_between_one_by_one_and_a_quota_keeps_the_models(tmp_path):
-    script = tmp_path / "crew.js"
-    script.write_text(
-        (SITE.parent / "crew.js").read_text()
-        + """
-const agents = [{role: "researcher", model: "haiku", effort: "high", count: 5},
-  {role: "librarian", model: "qwen", effort: "high", count: 2}, {role: "inspector", model: "qwen", effort: null, count: 1}];
-const quota = CrewEditor.quotaOf(agents);
-process.stdout.write(JSON.stringify({quota, back: CrewEditor.agentsOf(quota, agents, "worker"),
-  fresh: CrewEditor.agentsOf([{model: "local"}, {model: "glm", agents: 3, effort: "low"}], [], "worker"),
-  capped: CrewEditor.agentsOf([{model: "haiku", agents: 2}], agents, "worker"), none: CrewEditor.quotaOf([])}));
-"""
-    )
-    done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
-    found = json.loads(done.stdout)
-    assert found["quota"] == [
-        {"model": "haiku", "agents": 5, "effort": "high"},
-        {"model": "qwen", "agents": 3, "effort": None},
-    ]
-    assert found["back"] == [
-        {"role": "researcher", "model": "haiku", "effort": "high", "count": 5},
-        {"role": "librarian", "model": "qwen", "effort": "high", "count": 2},
-        {"role": "inspector", "model": "qwen", "effort": None, "count": 1},
-    ]  # their roles again
-    assert found["fresh"] == [{"role": "worker", "model": "glm", "effort": "low", "count": 3}]  # no group to pick
-    assert found["capped"] == [{"role": "researcher", "model": "haiku", "effort": "high", "count": 2}]
-    assert found["none"] == [{"model": "local"}]
-    editor = (SITE.parent / "crew.js").read_text()
-    assert 'if (was === "explicit" && state.mode === "quota") state.models = quotaOf(state.agents);' in editor
     assert (
-        "state.agents = agentsOf(state.models, state.agents.length ? state.agents : current(), firstRole());" in editor
+        '<option value="">its default: medium</option>' in found["first"]
+        and "<option selected>max</option>" in found["first"]
     )
+    assert '<option value="">its default: high</option>' in found["fable"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -368,10 +354,10 @@ const options = {models: [{name: "qwen", backend: "local"}, {name: "haiku", back
     glm: {backend: "cern", agents: 5, users: ["jang"], online: 5, running: 2, free: 3},
     nobody: {backend: "claude", agents: 0, users: [], online: 0, running: 0, free: 0}}};
 const spare = {...options.supply, opus: {backend: "claude", agents: 0, users: ["jang"], online: 0, running: 0, free: 0}};
-process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: CrewEditor.freeLine(options),
+process.stdout.write(JSON.stringify({max: CrewEditor.maxPool(options), line: CrewEditor.freeLine(options),
   qwen: CrewEditor.supply(options, "qwen"), glm: CrewEditor.supply(options, "glm"),
   nobody: CrewEditor.supply(options, "nobody"), opus: CrewEditor.supply({...options, supply: spare}, "opus"),
-  own: CrewEditor.maxQuota({models: options.models, supply: null}), none: CrewEditor.freeLine({supply: null})}));
+  own: CrewEditor.maxPool({models: options.models, supply: null}), none: CrewEditor.freeLine({supply: null})}));
 """
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
@@ -391,11 +377,7 @@ process.stdout.write(JSON.stringify({max: CrewEditor.maxQuota(options), line: Cr
     assert "${h(item.name)}${h(freeOf(options, item.name))}</option>" in editor  # in every list of models
     assert '<button type="button" data-max title=' in editor and "${freeLine(options)}" in editor
     handler = editor[editor.index("} else if (target.dataset.max !== undefined) {") :]
-    assert (
-        handler.index('state.mode = "quota";')
-        < handler.index("state.models = maxQuota(options);")
-        < handler.index("render();")
-    )
+    assert handler.index("state.models = maxPool(options);") < handler.index("render();")
 
 
 def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
@@ -417,13 +399,7 @@ def test_the_crew_page_shows_the_hire_history():
     )
     history = crew[crew.index("function hireHistory(events) {") :]
     assert '(name === "admin" ? "the Admin" : name === "hub" ? "the hub" : who(name))' in history  # who did it
-    assert "<h3>Hire history</h3>" in history and "<td>${inline(event.reason)}</td>" in history  # and why
-
-
-def test_the_board_has_a_page_of_its_areas():
-    page = SITE.read_text()
-    assert '<a href="#/forums">Areas</a>' in page and "forums: viewForums" in page
-    assert "No areas yet." in page  # and says how the Admin opens one
+    assert "<h3>Its history</h3>" in history and "<td>${inline(event.reason)}</td>" in history  # and why
 
 
 def run_page(tmp_path: Path, code: str, prelude: str = ""):
@@ -441,17 +417,16 @@ def run_page(tmp_path: Path, code: str, prelude: str = ""):
 def test_a_link_to_a_task_opens_it_among_the_tasks_however_old(tmp_path):
     page = SITE.read_text()
     helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
-    views = page[page.index("const TASK_TABS = {") : page.index("async function viewLog(")]
+    views = page[page.index("const openTasks = new Set();") : page.index("async function viewLog(")]
     helpers += "\n" + next(line for line in page.splitlines() if line.startswith("const plain = "))
-    fields = {"kind": "work", "assignee": None, "role": "worker", "started": None, "priority": 2, "after": [], "parent": None,
-              "subforum": "", "result": None, "post": None, "detail": "", "run": None, "model": None, "turns": 0}  # fmt: skip
+    fields = {"assignee": None, "started": None, "result": None, "detail": "", "run": None, "model": None, "turns": 0}
     tasks = [
         {**fields, "id": n, "title": f"Task {n}", "status": "done", "created": n, "updated": n} for n in range(1, 81)
     ]
     stubs = f'const api = async () => ({json.dumps(tasks)});\nconst who = (name) => name;\nconst ago = () => "now";\n'
     script = tmp_path / "tasks.js"
     math = (SITE.parent / "math.js").read_text()
-    code = '(async () => [await viewTasks("all"), await viewTasks("all", 3)])()'
+    code = "(async () => [await viewTasks(), await viewTasks(3)])()"
     script.write_text(
         f"{math}\n{helpers}\n{stubs}{views}\n{code}.then((found) => process.stdout.write(JSON.stringify(found)));\n"
     )
@@ -460,37 +435,32 @@ def test_a_link_to_a_task_opens_it_among_the_tasks_however_old(tmp_path):
     )
     assert 'data-task="3"' not in before and 'data-keep="closed">' in before  # the latest 60 closed, closed away
     assert 'data-task="3" open' in named and 'data-keep="closed" open' in named  # t3, older than those: open, in view
-    assert 'return viewTasks(parts[1] || "work", Number(parts[2]) || 0);' in page
+    assert 'if (parts[0] === "tasks") return viewTasks(Number(parts[1]) || 0);' in page
     assert 'if (named && force) named.scrollIntoView({block: "center"});' in page  # once, as the link is followed
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_costs_tab_shows_how_the_subforum_planned(tmp_path):
+def test_the_costs_tab_shows_the_spend_by_agent_and_task_and_per_accepted_conclusion(tmp_path):
     page = SITE.read_text()
     helpers = 'const token = "a-_k_-z";\n' + page[page.index("const esc = ") : page.index("async function api(")]
     costs = page[page.index("async function viewCosts() {") : page.index("async function viewSearch(")]
     measures = {
-        "accepted": 0, "rejected": 0, "waste": {"usd": 0, "tokens": 0}, "by_role": [], "by_task": [],
-        "teamwork": {"citations": 0, "answered": 0, "questions": 0, "revised_accepted": 0, "revised": 0,
-                     "building_on_others": 0},
-        "planning": {"plans": 4, "empty": 1, "created": 6, "most": 3, "held": 2, "by_admin": 2, "by_planners": 6,
-                     "on_failed_input": 0},
+        "accepted": 2, "rejected": 1, "waste": {"usd": 0.1, "tokens": 50}, "usd_per_accepted": 0.25,
+        "gpu_hours_per_accepted": 0.1, "by_agent": [{"actor": "loader-fix", "tier": "local", "usd": 0, "tokens": 1200,
+        "tasks": 2}], "by_task": [{"task": 3, "status": "done", "title": "Fix <b>it</b>", "usd": 0.5, "tokens": 100}],
     }  # fmt: skip
     stubs = (
         'const BASE = "";\nconst state = {spend: {by_tier: [], by_model: [], by_host: []}};\nconst budgets = () => "";\n'
-        f"const api = async () => ({json.dumps(measures)});\n"
+        f"const api = async () => ({json.dumps(measures)});\nconst who = (name) => `@${{name}}`;\n"
     )
     script = tmp_path / "costs.js"
     math = (SITE.parent / "math.js").read_text()
     script.write_text(f"{math}\n{helpers}\n{stubs}{costs}\nviewCosts().then((html) => process.stdout.write(html));\n")
     html = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60).stdout
-    card = html[html.index("<h3>Planning</h3>") : html.index("<h3>By role</h3>")]
-    assert "<tr><td>Planning tasks over</td><td>4</td></tr>" in card
-    assert "<td>Of those, planning tasks that created no task</td><td>1 (25%)</td>" in card
-    assert "<td>Tasks created in them</td><td>6: 1.5 each on average, 3 at most</td>" in card
-    assert "<td>Tasks held back as reading like a task of the subforum</td><td>2</td>" in card
-    assert "<td>Tasks created by the Admin, and by the planners</td><td>2 and 6</td>" in card
-    assert "<td>Tasks started on a failed input</td><td>0</td>" in card
+    assert "2 conclusion(s) accepted, 1 rejected: $0.25 and 0.1 GPU-hours per accepted conclusion." in html
+    assert "<tr><td>@loader-fix</td><td>local</td><td>$0.000</td><td>1200</td><td>2</td></tr>" in html
+    assert '<td><a href="#/tasks/3">t3</a></td><td>done</td><td>Fix &lt;b&gt;it&lt;/b&gt;</td><td>$0.500</td>' in html
+    assert "Planning" not in html and "By role" not in html  # no planners and no roles
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -600,7 +570,8 @@ def test_the_top_bar_shows_the_work_and_the_side_the_logs():
     page = SITE.read_text()
     start = page.index('<nav id="tabs">')  # the subforum's own bar, under the swarm's
     bar = page[start : page.index("</nav>", start)]
-    assert '<a href="#/graph">Graph</a>' in bar and '<a href="#/tasks">Tasks</a>' in bar
+    assert '<a href="#/timeline">Timeline</a>' in bar and '<a href="#/tasks">Tasks</a>' in bar
+    assert "#/graph" not in page and "Areas" not in bar  # no plan graph and no areas: the Admin plans freehand
     assert "#/log" not in bar and "#/inbox" not in bar and "#/messages" not in bar
     side = page[page.index("function renderSide()") : page.index("async function route()")]
     assert all(f'<a href="#/{view}">' in side for view in ("inbox", "messages", "log"))
@@ -618,35 +589,11 @@ def test_a_quota_offers_every_model_of_the_swarm_at_the_top_of_its_models():
     assert "${all}${groups}</select>" in editor and 'const GROUPS = ["local", "all"];' in editor
 
 
-def test_a_crew_picked_one_by_one_starts_from_the_agents_a_live_subforum_has():
-    editor = (SITE.parent / "crew.js").read_text()
-    switch = editor[
-        editor.index('if (target.name === "crew-mode")') : editor.index(
-            '} else if (target.dataset.field === "admin-model"'
-        )
-    ]
-    assert switch.index("state.agents = current();") < switch.index("state.agents.push(")  # its agents, else one row
-    current = editor[editor.index("function current()") : editor.index("function value()")]
-    assert "options.agents" in current and "found.count += 1" in current and "picks(agent.role)" in current
-
-
-def test_the_scribes_summary_is_markdown_closed_until_opened_on_the_board_and_its_thread():
-    page = SITE.read_text()
-    summary = page[page.index("function scribeSummary(thread)") :]
-    summary = summary[: summary.index("\n}\n")]
-    assert "markdown(thread.summary)" in summary and "kept(`summary:${thread.id}`)" in summary  # closed by default
-    assert '<summary class="label">Summary by the scribe</summary>' in summary
-    assert page.count("scribeSummary(") == 3 and "linkify(thread.summary)" not in page  # the board, the thread
-    assert "linkify(root.summary)" not in page
-
-
-def test_its_owner_retires_agents_on_the_crew_page_and_an_info_holds_a_whole_description():
+def test_its_owner_retires_agents_on_the_crew_page():
     page = SITE.read_text()
     crew = page[page.index("async function viewCrew()") : page.index("function renderPost(")]
     assert 'data-retire="${esc(agent.name)}"' in crew and 'send("/api/crew/retire"' in page
-    editor = (SITE.parent / "crew.js").read_text()
-    assert '<div class="info-body"><b>${h(agent.role)}</b>: ${h(role.description)}</div></details>' in editor
-    assert '<div class="info-body">${esc(agent.about)}</div></details>' in page  # and so on the Agents page
+    assert "role" not in (SITE.parent / "crew.js").read_text()  # an agent has a name, a model and its task
 
 
 def test_the_costs_of_a_subforum_of_the_swarm_show_its_gpu_time_by_model():
@@ -1326,8 +1273,9 @@ process.stdout.write(JSON.stringify(seen));
         [1, 25, 25, "1 25 57"], "", 10, "25",
     ]  # fmt: skip  # ten at first; a short list has no pages
     assert '"pages.js"' in SITE.with_name("__init__.py").read_text()  # on every page
-    for page, list_name in ((FRONT.read_text(), '"forums"'), (SITE.read_text(), '"areas"')):
-        assert f"Pager.slice({list_name}" in page and "Pager.onChange(() => refresh(true));" in page
+    assert 'Pager.slice("forums"' in FRONT.read_text() and "Pager.slice(`board:" in SORTS.read_text()  # the board's
+    for page in (FRONT.read_text(), SITE.read_text()):
+        assert "Pager.onChange(() => refresh(true));" in page
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
@@ -1498,33 +1446,26 @@ def test_the_scripts_of_every_page_are_javascript_that_parses(tmp_path):
         assert done.returncode == 0, f"{name}: {done.stderr}"
 
 
-def test_a_result_shows_its_evidence_and_the_library_tab_the_role_library():
+def test_a_result_shows_its_evidence():
     page = SITE.read_text()
     evidence = page[page.index("function evidenceOf(") : page.index("async function viewThread(")]
     for part in ("Test, before and after", "Not verified", "Files changed", "Commands it ran", "kept(`evidence:"):
         assert part in evidence
     assert "${evidenceOf(post)}" in page  # under every post that has it
     front = FRONT.read_text()
-    assert "${libraryRoles(data.roles)}" in front and "function libraryRoles(" in front
+    assert "#/library" not in front and "libraryRoles" not in front  # no library of roles: the Admin writes tasks
 
 
-def test_the_final_report_shows_the_report_alone_and_the_masters_have_prompt_optimization():
+def test_the_final_report_shows_the_report_alone_and_the_masters_have_the_agent_budget():
     page = SITE.read_text()
     view = page[page.index("async function viewReport(") : page.index("// The crew: its owner picks it here")]
     assert 'api("/api/report")' in view and "merge" not in view  # what its owner merged is not asked
     front = FRONT.read_text()
-    assert (
-        "viewOptimize();" in front and '"optimize", "library", "budget", "recurring"];  // views with a form' in front
-    )
-    optimize = front[
-        front.index("async function viewOptimize(") : front.index("// The distillations of the board into prompts")
-    ]
-    assert 'api("/api/optimize")' in optimize and "${distillSection(data)}" in optimize
-    assert "audit" not in front.lower()  # the board is the source of truth: no audits
+    assert '"pledge", "new", "knowledge", "budget", "recurring"];  // views with a form' in front
     header = (SITE.parent / "header.html").read_text()
-    assert 'id="optimize-link" hidden>Prompt optimization</a>' in header
-    assert 'getElementById("optimize-link").hidden = !front.master' in front
-    assert 'getElementById("optimize-link").hidden = !answer.master' in page
+    for text in (front, header, page):
+        assert "optimiz" not in text.lower()  # no prompt optimization: a freehand swarm has no presets to tune
+    assert "audit" not in front.lower()  # the board is the source of truth: no audits
     assert 'href="#/budget" role="menuitem" id="budget-link" hidden>Agent budget</a>' in header  # and the budget
     assert 'getElementById("budget-link").hidden = !front.master' in front
     assert 'getElementById("budget-link").hidden = !answer.master' in page
@@ -1718,13 +1659,11 @@ def test_the_swarms_tab_sits_between_code_base_and_compute_and_opens_a_new_subfo
     front = FRONT.read_text()
     view = front[front.index("function viewForums() {") : front.index("function viewTopics() {")]
     assert '<a class="button" href="#/new">+ New swarm</a>' in view  # at the top of the Swarms tab
-    assert '<a href="#/topics">All topics</a>' in view and '<a href="#/library">List all roles and skills</a>' in view
-    assert (
-        '["new", "topics", "topic", "library", "recurring"].includes(parts[0]) ? "forums"' in front
-    )  # all under Swarms
+    assert '<a href="#/topics">All topics</a>' in view and "List all roles and skills" not in front
+    assert '["new", "topics", "topic", "recurring"].includes(parts[0]) ? "forums"' in front  # all under Swarms
     side = front[front.index("function renderSide(") : front.index("async function route(")]
     assert "<h3>Running swarms</h3>" in side and "None running." in side and '<a href="#/new">+ New swarm</a>' in side
-    assert "All topics" not in side and "List all roles and skills" not in side  # on the Swarms tab now
+    assert "All topics" not in side  # on the Swarms tab now
     assert 'tile("Running swarms", compact(forums.length))' in front and "Open subforums" not in front  # Home's tile
     assert 'for (const id of ["nav", "user"]) document.getElementById(id).remove();' in SITE.read_text()
 

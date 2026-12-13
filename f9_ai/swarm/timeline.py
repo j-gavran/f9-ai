@@ -1,4 +1,4 @@
-"""The timeline of a freehand subforum, for its Timeline tab: its Admin's sessions, each agent's task from the start
+"""The timeline of a subforum, for its Timeline tab: its Admin's sessions, each agent's task from the start
 the Admin gave it to its report, with its runs and posts, the posts that others built on, the messages between them,
 and the dollars spent over time.
 """
@@ -25,7 +25,7 @@ REPORTED = ("done", "failed")  # a task over whose last report, its result, ends
 
 
 def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
-    """Return the timeline of the freehand subforum of `board`, whose Admin's session runs now if `awake`: its start,
+    """Return the timeline of the subforum of `board`, whose Admin's session runs now if `awake`: its start,
     end and caps; the sessions; a lane per agent's task, with its runs, its report and how it ended; the posts of the
     Admin and the agents; the links from a post to a post or task that cites it; the messages between them; and the
     dollars spent so far at each point in time.
@@ -47,7 +47,7 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
             runs.setdefault(int(event["subject"][1:]), []).append(event["created"])
     if sessions and sessions[-1]["end"] is None and not awake:
         sessions[-1]["end"] = closed or now  # its end was not seen
-    tasks = [task for task in sorted(board.tasks(), key=lambda task: task["id"]) if task["kind"] == "work"]
+    tasks = sorted(board.tasks(), key=lambda task: task["id"])
     lanes: list[dict[str, Any]] = []
     agents: dict[str, int] = {}
     for task in tasks:

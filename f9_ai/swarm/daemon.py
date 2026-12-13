@@ -1,7 +1,7 @@
 """The F9 AI daemon: one for every user, always on, on one machine.
 
 It holds the one board, with a subforum for each goal a user brings, and runs a hub for each open subforum: its
-scheduling, its Admin's inbox, the reputation of its agents and its decisions. The users' runners run the work:
+Admin's session and inbox, the agents its Admin starts, and its caps. The users' runners run the work:
 the pool hands them the processes, as fairly as it can between the users. It serves the website, whose front
 page draws what F9 AI does and did, on the board and without one, and the API of the agents, the runners and the
 users.
@@ -67,24 +67,22 @@ from f9_ai.swarm.client import HubError
 from f9_ai.swarm.codebase import CodeBase, CodeError, Memory, Missing
 from f9_ai.swarm.crew import capacity_of
 from f9_ai.swarm.executor import task_key
-from f9_ai.swarm.hub import Hub, NotFound, check_crew, check_freehand, check_running, crew_options, route
+from f9_ai.swarm.hub import Hub, NotFound, check_crew, crew_options, route
 from f9_ai.swarm.indico import SPECS as INDICO_SPECS
 from f9_ai.swarm.indico_daily import IndicoDaily
 from f9_ai.swarm.knowledge import FETCH_SECONDS, FIND, MAX_BYTES, Knowledge, KnowledgeError, Page
 from f9_ai.swarm.lens import COOKIE, HOP, HOST, HOURS, Lens
-from f9_ai.swarm.library import CONFIG, EDITABLE, NOTE_CHARS, TEXT_CHARS, Library, description_of
 from f9_ai.swarm.lifecycle import COMPACT_LEAST, check_time, files_of, time_left
 from f9_ai.swarm.link import FORUM_HEADER, prepare_shared
 from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
 from f9_ai.swarm.mattermost import Mattermost, kb_images, linked, report_text
 from f9_ai.swarm.merges import WAITING as MERGING
-from f9_ai.swarm.optimize import Optimizer
 from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
 from f9_ai.swarm.recurring import Schedules, check_address
 from f9_ai.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
-from f9_ai.swarm.roles import NAME, RESERVED, Skill
+from f9_ai.swarm.specs import RESERVED
 from f9_ai.swarm.subagents import Subagents
 from f9_ai.web import WEB, page
 
@@ -106,7 +104,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 LISTED = (
-    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "background", "recurring", "freehand",
+    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "background", "recurring",
 )  # what the list of the subforums shows of their settings  # fmt: skip
 # Of a subforum, for a runner's poll: its work goes back to its owner once it stopped and no merge waits.
 COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host", MERGING)
@@ -139,7 +137,7 @@ def listed(value: Any) -> list[str]:
 
 
 def check_compact(value: Any) -> str:
-    """Return the context at which a freehand Admin's session compacts, as the form gives it in tokens, for the
+    """Return the context at which the Admin's session compacts, as the form gives it in tokens, for the
     board: empty for the config's own.
     """
     if value in (None, ""):
@@ -237,10 +235,6 @@ class Swarm:
         minutes = self.config.swarm.code_update_minutes
         self.code = CodeBase(Path(code), self.board, self.pool, memory, 60 * minutes) if code else None
         self.lens = Lens(config.swarm.cbm_port) if memory is not None else None
-        # The role library: every subforum's specialists and the roles their Admins made, beside the board.
-        self.library = Library(self.directory / "library.db")
-        self.seed_library()
-        self.optimizer = Optimizer(self)  # how F9 AI learns from its board: distillations, versions
         # The daily import of Indico, with which each run of one recurring swarm starts, as a master turns it on.
         self.indico_daily = IndicoDaily(config.indico, self.board, self.knowledge, self.through_indico)
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
@@ -330,7 +324,7 @@ class Swarm:
     # The subforums.
 
     def config_of(self, directory: Path) -> Config:
-        """Return the config of the subforum in `directory`: the daemon's, with the specialists and skills files the
+        """Return the config of the subforum in `directory`: the daemon's, with the crew and skills files the
         subforum keeps; a copy of the daemon's alone when they no longer load, since its hub sets its own crew.
         """
         try:
@@ -344,7 +338,7 @@ class Swarm:
         board = self.board.scope(forum)
         directory = self.forums / forum
         executor = PoolExecutor(self.pool, forum, board.get("owner"), board)
-        return Hub(self.config_of(directory), directory, self.config_file, executor, board, self.library)
+        return Hub(self.config_of(directory), directory, self.config_file, executor, board)
 
     def open_hub(self, forum: str) -> Hub:
         """Start the hub of subforum `forum` and return it."""
@@ -357,8 +351,8 @@ class Swarm:
 
     def call(self, hub: Hub, actor: Actor, method: str, path: str, query: dict[str, str], data: dict[str, Any]) -> Any:
         """Answer the call of `actor` to the API of the subforum of `hub`. A post or a new goal in it once closed, which
-        its owner alone may write, opens it again: written first, then its hub starts anew, and its Admin wakes at once
-        to go on.
+        its owner alone may write, opens it again: written first, then its hub starts anew, and its Admin's session
+        starts at once to go on.
         """
         forum = hub.board.forum
         running = self.hubs.get(forum)
@@ -389,159 +383,6 @@ class Swarm:
                 self._views[forum] = self.make_hub(forum)
             return self._views[forum]
 
-    def seed_library(self) -> int:
-        """Keep in the library the specialists and the skills of F9 AI and of each subforum: each once, by its
-        name; and forget the roles and the skills Admins made up, which a library kept before. Return how many are
-        new.
-        """
-        gone = self.library.forget_made_up()
-        if gone:
-            logger.info(f"The library keeps no role or skill an Admin made up any more: {', '.join(gone)} left it")
-        added = 0
-        for specialist in self.config.specialists.values():
-            added += self.library.add(
-                specialist.name, specialist.like, specialist.description, specialist.prompt or specialist.description,
-                specialist.models, "specialists",
-            )  # fmt: skip
-        for skill in self.config.skills.values():
-            added += self.library.add_skill(
-                skill.name, skill.description, skill.instructions, skill.agents, skill.tools, "skills"
-            )
-        for forum in self.board.forums():
-            board = self.board.scope(forum)
-            owner = board.get("owner")
-            directory = self.forums / forum
-            if directory.is_dir():
-                for specialist in self.config_of(directory).specialists.values():
-                    added += self.library.add(
-                        specialist.name, specialist.like, specialist.description,
-                        specialist.prompt or specialist.description, specialist.models, "specialists", forum, owner,
-                    )  # fmt: skip
-                for skill in self.config_of(directory).skills.values():
-                    added += self.library.add_skill(
-                        skill.name, skill.description, skill.instructions, skill.agents, skill.tools, "skills", forum,
-                        owner,
-                    )  # fmt: skip
-        return added
-
-    # The Library tab of the website: the role and the skill library, which every user reads and adds to.
-
-    def library_page(self, user: str) -> dict[str, Any]:
-        """Return the role and the skill library, as the Library tab shows them to `user`: those retired too, each
-        with whether they may edit it; and the roles of the config that a new role may be like.
-        """
-        roles = [{**role, "editable": self.may_edit(user, role)} for role in self.library.roles(retired=True)]
-        skills = [{**skill, "editable": self.may_edit(user, skill)} for skill in self.library.skills(retired=True)]
-        return {"roles": roles, "skills": skills, "likes": list(self.config.roles), "master": self.is_master(user)}
-
-    def may_edit(self, user: str, entry: dict[str, Any]) -> bool:
-        """Return whether `user` may edit or retire role or skill `entry` of the library: one an Admin made or a user
-        added, theirs, or of a subforum of theirs; or any such one, for a master.
-        """
-        return entry["source"] in EDITABLE and (entry["user"] == user or self.is_master(user))
-
-    def library_entry(self, user: str, kind: str, name: str) -> dict[str, Any]:
-        """Return role or skill `name` of the library as its page shows it to `user`: with its revisions, the latest
-        first, and whether they may edit it.
-        """
-        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
-        if entry is None:
-            raise NotFound(f"The library has no {kind} {name}.")
-        return {**entry, "kind": kind, "history": self.library.history(kind, name),
-                "editable": self.may_edit(user, entry), "likes": list(self.config.roles)}  # fmt: skip
-
-    def edit_entry(self, user: str, kind: str, name: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Keep the edit that `user` made of role or skill `name` of the library, `data`, as its next revision: what
-        it is for, its prompt or its know-how, the role it is like, and why. Return it.
-        """
-        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
-        if entry is None:
-            raise NotFound(f"The library has no {kind} {name}.")
-        if not self.may_edit(user, entry):
-            raise Forbidden(f"The {kind} {name} is not yours to edit: its author or a master edits it.")
-        text = str(data.get("prompt" if kind == "role" else "instructions") or "").strip()
-        description = " ".join(str(data.get("description") or "").split())
-        note = " ".join(str(data.get("note") or "").split())
-        if not text or len(text) > TEXT_CHARS or len(description) > NOTE_CHARS or len(note) > NOTE_CHARS:
-            raise BoardError(
-                f"An edit gives the {'prompt' if kind == 'role' else 'know-how'}, of at most {TEXT_CHARS} characters; "
-                f"what it is for and why, of at most {NOTE_CHARS} each."
-            )
-        like = str(data.get("like") or entry.get("like") or "")
-        if kind == "role" and like not in self.config.roles:
-            raise BoardError(f"A role is like one of {', '.join(self.config.roles)}, not {like or 'none'}.")
-        try:
-            number = self.library.revise(kind, name, user, description, text, like, note)
-        except ValueError as e:
-            raise BoardError(str(e)) from e
-        logger.info(f"{user} edited the {kind} {name} of the library: revision {number}.")
-        return self.library_entry(user, kind, name)
-
-    def retire_entry(self, user: str, kind: str, name: str, why: str, back: bool = False) -> dict[str, Any]:
-        """Retire role or skill `name` of the library as `user` asks, for `why`; or bring it back, if `back`."""
-        entry = self.library.get(name) if kind == "role" else self.library.get_skill(name)
-        if entry is None:
-            raise NotFound(f"The library has no {kind} {name}.")
-        if not self.may_edit(user, entry):
-            raise Forbidden(f"The {kind} {name} is not yours to retire: its author or a master retires it.")
-        try:
-            self.library.retire(kind, name, "" if back else user, why)
-        except ValueError as e:
-            raise BoardError(str(e)) from e
-        logger.info(f"{user} {'brought back' if back else 'retired'} the {kind} {name} of the library.")
-        return self.library_entry(user, kind, name)
-
-    def library_name(self, name: str, kind: str) -> str:
-        """Return `name` for a new role or skill of the library, checked: free, of letters, digits, - and _."""
-        name = name.strip()
-        if not NAME.match(name) or name in RESERVED:
-            raise BoardError(f"A {kind} needs a name of letters, digits, - and _, not {name!r}.")
-        taken = (  # a name is one role or skill for good, retired or not
-            {*self.config.roles, *self.config.specialists, *(role["name"] for role in self.library.roles(retired=True))}
-            if kind == "role" else
-            {*self.config.skills, *(skill["name"] for skill in self.library.skills(retired=True))}
-        )  # fmt: skip
-        if name in taken:
-            raise BoardError(f"The library has a {kind} {name} already: give yours another name.")
-        return name
-
-    def add_role(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Add the role of `data` that `user` wrote on the Library tab: its name, the role of the config it is like,
-        what it is for, and its prompt. Return it.
-        """
-        name = self.library_name(str(data.get("name") or ""), "role")
-        like = str(data.get("like") or "")
-        if like not in self.config.roles:
-            raise BoardError(f"A role is like one of {', '.join(self.config.roles)}, not {like or 'none'}.")
-        prompt = str(data.get("prompt") or "").strip()
-        description = " ".join(str(data.get("description") or "").split())
-        if not prompt or len(prompt) > TEXT_CHARS or len(description) > NOTE_CHARS:
-            raise BoardError(
-                f"A role needs its prompt, of at most {TEXT_CHARS} characters, and what it is for in a line of at "
-                f"most {NOTE_CHARS}."
-            )
-        self.library.add(name, like, description or description_of(prompt, name, like), prompt, [], "user", "", user)
-        logger.info(f"{user} added the role {name} to the role library.")
-        return dict(self.library.get(name) or {})
-
-    def add_skill(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Add the skill of `data` that `user` wrote on the Library tab: its name, what it is for, and its know-how.
-        Return it.
-        """
-        name = self.library_name(str(data.get("name") or ""), "skill")
-        description = " ".join(str(data.get("description") or "").split())
-        instructions = str(data.get("instructions") or "").strip()
-        if len(description) > NOTE_CHARS or len(instructions) > TEXT_CHARS:
-            raise BoardError(f"A skill says what it is for in at most {NOTE_CHARS} characters, and its know-how in "
-                             f"at most {TEXT_CHARS}.")  # fmt: skip
-        try:
-            Skill(name, description, instructions)
-        except ValueError as e:
-            raise BoardError(str(e)) from e
-        self.library.add_skill(name, description, instructions, [], [], "user", "", user)
-        logger.info(f"{user} added the skill {name} to the skill library.")
-        return dict(self.library.get_skill(name) or {})
-
     def load(self) -> None:
         """Start the hubs of the subforums that were open when the daemon last stopped. The merges that a closed one
         still had to do, when the daemon stopped as it closed, are dropped: no hub does them, and its work goes back to
@@ -563,8 +404,9 @@ class Swarm:
                 logger.warning(f"Subforum {forum} stopped before the work of {refs} was merged")
 
     def join(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is: the hub wakes
-        its Admin. Its folder, with the copy of the repository and the swarm files, was made by the user's runner.
+        """Open subforum `data["forum"]` for `user`, with its goal and settings, and return where it is: the hub starts
+        its Admin's session. Its folder, with the copy of the repository and the swarm files, was made by the user's
+        runner.
         """
         with self._lock:
             try:
@@ -600,9 +442,7 @@ class Swarm:
             if not (repo / ".git").exists():
                 run_on = "owner"  # without a copy of a repository, the work is on the owner's machine alone
             board = self.board.scope(forum)
-            version = self.take_prompts(directory) if data.get("prompts") else CONFIG
             for key, value in (
-                ("prompts", version),  # every task and post says it
                 ("owner", user),
                 ("created", str(time.time())),
                 ("status", "starting"),
@@ -614,14 +454,11 @@ class Swarm:
                 ("time_limit_minutes", str(minutes)),
                 ("wrap_up_percent", str(percent)),
                 ("external", "1" if data.get("external") else ""),  # any user of F9 AI may message its Admin
-                ("phase", "wide"),
                 ("run_on", run_on),
                 # Opened without a folder of its owner's: its agents need nothing of theirs, and run sandboxed on the
                 # owner's runner too, as on any other.
                 ("confined", "" if data.get("source") else "1"),
                 ("background", "1" if data.get("background") else ""),  # it takes what no other swarm waits for
-                # Its Admin is one Claude Code session, which starts the agents of the pool, see `freehand.py`.
-                ("freehand", "1" if data.get("freehand") else ""),
                 ("compact_tokens", check_compact(data.get("compact_tokens"))),
                 ("mattermost", channel),  # the Mattermost channel its final report is posted to when it closes
                 ("email", email),  # and the address it is mailed to
@@ -637,19 +474,6 @@ class Swarm:
             logger.info(f"{user} opened subforum {forum}: {goal[:100]}")
             return {"forum": forum, "path": f"/f/{forum}/"}
 
-    def take_prompts(self, directory: Path) -> str:
-        """Give the subforum in `directory` the active version of the optimized prompts, as a file of its folder that
-        it keeps while it runs, whatever version comes after; return the version, config when none is active.
-        """
-        version = self.library.active()
-        if version == CONFIG:
-            return CONFIG
-        path = directory / "prompts.yaml"
-        path.write_text(yaml.safe_dump({"version": version, "files": self.library.version_files(version)},
-                                       sort_keys=False, allow_unicode=True))  # fmt: skip
-        path.chmod(folders.SHARED_FILE)
-        return version
-
     def options(self, user: str) -> dict[str, Any]:
         """Return what the website's form for a new subforum offers `user`: what its crew may be picked from, their
         runner, which makes its folder, and the caps a subforum has unless they give others, 0 for none.
@@ -661,7 +485,7 @@ class Swarm:
             "budget_usd": settings.budget_usd, "budget_gpu_hours": settings.budget_gpu_hours,
             "time_limit_minutes": settings.time_limit_minutes, "wrap_up_percent": settings.wrap_up_percent,
             "title_chars": settings.title_chars, "compact_tokens": settings.compact_tokens,
-            "prompts": self.library.active(), "mail": bool(settings.mail_host),
+            "mail": bool(settings.mail_host),
             # The channels of the team of F9 AI's webhook on Mattermost take the final reports
             "mattermost": {"url": self.mattermost.url, "team": self.mattermost.team} if self.mattermost.ready() else None,
         }  # fmt: skip
@@ -681,11 +505,8 @@ class Swarm:
         workdir = str(data.get("workdir") or "").strip()
         if workdir and not workdir.startswith(("/", "~")):
             raise BoardError("Give the folder as a full path on the machine of your runner, such as ~/project.")
-        settings, crew = check_crew(data.get("crew") or {}, self.config)
-        if data.get("freehand"):
-            check_freehand(settings, crew, self.config)
-            check_compact(data.get("compact_tokens"))
-        check_running(settings, self.pool.supply())  # before its folder: no agent of it waits for good
+        settings, _ = check_crew(data.get("crew") or {}, self.config)
+        check_compact(data.get("compact_tokens"))
         self.mattermost.check(str(data.get("mattermost") or ""))
         check_address(str(data.get("email") or ""))
         return title, goal, workdir, settings
@@ -914,8 +735,6 @@ class Swarm:
             hub = self.hubs.pop(forum, None)
             self._views.pop(forum, None)
         if hub is not None:
-            hub.checker.stop(5)
-            hub.jobs.stop(5)  # else its watch goes on, over a board that has no part of it
             for key in hub.crew.executor.keys():
                 hub.crew.executor.kill(key)
                 hub.crew.executor.forget(key)
@@ -945,11 +764,13 @@ class Swarm:
                 "forum": forum, "owner": settings.get("owner", ""), "status": settings.get("status", ""),
                 "created": float(settings.get("created") or 0), "goal": goal["title"] if goal else "",
                 "tasks": board.task_counts(),
-                "agents": sum(1 for actor in board.actors() if actor["spec"] and actor["status"] != "retired"),
+                "agents": sum(
+                    1 for actor in board.actors() if actor["rank"] == "agent" and actor["status"] != "retired"
+                ),
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": settings.get("run_on") or "any",
                 "crew": bool(settings.get("crew")), "closed": float(settings.get("closed") or 0),
                 "time": time_left(board), "background": bool(settings.get("background")),
-                "recurring": settings.get("recurring", ""), "freehand": bool(settings.get("freehand")),
+                "recurring": settings.get("recurring", ""),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -1001,7 +822,7 @@ class Swarm:
             for actor in hub.crew.agents() if hub is not None else []:
                 task = actor["task"]
                 crew.append({
-                    "name": actor["name"], "role": actor["role"], "model": actor["model"],
+                    "name": actor["name"], "model": actor["model"],
                     "tier": self.tier(actor["model"]), "task": task,
                     "working": task is not None and (forum["forum"], task_key(int(task))) in keys,
                 })  # fmt: skip
@@ -1074,7 +895,7 @@ class Swarm:
 
     def meter(self, fresh: bool) -> None:
         """Record the GPU time of the local models' slots that no hub counts as its tasks': each user's own, of their
-        subagents and their sessions' requests outside the boards, and each subforum's of its Admin's wakes. Its GPU
+        subagents and their sessions' requests outside the boards, and each subforum's of its Admin's session. Its GPU
         draws what `model_power` says, by the runners' latest probe while it is `fresh`.
         """
         used = self.pool.meter()
@@ -1566,10 +1387,6 @@ class Swarm:
         self.pool.keep_off(self.hosts)  # a server that runs on a reserved pc all the same stops
         self.subagents.step()
         try:
-            self.optimizer.step()
-        except (OSError, sqlite3.Error, BoardError) as e:
-            logger.warning(f"The prompt optimization's round failed: {e}")
-        try:
             self.sample()
         except (OSError, sqlite3.Error) as e:
             logger.warning(f"How busy the pcs and the models are was not sampled: {e}")
@@ -1600,7 +1417,7 @@ class Swarm:
                 if hub.stopping:
                     with self._lock:
                         del self.hubs[forum]
-                        # Its tasks and its wake end on the runners meanwhile: the other subforums go on.
+                        # Its tasks and its Admin's session end on the runners meanwhile: the other subforums go on.
                         closing = threading.Thread(
                             target=self.finish, args=(forum, hub), daemon=True, name=f"close-{forum}"
                         )
@@ -1718,7 +1535,7 @@ class Swarm:
 
     def embed_forever(self) -> None:
         """Have the runners embed the board's posts and tasks without a vector yet, the newest first, so that its
-        search, its news and its planners find them by meaning: those from before too, a batch at a time.
+        search and its news find them by meaning: those from before too, a batch at a time.
         """
         model = embedding_model(self.config.models)
         if model is None or not self.board.vectors:
@@ -1729,9 +1546,8 @@ class Swarm:
 
     def embed_round(self, model: str) -> float:
         """Embed a batch of the posts and one of the tasks without a vector of embedding model `model`, then one of
-        the roles of the library and one of the passages of the knowledge base, and return how long to wait for the
-        next round: at once while posts from before wait, longer when no runner reaches the GPU pcs or no pc serves
-        the model.
+        the passages of the knowledge base, and return how long to wait for the next round: at once while posts from
+        before wait, longer when no runner reaches the GPU pcs or no pc serves the model.
         """
         wait = EMBED_EVERY
         self.board.keep_vectors_of(model)
@@ -1748,20 +1564,6 @@ class Swarm:
             )
             if len(rows) == EMBED_BATCH:
                 wait = 0.1
-        if wait == EMBED_EVERY:  # the roles and skills of the library, which the Admins search by meaning
-            self.library.keep_vectors_of(model)
-            for kind in ("role", "skill"):
-                items = self.library.unembedded(EMBED_BATCH, kind)
-                if not items:
-                    continue
-                vectors = self.pool.embed([text for _, text in items])
-                if vectors is None:
-                    return EMBED_BACKOFF
-                self.library.store_vectors(
-                    [(item, vector) for (item, _), vector in zip(items, vectors, strict=True)], model, kind
-                )
-                if len(items) == EMBED_BATCH:
-                    wait = 0.1
         if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
             self.knowledge.keep_vectors_of(model)
             passages = self.knowledge.unembedded(KNOWLEDGE_BATCH)
@@ -1782,13 +1584,13 @@ class Swarm:
                     )
         return wait
 
-    # The knowledge base, which every agent and user reads, and the agents whose skills give it keep.
+    # The knowledge base, which every user and every agent of a subforum reads and keeps.
 
     def knowledge_api(
         self, token: str, method: str, parts: list[str], query: dict[str, str], data: dict[str, Any]
     ) -> Any:
-        """Answer a call to the knowledge base, at /api/knowledge/`parts`: of a user, who may do anything there, or
-        of an agent, which reads, and writes with the tools its skills give it.
+        """Answer a call to the knowledge base, at /api/knowledge/`parts`: of a user or an agent of a subforum, who may
+        do anything there, or of a user's subagent, which reads and searches arXiv.
         """
         if self.knowledge is None:
             raise NotFound("F9 AI has no knowledge base: set swarm.knowledge_dir in its config.")
@@ -1796,7 +1598,7 @@ class Swarm:
 
         def allow(tool: str) -> None:
             if tools is not None and tool not in tools:
-                raise Forbidden(f"{who} has no skill that gives {tool}.")
+                raise Forbidden(f"{who} may not use {tool}.")
 
         base = self.knowledge
         if method == "GET":
@@ -1995,9 +1797,8 @@ class Swarm:
         raise NotFound(f"No {method} /api/code/{'/'.join(parts)}.")
 
     def knowledge_caller(self, token: str) -> tuple[str, str, set[str] | None]:
-        """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: an
-        agent those its skills give, a user's subagent arXiv's search, the Admin of a subforum and a user every one
-        (None).
+        """Return who calls the knowledge base with `token`, the subforum of an agent, and the tools it may use: a
+        user's subagent arXiv's search, an agent, the Admin of a subforum and a user every one (None).
         """
         found = self.board.find_actor(token)
         if found is None:
@@ -2008,10 +1809,9 @@ class Swarm:
         forum, actor = found
         if actor["rank"] == "admin":
             return f"the Admin of {forum}", forum, None
-        hub = self.hubs.get(forum)
-        if hub is None:
+        if forum not in self.hubs:
             raise Forbidden(f"Subforum {forum} is closed.")
-        return str(actor["name"]), forum, set(hub.crew.skill_tools(str(actor["name"])))
+        return str(actor["name"]), forum, None
 
     def stop(self) -> None:
         """Ask the daemon to stop; the subforums stay open, and go on when it starts again."""
@@ -2040,14 +1840,10 @@ class Swarm:
         finally:
             server.shutdown()
             server.server_close()
-            for hub in list(self.hubs.values()):
-                hub.checker.stop(5)  # their processes run on, on the runners, and their hubs go on at the next start
-                hub.jobs.stop(5)  # before the board closes under their watch
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
             if self.code is not None:
                 self.code.close()  # codebase-memory-mcp's daemon, with Lens
-            self.library.close()
             self.board.close()
             faulthandler.unregister(signal.SIGUSR1)
             stacks.close()
@@ -2103,7 +1899,7 @@ class Swarm:
     def talk(self, forum: str, user: str, method: str, data: dict[str, Any]) -> dict[str, Any]:
         """Send `user`'s message from outside the website to the Admin of subforum `forum`, whose owner allows external
         communication, and return its id; or return their conversation with its Admin. Any user of F9 AI may: its
-        owner as themself, another as a guest of the board, by their name. A message wakes the Admin at once.
+        owner as themself, another as a guest of the board, by their name. A message reaches the Admin at once.
         """
         if not forum:
             raise BoardError("Say which subforum's Admin you talk to.")
@@ -2183,25 +1979,6 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts == ["api", "front"]:
                 self._json(200, swarm.front(swarm.user(token)))
                 return
-            if parts[:2] == ["api", "library"]:  # every user reads the role and the skill library, and adds to them
-                user = swarm.user(token)
-                kind = {"roles": "role", "skills": "skill"}.get(parts[2] if len(parts) > 2 else "")
-                if method == "GET" and parts == ["api", "library"]:
-                    self._json(200, swarm.library_page(user))
-                elif method == "POST" and parts == ["api", "library", "roles"]:
-                    self._json(200, swarm.add_role(user, data))
-                elif method == "POST" and parts == ["api", "library", "skills"]:
-                    self._json(200, swarm.add_skill(user, data))
-                elif kind is not None and len(parts) == 4 and method == "GET":
-                    self._json(200, swarm.library_entry(user, kind, parts[3]))
-                elif kind is not None and len(parts) == 4 and method == "POST":
-                    self._json(200, swarm.edit_entry(user, kind, parts[3], data))
-                elif kind is not None and len(parts) == 5 and parts[4] in ("retire", "restore") and method == "POST":
-                    why = str(data.get("reason") or "")
-                    self._json(200, swarm.retire_entry(user, kind, parts[3], why, back=parts[4] == "restore"))
-                else:
-                    raise NotFound(f"No {method} {url.path}.")
-                return
             if parts == ["api", "topic"]:
                 swarm.user(token)
                 self._json(200, swarm.topic_threads(query.get("topic", ""), query.get("type") or None))
@@ -2268,19 +2045,6 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     self._json(200, swarm.master.overview())
                 elif method == "POST":
                     self._json(200, swarm.master.act(user, parts[2:], data))
-                else:
-                    raise NotFound(f"No {method} {url.path}.")
-                return
-            if parts[:2] == ["api", "optimize"]:
-                user = swarm.user(token)
-                if not swarm.is_master(user):
-                    raise Forbidden("Only F9 AI's masters optimize its prompts.")
-                if method == "GET" and parts == ["api", "optimize"]:
-                    self._json(200, swarm.optimizer.overview())
-                elif method == "GET":
-                    self._json(200, swarm.optimizer.get(parts[2:]))
-                elif method == "POST":
-                    self._json(200, swarm.optimizer.act(user, parts[2:], data))
                 else:
                     raise NotFound(f"No {method} {url.path}.")
                 return
@@ -2366,7 +2130,7 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 logger.warning(f"{method} {url.path}{f' of {forum}' if forum else ''} took {took:.1f} s")
 
     def caller(self, swarm: Swarm, token: str) -> tuple[Hub, Actor]:
-        """Return the hub and the caller of an API call: an agent or a wake by its token, or a user in a subforum."""
+        """Return the hub and the caller of an API call: an agent or the Admin by its token, or a user in a subforum."""
         found = swarm.board.find_actor(token)
         if found is not None:
             forum, actor = found

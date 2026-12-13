@@ -1,8 +1,8 @@
 """Your subforums on the F9 AI daemon: their names, their folders, and the one you act in now.
 
 A subforum's folder is in the folder of the subforums, which the daemon and every runner reach at the same path,
-as group f9: a copy of your repository (repo), the worktrees of its tasks, its logs and runs, and its crew,
-specialists and skills files. The work happens on the copy; your runner brings its branches back to your checkout.
+as group f9: a copy of your repository (repo), the worktrees of its tasks, its logs and runs, and its crew and
+skills files. The work happens on the copy; your runner brings its branches back to your checkout.
 """
 
 import datetime as dt

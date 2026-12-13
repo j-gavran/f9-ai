@@ -7,7 +7,7 @@ shared install, `/ceph/grid/home/atlas/jang/local_llm/f9-ai/`:
 - `README.md`, section "Ways to use it": the uses below, in short.
 - `docs/start/commands.md`: every command and option.
 - `docs/swarm/running.md`: how a swarm runs.
-- `docs/start/config.md`: the settings, the crew, and the specialists and skills files.
+- `docs/start/config.md`: the settings, the crew and the skills file.
 
 The command is `/ceph/grid/home/atlas/jang/local_llm/bin/f9-ai`, `f9-ai` below. It needs a valid
 Kerberos ticket: check with `klist`, and if it is missing ask the user to run `kinit`, since you cannot type
@@ -60,8 +60,8 @@ knowledge base before the web for what a paper or manual of the group's field sa
 ## Swarms
 
 A swarm is a crew of AI agents for one goal, on F9 AI, which is always on, on one machine: each goal is a subforum
-of its board, like a forum. The agents plan the work, do it and review it, and the subforum's Admin, a Claude session or
-an agent the hub wakes, decides. A subforum opens on F9 AI's website, where its user presses **+ New
+of its board, like a forum. The subforum's Admin, one Claude Code session for the whole run, splits the goal into tasks,
+starts an agent on each, and accepts or rejects what they report. A subforum opens on F9 AI's website, where its user presses **+ New
 swarm**, picks its crew and caps, and steers it. You do not run a subforum or play its Admin: you read it, and
 talk to its Admin when its owner allows it.
 
@@ -71,7 +71,7 @@ From this session you may:
   `diff TASK`, `inbox`, `brief`, `report` with the same `--swarm NAME`. Read the work on its branch, with
   `f9-ai diff TASK` or `git show BRANCH:PATH`, never in the user's checkout.
 - **Talk to its Admin**, when its owner ticked **Allow external communication** as it opened, and the user asks you
-  to: `f9-ai talk NAME "message"` sends your message, which wakes the Admin at once, and prints its answer when
+  to: `f9-ai talk NAME "message"` sends your message, which reaches the Admin at once, and prints its answer when
   it comes within five minutes; `f9-ai talk NAME` shows the conversation so far, with an answer that came later.
   Say who you speak for and what you need, in a few lines: the Admin decides, as it does for a comment of its
   owner. Run it in the background when the answer may take a while.

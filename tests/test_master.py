@@ -117,8 +117,8 @@ def test_a_master_deletes_a_subforum_of_another_user_once_its_name_is_typed(mast
 def test_a_master_kills_the_processes_of_any_subforum_and_may_cancel_their_tasks(master):
     daemon, forum = master.daemon, master.forum
     pool, board = daemon.pool, daemon.board.scope(forum)
-    task = board.add_task("admin", "Fix the loss")
-    other = board.add_task("admin", "Check the scheduler")
+    task = board.add_task("Fix the loss", "Find where the loss goes NaN.", "nan-hunter")
+    other = board.add_task("Check the scheduler", "Check the warm-up of the scheduler.", "scheduler-check")
     runner = Runner("bob", "pc9", {"claude": None}, None, quota_pct=50.0)
     pool.runners[runner.token] = runner
     for number in (task, other):
@@ -258,23 +258,21 @@ def test_the_command_line_of_a_master_shows_the_swarm_and_acts_with_a_reason(mas
 def test_a_master_sets_the_admin_of_any_subforum_as_its_owner_would(master, capsys):
     daemon, forum = master.daemon, master.forum
     path = f"/api/master/forums/{forum}/crew"
-    set_ = call(
-        master, master.mine, path, {"admin": {"models": ["claude"], "effort": "high"}, "reason": "it needs one"}
-    )
+    set_ = call(master, master.mine, path, {"admin": {"model": "claude", "effort": "high"}, "reason": "it needs one"})
     assert set_.status_code == 200, set_.text
     crew = json.loads(daemon.board.scope(forum).get("crew"))
-    assert crew["admin"] == {"models": ["claude"], "effort": "high"} and crew["mode"] == "quota"  # the rest as it was
+    assert crew == {"admin": {"model": "claude", "effort": "high"}, "models": ["local", "claude"]}  # the rest as it was
     assert logged(daemon.board.scope(forum)) == [
         f"F9 AI's master {ME} set the crew of subforum {forum}: its Admin on claude at effort high: it needs one"
     ]
-    assert call(master, master.mine, "/api/master").json()["forums"][0]["admin"]["models"] == ["claude"]
+    assert call(master, master.mine, "/api/master").json()["forums"][0]["admin"]["model"] == "claude"
     unsaid = call(master, master.mine, path, {"reason": "x"})
     assert unsaid.status_code == 400 and "Give the crew" in unsaid.json()["error"]
     link = DaemonLink(master.config.daemon, [], master.config.state_dir, base=master.url)
-    args = argparse.Namespace(master_command="admin", forum=forum, models=["claude"], effort=None, reason="its own")
+    args = argparse.Namespace(master_command="admin", forum=forum, model="claude", effort=None, reason="its own")
     assert master_commands._act(args, link, master.mine) == 0
-    assert capsys.readouterr().out == f"The Admin of {forum} wakes on claude.\n"
-    assert json.loads(daemon.board.scope(forum).get("crew"))["admin"] == {"models": ["claude"], "effort": None}
+    assert capsys.readouterr().out == f"The Admin of {forum} runs on claude.\n"
+    assert json.loads(daemon.board.scope(forum).get("crew"))["admin"] == {"model": "claude", "effort": None}
 
 
 def test_its_owner_from_its_page_or_a_master_wakes_the_admin_now(master):

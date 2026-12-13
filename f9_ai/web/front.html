@@ -124,7 +124,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 <script>
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
-const FORMS = ["pledge", "new", "knowledge", "optimize", "library", "budget", "recurring"];  // views with a form, which the page redraws only when asked
+const FORMS = ["pledge", "new", "knowledge", "budget", "recurring"];  // views with a form, which the page redraws only when asked
 const LIVE = ["", "compute", "costs", "master", "code"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
@@ -156,10 +156,7 @@ async function api(path, data) {
 // A link into a subforum's own board, which signs in with the same token.
 // The models of an Admin, each with its effort when one is set: of the model, else of every model.
 function adminText(admin) {
-  return admin.models.map((model) => {
-    const effort = (admin.efforts || {})[model] || admin.effort;
-    return `${esc(model)}${effort ? ` <span class="meta">at ${esc(effort)}</span>` : ""}`;
-  }).join(", then ");
+  return `${esc(admin.model)}${admin.effort ? ` <span class="meta">at ${esc(admin.effort)}</span>` : ""}`;
 }
 
 function forumLink(forum, hash = "") {
@@ -175,19 +172,18 @@ function statusPill(status) {
   return `<span class="pill ${kind}">${esc(status)}</span>`;
 }
 
-// A thread of any subforum, as on its own board: its score, and where it is, which opens it on that board.
+// A thread of any subforum, as on its own board: the agents that cite it, and where it is, which opens it on that board.
 // A thread of a topic, whose tag links to `tagged`, the topic's threads of that tag alone.
 function threadCard(thread, owners, tagged) {
   const verdict = thread.verdict ? `<span class="badge v-${esc(thread.verdict)}">${esc(thread.verdict)}</span>` : "";
-  const area = thread.subforum ? ` &rsaquo; ${esc(thread.subforum)}` : "";
   const active = thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : "";
   return `<div class="card thread">
-    <div class="score">${score(thread)}<small>${thread.ups || 0}&#x25B2; ${thread.downs || 0}&#x25BC;</small></div>
+    <div class="score">${score(thread)}<small>citing</small></div>
     <div><a class="badge t-${esc(thread.type)}" href="${tagged}" title="Only the ${esc(thread.type)} threads">${esc(thread.type)}</a>${verdict}
       <a class="title" href="${forumLink(thread.forum, `#/t/${thread.id}`)}">${mathHtml(thread.title)}</a>${topics(thread)}
-      <div class="meta">in <a href="${forumLink(thread.forum)}">${esc(thread.forum)}</a>${area} (${esc(owners[thread.forum] || "")})
+      <div class="meta">in <a href="${forumLink(thread.forum)}">${esc(thread.forum)}</a> (${esc(owners[thread.forum] || "")})
         &middot; #${thread.id} by ${esc(thread.author)} ${ago(thread.created)} &middot; ${thread.replies} repl${thread.replies === 1 ? "y" : "ies"}
-        &middot; ${thread.citations || 0} citing agent(s)${active}</div></div></div>`;
+${active}</div></div></div>`;
 }
 
 // The home page: what F9 AI does now, and what it did over a range of time that its viewer picks, drawn. Its
@@ -196,8 +192,8 @@ function threadCard(thread, owners, tagged) {
 const TIER_NAMES = {local: "GPU pcs", cern: "CERN", claude: "Claude", other: "other"};
 const TIER_ORDER = ["local", "cern", "claude", "other"];
 const TASK_PARTS = [
-  ["done", "done", ["done"]], ["working", "in progress", ["assigned", "working", "review"]],
-  ["waiting", "waiting", ["open"]], ["failed", "failed", ["failed"]],
+  ["done", "done", ["done"]], ["working", "in progress", ["working"]],
+  ["waiting", "waiting", ["assigned"]], ["failed", "failed", ["failed"]],
 ];
 const WHAT = {task: "a task", admin: "the Admin", agent: "an agent without a board", session: "a chat's request"};
 const VIAS = [["board", "agents of subforums"], ["agent", "subagents"], ["mcp", "MCP clients"], ["session", "chats, VS Code, Claude Code and runs"]];
@@ -428,7 +424,7 @@ function homeCrews(now) {
     const crew = forum.crew.slice().sort((a, b) => (b.working - a.working) || TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier));
     const dots = crew.map((agent) => agentDot(agent, [
       [`tier-${agent.tier}`, `${agent.working ? "at work" : agent.task ? "has a task, not running" : "idle"}, on ${TIER_NAMES[agent.tier]}`, ""],
-      ["", `${agent.name}, ${agent.role}`, ""], ...(agent.task ? [["", "on task", `t${agent.task}`]] : [])])).join("");
+      ["", agent.name, ""], ...(agent.task ? [["", "on task", `t${agent.task}`]] : [])])).join("");
     const counts = (busy) => TIER_ORDER.map((tier) => [tier, crew.filter((agent) => agent.tier === tier && agent.working === busy).length]).filter(([, n]) => n);
     const atWork = counts(true).map(([tier, n]) => `${n} on ${TIER_NAMES[tier]}`).join(", ");
     const idle = counts(false).map(([tier, n]) => `${n} on ${TIER_NAMES[tier]}`).join(", ");
@@ -1075,18 +1071,17 @@ function forumCard(forum) {
   const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
   const crew = forum.crew || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
   return `<div class="card">
-    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${forum.background ? ' <span class="pill">background</span>' : ""}${forum.freehand ? ' <span class="pill">freehand</span>' : ""}${forum.recurring ? ` <span class="meta">a run of ${esc(forum.recurring)}</span>` : ""}</div>
+    <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${forum.background ? ' <span class="pill">background</span>' : ""}${forum.recurring ? ` <span class="meta">a run of ${esc(forum.recurring)}</span>` : ""}</div>
     <div class="goal-line">${esc(forum.goal)}</div>
     <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
       &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
 }
 
 // The subforums, the newest first, a page of them at a time.
-// The Swarms tab: every subforum, under the button that starts a new one, the topics of their posts and the
-// libraries of roles and skills.
+// The Swarms tab: every subforum, under the button that starts a new one and the topics of their posts.
 function viewForums() {
   const bar = `<div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:12px"><a class="button" href="#/new">+ New swarm</a>
-    <span><a href="#/topics">All topics</a> <span class="meta">${front.topics.length}</span></span><a href="#/library">List all roles and skills</a></div>`;
+    <span><a href="#/topics">All topics</a> <span class="meta">${front.topics.length}</span></span></div>`;
   const recurring = recurringCard();
   if (!front.forums.length) return `${bar}${recurring}<div class="empty">No swarm yet: start one with <a href="#/new">New swarm</a>.</div>`;
   const {shown, controls} = Pager.slice("forums", front.forums);
@@ -1128,7 +1123,7 @@ function recurringCard() {
       ? `<span class="meta">Its reports go to ${esc(address)}</span> ${button(item, "unsubscribe", "Unsubscribe")}`
       : `<input type="email" placeholder="your email address" autocomplete="email"> ${button(item, "subscribe", "Subscribe")}`;
     const owned = manage ? `${button(item, "run", "Run now")} ${button(item, item.paused ? "resume" : "pause", item.paused ? "Resume" : "Pause")} ${button(item, "delete", "Delete")}` : "";
-    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}${item.freehand ? ' <span class="pill">freehand</span>' : ""}</div>
+    return `<div class="recurring"><div><a href="#/recurring/${encodeURIComponent(item.name)}" title="Its runs and its goal${manage ? ", which you edit there" : ""}"><b>${esc(item.name)}</b> ${esc(item.title)}</a>${item.paused ? ' <span class="pill">paused</span>' : ""}${item.background ? ' <span class="pill">background</span>' : ""}</div>
       <div class="meta">${esc(item.owner)}'s &middot; ${esc(item.when)} &middot; ${next} &middot; ${plural(item.runs, "run")}${last}${channelText(item.channel)} &middot; ${plural(item.subscribers, "subscriber")}</div>
       ${item.error ? `<div class="meta error">${esc(item.error)}</div>` : ""}
       <div class="inline">${subscription} ${owned} <span class="hint said"></span></div></div>`;
@@ -1346,10 +1341,9 @@ function swarmForm(options, values) {
         <span class="meta">empty for no cap</span></div>
       <div class="inline">Time limit <label class="inline"><input name="time_hours" type="number" min="0" step="0.25" value="${hours}" placeholder="none" style="width:80px"> hours from its start</label>
         <label class="inline">wrap up from <input name="wrap_up" type="number" min="1" max="100" step="1" value="${pick("wrap_up_percent") || 80}" style="width:64px">% of it</label>
-        <span class="hint">The Admin plans the work to fit, and every briefing tells it the time left. Empty for none.</span></div>
+        <span class="hint">The Admin plans the work to fit, and its meter tells it the time left. Empty for none.</span></div>
       <label class="choice" title="It takes only what no other swarm waits for: while another swarm wants a model, it starts no agent on it"><input type="checkbox"${on(given.background)} name="background"> Run in the background</label>
-      <label class="choice" title="One Claude Code session is its Admin for the whole run: it starts agents on the models of its crew for the tasks it writes, within the caps and the time, with no roles, plan or reviews of the hub's"><input type="checkbox"${on(given.freehand)} name="freehand"> Freehand: its Admin runs it as one session</label>
-      <div class="inline" id="freehand-compact"${given.freehand ? "" : " hidden"}>Its Admin compacts at <label class="inline"><input name="compact_k" type="number" min="100" step="50" value="${Math.round((given.compact_tokens || options.compact_tokens) / 1000)}" style="width:80px">k tokens of context</label>
+      <div class="inline">Its Admin compacts at <label class="inline"><input name="compact_k" type="number" min="100" step="50" value="${Math.round((given.compact_tokens || options.compact_tokens) / 1000)}" style="width:80px">k tokens of context</label>
         <span class="hint">Claude Code summarizes the session as its context nears this, or the model's whole window when that is smaller: more keeps more of the run in mind, and costs more.</span></div>
       ${options.mail && !existing ? `<label class="field">Email its final report to <input name="email" type="email" autocomplete="email" placeholder="your address: empty for none">
         <span class="hint">When it ends. Of a recurring swarm, this address subscribes you to the report of every run; anyone subscribes on the Swarms tab.</span></label>` : ""}
@@ -1361,8 +1355,6 @@ function swarmForm(options, values) {
           <span class="hint">By the clock of F9 AI's machine. Each run's goal tells what the last run did, and one runs at a time: a time whose last run still runs is skipped.</span></div></div>
       <label class="choice"><input type="checkbox"${on(given.run_on === "owner")} name="run_on"> Run its work on my runner alone, for work that needs my machine</label>
       <label class="choice" title="Any user of F9 AI, or their Claude Code, can message its Admin with f9-ai talk NAME"><input type="checkbox"${on(given.external)} name="external"> Allow external communication</label>
-      <label class="choice" title="${options.prompts === "config" ? "None yet: F9 AI's masters adopt them on its Prompt optimization page"
-        : `Version ${esc(options.prompts)}, which F9 AI learned from its board: the subforum keeps it while it runs`}"><input type="checkbox"${on(given.prompts)} name="prompts"${options.prompts === "config" ? " disabled" : ""}> Use optimized prompts</label>
       <div><button type="submit" class="primary">${existing ? "Save the changes" : "Open the subforum"}</button> <span class="hint note"></span></div>
     </form>`;
 }
@@ -1379,13 +1371,6 @@ function mountSwarmForm(options, values, save) {
     if (event.target === name) name.dataset.edited = name.value ? "yes" : "";  // emptied: suggested again
     else if (event.target.name === "title" && !name.dataset.edited) name.value = suggestName(event.target.value);
   });
-  // A freehand Admin is a session of its own, on Claude, with the context it compacts at.
-  const freehand = form.elements.namedItem("freehand");
-  freehand.addEventListener("change", () => {
-    document.getElementById("freehand-compact").hidden = !freehand.checked;
-    editor.setFreehand(freehand.checked);
-  });
-  editor.setFreehand(freehand.checked);
   const rows = document.getElementById("repeat-rows");
   form.elements.namedItem("repeat").addEventListener("change", (event) => {
     const on = event.target.checked;
@@ -1411,11 +1396,11 @@ function mountSwarmForm(options, values, save) {
         workdir: field("workdir").value.trim(), crew: editor.value(),
         budget_usd: Number(field("budget_usd").value), budget_gpu_hours: Number(field("budget_gpu_hours").value),
         time_limit_minutes: Math.round(60 * Number(field("time_hours").value)), wrap_up_percent: Number(field("wrap_up").value),
-        run_on: field("run_on").checked ? "owner" : "any", prompts: field("prompts").checked,
+        run_on: field("run_on").checked ? "owner" : "any",
         external: field("external").checked,
         // Without F9 AI's webhook the form shows no channel, and an edit keeps the one it had.
         background: field("background").checked, mattermost: field("mattermost") ? field("mattermost").value.trim() : (values || {}).mattermost || "",
-        freehand: field("freehand").checked, compact_tokens: field("freehand").checked ? Math.round(1000 * Number(field("compact_k").value)) || null : null,
+        compact_tokens: Math.round(1000 * Number(field("compact_k").value)) || null,
         email: field("email") ? field("email").value.trim() : "",
       };
       if (repeating) body.times = repeatTimes(form);
@@ -1439,7 +1424,7 @@ async function viewNew() {
   const warning = options.runner ? "" : `<div class="card warning"><b>Your runner does not run.</b> It makes the folder of the subforum, as you, and gives F9 AI
     your pledge: start it with <span class="mono">f9-ai login</span> on your machine.</div>`;
   return `${warning}<div class="card goal"><div class="label">New swarm</div><h2>A goal of yours, with its own board, Admin and crew</h2>
-    <div class="meta">Its Admin wakes when a decision waits; its crew works on what every user pledges, and on the GPU pcs.</div></div>
+    <div class="meta">Its Admin, one Claude Code session, runs it; its agents work on what every user pledges, and on the GPU pcs.</div></div>
     ${swarmForm(options, null)}`;
 }
 
@@ -1876,11 +1861,11 @@ async function viewMaster() {
       <td>${usd(forum.usd)}${forum.budget_usd ? ` of ${usd(forum.budget_usd)}` : ""}</td>
       <td>${Number(forum.gpu_hours || 0).toFixed(2)}${forum.budget_gpu_hours ? ` of ${forum.budget_gpu_hours}` : ""}</td>
       <td>${forum.agents}</td>
-      <td>${forum.admin && forum.admin.models ? adminText(forum.admin) : '<span class="meta">none</span>'}</td>
+      <td>${forum.admin && forum.admin.model ? adminText(forum.admin) : '<span class="meta">none</span>'}</td>
       <td class="acts">${acts}</td></tr>`;
   }).join("");
   const jobs = data.jobs.map((job) => `<tr><td><a href="${forumLink(job.forum)}">${esc(job.forum)}</a></td>
-      <td>${job.task ? `<a href="${forumLink(job.forum, "#/tasks/all")}">${esc(job.what)}</a>` : esc(job.what)}</td>
+      <td>${job.task ? `<a href="${forumLink(job.forum, "#/tasks")}">${esc(job.what)}</a>` : esc(job.what)}</td>
       <td>${esc(job.model)}</td><td>${esc(job.user)}${job.host ? ` <span class="meta">${esc(job.host)}</span>` : ""}</td>
       <td>${ago(job.since)}${job.delivered ? "" : ' <span class="meta">waiting for its runner</span>'}</td>
       <td class="acts">${act("Kill", "jobs/kill", {key: job.key})}${job.task ? act("Kill and cancel", "jobs/kill", {key: job.key, cancel: true}, true) : ""}</td></tr>`).join("");
@@ -2101,335 +2086,6 @@ async function viewBudget() {
 
 // The crew of a subforum, for a master: the editor its owner has, which a master saves as its owner would, with a
 // reason that the masters' log keeps and the subforum hears.
-// The roles of the role library, the most hired first: what each is like and for, where it came from, its models.
-// The Library tab, for every user: the role library and the skill library, which the Admins hire and give from, and
-// where a user adds a role or a skill of their own. Each row opens to its prompt or its know-how.
-function libraryOrigin(item, kept) {
-  if (item.source === kept) return `${kept} of ${item.forum ? esc(item.forum) : "F9 AI"}`;
-  if (item.source === "user") return `added by ${esc(item.user || "a user")}`;
-  return `made by the Admin of ${esc(item.forum || "a subforum")}${item.user ? ` (${esc(item.user)})` : ""}`;
-}
-
-// What a row of the library says beside its name: retired, or its revision once edited.
-function libraryState(item) {
-  if (item.retired) return ' <span class="pill">retired</span>';
-  return item.revision > 1 ? ` <span class="meta">rev ${item.revision}</span>` : "";
-}
-
-function libraryRoles(roles) {
-  if (!roles.length) return '<div class="meta">No role yet.</div>';
-  const rows = roles.map((role) => `<tr${role.retired ? ' class="retired"' : ""}><td><a href="#/library/role/${encodeURIComponent(role.name)}"><b>${esc(role.name)}</b></a>${libraryState(role)}</td><td>${esc(role.like)}</td>
-    <td>${libraryOrigin(role, "specialists")}</td><td>${role.hires}</td>
-    <td><details class="library-text"><summary>${esc(role.description)}</summary><div class="body">${esc(role.prompt)}</div></details></td></tr>`).join("");
-  return `<table class="sortable"><tr><th>Role</th><th>Like</th><th>From</th><th>Hired</th><th>What it is for</th></tr>${rows}</table>`;
-}
-
-function librarySkills(skills) {
-  if (!skills.length) return '<div class="meta">No skill yet.</div>';
-  const rows = skills.map((skill) => {
-    const words = skill.instructions.split(/\s+/).filter(Boolean).length;
-    return `<tr${skill.retired ? ' class="retired"' : ""}><td><a href="#/library/skill/${encodeURIComponent(skill.name)}"><b>${esc(skill.name)}</b></a>${libraryState(skill)}</td><td>${libraryOrigin(skill, "skills")}</td>
-    <td>${skill.agents.length ? esc(skill.agents.join(", ")) : "whom the Admin gives it"}</td><td>${skill.uses}</td><td>${words}</td>
-    <td><details class="library-text"><summary>${esc(skill.description)}</summary><div class="body">${esc(skill.instructions)}</div></details></td></tr>`;
-  }).join("");
-  return `<table class="sortable"><tr><th>Skill</th><th>From</th><th>For</th><th>Given</th><th>Words</th><th>What it is for</th></tr>${rows}</table>`;
-}
-
-async function viewLibrary() {
-  const data = await api("/api/library");
-  const likes = data.likes.map((like) => `<option value="${esc(like)}"${like === "worker" ? " selected" : ""}>${esc(like)}</option>`).join("");
-  const name = 'required maxlength="64" pattern="[A-Za-z][A-Za-z0-9_\\-]*" autocomplete="off"';
-  return `<div class="card goal"><div class="label">Library</div><h2>The roles and the skills of F9 AI</h2>
-    <div class="meta">The Admins of every subforum find them here, by meaning and by words, and hire a role or give a skill as it is.
-    It keeps the specialists and the skills of F9 AI, those the Admins made, and those you add.</div></div>
-    <div class="card"><h3>Role library &middot; ${data.roles.length}</h3>${libraryRoles(data.roles)}
-      <details class="section library-add"><summary class="label">Add a role</summary>
-      <form class="form" id="add-role">
-        <label class="field">Name <input name="name" ${name} placeholder="such as root-expert"></label>
-        <label class="field">Like <select name="like">${likes}</select><span class="hint">The role whose kind of tasks, tools and budgets it has.</span></label>
-        <label class="field">What it is for <input name="description" maxlength="300" placeholder="In a line: what its agents do"></label>
-        <label class="field">Its prompt <textarea name="prompt" rows="8" required placeholder="What its agents are for, what they deliver, and what they leave to others."></textarea></label>
-        <div><button type="submit" class="primary">Add the role</button> <span class="hint note"></span></div>
-      </form></details></div>
-    <div class="card"><h3>Skill library &middot; ${data.skills.length}</h3>${librarySkills(data.skills)}
-      <details class="section library-add"><summary class="label">Add a skill</summary>
-      <form class="form" id="add-skill">
-        <label class="field">Name <input name="name" ${name} placeholder="such as root-histograms"></label>
-        <label class="field">What it is for <input name="description" maxlength="300" required placeholder="In a line: the work it helps with"></label>
-        <label class="field">Its know-how <textarea name="instructions" rows="10" required placeholder="In steps an agent follows, such as how to build the code base and run its tests."></textarea></label>
-        <div><button type="submit" class="primary">Add the skill</button> <span class="hint note"></span></div>
-      </form></details></div>`;
-}
-
-// A role or a skill of the library on a page of its own: what it is, its revisions with what each changed, and for
-// its author or a master, an edit that makes the next revision, and retiring it or bringing it back.
-async function viewLibraryEntry(kind, name) {
-  const entry = await api(`/api/library/${kind}s/${encodeURIComponent(name)}`);
-  const role = kind === "role";
-  const text = role ? entry.prompt : entry.instructions;
-  const origin = libraryOrigin(entry, role ? "specialists" : "skills");
-  const used = role ? `hired ${entry.hires} times` : `given ${entry.uses} times`;
-  const retired = entry.retired ? `<div class="card warning">Retired by ${esc(entry.retired_by)} ${ago(entry.retired)}${entry.retired_why ? `: ${esc(entry.retired_why)}` : ""}.
-    No Admin finds it or ${role ? "hires" : "gives"} it any more; its revisions stay.</div>` : "";
-  const history = entry.history.map((revision, index) => {
-    const before = entry.history[index + 1];
-    const changed = before ? promptDiff(before.text, revision.text) : `<div class="body report-text">${esc(revision.text)}</div>`;
-    const about = before && before.description !== revision.description ? `<div class="meta">What it is for, before: ${esc(before.description)}</div>` : "";
-    const like = before && role && before.like !== revision.like ? `<div class="meta">Like ${esc(before.like)} before, ${esc(revision.like)} now.</div>` : "";
-    return `<details class="section"${index === 0 ? " open" : ""}><summary class="label">Revision ${revision.revision}
-      &middot; ${esc(revision.by || "F9 AI")} &middot; ${ago(revision.created)}${revision.note ? ` &middot; ${esc(revision.note)}` : ""}</summary>
-      <div class="meta">${esc(revision.description)}</div>${about}${like}${changed}</details>`;
-  }).join("");
-  const likes = entry.likes.map((like) => `<option value="${esc(like)}"${like === entry.like ? " selected" : ""}>${esc(like)}</option>`).join("");
-  const edit = entry.editable ? `<div class="card"><h3>Edit: revision ${entry.revision + 1}</h3>
-    <form class="form" id="edit-entry" data-kind="${kind}" data-name="${esc(entry.name)}">
-      ${role ? `<label class="field">Like <select name="like">${likes}</select></label>` : ""}
-      <label class="field">What it is for <input name="description" maxlength="300" value="${esc(entry.description)}"></label>
-      <label class="field">${role ? "Its prompt" : "Its know-how"} <textarea name="${role ? "prompt" : "instructions"}" rows="14" required>${esc(text)}</textarea></label>
-      <label class="field">What you changed, and why <input name="note" maxlength="300" placeholder="such as: the test command of the new build"></label>
-      <div class="merge-acts"><button type="submit" class="primary">Save as revision ${entry.revision + 1}</button>
-        <button type="button" data-retire-entry="${entry.retired ? "restore" : "retire"}">${entry.retired ? "Bring it back" : "Retire it"}</button>
-        <span class="hint note"></span></div>
-    </form></div>` : `<div class="meta">${["specialists", "skills"].includes(entry.source) ? `It comes from the ${entry.source} file: it changes there.`
-    : "Its author, or a master, edits it."}</div>`;
-  return `<div class="card goal"><div class="label">${role ? "Role" : "Skill"} of the library</div><h2>${esc(entry.name)}</h2>
-    <div class="meta">${role ? `Like ${esc(entry.like)}; ` : ""}${origin}; ${used}; revision ${entry.revision}${entry.updated ? `, edited ${ago(entry.updated)}` : ""}.
-    <a href="#/library">Back to the Library</a></div><p>${esc(entry.description)}</p></div>
-    ${retired}<div class="card"><h3>${role ? "Its prompt" : "Its know-how"}</h3><div class="body report-text">${esc(text)}</div></div>
-    ${edit}<div class="card"><h3>Revisions &middot; ${entry.history.length}</h3>${history}</div>`;
-}
-
-// The author of a role or a skill, or a master, saves an edit as its next revision, retires it, or brings it back.
-document.addEventListener("submit", async (event) => {
-  const form = event.target.closest("#edit-entry");
-  if (!form) return;
-  event.preventDefault();
-  try {
-    await api(`/api/library/${form.dataset.kind}s/${encodeURIComponent(form.dataset.name)}`, Object.fromEntries(new FormData(form)));
-    refresh(true);
-  } catch (error) {
-    form.querySelector(".note").textContent = error.message;
-  }
-});
-document.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-retire-entry]");
-  if (!button) return;
-  const form = button.closest("#edit-entry");
-  const back = button.dataset.retireEntry === "restore";
-  const reason = back ? "" : prompt("Why retire it? No Admin finds it or takes it any more; its revisions stay.");
-  if (reason === null) return;
-  try {
-    await api(`/api/library/${form.dataset.kind}s/${encodeURIComponent(form.dataset.name)}/${back ? "restore" : "retire"}`, {reason});
-    refresh(true);
-  } catch (error) {
-    form.querySelector(".note").textContent = error.message;
-  }
-});
-
-// A user adds a role or a skill to the library.
-document.addEventListener("submit", async (event) => {
-  const form = event.target.closest("#add-role, #add-skill");
-  if (!form) return;
-  event.preventDefault();
-  const note = form.querySelector(".note");
-  const fields = Object.fromEntries(new FormData(form));
-  try {
-    await api(`/api/library/${form.id === "add-role" ? "roles" : "skills"}`, fields);
-    refresh(true);
-  } catch (error) {
-    note.textContent = error.message;
-  }
-});
-
-// The Prompt optimization page, for F9 AI's masters: how F9 AI learns from its board, its source of truth.
-async function viewOptimize() {
-  if (!front.master) return '<div class="card error">Prompt optimization is for F9 AI\'s masters.</div>';
-  const data = await api("/api/optimize");
-  return `<div class="card goal"><div class="label">Prompt optimization</div><h2>How F9 AI learns from its board</h2>
-    <div class="meta">The board is the source of truth: the hub's check of each result, the inspectors' reviews, the
-    decisions, and the fixes a challenged result needed. A distillation reads it all and writes better prompts, which you
-    review before any subforum takes them.</div></div>
-    ${distillSection(data)}`;
-}
-
-// The distillations of the board into prompts, and the versions of the prompts, on the Prompt optimization page.
-const DISTILL_WORDS = {exporting: "exporting the corpus", distilling: "distilling", reconciling: "reconciling the three passes",
-  review: "waiting for your review", adopted: "adopted", rejected: "rejected", failed: "failed", stopped: "stopped"};
-
-function distillSection(data) {
-  const distill = data.distill;
-  const defaults = distill.defaults;
-  const options = (pairs, picked) => pairs.map(([value, label]) => `<option value="${esc(value)}"${value === picked ? " selected" : ""}>${esc(label)}</option>`).join("");
-  const models = data.models.map((model) => [model.name, `${model.name} (${model.tier})${model.why ? `: ${model.why}` : ""}`]);
-  const form = `<form class="form optimize-form" id="distill-form">
-      <label>Model <select name="model">${options(models, defaults.model)}</select></label>
-      <label>Effort <select name="effort">${options(["low", "medium", "high", "xhigh", "max"].map((effort) => [effort, effort]), defaults.effort)}</select></label>
-      <label>Passes <select name="passes">${options([["1", "one"], ["3", "three, and a fourth that keeps what two agree on"]], "1")}</select></label>
-      <label>Dollars a pass at most <input name="pass_usd" type="number" min="1" step="1" value="${defaults.pass_usd}"></label>
-      <label>Words of a role's or specialist's prompt at most <input name="role_words" type="number" min="100" step="50" value="${defaults.role_words}"></label>
-      <label>Words of the Admin's manual at most <input name="admin_words" type="number" min="100" step="100" value="${defaults.admin_words}"></label>
-      <label class="inline"><input type="checkbox" name="skills"${defaults.skills ? " checked" : ""}> The skills too, such as swarm-architect</label>
-      <label>Words of a skill at most <input name="skill_words" type="number" min="100" step="100" value="${defaults.skill_words}"></label>
-      <label>Subforums made since <input name="since" type="date"></label>
-      <label>Leave out the subforums <input name="leave_out" placeholder="names, separated by commas"></label>
-      <label class="inline"><input type="checkbox" name="transcripts" checked> With the transcripts</label>
-      <button type="submit" class="primary">Distill</button><button type="button" id="corpus-only">Export the corpus only</button>
-      <span class="hint note" id="distill-note"></span>
-    </form>`;
-  const rows = distill.distillations.map((found) => {
-    const counts = found.counts || {};
-    const corpus = counts.tasks !== undefined ? `${counts.subforums} subforums, ${counts.tasks} tasks, ${counts.posts} posts` : "";
-    const acts = ["exporting", "distilling", "reconciling"].includes(found.status) ? `<a href="#" data-distill-stop="${found.id}">Stop</a>`
-      : found.status === "review" ? `<a href="#/optimize/distill/${found.id}">Review</a>` : ["adopted", "rejected"].includes(found.status) ? `<a href="#/optimize/distill/${found.id}">See</a>` : "";
-    return `<tr><td>${found.id}</td><td data-sort="${found.created}">${ago(found.created)}</td><td>${esc(found.by)}</td>
-      <td>${esc(DISTILL_WORDS[found.status] || found.status)}${found.error ? `<div class="meta">${esc(found.error)}</div>` : ""}</td>
-      <td>${esc(found.settings.model)} <span class="meta">${found.settings.passes} pass(es)</span></td><td data-sort="${found.usd}">$${Number(found.usd || 0).toFixed(2)}</td>
-      <td>${corpus}</td><td class="acts">${acts}</td></tr>`;
-  }).join("");
-  const versions = [{name: distill.config, by: "", created: 0, files: [], distillation: null}, ...distill.versions].map((version) => {
-    const active = version.name === distill.active;
-    const what = version.name === distill.config ? "the prompts of config.yaml" : `${version.files.length} prompt(s)${version.distillation ? ` from distillation ${version.distillation}` : ""}`;
-    return `<tr><td>${esc(version.name)}${active ? ' <span class="pill">active</span>' : ""}</td><td>${what}</td><td>${esc(version.by || "")}</td>
-      <td>${version.created ? ago(version.created) : ""}</td><td class="acts">${active ? "" : `<a href="#" data-activate="${esc(version.name)}">Make active</a>`}</td></tr>`;
-  }).join("");
-  return `<div class="card"><h3>Distill the board into prompts</h3><div class="meta">The daemon exports the board as a corpus; one pass,
-    or three that do not see each other, each a subagent of the first master, read it with code and write better prompts for the
-    Admin, the roles and the specialists, and better know-how for the skills, with the evidence of every change. You review each against the current one, edit it,
-    and adopt those you accept as a new version. Each pass stops at its dollars.</div>${form}
-    ${rows ? `<table class="sortable"><tr><th>#</th><th>Started</th><th>By</th><th>State</th><th>Model</th><th>Spent</th><th>Corpus</th><th></th></tr>${rows}</table>` : ""}</div>
-    <div class="card"><h3>Versions of the prompts</h3><div class="meta">New subforums take the active version when their owner ticks
-    <em>Use optimized prompts</em>; a subforum that runs keeps the version it started with. Every task and post says its version.</div>
-    <table><tr><th>Version</th><th>What it is</th><th>By</th><th>Made</th><th></th></tr>${versions}</table></div>
-    ${resultsCard(data.results || [])}`;
-}
-
-// How each version of the prompts does in live work: a rate with its counts, so that a small one reads as one.
-function resultsCard(results) {
-  const none = '<span class="meta">none yet</span>';
-  const share = (value, of) => (value === null || value === undefined ? none : `${Math.round(100 * value)}% <span class="meta">${of}</span>`);
-  const sort = (value) => (value === null || value === undefined ? -1 : value);
-  const rows = results.map((row) => `<tr><td>${esc(row.version)}</td><td>${row.tasks}</td><td>${row.accepted}</td>
-    <td data-sort="${sort(row.first_pass_rate)}">${share(row.first_pass_rate, `${row.first_pass} of ${row.decided}`)}</td>
-    <td data-sort="${sort(row.waste_share)}">${share(row.waste_share, `$${row.wasted.toFixed(2)} of $${row.usd.toFixed(2)}`)}</td>
-    <td data-sort="${sort(row.usd_per_accepted)}">${row.usd_per_accepted === null ? none : `$${row.usd_per_accepted.toFixed(2)}`}</td></tr>`).join("");
-  return `<div class="card"><h3>How each version does</h3><div class="meta">In live work, every subforum's but the benchmark's,
-    by the version each task ran with. First-pass acceptance: accepted at the first attempt, with no challenge and no fix, of the
-    results decided. Waste: the dollars of failed and cancelled tasks. A few tasks say little: compare versions on many.</div>
-    ${rows ? `<table class="sortable"><tr><th>Version</th><th>Work tasks</th><th>Accepted</th><th>First-pass acceptance</th><th>Waste</th>
-    <th>Dollars per accepted result</th></tr>${rows}</table>` : '<div class="meta">No work yet.</div>'}</div>`;
-}
-
-// What a sentence-by-sentence comparison of a prompt shows: what goes struck out, what comes underlined.
-function promptDiff(before, after) {
-  const cut = (text) => text.split(/(?<=[.!?:;])\s+|\n+/).filter((piece) => piece.trim());
-  const a = cut(before || "");
-  const b = cut(after || "");
-  if (a.length * b.length > 4000000) return '<div class="meta">Too long to compare here.</div>';
-  const table = Array.from({length: a.length + 1}, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-    }
-  }
-  const out = [];
-  let i = 0;
-  let j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
-      out.push(esc(a[i]));
-      i++;
-      j++;
-    } else if (j >= b.length || (i < a.length && table[i + 1][j] >= table[i][j + 1])) {
-      out.push(`<del>${esc(a[i++])}</del>`);
-    } else {
-      out.push(`<ins>${esc(b[j++])}</ins>`);
-    }
-  }
-  return `<div class="prompt-diff">${out.join(" ")}</div>`;
-}
-
-async function viewDistillation(number) {
-  if (!front.master) return '<div class="card error">Prompt optimization is for F9 AI\'s masters.</div>';
-  const found = await api(`/api/optimize/distill/${number}`);
-  const open = found.status === "review";
-  const cards = found.candidates.map((item, index) => {
-    const over = item.words > item.cap;
-    const acts = open ? `<div class="merge-acts"><button type="button" class="primary" data-candidate="${index}" data-status="accepted">Accept</button>
-      <button type="button" data-candidate="${index}" data-status="rejected">Reject</button></div>` : "";
-    return `<div class="card candidate" data-path="${esc(item.path)}"><h3 class="mono">${esc(item.path)} <span class="pill">${esc(item.status)}</span></h3>
-      <div class="meta${over ? " error" : ""}">${item.words} words, of at most ${item.cap}${item.current ? "" : "; a new prompt"}.</div>
-      <details class="section" open><summary class="label">What changes</summary>${promptDiff(item.current, item.text)}</details>
-      ${open ? `<label class="form"><span class="meta">The prompt, as you would adopt it</span><textarea rows="14" data-text="${index}">${esc(item.text)}</textarea></label>` : ""}${acts}</div>`;
-  }).join("");
-  const adopt = open ? `<div class="card"><form class="form" id="adopt-form" data-number="${number}"><label>What this version changes, for the log
-    <input name="note" placeholder="such as: sharper worker reports, inspector runs the test"></label>
-    <div class="merge-acts"><button type="submit" class="primary">Adopt the accepted prompts as a new version</button>
-    <button type="button" id="reject-distillation" data-number="${number}">Reject the whole distillation</button><span class="hint note" id="adopt-note"></span></div></form></div>` : "";
-  return `<div class="card goal"><div class="label">Distillation ${number}</div><h2>${esc(DISTILL_WORDS[found.status] || found.status)}</h2>
-    <div class="meta">${esc(found.settings.model)}, ${found.settings.passes} pass(es), $${Number(found.usd || 0).toFixed(2)} spent. ${found.candidates.length} prompt(s) proposed.
-    <a href="#/optimize">Back to Prompt optimization</a></div></div>
-    <div class="card"><details class="section"><summary class="label">The report: every change with its evidence, and the routing of models</summary>
-    <div class="body report-text">${esc(found.report || "(no report)")}</div></details></div>${cards || '<div class="card meta">It proposes no change.</div>'}${adopt}`;
-}
-
-// The review of a distillation: accept or reject a prompt as edited, adopt the accepted ones, or reject them all.
-document.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-candidate], #reject-distillation, [data-distill-stop], [data-activate], #corpus-only");
-  if (!button) return;
-  event.preventDefault();
-  try {
-    if (button.dataset.candidate !== undefined) {
-      const card = button.closest(".candidate");
-      const text = card.querySelector("textarea").value;
-      const number = location.hash.split("/")[3];
-      await api(`/api/optimize/distill/${number}/judge`, {path: card.dataset.path, status: button.dataset.status, text});
-    } else if (button.id === "reject-distillation") {
-      if (!confirm("Reject every prompt this distillation proposes?")) return;
-      await api(`/api/optimize/distill/${button.dataset.number}/reject`, {});
-    } else if (button.dataset.distillStop) {
-      await api(`/api/optimize/distill/${button.dataset.distillStop}/stop`, {});
-    } else if (button.dataset.activate) {
-      await api(`/api/optimize/versions/${encodeURIComponent(button.dataset.activate)}/activate`, {});
-    } else {
-      const form = document.getElementById("distill-form");
-      const answer = await api("/api/optimize/corpus", distillSettings(form));
-      document.getElementById("distill-note").textContent = `The corpus is in ${answer.path}.`;
-      return;
-    }
-  } catch (error) {
-    alert(error.message);
-    return;
-  }
-  refresh(true);
-});
-
-function distillSettings(form) {
-  const fields = new FormData(form);
-  const since = fields.get("since") ? new Date(`${fields.get("since")}T00:00:00`).getTime() / 1000 : 0;
-  return {model: fields.get("model"), effort: fields.get("effort"), passes: Number(fields.get("passes")),
-    pass_usd: Number(fields.get("pass_usd")), role_words: Number(fields.get("role_words")), admin_words: Number(fields.get("admin_words")),
-    skills: form.elements.skills.checked, skill_words: Number(fields.get("skill_words")),
-    since, leave_out: fields.get("leave_out") || "", transcripts: form.elements.transcripts.checked};
-}
-
-document.addEventListener("submit", async (event) => {
-  const form = event.target.closest("#distill-form, #adopt-form");
-  if (!form) return;
-  event.preventDefault();
-  try {
-    if (form.id === "distill-form") {
-      await api("/api/optimize/distill", distillSettings(form));
-      refresh(true);
-    } else {
-      const answer = await api(`/api/optimize/distill/${form.dataset.number}/adopt`, {note: new FormData(form).get("note") || ""});
-      location.hash = "#/optimize";
-      alert(`Adopted as ${answer.version}. Make it active on the Prompt optimization page, for new subforums to take it.`);
-    }
-  } catch (error) {
-    document.getElementById(form.id === "distill-form" ? "distill-note" : "adopt-note").textContent = error.message;
-  }
-});
-
 async function viewMasterCrew(forum) {
   if (!front.master) return '<div class="card error">The Master page is for F9 AI\'s masters.</div>';
   const crew = await api(`/f/${encodeURIComponent(forum)}/api/crew/settings`);
@@ -2447,14 +2103,14 @@ async function viewMasterCrew(forum) {
       },
     });
   });
-  const rows = crew.agents.map((agent) => `<tr><td>${esc(agent.name)}</td><td>${esc(agent.role)}</td>
+  const rows = crew.agents.map((agent) => `<tr><td>${esc(agent.name)}</td>
     <td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td><td>${agent.task ? `task t${agent.task}` : "idle"}</td></tr>`).join("");
-  const admin = crew.settings && crew.settings.admin ? `Its Admin wakes on ${adminText(crew.settings.admin)}.` : "It has no Admin yet.";
+  const admin = crew.settings && crew.settings.admin && crew.settings.admin.model ? `Its Admin runs on ${adminText(crew.settings.admin)}.` : "It has no Admin yet.";
   return `<div class="card goal"><div class="label">Master</div><h2>The crew of <a href="${forumLink(forum, "#/crew")}">f/${esc(forum)}</a></h2>
       <div class="meta">${esc(crew.owner)}'s subforum. ${admin} A master changes its crew as its owner would. <a href="#/master">Back to the Master page</a></div>
       <div class="form" style="margin-top:8px"><label>Why <input id="master-crew-reason" oninput="editing = true" placeholder="The masters' log keeps it, and the subforum hears it" style="width:100%"></label></div></div>
     <div class="card" id="master-crew"></div>
-    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Role</th><th>Model</th><th>Doing</th></tr>${rows}</table>` : '<div class="meta">None yet.</div>'}</div>`;
+    <div class="card"><h3>Its agents now</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Doing</th></tr>${rows}</table>` : '<div class="meta">None yet.</div>'}</div>`;
 }
 
 // A master's action on the Master page: it asks why, and what else it needs, then asks the daemon.
@@ -3785,7 +3441,7 @@ async function kbOpen(id, push) {
     kbSide(`<div class="kb-doc"><div class="label">${esc(KB_KINDS[doc.kind] || doc.kind)} · ${esc(doc.id)}</div><h2>${mathHtml(doc.title)}</h2>
       <div class="meta">${facts}</div><div class="meta">${source}</div>
       ${(doc.topics || []).length ? `<div style="margin-top:6px">${kbTopics(doc.topics)}</div>` : ""}${actions}
-      <div class="md" style="margin-top:8px">${doc.summary_old ? '<p class="meta">A summary of an earlier version of it: the librarian writes it anew.</p>' : ""}${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: the librarian writes one with knowledge_summarize.</p>'}</div>
+      <div class="md" style="margin-top:8px">${doc.summary_old ? '<p class="meta">A summary of an earlier version of it: an agent writes it anew with knowledge_summarize.</p>' : ""}${doc.summary ? kbMarkdown(doc.summary) : '<p class="meta">No summary yet: an agent writes one with knowledge_summarize.</p>'}</div>
       ${doc.abstract ? `<details${doc.summary ? "" : " open"}><summary class="label">Abstract</summary><p>${mathHtml(doc.abstract)}</p></details>` : ""}
       <h3>Find in it</h3><form class="kb-tools" id="kb-find"><input type="search" placeholder="By words or meaning: what it says of ..."><button class="kb-button" type="submit">Find</button></form><div id="kb-found"></div>
       ${links ? `<h3>Connects to</h3>${links}` : ""}
@@ -3960,13 +3616,12 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = ["new", "topics", "topic", "library", "recurring"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
+  const view = ["new", "topics", "topic", "recurring"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }
   if (parts[0] === "forums") return viewForums();
   if (parts[0] === "topics") return viewTopics();
-  if (parts[0] === "library") return parts[1] ? viewLibraryEntry(parts[1], decodeURIComponent(parts[2] || "")) : viewLibrary();
   if (parts[0] === "pledges") return viewPledges();
   if (parts[0] === "compute") return viewCompute();
   if (parts[0] === "costs") return viewCosts();
@@ -3976,7 +3631,6 @@ async function route() {
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "recurring") return viewRecurring(decodeURIComponent(parts[1] || ""));
   if (parts[0] === "master") return parts[1] === "crew" ? viewMasterCrew(decodeURIComponent(parts[2] || "")) : viewMaster();
-  if (parts[0] === "optimize") return parts[1] === "distill" ? viewDistillation(Number(parts[2])) : viewOptimize();
   if (parts[0] === "budget") return viewBudget();
   if (parts[0] === "topic") return viewTopic(sortOf(parts[2]), decodeURIComponent(parts[1] || ""), decodeURIComponent(parts[3] || ""));
   return viewHome();
@@ -4005,7 +3659,6 @@ async function redraw(force) {
     front = answer;
     document.getElementById("who").textContent = front.user;
     document.getElementById("master-link").hidden = !front.master;
-    document.getElementById("optimize-link").hidden = !front.master;
     document.getElementById("budget-link").hidden = !front.master;
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;

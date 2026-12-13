@@ -21,7 +21,7 @@ import httpx
 import pytest
 import yaml
 from conftest import BASE
-from test_crew import ROLES, add_task, make_swarm
+from test_crew import make_swarm, start
 
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern import gateway, vpn
@@ -206,19 +206,16 @@ def test_the_gateway_is_reached_over_https_or_through_a_local_proxy():
 def test_the_crew_file_takes_a_cern_model_at_its_own_efforts_only(config_file):
     models = {**BASE["models"], "glm": GLM}
     with pytest.raises(ValueError, match=r"models\[0\]\.effort 'max' does not suit glm, which takes none, low, high"):
-        load_config(
-            config_file(models=models, roles={"worker": {}}, crew={"models": [{"model": "glm", "effort": "max"}]})
-        )
+        load_config(config_file(models=models, crew={"models": [{"model": "glm", "effort": "max"}]}))
     plain = {**GLM, "efforts": [], "effort": None}
     with pytest.raises(ValueError, match=r"does not suit glm, which takes no effort levels"):
         load_config(
             config_file(
                 models={**BASE["models"], "glm": plain},
-                roles={"worker": {}},
                 crew={"models": [{"model": "glm", "effort": "low"}]},
             )
         )
-    crew = load_config(config_file(models=models, roles={"worker": {}}, crew={"models": ["local", "glm"]})).crew
+    crew = load_config(config_file(models=models, crew={"models": ["local", "glm"]})).crew
     assert [offer.model for offer in crew.models] == ["m", "small", "glm"]  # named: `local` is not the gateway's
 
 
@@ -653,68 +650,35 @@ def test_the_librarys_log_stays_off_the_terminal(tmp_path, fake_eduvpn, capfd):
 
 @pytest.fixture
 def cern_hub(config_file, tmp_path, monkeypatch):
-    """Return a hub whose workers are on a model of the gateway, which the crew file caps at three agents."""
+    """Return a hub whose Admin may start agents on a model of the gateway, at most three."""
     monkeypatch.delenv(gateway.KEY_ENV, raising=False)
     hub = make_swarm(
-        config_file, tmp_path, monkeypatch, ROLES, {"worker": ("glm", 2)},
-        crew={"models": ["local", {"model": "glm", "agents": 3}]},
+        config_file, tmp_path, monkeypatch,
+        {"admin": {"model": "claude"}, "models": ["local", {"model": "glm", "agents": 3}]},
         models={**BASE["models"], "glm": GLM}, cern={"private_dir": str(tmp_path / "private"), "proxy": ""},
     )  # fmt: skip
     yield hub
     hub.board.close()
 
 
-def test_on_the_swarm_of_every_user_the_pool_says_which_pledged_models_can_be_used(config_file, tmp_path, monkeypatch):
-    monkeypatch.delenv(gateway.KEY_ENV, raising=False)  # no key, nor a tunnel, on this machine: the daemon's
-    hub = make_swarm(
-        config_file, tmp_path, monkeypatch, ROLES, {"worker": ("glm", 2)},
-        crew={"models": ["local", "claude", {"model": "glm", "agents": 3}]},
-        models={**BASE["models"], "glm": GLM}, cern={"private_dir": str(tmp_path / "private"), "proxy": ""},
-    )  # fmt: skip
-    crew = hub.crew
-    supply = {
-        "glm": {"backend": "cern", "agents": 3, "users": ["bob"], "online": 3, "why": None},
-        "claude": {"backend": "claude", "agents": 0, "users": [], "online": 0, "why": None},
-    }
-    monkeypatch.setattr(crew.executor, "supply", lambda: supply)  # as the daemon's pool says it
-    described = crew.describe()
-    assert "- glm (CERN AI Gateway, free; family glm)" in described  # bob's runner gives it, on his tunnel
-    assert "glm 1 more agent(s)" in crew.room()
-    assert "- claude (Claude, $1 and $5 per million tokens in and out, unusable now: nobody pledges it;" in described
-    assert not any(found.startswith("claude") for found in crew.room())
-    supply["glm"].update(online=0, why="The eduVPN tunnel to CERN does not run on this machine")
-    assert "- glm (CERN AI Gateway, free, unusable now: The eduVPN tunnel to CERN does not run on" in crew.describe()
-    assert not any(found.startswith("glm") for found in crew.room())
-    supply["glm"]["why"] = None  # bob's runner is gone
-    assert "unusable now: no runner of those who pledge it runs now" in crew.describe()
-    hub.board.close()
-
-
 def test_agents_on_the_gateway_work_only_while_it_can_be_used(cern_hub, tmp_path):
     crew = cern_hub.crew
-    assert not crew.free("glm", "work")
-    assert "- glm (CERN AI Gateway, free, unusable now: No CERN API key in" in crew.describe()
-    assert not any(found.startswith("glm") for found in crew.room())
-    task = add_task(cern_hub, "Find the NaN")
+    assert not crew.free("glm")
+    task = start(cern_hub, "Find the NaN", model="glm")
     crew.schedule()
-    assert cern_hub.board.get_task(task)["status"] == "open"  # it waits for the key
+    assert cern_hub.board.get_task(task)["status"] == "assigned"  # it waits for the key
     store_key(tmp_path)
-    assert crew.free("glm", "work")
-    assert (
-        "- glm (CERN AI Gateway, free; family glm): effort none, low, high, else high; 2 of 3 agent(s)"
-        in crew.describe()
-    )
-    assert "glm 1 more agent(s)" in crew.room()
+    assert crew.free("glm")
     crew.schedule()
     assert cern_hub.board.get_task(task)["status"] == "working"
     agent = cern_hub.board.get_task(task)["assignee"]
     crew.meter(
-        Actor(agent, "member"), cern_hub.board.get_task(task), 1, "glm", {"prompt_tokens": 50, "completion_tokens": 5}
+        Actor(agent, "agent"), cern_hub.board.get_task(task), 1, "glm", {"prompt_tokens": 50, "completion_tokens": 5}
     )
     assert [(row["tier"], row["calls"]) for row in cern_hub.board.spend()["by_tier"]] == [("cern", 1)]
 
 
-def test_a_member_on_the_gateway_chats_with_it(config_file, tmp_path, monkeypatch):
+def test_an_agent_on_the_gateway_chats_with_it(config_file, tmp_path, monkeypatch):
     monkeypatch.delenv(gateway.KEY_ENV, raising=False)
     config = load_config(
         config_file(models={**BASE["models"], "glm": GLM}, cern={"private_dir": str(tmp_path / "private")})
@@ -732,7 +696,7 @@ def test_a_member_on_the_gateway_chats_with_it(config_file, tmp_path, monkeypatc
     assert (run.host, run.model) == ("cern", "glm")
 
 
-def test_a_member_that_cannot_reach_the_gateway_reports_and_its_task_goes_on(cern_hub, tmp_path, monkeypatch):
+def test_an_agent_that_cannot_reach_the_gateway_reports_and_its_task_goes_on(cern_hub, tmp_path, monkeypatch):
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="no ssh in tests"))
     monkeypatch.setattr(Hub, "meter", lambda hub: None)
 
@@ -747,7 +711,7 @@ def test_a_member_that_cannot_reach_the_gateway_reports_and_its_task_goes_on(cer
         deadline = time.monotonic() + 5
         while not (cern_hub.directory / "hub.json").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
-        task = add_task(cern_hub, "Find where the loss becomes NaN")
+        task = start(cern_hub, "Find where the loss becomes NaN", model="glm")
         deadline = time.monotonic() + 5
         while cern_hub.board.get_task(task)["status"] != "working" and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -756,7 +720,7 @@ def test_a_member_that_cannot_reach_the_gateway_reports_and_its_task_goes_on(cer
         client = HubClient(port, cern_hub.board.token(agent))
         assert member.work(cern_hub.config, cern_hub.directory, client, task, "glm") == 0
         done = cern_hub.board.get_task(task)
-        assert done["status"] == "open" and done["attempts"] == 1  # blocked: another attempt goes on from it
+        assert done["status"] == "assigned" and done["attempts"] == 1  # stopped: its next run goes on from it
         reports = [post for post in cern_hub.board.posts_of_task(task) if post["author"] == agent]
         assert len(reports) == 1 and reports[0]["body"].startswith("Stopped: The CERN AI Gateway does not answer")
     finally:

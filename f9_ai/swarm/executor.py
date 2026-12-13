@@ -1,13 +1,11 @@
-"""Where the swarm's work runs: the processes of the agents and of the Admin's wakes, the shell commands of the
-hub's checks, and the probes of the GPU hosts.
+"""Where the swarm's work runs: the processes of the agents and of the Admin's session, and the probes of the GPU
+hosts.
 
 The hub decides what runs and an `Executor` runs it. `LocalExecutor` runs everything on this machine, as the hub's
 own processes.
 """
 
-import contextlib
 import os
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -22,17 +20,17 @@ def task_key(task_id: int) -> str:
 
 
 def task_of_key(key: str) -> int | None:
-    """Return the task whose process has key `key`, or None for another process, such as the Admin's wake."""
+    """Return the task whose process has key `key`, or None for another process, such as the Admin's session."""
     return int(key[1:]) if key.startswith("t") and key[1:].isdigit() else None
 
 
 def popen(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
-    """Start the process of an agent or of a wake. Tests put fakes in its place; checks run for real."""
+    """Start the process of an agent or of the Admin's session. Tests put fakes in its place."""
     return subprocess.Popen(command, **options)
 
 
 class Executor:
-    """Run the swarm's processes, each by a key such as t12, the agent of task 12, and its shell commands."""
+    """Run the swarm's processes, each by a key such as t12, the agent of task 12."""
 
     shared = False  # whether it runs the work of many subforums, on the runners of their users
 
@@ -47,7 +45,7 @@ class Executor:
         return ""
 
     def can_run(self) -> bool:
-        """Return whether shell commands, such as checks, run now on the machine of the swarm's owner."""
+        """Return whether the machine of the swarm's owner runs its work now, such as the Admin's session."""
         return True
 
     def embed(self, texts: list[str], query: bool = False) -> list[bytes] | None:
@@ -67,12 +65,6 @@ class Executor:
         own.
         """
         return {}
-
-    def sharers(self, model: str) -> int:
-        """Return how many subforums share the slots of local model `model` now, this one with them: a swarm of your
-        own has them to itself.
-        """
-        return 1
 
     def atlas(self) -> bool | None:
         """Return whether the swarm's owner added ATLAS Search; None on a swarm of your own, whose hub runs as its
@@ -123,16 +115,6 @@ class Executor:
         """Ask process `key` to stop."""
         raise NotImplementedError
 
-    def run(self, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
-        """Run shell `command` in `cwd` on the machine of the swarm's owner, and return how it ended: pass, fail or
-        timeout, its exit code and its output.
-        """
-        raise NotImplementedError
-
-    def stop_runs(self) -> None:
-        """Kill the shell command that runs, with all it started."""
-        raise NotImplementedError
-
     def probe(self, hosts: list[Host]) -> list[HostState]:
         """Return the state of each of `hosts`: its GPUs, servers and users."""
         raise NotImplementedError
@@ -143,7 +125,6 @@ class LocalExecutor(Executor):
 
     def __init__(self) -> None:
         self._processes: dict[str, subprocess.Popen[bytes]] = {}
-        self._run: subprocess.Popen[str] | None = None
 
     def start(
         self,
@@ -186,29 +167,6 @@ class LocalExecutor(Executor):
 
     def terminate(self, key: str) -> None:
         self._processes[key].terminate()
-
-    def run(self, command: str, cwd: Path, timeout: float) -> tuple[str, int | None, str]:
-        process = subprocess.Popen(
-            ["/bin/sh", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
-        )  # fmt: skip
-        self._run = process
-        try:
-            output, _ = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)  # the whole build, not just its shell
-            output, _ = process.communicate()
-            return "timeout", None, output
-        finally:
-            self._run = None
-        return ("pass" if process.returncode == 0 else "fail"), process.returncode, output
-
-    def stop_runs(self) -> None:
-        process = self._run
-        if process is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
 
     def probe(self, hosts: list[Host]) -> list[HostState]:
         return probe_all(hosts)

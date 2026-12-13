@@ -1,9 +1,10 @@
-"""The board of the swarm in SQLite: posts and threads, messages, tasks, the moderation log, the inbox and the meters.
+"""The board of the swarm in SQLite: posts and threads, messages, tasks, the log, the Admin's inbox and the meters.
 
 Every row belongs to a subforum, by its column `forum`: a `Board` reads and writes the rows of one subforum, and
-`Board.scope` gives the board of another, on the same database. Post and task numbers are unique on the whole board.
-Agents read every subforum (`everywhere`) but write in their own; a post may cite a post of any subforum, and staff
-message staff of another subforum as name@forum.
+`Board.scope` gives the board of another, on the same database. Each subforum numbers its own posts and tasks.
+A swarm reads its own board alone: its agents and its Admin search, read and cite the posts of its subforum, since
+the posts of the others would only be noise. Only the website's front page shows every subforum's topics and their
+threads (`everywhere`), for the people who read it.
 Only the hub writes to it, from the threads of its web server, so every call takes one lock.
 """
 
@@ -14,7 +15,6 @@ import re
 import secrets
 import sqlite3
 import time
-from bisect import bisect_left, bisect_right
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,22 +22,22 @@ from typing import Any
 
 from f9_ai.swarm.watched import WatchedLock
 
-# A handoff is a part of a task's result, handed to the tasks that wait for it with release, before its report.
-MEMBER_TYPES = ("action", "finding", "question", "proposal", "conclusion", "blocker", "handoff")
-STAFF_TYPES = (*MEMBER_TYPES, "guidance")
-ADMIN_TYPES = (*STAFF_TYPES, "goal")
-SYSTEM_TYPES = ("review", "decision", "report", "checkpoint")  # written by the hub, never posted directly
-VOTED_TYPES = ("finding", "question", "proposal", "blocker", "action")  # a conclusion is reviewed, not voted on
-LONG = 8  # a final report or a checkpoint may be this many times as long as a post
-VERDICTS = ("", "accepted", "rejected", "contested", "revised")  # revised: a fix after a challenge replaced it
-REVIEWS = ("endorse", "challenge", "flag")
-# A proposed task is a follow-up an agent proposed, which starts once an idle agent could take it, or the gardener or a
-# planner takes it up: it is open then.
-TASK_STATES = ("proposed", "open", "assigned", "working", "review", "done", "failed", "cancelled")
+# What an agent posts as it works; its report is a conclusion, or a finding or a blocker when it did not finish.
+AGENT_TYPES = ("finding", "question", "blocker")
+REPORT_TYPES = ("conclusion", "finding", "blocker")
+ADMIN_TYPES = (*AGENT_TYPES, "guidance", "goal")
+USER_TYPES = ("question", "finding", "guidance")  # what the owner posts on the website
+SYSTEM_TYPES = ("decision", "report")  # written by the hub, never posted directly: the Admin's decisions, its report
+LONG = 8  # a final report may be this many times as long as a post
+VERDICTS = ("", "accepted", "rejected")
+# A task is its agent's from the start: it waits for a free slot of the agent's model, runs, and ends.
+TASK_STATES = ("assigned", "working", "done", "failed", "cancelled")
+OVER = ("done", "failed", "cancelled")  # the states of a task that is over
+RANKS = ("admin", "agent", "user", "guest", "viewer")
 # An @-mention: the name of an agent, or admin, after an @ that no word or @ comes right before, so that an email
 # address is none.
 MENTION = re.compile(r"(?<![\w@])@([A-Za-z][A-Za-z0-9_-]{0,31})")
-MESSAGE_KINDS = ("message", "instruction", "notice")  # an instruction comes from staff; a notice says what was done
+MESSAGE_KINDS = ("message", "notice")  # a notice says what was done, and waits for no answer
 # A message that waits for its answer: a message to one agent, not an answer itself, and not answered yet, by an
 # agent that is not retired: a retired one never answers.
 WAITING = (
@@ -53,8 +53,7 @@ FORMER = "former_forums"  # the names of the deleted subforums, kept when the bo
 PROGRESS_SECONDS = 30.0
 PROGRESS_FIELDS = frozenset({"heartbeat", "turns", "tokens", "usd", "calls", "warned"})  # of a task, not its state
 # The tables of a subforum that go with it when it is deleted; its usage and GPU time stay in the books.
-DELETED_TABLES = ("meta", "actors", "posts", "messages", "votes", "tasks", "events", "inbox", "checks", "comments",
-                  "closures", "releases")  # fmt: skip
+DELETED_TABLES = ("meta", "actors", "posts", "messages", "tasks", "events", "inbox")
 MAX_TOPICS = 5  # topics of a post or a subforum
 TOPIC_CHARS = 64
 # A post that has topic `?`.
@@ -65,11 +64,8 @@ ADDED = (
     ("tasks", "failures", "INTEGER NOT NULL DEFAULT 0"),
     ("users", "blocked", "TEXT NOT NULL DEFAULT ''"),
     ("users", "signed_out", "REAL NOT NULL DEFAULT 0"),
-    ("tasks", "tools", "TEXT NOT NULL DEFAULT '[]'"),
     ("usage", "client", "TEXT NOT NULL DEFAULT ''"),
     ("usage", "requests", "INTEGER NOT NULL DEFAULT 0"),
-    ("tasks", "version", "TEXT NOT NULL DEFAULT ''"),
-    ("posts", "version", "TEXT NOT NULL DEFAULT ''"),
     ("posts", "evidence", "TEXT NOT NULL DEFAULT '{}'"),
     ("pledges", "quota_pct", "REAL NOT NULL DEFAULT 50"),
     ("pledges", "extra_usd", "REAL NOT NULL DEFAULT 0"),
@@ -78,20 +74,31 @@ ADDED = (
     ("actors", "limits", "TEXT NOT NULL DEFAULT '{}'"),
 )
 # The columns taken out since, which a board made before goes without when it opens: table, column. What its owner
-# said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too.
-DROPPED = (("tasks", "merge"), ("pledges", "daily_usd"))
+# said became of a task's accepted work; a pledge's cap of dollars a day, which counted what subscriptions paid too;
+# and what the swarms of roles had: their ranks and roles, scores and mutes, reviews, votes, locks and summaries of
+# threads, areas, priorities and plans of tasks, the tiers and stakes of the inbox, and the versions of the prompts.
+DROPPED = (
+    ("tasks", "merge"), ("pledges", "daily_usd"),
+    ("actors", "role"), ("actors", "until"), ("actors", "spec"), ("actors", "prompt"), ("actors", "score"),
+    ("actors", "skills"),
+    ("posts", "disputes"), ("posts", "subforum"), ("posts", "state"), ("posts", "review"), ("posts", "pinned"),
+    ("posts", "locked"), ("posts", "summary"), ("posts", "summarized"), ("posts", "version"),
+    ("tasks", "role"), ("tasks", "priority"), ("tasks", "created_by"), ("tasks", "parent"), ("tasks", "subforum"),
+    ("tasks", "kind"), ("tasks", "post"), ("tasks", "after"), ("tasks", "closes"), ("tasks", "tools"),
+    ("tasks", "version"),
+    ("events", "delta"), ("inbox", "tier"), ("inbox", "stakes"), ("inbox", "event"),
+)  # fmt: skip
 # The tables and the settings of the whole board taken out since, which a board made before goes without: the audits,
-# re-checks of accepted results by a master's agents; the board's own checks, reviews and decisions are the truth.
-DROPPED_TABLES = ("audits",)
+# re-checks of accepted results by a master's agents; and the votes, the hand-offs between tasks, the checks of merged
+# work and the review comments of the swarms of roles.
+DROPPED_TABLES = ("audits", "votes", "releases", "checks", "comments", "closures")
 DROPPED_SETTINGS = ("audits", "audit_run")
+# The ranks of the agents of the swarms of roles, which are agents now.
+OLD_RANKS = ("member", "staff", "lead")
 # The setting of the whole board that says its pledges are of a share of a Claude week and of the CERN models, no more of
 # agents by model, which the masters' budget gives now: set on a board made new, and once `migrate_pledges` turned those
 # of a board made before; once set, it turns none.
 PLEDGES_TURNED = "pledges_turned"
-PROMPTS = "config"  # the version of the prompts a subforum runs with when none is chosen: those of the config
-# The stakes of an item that wakes the Admin at once: a blocker for it, a challenged conclusion, the report, a message
-# from outside the website; and agents with nothing to do, or tasks that no agent takes, which waste the crew's time.
-URGENT = 3
 TOOL_VIAS = (
     "board",
     "agent",
@@ -118,20 +125,16 @@ CREATE TABLE IF NOT EXISTS meta (
     forum TEXT NOT NULL DEFAULT '', key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (forum, key)
 );
 CREATE TABLE IF NOT EXISTS actors (
-    forum TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, rank TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+    forum TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, rank TEXT NOT NULL, model TEXT NOT NULL DEFAULT '',
     token TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'active', created REAL NOT NULL, expires REAL,
-    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, until REAL,
-    effort TEXT, spec TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', score REAL NOT NULL DEFAULT 0,
-    skills TEXT NOT NULL DEFAULT '[]', limits TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (forum, name)
+    task INTEGER, seen_message INTEGER NOT NULL DEFAULT 0, seen_post INTEGER NOT NULL DEFAULT 0, effort TEXT,
+    limits TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (forum, name)
 );
 CREATE TABLE IF NOT EXISTS posts (
     key INTEGER PRIMARY KEY, id INTEGER NOT NULL, forum TEXT NOT NULL DEFAULT '', author TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '', thread INTEGER, parent INTEGER, refs TEXT NOT NULL DEFAULT '[]',
-    disputes TEXT NOT NULL DEFAULT '[]', task INTEGER, subforum TEXT NOT NULL DEFAULT '',
-    state TEXT NOT NULL DEFAULT 'visible', verdict TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '',
-    pinned INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
-    summary TEXT NOT NULL DEFAULT '', summarized INTEGER NOT NULL DEFAULT 0, topics TEXT NOT NULL DEFAULT '[]',
-    UNIQUE (forum, id)
+    body TEXT NOT NULL DEFAULT '', thread INTEGER, parent INTEGER, refs TEXT NOT NULL DEFAULT '[]', task INTEGER,
+    verdict TEXT NOT NULL DEFAULT '', created REAL NOT NULL, topics TEXT NOT NULL DEFAULT '[]',
+    evidence TEXT NOT NULL DEFAULT '{}', UNIQUE (forum, id)
 );
 CREATE INDEX IF NOT EXISTS posts_thread ON posts(forum, thread);
 CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(title, body, topics, content='posts', content_rowid='key');
@@ -143,34 +146,22 @@ CREATE TABLE IF NOT EXISTS messages (
     created REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'message', reply_to INTEGER, answer INTEGER
 );
 CREATE INDEX IF NOT EXISTS messages_forum ON messages(forum, id);
-CREATE TABLE IF NOT EXISTS votes (
-    forum TEXT NOT NULL DEFAULT '', post INTEGER NOT NULL, voter TEXT NOT NULL, value INTEGER NOT NULL, created REAL NOT NULL,
-    PRIMARY KEY (forum, post, voter)
-);
 CREATE TABLE IF NOT EXISTS tasks (
-    key INTEGER PRIMARY KEY, id INTEGER NOT NULL, forum TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
-    priority INTEGER NOT NULL DEFAULT 2, status TEXT NOT NULL DEFAULT 'open', assignee TEXT,
-    created_by TEXT NOT NULL, parent INTEGER, subforum TEXT NOT NULL DEFAULT '', run TEXT, result INTEGER,
-    created REAL NOT NULL, updated REAL NOT NULL, kind TEXT NOT NULL DEFAULT 'work', post INTEGER,
-    model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL, turns INTEGER NOT NULL DEFAULT 0,
-    tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
-    calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0, after TEXT NOT NULL DEFAULT '[]',
-    closes TEXT NOT NULL DEFAULT '[]', failures INTEGER NOT NULL DEFAULT 0, tools TEXT NOT NULL DEFAULT '[]',
-    UNIQUE (forum, id)
+    key INTEGER PRIMARY KEY, id INTEGER NOT NULL, forum TEXT NOT NULL DEFAULT '', title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'assigned', assignee TEXT, run TEXT, result INTEGER,
+    created REAL NOT NULL, updated REAL NOT NULL, model TEXT NOT NULL DEFAULT '', started REAL, heartbeat REAL,
+    turns INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0, calls TEXT NOT NULL DEFAULT '[]', warned INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0, UNIQUE (forum, id)
 );
 CREATE INDEX IF NOT EXISTS tasks_forum ON tasks(forum, status);
-CREATE TABLE IF NOT EXISTS releases (
-    forum TEXT NOT NULL DEFAULT '', task INTEGER NOT NULL, waiter INTEGER NOT NULL, post INTEGER NOT NULL,
-    created REAL NOT NULL, PRIMARY KEY (forum, task, waiter)
-);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, actor TEXT NOT NULL, subject TEXT NOT NULL,
-    delta REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL, post INTEGER, created REAL NOT NULL
+    reason TEXT NOT NULL, post INTEGER, created REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS inbox (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', tier TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
-    stakes INTEGER NOT NULL DEFAULT 1, post INTEGER, created REAL NOT NULL, resolved REAL, resolution TEXT,
-    agent TEXT, event INTEGER
+    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, subject TEXT NOT NULL, post INTEGER,
+    created REAL NOT NULL, resolved REAL, resolution TEXT, agent TEXT
 );
 CREATE TABLE IF NOT EXISTS users (
     name TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL, created REAL NOT NULL, blocked TEXT NOT NULL DEFAULT '',
@@ -217,21 +208,6 @@ CREATE TABLE IF NOT EXISTS load (
     time REAL NOT NULL, model TEXT NOT NULL, running INTEGER NOT NULL, capacity INTEGER NOT NULL, waiting INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS load_time ON load(time);
-CREATE TABLE IF NOT EXISTS checks (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', post INTEGER, base TEXT NOT NULL, heads TEXT NOT NULL DEFAULT '[]',
-    command TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, conflicts TEXT NOT NULL DEFAULT '[]',
-    files TEXT NOT NULL DEFAULT '[]', stat TEXT NOT NULL DEFAULT '', code INTEGER, warnings INTEGER,
-    tail TEXT NOT NULL DEFAULT '', seconds REAL NOT NULL DEFAULT 0, created REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS checks_post ON checks(post);
-CREATE TABLE IF NOT EXISTS comments (
-    forum TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', created REAL NOT NULL,
-    PRIMARY KEY (forum, label)
-);
-CREATE TABLE IF NOT EXISTS closures (
-    id INTEGER PRIMARY KEY, forum TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, post INTEGER NOT NULL, task INTEGER, decider TEXT NOT NULL,
-    merge TEXT NOT NULL DEFAULT '', created REAL NOT NULL
-);
 CREATE TABLE IF NOT EXISTS embedded (kind TEXT NOT NULL, ref INTEGER NOT NULL, PRIMARY KEY (kind, ref));
 """
 # The posts and tasks the board keeps vectors of, by meaning, in tables vec_posts and vec_tasks of sqlite-vec: made
@@ -239,10 +215,8 @@ CREATE TABLE IF NOT EXISTS embedded (kind TEXT NOT NULL, ref INTEGER NOT NULL, P
 # the posts and tasks: each subforum numbers its own posts and tasks from 1, and the key is the board's.
 VECTOR_KINDS = ("post", "task")
 VECTOR_TABLES = {"post": "posts", "task": "tasks"}
-# The tables a board made before the subforums numbered their own posts and tasks has by other names while it moves.
-RENUMBERED = ("posts", "tasks", "votes")
-# A post as a reference: #12 or 12 of the subforum of the reader, f/<subforum>/12 of another.
-REF = re.compile(r"^(?:f/([a-z0-9][a-z0-9-]*)/)?#?(\d+)$")
+# A post as a reference: #12 or 12, of the reader's subforum.
+REF = re.compile(r"^#?(\d+)$")
 # A task by its number: t12, as the swarm writes it, apart from the posts; where only a task fits, also 12 or #12.
 TASK_REF = re.compile(r"(?:task\s*)?[t#]?(\d+)", re.IGNORECASE)
 
@@ -251,56 +225,11 @@ class BoardError(ValueError):
     """A request the board refuses, such as a post that is too long or cites a post that does not exist."""
 
 
-# The votes on post p, up and down, as columns of a query.
-VOTES = (
-    "(SELECT COUNT(*) FROM votes v WHERE v.forum = p.forum AND v.post = p.id AND v.value > 0) AS ups, "
-    "(SELECT COUNT(*) FROM votes v WHERE v.forum = p.forum AND v.post = p.id AND v.value < 0) AS downs"
-)
-
-
-def teamwork_text(teamwork: dict[str, int]) -> str:
-    """Return the teamwork measures of `Board.teamwork` as a sentence."""
-    return (
-        f"{teamwork['citations']} citations of another agent's post; {teamwork['answered']} of "
-        f"{teamwork['questions']} questions answered by another agent; {teamwork['revised_accepted']} of "
-        f"{teamwork['revised']} challenged conclusions fixed and accepted; {teamwork['building_on_others']} tasks "
-        "built on the results of others."
-    )
-
-
-def planning_text(planning: dict[str, int]) -> str:
-    """Return the planning measures of `Board.planning` as a sentence."""
-    each = f", {planning['created'] / planning['plans']:.1f} each on average" if planning["plans"] else ""
-    return (
-        f"{planning['plans']} planning tasks, {planning['empty']} of which created no task; {planning['created']} "
-        f"tasks created in them{each}; {planning['held']} held back as reading like a task of the subforum; "
-        f"{planning['by_admin']} tasks created by the Admin and {planning['by_planners']} by the planners; "
-        f"{planning['on_failed_input']} tasks started on a failed input; agents that could have worked waited "
-        f"{planning['held_minutes']} agent-minutes for tasks under way, against {planning['worked_minutes']} of work; "
-        f"{planning['proposals']} follow-ups proposed by the agents, {planning['started']} started at once, "
-        f"{planning['accepted']} taken up and {planning['dropped']} dropped."
-    )
-
-
 def _row(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
     data = dict(row)
-    for key in (
-        "refs",
-        "disputes",
-        "calls",
-        "after",
-        "skills",
-        "heads",
-        "conflicts",
-        "files",
-        "closes",
-        "topics",
-        "tools",
-        "evidence",
-        "limits",
-    ):
+    for key in ("refs", "calls", "topics", "evidence", "limits"):
         if isinstance(data.get(key), str):  # JSON; `calls` is also the count of calls in the meters
             data[key] = json.loads(data[key])
     return data
@@ -325,40 +254,23 @@ def topics_of(values: Any) -> list[str]:
     return found[:MAX_TOPICS]
 
 
-def ref_of(value: Any) -> tuple[str | None, int]:
-    """Return post reference `value` as its subforum, None for the reader's own, and its id: 12, "#12", or
-    "f/<subforum>/12" for a post of another subforum.
-    """
+def ref_of(value: Any) -> int:
+    """Return the id of the post that reference `value` names: 12 or "#12", of the reader's subforum."""
     if isinstance(value, int) and not isinstance(value, bool):
-        return None, value
+        return value
     found = REF.match(str(value).strip())
     if found is None:
         if re.fullmatch(r"t\d+", str(value).strip()):
             raise BoardError(
-                f"{value} is a task, not a post: name posts here, #12 of your subforum or f/<subforum>/12 of "
-                f"another, and a task in your text, as {value}."
+                f"{value} is a task, not a post: name posts here, as #12, and a task in your text, as {value}."
             )
-        raise BoardError(f"{value!r} is no post: #12 of your subforum, or f/<subforum>/12 of another.")
-    return found.group(1), int(found.group(2))
+        raise BoardError(f"{value!r} is no post: name one as #12, of your subforum.")
+    return int(found.group(1))
 
 
 def task_ref(task_id: Any) -> str:
     """Return how the swarm writes task `task_id`: t12, which no reader takes for post #12."""
     return f"t{task_id}"
-
-
-def plural(noun: str) -> str:
-    """Return the plural of `noun`, such as a role: workers, deputies, researchers."""
-    if noun.endswith("y") and noun[-2:-1] not in ("a", "e", "i", "o", "u"):
-        return f"{noun[:-1]}ies"
-    if noun.endswith(("s", "x", "ch", "sh")):
-        return f"{noun}es"
-    return f"{noun}s"
-
-
-def counted(count: int, noun: str) -> str:
-    """Return `count` of `noun` in words: 1 deputy, 5 deputies."""
-    return f"{count} {noun if count == 1 else plural(noun)}"
 
 
 def tool_name(name: str) -> str:
@@ -408,7 +320,7 @@ def tool_counts(found: Any) -> dict[str, int]:
 
 def task_number(value: Any) -> int | None:
     """Return the task that `value` names by its number, where only a task fits: 12, "12", "t12", "#12" or
-    "task 12"; None for anything else, such as the name a planner gave a task.
+    "task 12"; None for anything else, such as an agent's name.
     """
     if isinstance(value, bool):
         return None
@@ -464,7 +376,6 @@ class Board:
         self._kept: dict[tuple[Any, ...], tuple[int, list[dict[str, Any]]]] = {}
         self._db.row_factory = sqlite3.Row
         with self._lock:
-            self._set_aside()
             found = self._db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pledges'").fetchone()
             self._db.executescript(SCHEMA)
             if found is None:  # a board made new: its pledges are of shares from the start, with nothing to turn
@@ -481,56 +392,16 @@ class Board:
                 self._db.execute(f"DROP TABLE IF EXISTS {table}")
             for key in DROPPED_SETTINGS:
                 self._db.execute("DELETE FROM meta WHERE forum = ? AND key = ?", (EVERYWHERE, key))
-            self._move_in()
+            marks = ",".join("?" * len(OLD_RANKS))
+            self._db.execute(f"UPDATE actors SET rank = 'agent' WHERE rank IN ({marks})", OLD_RANKS)  # noqa: S608
+            # The tasks the swarms of roles left open, proposed or in review: their subforums ended with them undone.
+            marks = ",".join("?" * len(TASK_STATES))
+            self._db.execute(f"UPDATE tasks SET status = 'cancelled' WHERE status NOT IN ({marks})", TASK_STATES)  # noqa: S608
             # The columns of the task list: not the last calls of each task, which only its heartbeat checks, and
             # which made more than half of the list of a big subforum, and of the time to read it.
             named = [row[1] for row in self._db.execute("PRAGMA table_info(tasks)") if row[1] != "calls"]
             self._task_columns = ", ".join(named)
         self.vectors = self._load_vectors()  # whether it keeps vectors: sqlite-vec loads here
-
-    def _set_aside(self) -> None:
-        """Set aside the posts, tasks and votes of a board made before the subforums numbered their own, under other
-        names, for _move_in: each keeps its number, which becomes its id in its subforum, and its key of the board.
-        """
-        columns = {row[1] for row in self._db.execute("PRAGMA table_info(posts)")}
-        if not columns or "key" in columns:
-            return
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            for statement in (
-                "DROP TRIGGER IF EXISTS posts_ai", "DROP TABLE IF EXISTS posts_fts", "DROP INDEX IF EXISTS posts_thread",
-                "DROP INDEX IF EXISTS posts_forum", "DROP INDEX IF EXISTS tasks_forum",
-            ):  # fmt: skip
-                self._db.execute(statement)
-            for table in RENUMBERED:
-                self._db.execute(f"ALTER TABLE {table} RENAME TO {table}_before")
-        except BaseException:
-            self._db.execute("ROLLBACK")
-            raise
-        self._db.execute("COMMIT")
-
-    def _move_in(self) -> None:
-        """Move the rows _set_aside set aside into the tables of now: a post or a task keeps its number as its key
-        and its id, so that what cites it by its number cites it still; the posts' index of words is made anew.
-        """
-        found = {row[0] for row in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if "posts_before" not in found:
-            return
-        self._db.execute("BEGIN IMMEDIATE")
-        try:
-            for table in ("posts", "tasks"):
-                listed = ", ".join(row[1] for row in self._db.execute(f"PRAGMA table_info({table}_before)"))
-                self._db.execute(f"INSERT INTO {table} (key, {listed}) SELECT id, {listed} FROM {table}_before")  # noqa: S608  our names
-            self._db.execute(
-                "INSERT OR IGNORE INTO votes (forum, post, voter, value, created)"
-                " SELECT forum, post, voter, value, created FROM votes_before"
-            )
-            for table in RENUMBERED:
-                self._db.execute(f"DROP TABLE {table}_before")
-        except BaseException:
-            self._db.execute("ROLLBACK")
-            raise
-        self._db.execute("COMMIT")
 
     def scope(
         self,
@@ -565,13 +436,13 @@ class Board:
         return True
 
     def unembedded(self, kind: str, limit: int) -> list[dict[str, Any]]:
-        """Return up to `limit` visible posts, or tasks, of every subforum without a vector yet, the newest first:
+        """Return up to `limit` posts, or tasks, of every subforum without a vector yet, the newest first:
         their key of the board as `ref`, `forum` and `text`, the title and the body or detail.
         """
         if kind == "post":
             return self._all(
                 "SELECT key AS ref, forum, title || char(10) || char(10) || COALESCE(body, '') AS text FROM posts"
-                " WHERE state = 'visible' AND key NOT IN (SELECT ref FROM embedded WHERE kind = 'post')"
+                " WHERE key NOT IN (SELECT ref FROM embedded WHERE kind = 'post')"
                 " ORDER BY key DESC LIMIT ?",
                 limit,
             )
@@ -635,7 +506,7 @@ class Board:
         """Return the `k` posts, or tasks, of this subforum closest in meaning to `vector`, as (id, similarity), the
         closest first. None without vectors yet.
         """
-        found = self._near(kind, vector, k, self.forum)
+        found = self._near(kind, vector, k)
         if not found:
             return []
         ids = {
@@ -648,11 +519,11 @@ class Board:
         }
         return [(ids[key], similarity) for key, similarity in found if key in ids]
 
-    def nearest_posts(self, vector: bytes, k: int, everywhere: bool = False) -> list[tuple[dict[str, Any], float]]:
-        """Return the `k` posts closest in meaning to `vector`, of this subforum or of every one if `everywhere`, each
-        with its subforum, as (post, similarity), the closest first.
+    def nearest_posts(self, vector: bytes, k: int) -> list[tuple[dict[str, Any], float]]:
+        """Return the `k` posts of this subforum closest in meaning to `vector`, as (post, similarity), the closest
+        first.
         """
-        found = self._near("post", vector, k, None if everywhere else self.forum)
+        found = self._near("post", vector, k)
         if not found:
             return []
         posts = {
@@ -664,19 +535,16 @@ class Board:
         }
         return [(posts[key], similarity) for key, similarity in found if key in posts]
 
-    def _near(self, kind: str, vector: bytes, k: int, forum: str | None) -> list[tuple[int, float]]:
-        """Return the keys of the `k` posts or tasks closest to `vector`, of subforum `forum` or of every one if None,
-        with their similarity.
-        """
+    def _near(self, kind: str, vector: bytes, k: int) -> list[tuple[int, float]]:
+        """Return the keys of the `k` posts or tasks of this subforum closest to `vector`, with their similarity."""
         if not self.vectors:
             return []
-        where = "" if forum is None else " AND forum = ?"
         try:
             rows = self._all(
-                f"SELECT rowid AS ref, distance FROM vec_{kind}s WHERE embedding MATCH ? AND k = ?{where}",  # noqa: S608  our names
+                f"SELECT rowid AS ref, distance FROM vec_{kind}s WHERE embedding MATCH ? AND k = ? AND forum = ?",  # noqa: S608  our names
                 vector,
                 k,
-                *([] if forum is None else [forum]),
+                self.forum,
             )
         except sqlite3.OperationalError:  # no vectors yet, or of another size than `vector`
             return []
@@ -754,14 +622,12 @@ class Board:
             return _row(self._db.execute(query, args).fetchone())
 
     def _posts(self, query: str, *args: Any) -> list[dict[str, Any]]:
-        """Return the posts of `query`, each citing by `refs` the posts of its own subforum, by id, and by `elsewhere`
-        those of another, as f/<subforum>/<id>: the board keeps them by key.
+        """Return the posts of `query`, each with the posts of its subforum it cites, by id, in `refs`: the board keeps
+        them by key. What a post of a board made before cited of another subforum is left out: a swarm reads its own.
         """
         posts = self._all(query, *args)
         keys = {key for post in posts for key in post.get("refs") or []}
         if not keys:
-            for post in posts:
-                post["elsewhere"] = []
             return posts
         where = {
             int(row["key"]): (str(row["forum"]), int(row["id"]))
@@ -773,7 +639,6 @@ class Board:
         for post in posts:
             cited = [where[key] for key in post.get("refs") or [] if key in where]
             post["refs"] = sorted(number for forum, number in cited if forum == post["forum"])
-            post["elsewhere"] = sorted(f"f/{forum}/{number}" for forum, number in cited if forum != post["forum"])
         return posts
 
     def _post(self, query: str, *args: Any) -> dict[str, Any] | None:
@@ -781,15 +646,13 @@ class Board:
         return found[0] if found else None
 
     def _keys(self, db: sqlite3.Connection, refs: list[Any]) -> list[int]:
-        """Return the keys of the posts `refs` names: #12 of this subforum, f/<subforum>/12 of another."""
+        """Return the keys of the posts of this subforum that `refs` names, as #12 or 12."""
         keys = []
         for ref in refs:
-            forum, number = ref_of(ref)
-            row = db.execute(
-                "SELECT key FROM posts WHERE forum = ? AND id = ?", (forum or self.forum, number)
-            ).fetchone()
+            number = ref_of(ref)
+            row = db.execute("SELECT key FROM posts WHERE forum = ? AND id = ?", (self.forum, number)).fetchone()
             if row is None:
-                raise BoardError(f"Post {f'f/{forum}/{number}' if forum else f'#{number}'} does not exist.")
+                raise BoardError(f"Post #{number} does not exist.")
             keys.append(int(row["key"]))
         return sorted(set(keys))
 
@@ -872,31 +735,24 @@ class Board:
         self,
         name: str,
         rank: str,
-        role: str = "",
         model: str = "",
         expires: float | None = None,
         effort: str | None = None,
-        spec: str = "",
-        prompt: str = "",
-        skills: list[str] | None = None,
         limits: dict[str, float] | None = None,
     ) -> str:
-        """Register `name`, with its model and effort, the role of the config it follows, the prompt of a role the
-        Admin made or of a specialist, its skills, and the limits of its role that the Admin changed, and return its
-        new token.
+        """Register `name` of `rank`, with its model and effort and the limits of its task the Admin gave it, and
+        return its new token.
         """
+        if rank not in RANKS:
+            raise BoardError(f"An actor's rank is one of {', '.join(RANKS)}, not {rank}.")
         token = secrets.token_urlsafe(24)
-        listed = json.dumps(skills or [])
         with self._write() as db:
             try:
                 db.execute(
-                    "INSERT INTO actors (forum, name, rank, role, model, token, created, expires, effort, spec, prompt,"
-                    " skills, limits) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        self.forum, name, rank, role, model, token, time.time(), expires, effort, spec, prompt, listed,
-                        json.dumps(limits or {}),
-                    ),
-                )  # fmt: skip
+                    "INSERT INTO actors (forum, name, rank, model, token, created, expires, effort, limits)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (self.forum, name, rank, model, token, time.time(), expires, effort, json.dumps(limits or {})),
+                )
             except sqlite3.IntegrityError as e:
                 raise BoardError(f"An actor called {name} already exists.") from e
         return token
@@ -904,8 +760,7 @@ class Board:
     def actor(self, name: str) -> dict[str, Any] | None:
         """Return the actor called `name`, without its token."""
         return self._one(
-            "SELECT name, rank, role, model, effort, spec, prompt, skills, limits, score, status, created, expires, task"
-            " FROM actors"
+            "SELECT name, rank, model, effort, limits, status, created, expires, task FROM actors"
             " WHERE forum = ? AND name = ?",
             self.forum,
             name,
@@ -939,7 +794,7 @@ class Board:
             name,
         )
         posts = self._posts(
-            "SELECT * FROM posts WHERE forum = ? AND id > ? AND author != ? AND state = 'visible' ORDER BY id",
+            "SELECT * FROM posts WHERE forum = ? AND id > ? AND author != ? ORDER BY id",
             self.forum,
             actor["seen_post"],
             name,
@@ -956,7 +811,7 @@ class Board:
     def actor_by_token(self, token: str) -> dict[str, Any] | None:
         """Return the actor whose token is `token`, unless the token expired."""
         actor = self._one(
-            "SELECT name, rank, role, model, status, expires FROM actors WHERE token = ? AND forum = ?",
+            "SELECT name, rank, model, status, expires FROM actors WHERE token = ? AND forum = ?",
             token,
             self.forum,
         )
@@ -967,33 +822,19 @@ class Board:
     def actors(self) -> list[dict[str, Any]]:
         """Return every actor but the viewer, without tokens."""
         return self._all_kept(
-            "SELECT name, rank, role, model, effort, spec, prompt, skills, score, status, created, expires, task"
-            " FROM actors"
-            " WHERE forum = ? AND rank != 'viewer'"
-            " ORDER BY created, rowid",
+            "SELECT name, rank, model, effort, limits, status, created, expires, task FROM actors"
+            " WHERE forum = ? AND rank != 'viewer' ORDER BY created, rowid",
             self.forum,
         )
 
-    def set_status(self, name: str, status: str, until: float | None = None) -> None:
-        """Set the status of actor `name`: active, muted or retired, until `until` if given."""
-        with self._write() as db:
-            db.execute(
-                "UPDATE actors SET status = ?, until = ? WHERE forum = ? AND name = ?",
-                (status, until, self.forum, name),
-            )
+    def agents(self) -> list[dict[str, Any]]:
+        """Return the agents the Admin started, retired too, in the order they started."""
+        return [actor for actor in self.actors() if actor["rank"] == "agent"]
 
-    def expire_statuses(self) -> list[str]:
-        """Make actors whose status has run out active again, and return their names."""
-        now = time.time()
-        expired = self._all(
-            "SELECT name FROM actors WHERE forum = ? AND until IS NOT NULL AND until < ?", self.forum, now
-        )
+    def set_status(self, name: str, status: str) -> None:
+        """Set the status of actor `name`: active or retired."""
         with self._write() as db:
-            db.execute(
-                "UPDATE actors SET status = 'active', until = NULL WHERE forum = ? AND until IS NOT NULL AND until < ?",
-                (self.forum, now),
-            )
-        return [str(row["name"]) for row in expired]
+            db.execute("UPDATE actors SET status = ? WHERE forum = ? AND name = ?", (status, self.forum, name))
 
     # Posts and threads.
 
@@ -1005,18 +846,15 @@ class Board:
         body: str = "",
         reply_to: int | None = None,
         refs: list[Any] | None = None,
-        disputes: list[int] | None = None,
         task: int | None = None,
-        subforum: str = "",
-        review: str = "",
         long: bool = False,
         topics: list[str] | None = None,
         whole: bool = False,
     ) -> int:
         """Add a post and return its id in this subforum, which numbers its posts from 1, with up to MAX_TOPICS
-        `topics` that help find it. A reply joins the thread of the post it answers. It cites `refs`: #12 of this
-        subforum, or f/<subforum>/12 of another. A post `long` may be LONG times as long as another; one `whole`, such
-        as the Admin's final report, as long as it is.
+        `topics` that help find it. A reply joins the thread of the post it answers. It cites `refs`, posts of this
+        subforum as #12. A post `long` may be LONG times as long as another; one `whole`, such as the Admin's final
+        report, as long as it is.
         """
         title = " ".join(title.split())
         if not title:
@@ -1029,42 +867,24 @@ class Board:
         tagged = json.dumps(topics_of(topics))
         with self._write() as db:
             keys = self._keys(db, list(refs or []))
-            for post_id in sorted(set(disputes or []) | ({reply_to} if reply_to else set())):
-                if (
-                    db.execute("SELECT 1 FROM posts WHERE forum = ? AND id = ?", (self.forum, post_id)).fetchone()
-                    is None
-                ):
-                    raise BoardError(
-                        f"Post #{post_id} is not in this subforum: reply to and dispute the posts of your own; cite "
-                        "another's as f/<subforum>/<id> in refs."
-                    )
             thread = None
             if reply_to is not None:
                 root = db.execute(
                     "SELECT thread FROM posts WHERE forum = ? AND id = ?", (self.forum, reply_to)
                 ).fetchone()
+                if root is None:
+                    raise BoardError(f"Post #{reply_to} does not exist.")
                 thread = root["thread"]
-                locked = db.execute(
-                    "SELECT locked FROM posts WHERE forum = ? AND id = ?", (self.forum, thread)
-                ).fetchone()
-                if locked["locked"]:
-                    raise BoardError(f"Thread {thread} is locked.")
             post_id = int(
                 db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM posts WHERE forum = ?", (self.forum,)).fetchone()[0]
             )
             db.execute(
-                "INSERT INTO posts (id, forum, author, type, title, body, thread, parent, refs, disputes, task, subforum,"
-                " state, review, created, topics, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO posts (id, forum, author, type, title, body, thread, parent, refs, task, created, topics)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (post_id, self.forum, author, kind, title, body, post_id if thread is None else thread, reply_to,
-                 json.dumps(keys), json.dumps(sorted(set(disputes or []))), task, subforum, "visible", review,
-                 time.time(), tagged, self._prompts(db)),
+                 json.dumps(keys), task, time.time(), tagged),
             )  # fmt: skip
         return post_id
-
-    def _prompts(self, db: sqlite3.Connection) -> str:
-        """Return the version of the prompts this subforum runs with, in transaction `db`: PROMPTS by default."""
-        found = db.execute("SELECT value FROM meta WHERE forum = ? AND key = 'prompts'", (self.forum,)).fetchone()
-        return str(found[0]) if found is not None and found[0] else PROMPTS
 
     def add_evidence(self, post_id: int, evidence: dict[str, Any]) -> None:
         """Add `evidence` to the result that post `post_id` reports, beside what it holds: the files the work
@@ -1085,58 +905,30 @@ class Board:
         """Return post `post_id` of this subforum, with its `forum`."""
         return self._post("SELECT * FROM posts WHERE id = ? AND forum = ?", post_id, self.forum)
 
-    def get_ref(self, ref: Any) -> dict[str, Any] | None:
-        """Return the post that `ref` names, with its `forum`: #12 of this subforum, f/<subforum>/12 of another."""
-        forum, number = ref_of(ref)
-        return self._post("SELECT * FROM posts WHERE id = ? AND forum = ?", number, forum or self.forum)
-
-    def closed(self, root: int) -> bool:
-        """Return whether thread `root` is closed: its conclusion decided, the thread locked, or quiet since the
-        last checkpoint. A closed thread is warm, its summary standing for it, and its posts are cold: search finds them.
-        """
-        row = self._one(
-            "SELECT verdict, locked, (SELECT MAX(created) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id"
-            " AND r.state = 'visible') AS active FROM posts p WHERE id = ? AND forum = ?",
-            root,
-            self.forum,
-        )
-        if row is None:
-            return False
-        quiet = (row["active"] or 0.0) < float(self.get("checkpoint_at", "0"))
-        return row["verdict"] in ("accepted", "rejected") or bool(row["locked"]) or quiet
-
-    def update_post(self, post_id: int, **fields: Any) -> None:
-        """Change fields of post `post_id`: state, verdict, pinned or locked."""
-        allowed = {"state", "verdict", "pinned", "locked", "summary", "summarized"}
-        if not fields or set(fields) - allowed:
-            raise BoardError(f"Only {', '.join(sorted(allowed))} of a post can change.")
-        assignments = ", ".join(f"{name} = ?" for name in fields)
+    def set_verdict(self, post_id: int, verdict: str) -> None:
+        """Set the verdict of result `post_id`: accepted or rejected."""
+        if verdict not in VERDICTS:
+            raise BoardError(f"A verdict is accepted or rejected, not {verdict}.")
         with self._write() as db:
-            db.execute(
-                f"UPDATE posts SET {assignments} WHERE id = ? AND forum = ?",  # noqa: S608  names checked above
-                (*fields.values(), post_id, self.forum),
-            )
+            db.execute("UPDATE posts SET verdict = ? WHERE id = ? AND forum = ?", (verdict, post_id, self.forum))
 
     def thread(self, root: int) -> list[dict[str, Any]]:
-        """Return the visible posts of the thread of this subforum that starts at `root`, oldest first."""
+        """Return the posts of the thread of this subforum that starts at `root`, oldest first."""
         return self._posts(
-            f"SELECT p.*, {VOTES} FROM posts p WHERE p.thread = ? AND p.forum = ? AND p.state = 'visible' ORDER BY p.id",  # noqa: S608
+            "SELECT * FROM posts WHERE thread = ? AND forum = ? ORDER BY id",
             root,
             self.forum,
         )
 
-    def _threads_where(self, subforum: str | None, topic: str | None, everywhere: bool) -> tuple[str, list[Any]]:
-        """Return the condition that a post `p` starts a visible thread of one area `subforum` or topic if given, of
-        this subforum or of every one if `everywhere`, and its arguments.
+    def _threads_where(self, topic: str | None, everywhere: bool) -> tuple[str, list[Any]]:
+        """Return the condition that a post `p` starts a thread of one topic if given, of this subforum or of every
+        one if `everywhere`, and its arguments.
         """
-        where = "p.id = p.thread AND p.state = 'visible'"
+        where = "p.id = p.thread"
         args: list[Any] = []
         if not everywhere:
             where += " AND p.forum = ?"
             args.append(self.forum)
-        if subforum is not None:
-            where += " AND p.subforum = ?"
-            args.append(subforum)
         if topic:
             where += f" AND {HAS_TOPIC}"
             args.append(topic)
@@ -1144,28 +936,24 @@ class Board:
 
     def threads(
         self,
-        subforum: str | None = None,
         limit: int = MAX_THREADS,
         topic: str | None = None,
         everywhere: bool = False,
         kind: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Return the visible threads, the pinned first and then the latest active, of one area `subforum`, topic and
-        type `kind`, such as conclusion, if given, with their replies, endorsements, challenges and citations
-        counted: of this subforum, or the latest active of every one if `everywhere`, where a pin is its subforum's.
-        Only the `limit` threads returned are counted, and their citations in one pass. They come without their
-        bodies and evidence: a list shows their titles, and the website loads it at every update.
+        """Return the threads, the latest active first, of one topic and type `kind`, such as conclusion, if given,
+        with their replies and citations counted: of this subforum, or of every one if `everywhere`. Only the `limit`
+        threads returned are counted, and their citations in one pass. They come without their bodies and evidence:
+        a list shows their titles, and the website loads it at every update.
         """
-        where, args = self._threads_where(subforum, topic, everywhere)
+        where, args = self._threads_where(topic, everywhere)
         if kind:
             where += " AND p.type = ?"
             args.append(kind)
-        pinned = "" if everywhere else "p.pinned DESC, "
         query = f"""
             WITH picked AS (
-              SELECT p.key, (SELECT MAX(r.created) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id
-                 AND r.state = 'visible') AS active
-              FROM posts p WHERE {where} ORDER BY {pinned}active DESC LIMIT ?
+              SELECT p.key, (SELECT MAX(r.created) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id) AS active
+              FROM posts p WHERE {where} ORDER BY active DESC LIMIT ?
             ), cited AS (
               SELECT root.key AS root, COUNT(DISTINCT c.author) AS citations
               FROM posts c, json_each(c.refs) j JOIN posts t ON t.key = j.value
@@ -1173,29 +961,21 @@ class Board:
               WHERE c.author != root.author GROUP BY root.key
             )
             SELECT p.*, picked.active,
-              (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.id != p.id
-                 AND r.state = 'visible') AS replies,
-              (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.review = 'endorse')
-                 AS endorsements,
-              (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.review = 'challenge')
-                 AS challenges,
-              COALESCE(cited.citations, 0) AS citations,
-              {VOTES}
+              (SELECT COUNT(*) FROM posts r WHERE r.forum = p.forum AND r.thread = p.id AND r.id != p.id) AS replies,
+              COALESCE(cited.citations, 0) AS citations
             FROM picked JOIN posts p ON p.key = picked.key LEFT JOIN cited ON cited.root = p.key
-            ORDER BY {pinned}picked.active DESC
-        """  # noqa: S608  where and pinned are built from fixed text
+            ORDER BY picked.active DESC
+        """  # noqa: S608  where is built from fixed text
         threads = self._posts(query, *args, limit)
         for thread in threads:
             del thread["body"], thread["evidence"]
         return threads
 
-    def thread_types(
-        self, subforum: str | None = None, topic: str | None = None, everywhere: bool = False
-    ) -> dict[str, int]:
-        """Return how many visible threads have each type, such as conclusion, the most first: of one area
-        `subforum` or topic if given, of this subforum or of every one if `everywhere`.
+    def thread_types(self, topic: str | None = None, everywhere: bool = False) -> dict[str, int]:
+        """Return how many threads have each type, such as conclusion, the most first: of one topic if given, of this
+        subforum or of every one if `everywhere`.
         """
-        where, args = self._threads_where(subforum, topic, everywhere)
+        where, args = self._threads_where(topic, everywhere)
         rows = self._all(
             f"SELECT p.type, COUNT(*) AS threads FROM posts p WHERE {where} GROUP BY p.type ORDER BY threads DESC, p.type",  # noqa: S608  fixed text
             *args,
@@ -1209,12 +989,10 @@ class Board:
         any_word: bool = False,
         since: int = 0,
         topic: str | None = None,
-        everywhere: bool = False,
     ) -> list[dict[str, Any]]:
-        """Return the visible posts after post `since` that match `query`, best first, with every word or, if
-        `any_word`, any of them; of topic `topic` alone if given; of this subforum, or of every one if
-        `everywhere`. Words are matched as prefixes, in the title, the body and the topics. With a topic and no
-        words, the latest posts of the topic.
+        """Return the posts of this subforum after post `since` that match `query`, best first, with every word or,
+        if `any_word`, any of them; of topic `topic` alone if given. Words are matched as prefixes, in the title, the
+        body and the topics. With a topic and no words, the latest posts of the topic.
         """
         words = []
         for word in query.split():
@@ -1222,101 +1000,33 @@ class Board:
             if word:
                 words.append(f'"{word}"*')
         if not words:
-            return self.latest_posts(limit=limit, topic=topic, since=since, everywhere=everywhere) if topic else []
-        where = "" if everywhere else " AND p.forum = ?"
+            return self.latest_posts(limit=limit, topic=topic, since=since) if topic else []
+        where = " AND p.forum = ?"
         if topic:
             where += f" AND {HAS_TOPIC}"
         # CROSS JOIN: the words matched once, then each post by its key; SQLite matched them again for each post of
         # the subforum, seconds under the board's lock for a search of a big one.
         return self._posts(
             "SELECT p.* FROM posts_fts f CROSS JOIN posts p ON p.key = f.rowid WHERE posts_fts MATCH ?"  # noqa: S608  fixed text
-            f" AND p.state = 'visible' AND p.id > ?{where} ORDER BY bm25(posts_fts) LIMIT ?",
+            f" AND p.id > ?{where} ORDER BY bm25(posts_fts) LIMIT ?",
             (" OR " if any_word else " ").join(words),
             since,
-            *([] if everywhere else [self.forum]),
+            self.forum,
             *([topic] if topic else []),
             limit,
         )
 
     def topics(self, limit: int = 50, everywhere: bool = False) -> list[dict[str, Any]]:
-        """Return the topics of the visible posts, the most used first, with how many posts have each: of this
+        """Return the topics of the posts, the most used first, with how many posts have each: of this
         subforum, or of every one if `everywhere`.
         """
         where = "" if everywhere else " AND p.forum = ?"
         return self._all(
             "SELECT t.value AS topic, COUNT(*) AS posts, MAX(p.key) AS last FROM posts p, json_each(p.topics) t"  # noqa: S608  fixed text
-            f" WHERE p.state = 'visible'{where} GROUP BY t.value ORDER BY posts DESC, last DESC LIMIT ?",
+            f" WHERE 1{where} GROUP BY t.value ORDER BY posts DESC, last DESC LIMIT ?",
             *([] if everywhere else [self.forum]),
             limit,
         )
-
-    def vote(self, post_id: int, voter: str, value: int) -> dict[str, int]:
-        """Record the vote of `voter` on post `post_id`, 1 up or -1 down, once, and return the post's votes."""
-        post = self.get_post(post_id)
-        if post is None or post["state"] != "visible":
-            raise BoardError(f"There is no post {post_id} to vote on.")
-        if post["author"] == voter:
-            raise BoardError("Vote on the posts of others, not on your own.")
-        if post["type"] not in VOTED_TYPES:
-            raise BoardError(
-                f"#{post_id} is a {post['type']}: votes are on a {', '.join(VOTED_TYPES)}. A conclusion is judged by "
-                "its reviews and the Admin."
-            )
-        if value not in (1, -1):
-            raise BoardError(f"A vote is 1 or -1, not {value}.")
-        with self._write() as db:
-            try:
-                db.execute(
-                    "INSERT INTO votes (forum, post, voter, value, created) VALUES (?, ?, ?, ?, ?)",
-                    (self.forum, post_id, voter, value, time.time()),
-                )
-            except sqlite3.IntegrityError as e:
-                raise BoardError(f"You voted on #{post_id} already.") from e
-        return self.votes_on(post_id)
-
-    def votes_on(self, post_id: int) -> dict[str, int]:
-        """Return the votes up and down on post `post_id`."""
-        row = self._one(
-            "SELECT COALESCE(SUM(value > 0), 0) AS up, COALESCE(SUM(value < 0), 0) AS down FROM votes WHERE forum = ?"
-            " AND post = ?",
-            self.forum,
-            post_id,
-        )
-        return {"up": int((row or {}).get("up") or 0), "down": int((row or {}).get("down") or 0)}
-
-    def voted_on(self, voter: str) -> frozenset[int]:
-        """Return the posts `voter` voted on."""
-        found = []
-        for row in self._all("SELECT post FROM votes WHERE forum = ? AND voter = ?", self.forum, voter):
-            found.append(int(row["post"]))
-        return frozenset(found)
-
-    def leaderboard(self) -> list[dict[str, Any]]:
-        """Return the agents of the crew, best first, with their rank, score and what earned it: posts, replies,
-        votes up and down on their posts, posts of others that cite theirs, and accepted conclusions.
-        """
-        agents = self._all(
-            """
-            SELECT a.name, a.role, a.model, a.status, a.score,
-              (SELECT COUNT(*) FROM posts p WHERE p.forum = a.forum AND p.author = a.name AND p.state = 'visible')
-                 AS posts,
-              (SELECT COUNT(*) FROM posts p WHERE p.forum = a.forum AND p.author = a.name AND p.parent IS NOT NULL
-                 AND p.type NOT IN ('review', 'decision') AND p.state = 'visible') AS replies,
-              (SELECT COUNT(*) FROM votes v JOIN posts p ON p.forum = v.forum AND p.id = v.post WHERE p.forum = a.forum
-                 AND p.author = a.name AND v.value > 0) AS ups,
-              (SELECT COUNT(*) FROM votes v JOIN posts p ON p.forum = v.forum AND p.id = v.post WHERE p.forum = a.forum
-                 AND p.author = a.name AND v.value < 0) AS downs,
-              (SELECT COUNT(DISTINCT c.key) FROM posts c, json_each(c.refs) j JOIN posts p ON p.key = j.value
-                 WHERE p.forum = a.forum AND p.author = a.name AND c.author != a.name) AS cited,
-              (SELECT COUNT(*) FROM posts p WHERE p.forum = a.forum AND p.author = a.name AND p.type = 'conclusion'
-                 AND p.verdict = 'accepted') AS accepted
-            FROM actors a WHERE a.forum = ? AND a.spec != '' ORDER BY a.score DESC, ups - downs DESC, posts DESC, a.name
-            """,
-            self.forum,
-        )
-        for rank, agent in enumerate(agents, start=1):
-            agent["rank"] = rank
-        return agents
 
     def posts_by(self, author: str, limit: int = 50) -> list[dict[str, Any]]:
         """Return the latest posts of `author`, newest first."""
@@ -1330,92 +1040,56 @@ class Board:
             "SELECT * FROM posts WHERE forum = ? AND task = ? ORDER BY id DESC LIMIT ?", self.forum, task_id, limit
         )
 
-    def citing(self, post_ids: list[int]) -> list[dict[str, Any]]:
-        """Return the posts of any subforum that cite posts `post_ids` of this one, newest first."""
-        if not post_ids:
-            return []
-        marks = ",".join("?" * len(post_ids))
-        query = (
-            "SELECT DISTINCT c.* FROM posts c, json_each(c.refs) j JOIN posts t ON t.key = j.value"  # noqa: S608  marks
-            f" WHERE t.forum = ? AND t.id IN ({marks}) ORDER BY c.key DESC"
-        )
-        return self._posts(query, self.forum, *post_ids)
-
     def latest_posts(
         self,
         kind: str | None = None,
         limit: int = 50,
         topic: str | None = None,
         since: int = 0,
-        everywhere: bool = False,
     ) -> list[dict[str, Any]]:
-        """Return the latest posts after post `since`, newest first, of one type if `kind`, of one topic if `topic`;
-        posts of every state with a type, the visible ones with a topic; of this subforum, or of every one if
-        `everywhere`.
+        """Return the latest posts of this subforum after post `since`, newest first, of one type if `kind`, of one
+        topic if `topic`.
         """
-        where = "id > ?"
-        args: list[Any] = [since]
-        if not everywhere:
-            where += " AND forum = ?"
-            args.append(self.forum)
+        where = "id > ? AND forum = ?"
+        args: list[Any] = [since, self.forum]
         if kind is not None:
             where += " AND type = ?"
             args.append(kind)
         if topic:
-            where += f" AND state = 'visible' AND {HAS_TOPIC}"
+            where += f" AND {HAS_TOPIC}"
             args.append(topic)
         return self._posts(f"SELECT * FROM posts p WHERE {where} ORDER BY key DESC LIMIT ?", *args, limit)  # noqa: S608
 
     # Direct messages. A message (kind "message") to an agent waits for its answer, unless it answers one itself:
-    # the next message of its recipient back to its sender answers it. Instructions and notices wait for nothing.
+    # the next message of its recipient back to its sender answers it. Notices wait for nothing.
 
     def message(
         self, sender: str, recipient: str, body: str, kind: str = "message", reply_to: int | None = None
     ) -> int:
-        """Send a message and return its id. A message answers those of `recipient` to `sender` that wait.
-
-        A recipient name@forum is of subforum `forum`: the message goes in both subforums, from sender@this there,
-        and answers the waiting messages of each side. `reply_to` holds here only.
+        """Send a message and return its id. A message answers the latest of those of `recipient` to `sender` that
+        wait, unless `reply_to` names another, and so waits for no answer itself.
         """
         if not body.strip():
             raise BoardError("A message needs a text.")
-        name, at, forum = recipient.partition("@")
         with self._write() as db:
-            if at:
-                if forum == self.forum:
-                    raise BoardError(f"{recipient} is of this subforum: write to {name}.")
-                found = db.execute("SELECT 1 FROM actors WHERE forum = ? AND name = ?", (forum, name)).fetchone()
-                if found is None:
-                    raise BoardError(f"There is no {name} in subforum {forum}.")
-            sent = self._send(db, self.forum, sender, recipient, body.strip(), kind, reply_to)
-            if at:
-                self._send(db, forum, f"{sender}@{self.forum}", name, body.strip(), kind, None)
-        return sent
-
-    @staticmethod
-    def _send(
-        db: sqlite3.Connection, forum: str, sender: str, recipient: str, body: str, kind: str, reply_to: int | None
-    ) -> int:
-        """Add a message to subforum `forum` and return its id, answering those of `recipient` to `sender` there: a
-        message answers the latest of them, unless `reply_to` names another, and so waits for no answer itself.
-        """
-        if kind == "message" and reply_to is None:
-            row = db.execute(
-                f"SELECT MAX(id) AS id FROM messages WHERE forum = ? AND sender = ? AND recipient = ? AND {WAITING}",  # noqa: S608  fixed text
-                (forum, recipient, sender),
-            ).fetchone()
-            reply_to = row["id"] if row is not None else None
-        cursor = db.execute(
-            "INSERT INTO messages (forum, sender, recipient, body, created, kind, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (forum, sender, recipient, body, time.time(), kind, reply_to),
-        )
-        sent = int(cursor.lastrowid or 0)
-        if kind == "message":
-            db.execute(
-                "UPDATE messages SET answer = ? WHERE forum = ? AND sender = ? AND recipient = ? AND id < ?"  # noqa: S608  fixed text
-                f" AND {WAITING}",
-                (sent, forum, recipient, sender, sent),
+            if kind == "message" and reply_to is None:
+                row = db.execute(
+                    f"SELECT MAX(id) AS id FROM messages WHERE forum = ? AND sender = ? AND recipient = ? AND {WAITING}",  # noqa: S608  fixed text
+                    (self.forum, recipient, sender),
+                ).fetchone()
+                reply_to = row["id"] if row is not None else None
+            cursor = db.execute(
+                "INSERT INTO messages (forum, sender, recipient, body, created, kind, reply_to)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (self.forum, sender, recipient, body.strip(), time.time(), kind, reply_to),
             )
+            sent = int(cursor.lastrowid or 0)
+            if kind == "message":
+                db.execute(
+                    "UPDATE messages SET answer = ? WHERE forum = ? AND sender = ? AND recipient = ? AND id < ?"  # noqa: S608  fixed text
+                    f" AND {WAITING}",
+                    (sent, self.forum, recipient, sender, sent),
+                )
         return sent
 
     def delete_forum(self, forum: str) -> None:
@@ -1534,78 +1208,35 @@ class Board:
 
     # Tasks.
 
-    def add_task(
-        self,
-        created_by: str,
-        title: str,
-        detail: str = "",
-        role: str = "",
-        priority: int = 2,
-        assignee: str | None = None,
-        parent: int | None = None,
-        subforum: str = "",
-        kind: str = "work",
-        post: int | None = None,
-        after: list[int] | None = None,
-        closes: list[str] | None = None,
-        tools: list[str] | None = None,
-        proposed: bool = False,
-    ) -> int:
-        """Add a task and return its id in this subforum, which numbers its tasks from 1. A review or summary task is
-        about `post`; a task waits for the tasks of `after` to be over, and starts with their results; `closes` are the
-        labels of the review comments it closes; `tools` those that its agent needs and not every agent has. A
-        `proposed` task starts only once it is taken up.
-        """
+    def add_task(self, title: str, detail: str, assignee: str) -> int:
+        """Add the task of agent `assignee` and return its id in this subforum, which numbers its tasks from 1."""
         title = " ".join(title.split())
         if not title:
             raise BoardError("A task needs a title.")
-        if not 1 <= priority <= 3:
-            raise BoardError(f"Priority {priority} is not 1 (high), 2 or 3 (low).")
-        for earlier in after or []:
-            if self.get_task(earlier) is None:
-                raise BoardError(f"There is no task {task_ref(earlier)} to wait for.")
         now = time.time()
-        status = "proposed" if proposed else "assigned" if assignee else "open"
         with self._write() as db:
             task_id = int(
                 db.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM tasks WHERE forum = ?", (self.forum,)).fetchone()[0]
             )
             db.execute(
-                "INSERT INTO tasks (id, forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,"
-                " created, updated, kind, post, after, closes, tools, version)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    task_id, self.forum, title, detail, role, priority, status, assignee, created_by, parent, subforum,
-                    now, now, kind, post, json.dumps(sorted(set(after or []))), json.dumps(closes or []),
-                    json.dumps(sorted(set(tools or []))), self._prompts(db),
-                ),
-            )  # fmt: skip
+                "INSERT INTO tasks (id, forum, title, detail, status, assignee, created, updated)"
+                " VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?)",
+                (task_id, self.forum, title, detail, assignee, now, now),
+            )
         return task_id
-
-    def busy_times(self) -> dict[str, float]:
-        """Return when each agent's latest task last changed, roughly when it became idle."""
-        times = {}
-        for row in self._all_kept(
-            "SELECT assignee, MAX(updated) AS updated FROM tasks WHERE forum = ? AND assignee IS NOT NULL"
-            " GROUP BY assignee",
-            self.forum,
-        ):
-            times[str(row["assignee"])] = float(row["updated"])
-        return times
 
     def get_task(self, task_id: int) -> dict[str, Any] | None:
         """Return task `task_id`."""
         return self._one("SELECT * FROM tasks WHERE id = ? AND forum = ?", task_id, self.forum)
 
     def update_task(self, task_id: int, **fields: Any) -> None:
-        """Change fields of task `task_id`, such as its status, assignee or progress."""
+        """Change fields of task `task_id`, such as its status or progress."""
         allowed = {
-            "status", "assignee", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd",
-            "attempts", "failures", "calls", "warned", "tools",
+            "status", "run", "result", "model", "started", "heartbeat", "turns", "tokens", "usd", "attempts",
+            "failures", "calls", "warned",
         }  # fmt: skip
-        for name in ("calls", "tools"):
-            if name in fields:
-                fields[name] = json.dumps(fields[name])
+        if "calls" in fields:
+            fields["calls"] = json.dumps(fields["calls"])
         if not fields or set(fields) - allowed:
             raise BoardError(f"Only {', '.join(sorted(allowed))} of a task can change.")
         if "status" in fields and fields["status"] not in TASK_STATES:
@@ -1617,44 +1248,15 @@ class Board:
                 (*fields.values(), time.time(), task_id, self.forum),
             )
 
-    def set_after(self, task_id: int, after: list[int]) -> None:
-        """Set the tasks that task `task_id` waits for: each must exist."""
-        for earlier in after:
-            if self.get_task(earlier) is None:
-                raise BoardError(f"There is no task {task_ref(earlier)} to wait for.")
-        with self._write() as db:
-            db.execute(
-                "UPDATE tasks SET after = ?, updated = ? WHERE id = ? AND forum = ?",
-                (json.dumps(sorted(set(after))), time.time(), task_id, self.forum),
-            )
-
-    def release(self, task_id: int, waiters: list[int], post: int) -> None:
-        """Record that task `task_id` handed post `post`, a part of its result, to the tasks `waiters` that wait for
-        it: their waits on it are met. A later part to the same task replaces the earlier.
-        """
-        now = time.time()
-        with self._write() as db:
-            db.executemany(
-                "INSERT OR REPLACE INTO releases (forum, task, waiter, post, created) VALUES (?, ?, ?, ?, ?)",
-                [(self.forum, task_id, waiter, post, now) for waiter in waiters],
-            )
-
-    def releases(self) -> dict[tuple[int, int], int]:
-        """Return the parts of results that tasks handed to the tasks that wait for them: the post, by the task that
-        handed it and the task it went to.
-        """
-        rows = self._all("SELECT task, waiter, post FROM releases WHERE forum = ?", self.forum)
-        return {(int(row["task"]), int(row["waiter"])): int(row["post"]) for row in rows}
-
     def tasks(self, status: str | None = None) -> list[dict[str, Any]]:
-        """Return the tasks, by priority then age, of one status if `status`; without their last calls, which
-        `get_task` gives.
+        """Return the tasks, the oldest first, of one status if `status`; without their last calls, which `get_task`
+        gives.
         """
         columns = self._task_columns
         if status is None:
-            query = f"SELECT {columns} FROM tasks WHERE forum = ? ORDER BY priority, id"  # noqa: S608  our names
+            query = f"SELECT {columns} FROM tasks WHERE forum = ? ORDER BY id"  # noqa: S608  our names
             return self._all_kept(query, self.forum)
-        query = f"SELECT {columns} FROM tasks WHERE forum = ? AND status = ? ORDER BY priority, id"  # noqa: S608  our names
+        query = f"SELECT {columns} FROM tasks WHERE forum = ? AND status = ? ORDER BY id"  # noqa: S608  our names
         return self._all_kept(query, self.forum, status)
 
     def task_counts(self) -> dict[str, int]:
@@ -1662,17 +1264,16 @@ class Board:
         rows = self._all("SELECT status, COUNT(*) AS n FROM tasks WHERE forum = ? GROUP BY status", self.forum)
         return {str(row["status"]): int(row["n"]) for row in rows}
 
-    # The moderation log: every decision, reward and penalty, with its reason.
+    # The log: what the hub, the Admin and the owner did, and why.
 
-    def log(self, kind: str, actor: str, subject: str, reason: str, delta: float = 0.0, post: int | None = None) -> int:
+    def log(self, kind: str, actor: str, subject: str, reason: str, post: int | None = None) -> int:
         """Record an event and return its id."""
         if not reason.strip():
             raise BoardError("Every decision needs a reason.")
         with self._write() as db:
             cursor = db.execute(
-                "INSERT INTO events (forum, kind, actor, subject, delta, reason, post, created)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.forum, kind, actor, subject, delta, reason.strip(), post, time.time()),
+                "INSERT INTO events (forum, kind, actor, subject, reason, post, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (self.forum, kind, actor, subject, reason.strip(), post, time.time()),
             )
         return int(cursor.lastrowid or 0)
 
@@ -1680,47 +1281,6 @@ class Board:
         """Return when the latest event of `kind` happened, or 0 when none did."""
         row = self._one("SELECT MAX(created) AS created FROM events WHERE forum = ? AND kind = ?", self.forum, kind)
         return float(row["created"] or 0.0) if row else 0.0
-
-    def reward(self, kind: str, actor: str, subject: str, reason: str, delta: float, post: int | None = None) -> int:
-        """Log an outcome for agent `subject` and add `delta` to its score, at once, and return the event."""
-        if not reason.strip():
-            raise BoardError("Every decision needs a reason.")
-        with self._write() as db:
-            cursor = db.execute(
-                "INSERT INTO events (forum, kind, actor, subject, delta, reason, post, created)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.forum, kind, actor, subject, delta, reason.strip(), post, time.time()),
-            )
-            db.execute("UPDATE actors SET score = score + ? WHERE forum = ? AND name = ?", (delta, self.forum, subject))
-        return int(cursor.lastrowid or 0)
-
-    def has_event(self, kind: str, actor: str, subject: str, post: int) -> bool:
-        """Return whether `actor` already logged an event of `kind` about `subject` and post `post`."""
-        row = self._one(
-            "SELECT 1 AS found FROM events WHERE forum = ? AND kind = ? AND actor = ? AND subject = ? AND post = ?",
-            self.forum,
-            kind,
-            actor,
-            subject,
-            post,
-        )
-        return row is not None
-
-    def event(self, event_id: int) -> dict[str, Any] | None:
-        """Return event `event_id`."""
-        return self._one("SELECT * FROM events WHERE id = ? AND forum = ?", event_id, self.forum)
-
-    def update_actor(self, name: str, **fields: Any) -> None:
-        """Change the rank, role, model or effort of actor `name`."""
-        allowed = {"rank", "role", "model", "effort"}
-        if not fields or set(fields) - allowed:
-            raise BoardError(f"Only {', '.join(sorted(allowed))} of an actor can change.")
-        assignments = ", ".join(f"{name} = ?" for name in fields)
-        with self._write() as db:
-            db.execute(
-                f"UPDATE actors SET {assignments} WHERE forum = ? AND name = ?",  # noqa: S608  names checked above
-                (*fields.values(), self.forum, name),
-            )
 
     def events(self, subject: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         """Return the latest events, newest first, about `subject` only if given."""
@@ -1740,42 +1300,24 @@ class Board:
             limit,
         )
 
-    # The inbox: what waits for a decision, by tier.
+    # The Admin's inbox: what came in for it.
 
-    def raise_item(
-        self,
-        tier: str,
-        kind: str,
-        subject: str,
-        stakes: int = 1,
-        post: int | None = None,
-        agent: str | None = None,
-        event: int | None = None,
-    ) -> int:
-        """Put an item in the inbox of `tier`, about a post, an agent or an event, and return its id."""
+    def raise_item(self, kind: str, subject: str, post: int | None = None, agent: str | None = None) -> int:
+        """Put an item in the Admin's inbox, about a post or an agent, and return its id."""
         with self._write() as db:
             cursor = db.execute(
-                "INSERT INTO inbox (forum, tier, kind, subject, stakes, post, created, agent, event)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.forum, tier, kind, subject, stakes, post, time.time(), agent, event),
+                "INSERT INTO inbox (forum, kind, subject, post, created, agent) VALUES (?, ?, ?, ?, ?, ?)",
+                (self.forum, kind, subject, post, time.time(), agent),
             )
         return int(cursor.lastrowid or 0)
 
-    def inbox(self, tier: str | None = None, resolved: bool = False) -> list[dict[str, Any]]:
-        """Return the open items, highest stakes first, of one tier if `tier`, or the resolved ones."""
-        state = "resolved IS NOT NULL" if resolved else "resolved IS NULL"
-        order = "resolved DESC" if resolved else "stakes DESC, id"
-        if tier is None:
-            return self._all(f"SELECT * FROM inbox WHERE forum = ? AND {state} ORDER BY {order}", self.forum)  # noqa: S608  fixed text
-        return self._all(
-            f"SELECT * FROM inbox WHERE forum = ? AND tier = ? AND {state} ORDER BY {order}",  # noqa: S608
-            self.forum,
-            tier,
-        )
-
-    def inbox_item(self, item: int) -> dict[str, Any] | None:
-        """Return inbox item `item`, open or resolved."""
-        return self._one("SELECT * FROM inbox WHERE id = ? AND forum = ?", item, self.forum)
+    def inbox(self, resolved: bool = False) -> list[dict[str, Any]]:
+        """Return the open items, the oldest first, or the resolved ones, the latest first."""
+        if resolved:
+            return self._all(
+                "SELECT * FROM inbox WHERE forum = ? AND resolved IS NOT NULL ORDER BY resolved DESC", self.forum
+            )
+        return self._all("SELECT * FROM inbox WHERE forum = ? AND resolved IS NULL ORDER BY id", self.forum)
 
     def resolve(self, item: int, resolution: str) -> None:
         """Close inbox item `item`."""
@@ -1792,94 +1334,6 @@ class Board:
                 "UPDATE inbox SET resolved = ?, resolution = ? WHERE forum = ? AND post = ? AND resolved IS NULL",
                 (time.time(), resolution, self.forum, post),
             )
-
-    # The hub's checks of the work of conclusions, and of the integration branch itself (post None).
-
-    def add_check(
-        self,
-        post: int | None,
-        base: str,
-        heads: list[str],
-        command: str,
-        status: str,
-        conflicts: list[str] | None = None,
-        files: list[str] | None = None,
-        stat: str = "",
-        code: int | None = None,
-        warnings: int | None = None,
-        tail: str = "",
-        seconds: float = 0.0,
-    ) -> int:
-        """Record a check: of conclusion `post`, whose work is the branches and commits of `heads`, merged onto the
-        integration branch at commit `base`; or of the integration branch alone, for `post` None. Return its id.
-        """
-        with self._write() as db:
-            cursor = db.execute(
-                "INSERT INTO checks (forum, post, base, heads, command, status, conflicts, files, stat, code, warnings,"
-                " tail, seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    self.forum, post, base, json.dumps(heads), command, status, json.dumps(conflicts or []),
-                    json.dumps(files or []), stat, code, warnings, tail, seconds, time.time(),
-                ),
-            )  # fmt: skip
-        return int(cursor.lastrowid or 0)
-
-    def last_check(self, post: int) -> dict[str, Any] | None:
-        """Return the latest check of the work of conclusion `post`."""
-        return self._one("SELECT * FROM checks WHERE forum = ? AND post = ? ORDER BY id DESC LIMIT 1", self.forum, post)
-
-    def baselines(self, command: str, limit: int = 2) -> list[dict[str, Any]]:
-        """Return the latest checks of the integration branch alone with `command`, newest first."""
-        return self._all(
-            "SELECT * FROM checks WHERE forum = ? AND post IS NULL AND command = ? ORDER BY id DESC LIMIT ?",
-            self.forum,
-            command,
-            limit,
-        )
-
-    def baseline(self, base: str, command: str) -> dict[str, Any] | None:
-        """Return the check of the integration branch at commit `base` with `command`."""
-        return self._one(
-            "SELECT * FROM checks WHERE forum = ? AND post IS NULL AND base = ? AND command = ? ORDER BY id DESC LIMIT 1",
-            self.forum,
-            base,
-            command,
-        )
-
-    # The review comments the swarm closes, and which accepted conclusion closed each.
-
-    def add_comment(self, label: str, text: str = "") -> None:
-        """Register review comment `label`, with its text; a text given again replaces the old one."""
-        with self._write() as db:
-            db.execute(
-                "INSERT INTO comments (forum, label, text, created) VALUES (?, ?, ?, ?) ON CONFLICT(forum, label) "
-                "DO UPDATE SET text = CASE WHEN excluded.text != '' THEN excluded.text ELSE text END",
-                (self.forum, label, text, time.time()),
-            )
-
-    def comments(self) -> list[dict[str, Any]]:
-        """Return the registered review comments, in the order they came."""
-        return self._all("SELECT * FROM comments WHERE forum = ? ORDER BY created, label", self.forum)
-
-    def add_closure(self, label: str, post: int, task: int | None, decider: str, merge: str) -> None:
-        """Record that accepted conclusion `post` of `task` closes comment `label`, merged as commit `merge`."""
-        with self._write() as db:
-            db.execute(
-                "INSERT INTO closures (forum, label, post, task, decider, merge, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (self.forum, label, post, task, decider, merge, time.time()),
-            )
-
-    def closures(self) -> list[dict[str, Any]]:
-        """Return the closures of review comments, oldest first."""
-        return self._all("SELECT * FROM closures WHERE forum = ? ORDER BY id", self.forum)
-
-    def undecided(self) -> list[dict[str, Any]]:
-        """Return the visible conclusions that wait for a decision, oldest first."""
-        return self._posts(
-            "SELECT * FROM posts WHERE forum = ? AND type = 'conclusion' AND verdict IN ('', 'contested')"
-            " AND state = 'visible' ORDER BY id",
-            self.forum,
-        )
 
     # The meters.
 
@@ -2188,81 +1642,6 @@ class Board:
         )
         return found
 
-    # The corpus that the prompt optimization learns from.
-
-    EXPORTED = ("actors", "posts", "tasks", "votes", "events", "checks")
-
-    def rows(self, table: str) -> list[dict[str, Any]]:
-        """Return every row of `table`, one of EXPORTED, of this subforum, in the order they came: posts citing by
-        their numbers, as `_posts` gives them.
-        """
-        if table not in self.EXPORTED:
-            raise BoardError(f"The corpus takes {', '.join(self.EXPORTED)}, not {table}.")
-        order = {"actors": "created", "votes": "created", "posts": "id", "tasks": "id"}.get(table, "id")
-        query = f"SELECT * FROM {table} WHERE forum = ? ORDER BY {order}"  # noqa: S608  our names
-        return self._posts(query, self.forum) if table == "posts" else self._all(query, self.forum)
-
-    def tokens(self) -> list[str]:
-        """Return every token the board keeps, of its users and of the actors of every subforum: the corpus takes
-        them out of every text.
-        """
-        rows = self._all("SELECT token FROM users UNION SELECT token FROM actors")
-        return [str(row["token"]) for row in rows if row["token"]]
-
-    def version_results(self) -> list[dict[str, Any]]:
-        """Return how each version of the prompts does in live work, every subforum's but the benchmark's: its work
-        and fix tasks, how many were decided and accepted; the first-pass acceptance, accepted at the first attempt
-        with no challenge and no fix, of those decided; the waste share, the dollars of the tasks that failed or were
-        cancelled of all their dollars; and the dollars per accepted result.
-        """
-        tasks = self._all(
-            "SELECT forum, id, kind, status, attempts, usd, parent, CASE WHEN version = '' THEN ? ELSE version END AS"
-            " version FROM tasks WHERE forum NOT LIKE 'bench-%' AND substr(forum, 1, 1) != ?",
-            PROMPTS,
-            YOURS,
-        )
-        accepted = {
-            (str(row["forum"]), int(row["task"])): int(row["id"])
-            for row in self._all(
-                "SELECT forum, task, id FROM posts WHERE type = 'conclusion' AND verdict = 'accepted' AND task IS NOT NULL"
-            )
-        }
-        challenged = {
-            (str(row["forum"]), int(row["parent"]))
-            for row in self._all(
-                "SELECT forum, parent FROM posts WHERE type = 'review' AND review = 'challenge' AND parent IS NOT NULL"
-            )
-        }
-        fixed = {
-            (str(task["forum"]), int(task["parent"])) for task in tasks if task["kind"] == "revise" and task["parent"]
-        }
-        found: dict[str, dict[str, Any]] = {}
-        for task in tasks:
-            row = found.setdefault(str(task["version"]), {
-                "version": str(task["version"]), "tasks": 0, "decided": 0, "accepted": 0, "first_pass": 0, "usd": 0.0,
-                "wasted": 0.0,
-            })  # fmt: skip
-            usd = float(task["usd"] or 0.0)
-            row["usd"] += usd
-            if task["status"] in ("failed", "cancelled"):
-                row["wasted"] += usd
-            if task["kind"] not in ("work", "revise"):
-                continue
-            key = (str(task["forum"]), int(task["id"]))
-            row["tasks"] += 1
-            row["decided"] += task["status"] in ("done", "failed")
-            post = accepted.get(key)
-            if post is None:
-                continue
-            row["accepted"] += 1
-            first = task["kind"] == "work" and int(task["attempts"] or 0) <= 1
-            row["first_pass"] += first and (key[0], post) not in challenged and key not in fixed
-        for row in found.values():
-            row["first_pass_rate"] = row["first_pass"] / row["decided"] if row["decided"] else None
-            row["waste_share"] = row["wasted"] / row["usd"] if row["usd"] else None
-            row["usd_per_accepted"] = row["usd"] / row["accepted"] if row["accepted"] else None
-        return sorted(found.values(), key=lambda row: row["version"])
-
     def user_token(self, name: str) -> str:
         """Return the token of user `name`, made at their first sign-in; they are signed in again, if a master signed
         them out.
@@ -2378,7 +1757,7 @@ class Board:
     def find_actor(self, token: str) -> tuple[str, dict[str, Any]] | None:
         """Return the subforum and the actor whose token is `token`, in any subforum, unless the token expired."""
         actor = self._one(
-            "SELECT forum, name, rank, role, model, status, expires FROM actors WHERE token = ?", token
+            "SELECT forum, name, rank, model, status, expires FROM actors WHERE token = ?", token
         ) if token else None  # fmt: skip
         if actor is None or (actor["expires"] is not None and actor["expires"] < time.time()):
             return None
@@ -2395,15 +1774,15 @@ class Board:
             )
 
     def dashboard(self) -> dict[str, Any]:
-        """Return the measures of the cost plan: spend by role and task, waste, and progress per cost."""
+        """Return the measures of the cost plan: spend by agent and task, waste, and progress per cost."""
         spend = self.spend()
-        by_role = self._all(
-            "SELECT role, tier, SUM(usd) AS usd, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT task) AS tasks"
-            " FROM usage WHERE forum = ? AND role != '' GROUP BY role, tier ORDER BY usd DESC, tokens DESC",
+        by_agent = self._all(
+            "SELECT actor, tier, SUM(usd) AS usd, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT task) AS"
+            " tasks FROM usage WHERE forum = ? GROUP BY actor, tier ORDER BY usd DESC, tokens DESC",
             self.forum,
         )
         by_task = self._all(
-            "SELECT u.task, t.title, t.kind, t.status, SUM(u.usd) AS usd, SUM(u.input_tokens + u.output_tokens) AS tokens"
+            "SELECT u.task, t.title, t.status, SUM(u.usd) AS usd, SUM(u.input_tokens + u.output_tokens) AS tokens"
             " FROM usage u JOIN tasks t ON t.forum = u.forum AND t.id = u.task WHERE u.forum = ? GROUP BY u.task ORDER BY usd DESC,"
             " tokens DESC LIMIT 10",
             self.forum,
@@ -2425,120 +1804,12 @@ class Board:
                 decided[row["verdict"]] = row["n"]
         accepted = decided["accepted"]
         return {
-            "by_role": by_role,
+            "by_agent": by_agent,
             "by_task": by_task,
             "waste": {"usd": round(waste.get("usd") or 0.0, 4), "tokens": waste.get("tokens") or 0},
             **decided,
             "usd_per_accepted": round(spend["usd"] / accepted, 4) if accepted else None,
             "gpu_hours_per_accepted": round(spend["gpu_hours"] / accepted, 3) if accepted else None,
-            "teamwork": self.teamwork(),
-            "planning": self.planning(),
-        }
-
-    def planning(self) -> dict[str, int]:
-        """Return how the subforum planned its work: its planning tasks that are over, the tasks created in them,
-        which are those their planner created while it worked on them, and how many created none, the most one
-        did; the tasks held back as reading like a task of the subforum; the tasks the Admin created and those the
-        planners did; and the tasks that started after a task they wait for had failed or was cancelled, which the
-        hub never starts.
-        """
-        tasks = self.tasks()
-        planning = [task for task in tasks if task["kind"] in ("dispatch", "lead")]  # a tend has its proposals
-        over = [
-            task for task in planning
-            if task["status"] in ("done", "failed", "cancelled") and task["assignee"] and task["started"]
-        ]  # fmt: skip
-        made: dict[str, list[float]] = {}  # when each actor created its tasks
-        for task in tasks:
-            made.setdefault(str(task["created_by"]), []).append(float(task["created"]))
-        for times in made.values():
-            times.sort()
-        created = []
-        for task in over:
-            times = made.get(str(task["assignee"]), [])
-            created.append(bisect_right(times, float(task["updated"])) - bisect_left(times, float(task["started"])))
-        held = self._all("SELECT value FROM meta WHERE forum = ? AND key LIKE 'held:%'", self.forum)
-        by_id = {task["id"]: task for task in tasks}
-        late = 0
-        for task in tasks:
-            if task["status"] == "open" or not task["started"]:
-                continue
-            inputs = [by_id.get(earlier) for earlier in task["after"]]
-            if any(
-                found is not None
-                and found["status"] in ("failed", "cancelled")
-                and float(found["updated"]) <= float(task["started"])
-                for found in inputs
-            ):
-                late += 1
-        planners = {str(task["assignee"]) for task in planning if task["assignee"]}
-        proposals = {"proposals": 0, "started": 0, "accepted": 0, "dropped": 0}  # the follow-ups the agents proposed
-        for row in self._all("SELECT value FROM meta WHERE forum = ? AND key LIKE 'proposal:%'", self.forum):
-            state = str(json.loads(row["value"]).get("state") or "")
-            proposals["proposals"] += 1
-            if state in ("started", "accepted", "dropped"):
-                proposals[state] += 1
-        worked = 0.0  # agent-minutes of work: of the tasks that do it, from their start to their report or now
-        for task in tasks:
-            if task["kind"] in ("work", "revise", "answer") and task["started"]:
-                end = time.time() if task["status"] in ("assigned", "working") else float(task["updated"])
-                worked += max(0.0, end - float(task["started"])) / 60
-        return {
-            "plans": len(over),
-            "empty": sum(1 for count in created if count == 0),
-            "created": sum(created),
-            "most": max(created, default=0),
-            "held": sum(len([said for said in str(row["value"]).split(",") if said]) for row in held),
-            "by_admin": sum(1 for task in tasks if task["created_by"] == "admin"),
-            "by_planners": sum(1 for task in tasks if task["created_by"] in planners),
-            "on_failed_input": late,
-            "held_minutes": round(float(self.get("held_minutes") or 0)),
-            "worked_minutes": round(worked),
-            **proposals,
-        }
-
-    def teamwork(self) -> dict[str, int]:
-        """Return how much the agents of the crew work together: citations of each other's posts, questions asked
-        and answered by another, conclusions fixed after a challenge and accepted, and tasks that build on others.
-        """
-        # The crew are the actors with a role of the config to follow: the agents the Admin hired.
-        citations = self._one(
-            "SELECT COUNT(*) AS n FROM posts p, json_each(p.refs) r JOIN posts q ON q.key = r.value"
-            " JOIN actors x ON x.forum = p.forum AND x.name = p.author JOIN actors y ON y.forum = q.forum"
-            " AND y.name = q.author WHERE p.forum = ? AND q.author != p.author AND x.spec != '' AND y.spec != ''"
-            " AND p.state = 'visible'",
-            self.forum,
-        )
-        questions = self._one(
-            "SELECT COUNT(*) AS asked, SUM(EXISTS (SELECT 1 FROM posts a JOIN actors y ON y.forum = a.forum"
-            " AND y.name = a.author WHERE a.forum = q.forum AND a.parent = q.id AND a.author != q.author AND y.spec != ''"
-            " AND a.state = 'visible')) AS answered FROM posts q JOIN actors x ON x.forum = q.forum"
-            " AND x.name = q.author WHERE q.forum = ? AND q.type = 'question' AND q.state = 'visible' AND x.spec != ''",
-            self.forum,
-        )
-        # Each result looked up by its key, not among every accepted post again for each fix.
-        fixed = self._one(
-            "SELECT COUNT(*) AS revised, SUM(EXISTS (SELECT 1 FROM tasks t WHERE t.forum = p.forum AND t.parent = p.task"
-            " AND t.kind = 'revise' AND EXISTS (SELECT 1 FROM posts a WHERE a.forum = t.forum AND a.id = t.result"
-            " AND a.verdict = 'accepted'))) AS accepted FROM posts p"
-            " WHERE p.forum = ? AND p.type = 'conclusion' AND p.verdict = 'revised'",
-            self.forum,
-        )
-        # A task built on others once it reported a conclusion, on a task another agent did. CROSS JOIN: each input by
-        # its key, where SQLite went through every task of the subforum for each, seconds under the board's lock.
-        after = self._one(
-            "SELECT COUNT(*) AS n FROM tasks t JOIN posts r ON r.forum = t.forum AND r.id = t.result WHERE t.forum = ?"
-            " AND r.type = 'conclusion' AND EXISTS (SELECT 1 FROM json_each(t.after) a CROSS JOIN tasks d"
-            " ON d.forum = t.forum AND d.id = a.value WHERE d.assignee != t.assignee)",
-            self.forum,
-        )
-        return {
-            "citations": int((citations or {}).get("n") or 0),
-            "questions": int((questions or {}).get("asked") or 0),
-            "answered": int((questions or {}).get("answered") or 0),
-            "revised": int((fixed or {}).get("revised") or 0),
-            "revised_accepted": int((fixed or {}).get("accepted") or 0),
-            "building_on_others": int((after or {}).get("n") or 0),
         }
 
     def spend_points(self) -> list[dict[str, Any]]:

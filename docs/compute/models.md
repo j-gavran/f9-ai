@@ -13,7 +13,7 @@ serves the model a run asks for, and another once that server has stopped, idle 
 Each model lists its pcs in another order, so runs of different models starting together load on different pcs, and
 a pc that loads one model is not started on for another. The context of each is as long as the GPU holds next to it.
 
-| Name | Model | Build | GPU it needs | Role in a swarm |
+| Name | Model | Build | GPU it needs | What it is for |
 |---|---|---|---|---|
 | `Qwen3.8-27B` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | the default of `f9-ai run`: two agents at once, 72k each |
 | `Qwen3.8-27B-long-context` | Qwen3.8-27B | the same | 24 GB | one agent with 144k |

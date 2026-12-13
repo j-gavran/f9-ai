@@ -21,7 +21,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_crew import ROLES, FakeProcess, make_swarm
+from test_crew import FakeProcess, make_swarm
 
 from f9_ai.atlas.search import AtlasConfig
 from f9_ai.cds import CdsConfig
@@ -37,7 +37,8 @@ from f9_ai.swarm import branches, forums
 from f9_ai.swarm import daemon as daemon_module
 from f9_ai.swarm import executor as executor_module
 from f9_ai.swarm import runner as runner_module
-from f9_ai.swarm.board import URGENT, BoardError
+from f9_ai.swarm.admin import meter_text
+from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.daemon import Swarm
 from f9_ai.swarm.lifecycle import time_left
@@ -60,7 +61,7 @@ from f9_ai.swarm.runner import Runner
 ME = getpass.getuser()
 CLAUDE = SimpleNamespace(backend="claude", family="c")  # a Claude model, as the pool tells one
 OPUS = SimpleNamespace(backend="claude", family="opus")  # and another
-QUOTA = {"mode": "quota", "admin": {"models": ["claude"]}, "models": ["local", "claude"]}  # it hires on every model
+CREW = {"admin": {"model": "claude"}, "models": ["local", "claude"]}  # its Admin starts agents on every model
 
 
 def free_port() -> int:
@@ -108,7 +109,6 @@ def swarm(config_file, tmp_path, monkeypatch, fake_claude):
     port = free_port()
     command, _ = fake_claude
     path = config_file(
-        roles=ROLES,
         claude={"command": str(command)},
         swarm={"dir": str(tmp_path / "swarms"), "refresh": 0.1},
         cern={"private_dir": str(tmp_path / "private")},
@@ -132,7 +132,7 @@ def sign_in(daemon: Swarm) -> str:
 
 
 def join(
-    daemon: Swarm, config, token: str, workdir: Path | None, goal: str = "Find the NaN", crew=QUOTA, **settings
+    daemon: Swarm, config, token: str, workdir: Path | None, goal: str = "Find the NaN", crew=CREW, **settings
 ) -> str:  # fmt: skip
     """Open a subforum for `goal` with the user of `token`, on `workdir` or without a folder, its folder made as their
     runner makes it, and pick its `crew` on its website, unless it is None. The test plays its Admin: the hub wakes
@@ -147,6 +147,12 @@ def join(
         answer = httpx.post(f"{url}/f/{forum}/api/crew/settings", params={"token": token}, json=crew)
         assert answer.status_code == 200, answer.text
     return forum
+
+
+def start_agent(hub, title: str = "Find the NaN", name: str = "worker-1", model: str = "claude") -> int:
+    """Start an agent of subforum `hub` on a task, as its Admin does, and return the task."""
+    data = {"name": name, "title": title, "task": f"{title}.", "model": model}
+    return int(hub.start_agent(Actor("admin", "admin"), data)["task"])
 
 
 def admin_of(daemon: Swarm, url: str, forum: str) -> HubClient:
@@ -254,8 +260,7 @@ def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_
     daemon, config, _ = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
     hub = daemon.hubs[forum]
-    hub.crew.hire("admin", "worker", "claude")
-    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    task = start_agent(hub)
     wait_for(lambda: FakeProcess.started)
     process = FakeProcess.started[-1]
     assert process.command[-4:] == [str(daemon.forums / forum), str(task), "claude", str(daemon.config_file)]
@@ -267,15 +272,14 @@ def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_
     worker = HubClient(0, process.env["F9_AI_TOKEN"], base=runner.api)
     assert worker.get("/api/me")["name"] == hub.board.get_task(task)["assignee"]
     process.code = 1  # it dies before it reports
-    wait_for(lambda: hub.board.get_task(task)["status"] == "open" or hub.board.get_task(task)["attempts"] == 2)
+    wait_for(lambda: hub.board.get_task(task)["attempts"] == 2)  # its agent runs it again
 
 
 def test_the_tasks_of_another_users_subforum_run_sandboxed(swarm, runner, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "proj"))
     hub = daemon.hubs[forum]
-    hub.crew.hire("admin", "worker", "claude")
-    hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    start_agent(hub)
     wait_for(lambda: FakeProcess.started)
     assert FakeProcess.started[-1].env["F9_AI_SANDBOX"] == str(daemon.forums / forum)
     assert FakeProcess.started[-1].env["F9_AI_HIDE"] == str(config.cern.private())  # wherever it is
@@ -285,8 +289,7 @@ def test_the_agents_of_a_subforum_without_a_folder_run_sandboxed_on_its_owners_r
     daemon, config, _ = swarm
     forum = join(daemon, config, runner.token, None, goal="Digest the new papers")  # a repository of its own
     hub = daemon.hubs[forum]
-    hub.crew.hire("admin", "worker", "claude")
-    task = hub.add_task(Actor("admin", "admin"), {"title": "Digest the new papers", "role": "worker"})
+    task = start_agent(hub, "Digest the new papers")
     wait_for(lambda: FakeProcess.started)
     assert daemon.pool.where(forum, f"t{task}") == ME  # its owner's runner: sandboxed all the same
     assert FakeProcess.started[-1].env["F9_AI_SANDBOX"] == str(daemon.forums / forum)
@@ -301,29 +304,20 @@ def test_a_subforum_that_runs_on_its_owners_runner_waits_for_it(swarm, runner, t
     daemon, config, _ = swarm
     forum = join(daemon, config, daemon.board.user_token("bob"), repository(tmp_path / "proj"), run_on="owner")
     hub = daemon.hubs[forum]
-    hub.crew.hire("admin", "worker", "claude")
-    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    task = start_agent(hub)
     time.sleep(0.5)
-    assert FakeProcess.started == [] and hub.board.get_task(task)["status"] == "open"
+    assert FakeProcess.started == [] and hub.board.get_task(task)["status"] == "assigned"
     assert [event for event in hub.board.events() if event["kind"] == "retry"] == []  # the pool refused, no start
     assert not hub.crew.executor.can_run()  # bob runs no runner: his checks wait too
-
-
-def test_checks_run_on_the_owners_runner(swarm, runner, tmp_path):
-    daemon, config, _ = swarm
-    forum = join(daemon, config, runner.token, repository(tmp_path / "proj"))
-    executor = daemon.hubs[forum].crew.executor
-    assert executor.can_run()
-    status, code, output = executor.run("echo checked; exit 3", tmp_path, 30)
-    assert (status, code, output) == ("fail", 3, "checked\n")
 
 
 def test_the_front_page_draws_what_the_swarm_does_now(swarm, runner, tmp_path):
     daemon, config, url = swarm
     forum = join(daemon, config, runner.token, repository(tmp_path / "a"), goal="Find the NaN")
     hub = daemon.hubs[forum]
-    names = hub.crew.hire("admin", "worker", "claude", count=2)
-    task = hub.add_task(Actor("admin", "admin"), {"title": "Find the NaN", "role": "worker"})
+    task = start_agent(hub)
+    hub.crew.hire("admin", "worker-2", "claude")  # started, its task not given yet
+    names = ["worker-1", "worker-2"]
     wait_for(lambda: FakeProcess.started)
     board = daemon.board.scope(forum)
     board.record_usage("w1", "m", "local", input_tokens=900, output_tokens=100, role="worker", requests=3)
@@ -381,11 +375,11 @@ def test_the_front_page_draws_the_history_of_any_range(swarm, runner, tmp_path):
     own.record_usage(ME, "m", "local", input_tokens=20, role="session", client="VS Code", requests=1)
     board.record_gpu("pc01", 7200.0, True, 80, 200.0)
     own.record_gpu("m", 3600.0, True, None, 100.0)  # your subagents and chats on the GPU pcs
-    board.update_task(board.add_task("admin", "Fix it"), status="done")
-    board.update_task(board.add_task("admin", "Break it"), status="failed")
-    board.add_task("admin", "Still open")  # neither done nor failed: not counted
-    post = daemon.hubs[forum].post(Actor("admin", "admin"), {"type": "conclusion", "title": "It was the fp16 softmax"})
-    board.update_post(post, verdict="accepted")
+    board.update_task(board.add_task("Fix it", "", "w1"), status="done")
+    board.update_task(board.add_task("Break it", "", "w2"), status="failed")
+    board.add_task("Still at work", "", "w3")  # neither done nor failed: not counted
+    post = board.post("w1", "conclusion", "It was the fp16 softmax", task=1)
+    board.set_verdict(post, "accepted")
     board.record_tools("w1", {"read_file": 3, "post": 1, "aos_search": 1}, "board")
     board.record_tools("w2", {"swarm/post": 2, "atlas/aos_search": 2}, "board")  # as the board kept a Claude agent's
     board.record_tools("admin", {"admin/search": 1, "admin/accept": 1}, "board")  # and the Admin's, at first
@@ -554,7 +548,7 @@ def test_every_page_has_the_subforums_their_topics_and_the_runners(swarm, runner
     assert "{{header}}" not in page.text and 'id="subbar"' in page.text and 'data-view="compute"' in page.text
     assert "function hostDetails(" in page.text and 'data-host="${esc(host.name)}"' in page.text  # a pc opens
     inside = httpx.get(f"{url}/f/{first}/").text  # a subforum has the same bar, and its own under it
-    assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Areas</a>" in inside
+    assert 'data-view="compute"' in inside and '<nav id="tabs">' in inside and "Timeline</a>" in inside
     assert httpx.get(f"{url}/api/user", params={"token": runner.token}).json() == {"user": ME, "master": False}
     hosts = httpx.get(f"{url}/api/compute", params={"token": runner.token}).json()
     assert [host["name"] for host in hosts] == ["a", "b"]
@@ -681,9 +675,8 @@ def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runne
     assert forum in daemon.hubs and board.get("status") == "running" and board.get("closed") == ""
     found = time_left(board)
     assert found["used"] < 1 and found["phase"] == "plan" and board.get("time_told") == ""  # told again in time
-    items = {item["kind"]: item for item in board.inbox("admin")}
-    assert (items["reopened"]["stakes"], items["reopened"]["post"]) == (URGENT, reply)
-    assert items["user"]["post"] == reply
+    items = {item["kind"]: item for item in board.inbox()}
+    assert items["reopened"]["post"] == reply and items["user"]["post"] == reply
     assert any(event["kind"] == "reopen" for event in board.events("swarm"))
     time.sleep(0.5)  # rounds of its hub: the old time would have closed it
     state = httpx.get(f"{url}/f/{forum}/api/state", params={"token": bob}).json()
@@ -693,7 +686,7 @@ def test_its_owners_reply_or_new_goal_opens_a_closed_subforum_again(swarm, runne
     wait_for(lambda: forum not in daemon.hubs and not daemon._closing[forum].is_alive())
     new = owner.post("/api/goal", {"text": "Find the NaN and the inf"})["id"]
     assert forum in daemon.hubs and int(board.get("goal_post")) == new
-    assert [item["post"] for item in board.inbox("admin") if item["kind"] == "reopened"] == [reply, new]
+    assert [item["post"] for item in board.inbox() if item["kind"] == "reopened"] == [reply, new]
 
 
 def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
@@ -721,11 +714,6 @@ def test_a_subforum_has_no_caps_unless_it_is_given_some(swarm, tmp_path):
             time_limit_minutes=60,
             wrap_up_percent=500,
         )
-    talk = join(
-        daemon, config, token, repository(tmp_path / "talk"), "Write the talk", finding_checks=False, check="true"
-    )
-    assert daemon.board.scope(talk).get("finding_checks") == "" and daemon.hubs[talk].state()["finding_checks"]
-    assert daemon.board.scope(talk).get("check") == ""  # both the board's to decide: its Admin's tools set them
     with pytest.raises(BoardError, match="must not be negative, 0 for none"):
         join(daemon, config, token, repository(tmp_path / "third"), "Find the leak", budget_usd=-1)
 
@@ -771,11 +759,10 @@ def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allow
     assert cli.main(["talk", forum, "Look at the loss first", "--wait", "0", *options]) == 3
     out = capsys.readouterr().out
     assert f"Sent as {ME}, message #" in out and "No answer yet" in out
-    [item] = [found for found in board.inbox("admin") if found["kind"] == "message"]
+    [item] = [found for found in board.inbox() if found["kind"] == "message"]
     assert f"from {ME}, from outside the website: Look at the loss first" in item["subject"]
-    assert item["stakes"] == URGENT  # it wakes the hub's own Admin at once, see test_admin
     admin.post("/api/messages", {"to": ME, "body": "On it: the loss first."})
-    assert not [found for found in board.inbox("admin") if found["kind"] == "message"]  # answered
+    assert not [found for found in board.inbox() if found["kind"] == "message"]  # answered
     assert cli.main(["talk", forum, *options]) == 0
     out = capsys.readouterr().out
     assert f"{ME}: Look at the loss first" in out and "admin: On it: the loss first." in out
@@ -794,7 +781,7 @@ def test_the_commands_read_a_subforum_and_talk_to_its_admin_when_its_owner_allow
     guest = HubClient(0, daemon.board.user_token("bob"), base=url, headers={FORUM_HEADER: forum})
     assert guest.get("/api/talk") == {"as": "bob", "messages": []} and board.actor("bob") is None
     sent = guest.post("/api/talk", {"text": "Is the scheduler checked?"})
-    assert sent["as"] == "bob" and board.actor("bob")["rank"] == "guest" and not board.actor("bob")["spec"]
+    assert sent["as"] == "bob" and board.actor("bob")["rank"] == "guest" and not board.actor("bob")["model"]
     admin.post("/api/messages", {"to": "bob", "body": "Next."})
     assert [found["body"] for found in guest.get("/api/talk")["messages"]] == ["Next.", "Is the scheduler checked?"]
     assert guest.get("/api/me")["rank"] == "viewer"  # on its board, it reads as everyone does
@@ -838,7 +825,7 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         assert daemon.pool.rerank("the loss", ["a", "bbb"]) == [1.0, 3.0] and len(taken) == 2  # its scores, at once
         board = daemon.board.scope("x")
         post = board.post("worker-1", "finding", "The loss is NaN")
-        task = board.add_task("admin", "Fix the loader")
+        task = board.add_task("Fix the loader", "", "worker-1")
         assert daemon.embed_round("fake") == 3.0
         assert board.vector_of("post", post) == fake_meaning("The loss is NaN\n\n")
         assert board.vector_of("task", task) == fake_meaning("Fix the loader\n\n")
@@ -857,20 +844,12 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         thread.join(timeout=10)
 
 
-def stop_hubs(daemon: Swarm) -> None:
-    """Stop the watchers of the hubs of `daemon`, one that a test loaded and never ran: they outlive the test else."""
-    for hub in daemon.hubs.values():
-        hub.checker.stop(5)
-        hub.jobs.stop(5)
-
-
 def test_the_daemon_takes_up_the_subforums_it_ran(swarm, tmp_path):
     daemon, config, _ = swarm
     forum = join(daemon, config, sign_in(daemon), repository(tmp_path / "proj"))
     again = Swarm(config, daemon.config_file)
     again.load()
     assert forum in again.hubs
-    stop_hubs(again)
 
 
 def pledged(tmp_path, agents=1):
@@ -1288,27 +1267,6 @@ def test_a_runner_gives_its_cern_models_only_while_the_gateway_answers(tmp_path,
     assert runner_module.readiness(config)[runner_module.TUNNEL].startswith("The eduVPN session is over")
 
 
-def test_no_agent_is_picked_on_a_model_the_pool_cannot_run(swarm, tmp_path):
-    daemon, config, url = swarm
-    token = sign_in(daemon)
-    forum = join(daemon, config, token, repository(tmp_path / "proj"), crew=None)
-    daemon.pool.set_budget({"m": 0, "claude": 2})  # the masters keep agents off m; nobody pledges Claude
-    settings = f"{url}/f/{forum}/api/crew/settings"
-    for model, why in (("m", "the masters' budget gives it no agent"), ("claude", "nobody pledges it")):
-        picked = {"mode": "explicit", "agents": [{"role": "worker", "model": model}], "admin": {"models": ["claude"]}}
-        refused = httpx.post(settings, params={"token": token}, json=picked)
-        assert refused.status_code == 400 and refused.json()["error"].startswith(f"No agent runs on {model}: {why}.")
-    quota = {
-        "mode": "quota",
-        "models": ["local", "m", {"model": "claude", "agents": 2}],
-        "admin": {"models": ["claude"]},
-    }
-    assert httpx.post(settings, params={"token": token}, json=quota).status_code == 200  # its Admin hires on what runs
-    picked = {"mode": "explicit", "agents": [{"role": "worker", "model": "m"}], "admin": {"models": ["claude"]}}
-    with pytest.raises(BoardError, match="No agent runs on m: the masters' budget gives it no agent"):
-        daemon.open_forum(ME, {"title": "Fix it", "description": "Fix it.", "crew": picked})  # before its folder
-
-
 def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, tmp_path):
     daemon, config, url = swarm
     token = sign_in(daemon)
@@ -1317,7 +1275,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     settings = f"{url}/f/{forum}/api/crew/settings"
     shown = httpx.get(settings, params={"token": token}).json()
     assert shown["settings"] is None and shown["editable"] and shown["offers"] == [] and shown["admin"] is None
-    assert shown["suggested"]["models"] == ["local"]  # no agent runs on Claude: nobody pledges it, nor a budget
+    assert shown["suggested"] == {"admin": {"model": "claude", "effort": None}, "models": ["local"]}  # nobody pledges
     daemon.board.set_pledge(ME, 50.0, False)
     daemon.pool.set_budget({"claude": 2})
     shown = httpx.get(settings, params={"token": token}).json()
@@ -1326,65 +1284,69 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     assert shown["models"][2]["efforts"] == ["low", "medium", "high", "xhigh", "max"] and shown["supply"]["m"][
         "users"
     ] == ["F9"]
-    assert [role["name"] for role in shown["roles"]] == ["worker", "reviewer", "scribe"]
+    assert "roles" not in shown and "mode" not in shown["suggested"]
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is False
-    assert not [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]  # nothing to hire within yet
-    with pytest.raises(BoardError, match="no crew yet: its owner picks it on its website"):
-        hub.crew.hire("admin", "worker", "m")
+    with pytest.raises(BoardError, match="no crew yet: its owner picks the models"):
+        start_agent(hub, model="m")
     bob = daemon.board.user_token("bob")
     assert httpx.get(settings, params={"token": bob}).json()["editable"] is False
-    assert httpx.post(settings, params={"token": bob}, json=QUOTA).status_code == 403
+    assert httpx.post(settings, params={"token": bob}, json=CREW).status_code == 403
     admin = admin_of(daemon, url, forum)
     with pytest.raises(HubError, match="Only the owner of the subforum sets its crew"):
-        admin.post("/api/crew/settings", QUOTA)  # the Admin hires within the crew, and never sets it
-    quota = {**QUOTA, "models": ["local", {"model": "claude", "agents": 1}]}
-    answer = httpx.post(settings, params={"token": token}, json=quota)
+        admin.post("/api/crew/settings", CREW)  # the Admin starts agents on the crew's models, and never sets them
+    for wrong, why in (
+        ({"admin": None}, "Pick the Admin's model"), ({"admin": {"model": "m"}}, "give it a Claude model, not m"),
+        ({"models": []}, "Pick at least one model"), ({"models": ["gpt"]}, "names gpt, which is not in models"),
+        ({"mode": "explicit", "agents": [{"role": "worker", "model": "m"}]}, "has admin and models, not agents, mode"),
+    ):  # fmt: skip  # the last, a crew of the roles that are gone
+        refused = httpx.post(settings, params={"token": token}, json={**CREW, **wrong})
+        assert refused.status_code == 400 and why in refused.json()["error"]
+    crew = {**CREW, "models": ["local", {"model": "claude", "agents": 1}]}
+    answer = httpx.post(settings, params={"token": token}, json=crew)
     assert answer.status_code == 200, answer.text
     offers = [(offer["model"], offer["agents"]) for offer in answer.json()["offers"]]
     assert offers == [("m", None), ("small", None), ("claude", 1)]
-    assert [item for item in hub.board.inbox("admin") if item["kind"] == "crew"]  # the Admin hires within it
-    hub.crew.hire("admin", "worker", "claude")
-    with pytest.raises(BoardError, match="may have 1 agent"):
-        hub.crew.hire("admin", "reviewer", "claude")
+    assert answer.json()["admin"] == {"model": "claude", "effort": None}
+    start_agent(hub, model="claude")
+    with pytest.raises(BoardError, match=r"may have 1 agent\(s\) on claude, and has 1"):
+        start_agent(hub, title="Read the data", name="reader", model="claude")
     retire = f"{url}/f/{forum}/api/crew/retire"
     assert httpx.post(retire, params={"token": bob}, json={"agent": "worker-1"}).status_code == 403
     retired = httpx.post(retire, params={"token": token}, json={"agent": "worker-1"})
     assert retired.status_code == 200 and retired.json()["agents"] == []  # its owner retires it on the website
-    hub.crew.hire("admin", "reviewer", "claude")  # which leaves the quota's room to the Admin
+    start_agent(hub, title="Read the data", name="reader", model="claude")  # which leaves the room to the Admin
     reasons = [event["reason"] for event in hub.board.events() if event["kind"] == "crew"]
-    assert reasons == ["The crew is set: a quota for the Admin to hire within: the local models, claude x1."]
+    assert reasons == ["The crew is set: the Admin on claude, agents on the local models, claude x1."]
     assert httpx.get(f"{url}/f/{forum}/api/state", params={"token": token}).json()["crew_set"] is True
     page = httpx.get(f"{url}/f/{forum}/").text
     assert "const CrewEditor" in page and "{{scripts}}" not in page and 'href="#/crew"' in page
-    assert 'id="round"' in page and "Round: ${state.round || 0}" in page  # the board's last round of votes
     assert '<details ${kept("briefing")}>' in page  # open sections stay open as the page draws them again
     assert "const TableSort" in page and "TableSort.apply(" in page  # its tables sort by any column
     assert 'id="crew-button" href="#/crew">Crew</a>' in page and '<a href="#/crew">Crew</a>' not in page  # no tab
     again = Swarm(config, daemon.config_file)  # the crew is on the board: it stays when the daemon starts again
     again.load()
     assert [offer.model for offer in again.hubs[forum].crew.offers()] == ["m", "small", "claude"]
-    stop_hubs(again)
+    assert again.hubs[forum].config.crew.admin is not None
 
 
 def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm, runner, tmp_path):
     daemon, config, url = swarm
     options = httpx.get(f"{url}/api/new", params={"token": runner.token}).json()
-    assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["mode"] == "quota"
+    assert options["runner"]["host"] == runner.host and options["crew"]["suggested"]["admin"]["model"] == "claude"
     assert (options["budget_usd"], options["budget_gpu_hours"]) == (0.0, 0.0)  # no caps unless given
     assert (options["time_limit_minutes"], options["wrap_up_percent"]) == (0.0, 80.0)  # no time limit unless given
     front = httpx.get(f"{url}/").text
     assert "const CrewEditor" in front and 'href="#/new"' in front and 'href="#/pledge"' in front
     assert "const SORTS" in front and "threads.slice().sort(SORTS[sort])" in front  # Hot, New, Top and Active
     assert "const TableSort" in front and "TableSort.apply(" in front
-    for gone in ('name="topics"', 'name="check"', 'name="finding_checks"'):  # what the board decides, or none
+    for gone in ('name="topics"', 'name="check"', 'name="finding_checks"', 'name="freehand"'):  # none of them now
         assert gone not in front
     assert 'class="busy"' in front and "running.map(" in front  # a pc's load as a bar, and what runs on it
-    crew = {"mode": "explicit", "admin": {"models": ["claude"], "effort": "high"},
-            "agents": [{"role": "worker", "model": "m", "count": 1}]}  # fmt: skip
+    crew = {"admin": {"model": "claude", "effort": "high"}, "models": [{"model": "m", "agents": 1}]}
     data = {
         "title": "Fix the  NaN", "description": "Find why the loss is NaN; done when a test shows it fixed.",
         "workdir": str(repository(tmp_path / "proj")), "crew": crew, "budget_usd": 3, "name": "nan-hunt",
-        "external": True,
+        "external": True, "compact_tokens": 250000,
     }  # fmt: skip
     opened = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=data, timeout=60)
     assert opened.status_code == 200, opened.text
@@ -1397,17 +1359,17 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     assert float(board.get("budget_usd")) == 3.0
     assert board.get("external") == "1" and daemon.hubs[forum].state()["external"]  # the form's box, ticked
     assert 'name="external"> Allow external communication</label>' in front  # what it does, on hover
-    assert "can message its Admin with f9-ai talk NAME" in front and '"prompts"${' in front
-    assert ' disabled" : ""}> Use optimized prompts</label>' in front  # it says why it is off, on hover
+    assert "can message its Admin with f9-ai talk NAME" in front and "optimized prompts" not in front
     page = httpx.get(f"{url}/f/{forum}/").text  # its owner's caps and stop, and what its side panel tells
     assert 'id="forum-caps"' in page and 'id="stop-forum"' in page and "f9-ai talk" in page
-    assert board.get("check") == "" and board.get("finding_checks") == ""  # its Admin decides them
     assert board.get("source") == str(tmp_path / "proj") and (daemon.forums / forum / "repo" / ".git").is_dir()
     hub = daemon.hubs[forum]
-    assert [(agent["role"], agent["model"]) for agent in hub.crew.agents()] == [("worker", "m")]
-    assert "Room to hire" not in hub.admin()["briefing"]  # its owner picked the agents: the Admin hires no one
-    assert hub.config.crew.admin is not None and (hub.config.crew.admin.models, hub.config.crew.admin.effort) == (
-        ["claude"], "high")  # fmt: skip
+    assert hub.crew.agents() == []  # the Admin starts each agent it wants on a task of its own
+    assert [(offer.model, offer.agents) for offer in hub.crew.offers()] == [("m", 1)]
+    assert hub.config.crew.admin is not None and (hub.config.crew.admin.model, hub.config.crew.admin.effort) == (
+        "claude", "high")  # fmt: skip
+    assert board.get("compact_tokens") == "250000"  # where Claude Code compacts its Admin's session
+    assert hub.desk.order(hub.config.models["claude"])["compact_tokens"] == 250000
     bare = {**data, "workdir": "", "title": "Notes", "name": "notes"}  # without a folder: a repository of its own
     alone = httpx.post(f"{url}/api/forums", params={"token": runner.token}, json=bare, timeout=60).json()["forum"]
     repo = daemon.forums / alone / "repo"
@@ -1420,8 +1382,9 @@ def test_a_subforum_opens_from_the_website_its_folder_made_by_your_runner(swarm,
     folders = set((daemon.forums).iterdir())
     for wrong, why in (
         ({"title": ""}, "a title"), ({"description": " "}, "Describe the goal"), ({"workdir": "proj"}, "full path"),
-        ({"workdir": str(tmp_path / "nope")}, "is no folder"), ({"crew": {"mode": "quota", "models": ["local"]}},
-        "Pick the Admin's model"), ({"name": ""}, "A subforum's name is 3 to 64"),
+        ({"workdir": str(tmp_path / "nope")}, "is no folder"), ({"crew": {"models": ["local"]}},
+        "Pick the Admin's model"), ({"compact_tokens": 50000}, "tokens of context or more"),
+        ({"name": ""}, "A subforum's name is 3 to 64"),
         ({"name": "Nan Hunt"}, "A subforum's name is 3 to 64"), ({"name": "nan-hunt"}, "is called nan-hunt already"),
         ({"name": "half-0000"}, "is called half-0000 already"),
         ({"seat": True}, "Claude Code no longer plays the Admin"),  # as an f9-ai mcp that started before still asks
@@ -1447,7 +1410,7 @@ def test_a_subforum_s_tasks_take_their_share_of_what_the_gpus_draw(swarm, tmp_pa
     forum = join(daemon, config, token, repository(tmp_path / "a"), goal="Find the NaN")
     hub = daemon.hubs[forum]
     for model in ("m", "small"):
-        task = hub.board.add_task("admin", f"Work on {model}", role="worker")
+        task = hub.board.add_task(f"Work on {model}", "", f"on-{model}")
         hub.board.update_task(task, status="working", model=model)
 
     def server(busy: bool) -> hosts.ServerState:
@@ -1615,7 +1578,7 @@ def test_a_repository_without_a_commit_is_copied_with_a_first_one_to_branch_from
 
 
 def test_a_copy_of_a_repository_has_its_submodules_and_so_have_the_worktrees_of_the_work(tmp_path):
-    from f9_ai.swarm.branches import checkout, drop, start_integration, worktree
+    from f9_ai.swarm.branches import drop, start_integration, worktree
 
     def git(path, *args):
         command = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always"]
@@ -1643,8 +1606,6 @@ def test_a_copy_of_a_repository_has_its_submodules_and_so_have_the_worktrees_of_
     assert (directory / "worktrees" / "integration" / "deps" / "lib" / "lib.txt").is_file()
     path, _ = worktree(repo, directory, {"id": 3, "kind": "work", "parent": None}, "worker-1")
     assert (path / "deps" / "lib" / "lib.txt").read_text() == "lib v1\n"  # its agent builds and runs with them
-    look = checkout(repo, directory, "r4", "HEAD")
-    assert (look / "deps" / "lib" / "lib.txt").is_file()
     drop(repo, path)
     assert not path.exists()  # and the worktree goes with them when its task ends
 
@@ -1743,19 +1704,18 @@ def test_the_masters_budget_caps_the_agents_of_a_local_model_and_at_0_its_agents
     assert pool.admits("b", "bob", "m", 4) and pool.supply()["small"]["why"] is None
 
 
-def test_the_admin_hires_on_no_local_model_the_masters_budget_gives_no_agent(config_file, tmp_path, monkeypatch):
-    hub = make_swarm(config_file, tmp_path, monkeypatch, ROLES, {"worker": ("m", 1)}, crew={"models": ["local"]})
-    crew = hub.crew
+def test_the_admins_meter_has_no_free_agent_on_a_local_model_the_masters_budget_stops(
+    config_file, tmp_path, monkeypatch
+):
+    hub = make_swarm(config_file, tmp_path, monkeypatch, crew={"admin": {"model": "claude"}, "models": ["local"]})
     supply = {
-        "m": {"backend": "local", "agents": 1, "hosts": ["a", "b"], "online": True, "budget": 1, "why": None},
-        "small": {"backend": "local", "agents": 0, "hosts": ["b"], "online": True, "budget": 0,
+        "m": {"backend": "local", "agents": 1, "hosts": ["a", "b"], "online": True, "budget": 1, "free": 1, "why": None},
+        "small": {"backend": "local", "agents": 0, "hosts": ["b"], "online": True, "budget": 0, "free": 0,
                   "why": "the masters' budget gives it no agent"},
     }  # fmt: skip
-    monkeypatch.setattr(crew.executor, "supply", lambda: supply)  # as the daemon's pool says it
-    described = crew.describe()
-    assert "- small (local, unusable now: the masters' budget gives it no agent; family g)" in described
-    assert "the masters' budget lets at most 1 of its agents work at once, in all the subforums" in described
-    assert not any("small" in found for found in crew.room())
+    monkeypatch.setattr(hub.crew.executor, "supply", lambda: supply)  # as the daemon's pool says it
+    assert hub.desk.meter()["free"] == {"m": 1, "small": 0}
+    assert meter_text(hub.desk.meter()).endswith("| free now: m 1.")  # its agents wait for room on small
     hub.board.close()
 
 
@@ -1811,7 +1771,7 @@ def test_an_owner_deletes_a_subforum_of_theirs_and_what_it_spent_stays(swarm, tm
     assert forum not in daemon.board.forums() and forum not in daemon.hubs and not (daemon.forums / forum).exists()
     assert other in daemon.board.forums() and other in daemon.hubs
     assert daemon.board.scope(forum).get("goal") == "" and daemon.board.scope(forum).actors() == []
-    assert not [post for post in daemon.board.search("loss", everywhere=True) if post["forum"] == forum]
+    assert daemon.board.scope(forum).search("loss") == [] and daemon.board.scope(forum).threads() == []
     daemon.board._db.execute("INSERT INTO posts_fts(posts_fts, rank) VALUES ('integrity-check', 1)")  # the index too
     costs = httpx.get(f"{url}/api/costs", params={"token": token}).json()
     assert costs["total"]["usd"] == 0.5 and costs["by_forum"][0] == {

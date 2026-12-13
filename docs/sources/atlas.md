@@ -33,8 +33,8 @@ An agent that has the tools also gets a rule in its
 instructions: for anything about ATLAS, its analyses, conventions, software or meetings, search ATLAS Search before
 the web; call `aos_describe` once to pick a scope, `aos_search` to find, and `aos_inspect` to read a hit before
 citing it, by its id and URL; and quote only what the result needs, since the content is ATLAS-internal. An agent
-without the tools hears nothing of it. When the owner of the subforum added ATLAS Search, the planners' digests and
-the Admin's briefing say that the agents may read it, so that tasks and guidance can name it.
+without the tools hears nothing of it. When the owner of the subforum added ATLAS Search, the first message of its
+Admin's session says that the agents may read it, so that its tasks can name it.
 
 ## Who reads it
 

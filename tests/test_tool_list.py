@@ -9,7 +9,6 @@ from f9_ai.agents.tools import MODE_TOOLS, ToolsConfig
 from f9_ai.cli import main as cli
 from f9_ai.cli import tool_list
 from f9_ai.config import load_config
-from f9_ai.swarm.admin import SPECS as ADMIN_SPECS
 from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.mcp import BoardServer
 from f9_ai.swarm.member import FINISHING
@@ -31,30 +30,23 @@ def test_every_agents_tool_shows_in_a_line_under_who_has_it_and_whole_on_asking(
     path = str(config_file())
     assert cli.main(["list-all-tools", "--config", path]) == 0
     out = capsys.readouterr().out
-    for kind in ("work", "moderate"):  # as an agent of a role of that kind gets them, its file tools aside
-        task = {"kind": kind, "role_kinds": [kind]}
-        board = SwarmTools(tmp_path, "read", ToolsConfig(), None, task).schemas()[len(MODE_TOOLS["read"]) :]
-        chars = sum(len(json.dumps(schema)) for schema in board)
-        assert row(f"a subforum's agent on a task of {kind}, besides its file tools", len(board), chars) + "\n" in out
-    admin = sum(len(json.dumps(definition)) for definition in tool_list.definitions(ADMIN_SPECS).values())
-    assert row("the Admin of a subforum", len(ADMIN_SPECS), admin) + "\n" in out
+    board = SwarmTools(tmp_path, "read", ToolsConfig(), None, {}).schemas()[len(MODE_TOOLS["read"]) :]
+    chars = sum(len(json.dumps(schema)) for schema in board)
+    assert row("a subforum's agent, besides its file tools", len(board), chars) + "\n" in out  # every agent the same
+    assert "the Admin" not in out  # a Claude Code session: its tools are those of its MCP server
     assert "ATLAS Search's tools are not listed: you added no ATLAS token" in out
     files = " ".join(out[out.index("\nFile tools:") : out.index("tokens\n", out.index("\nFile tools:"))].split())
-    assert "by the mode of its role (read has read_file," in files and "write adds write_file, edit_file;" in files
-    board_part = out[out.index("\nThe board's:") : out.index("\nTasks of ")]
+    assert "by its mode (read has read_file," in files and "write adds write_file, edit_file;" in files
+    board_part = out[out.index("\nThe board's:") : out.index("\nThe knowledge base's, to keep it:")]
     for name in SPECS:  # every agent's tools, each in a line, once
         assert board_part.count(f"\n    {name} ") == 1, name
-    sent = SwarmTools(tmp_path, "read", ToolsConfig(), None, {"kind": "work"}).schemas()
+    sent = SwarmTools(tmp_path, "read", ToolsConfig(), None, {}).schemas()
     trace = next(schema for schema in sent if schema["function"]["name"] == "code_trace_path")
     tokens = len(json.dumps(trace)) // 4
     assert (
         f"\n    {'code_trace_path':<32} {tokens:>5}  Trace callers/callees, data flow, or cross-service paths.\n" in out
     )
-    admin_part = out[out.index("\nThe Admin's:") :]
-    assert (
-        "As above: rewire, code_list_projects, code_read, code_grep, code_branches," in admin_part
-    )  # named, not again
-    assert "\n    report (work) " in out and "As above: report (rollup)." in out  # as work's
+    assert "\n    report " in out and "\n    knowledge_add " in out
     assert len(max(out.splitlines(), key=len)) <= tool_list.WIDTH  # lines a terminal shows whole
     assert cli.main(["list-all-tools", "--config", path, "code_trace_path"]) == 0
     whole = capsys.readouterr().out
@@ -94,18 +86,16 @@ def test_every_mcp_tool_shows_under_its_server_with_what_claude_reads_when_a_ses
     for name in ("knowledge_search", "code_list_projects", "code_search_graph", "hire_agent"):
         assert f"\n  * {name} " in out, name  # marked: they load at once
     assert "\n    code_trace_path " in out and "\n  * report " in out  # the board's server for a Claude agent
-    assert (
-        "As above: the same 28 tools as for Server swarm of a Claude agent of a subforum, on a task of review." in out
-    )
+    assert "\n  * start " in out and "\n  * wait " in out  # the Admin's, loaded at once
+    assert "As above: knowledge_search, knowledge_read." in out  # the Admin's, as the agents' server had them
     assert "mcp__SERVER__NAME" in out and "mcp__swarm__report" in FINISHING  # as member.py names the board's server
     assert cli.main(["list-all-mcp-tools", "--config", str(path), "mcp__swarm__report"]) == 0  # by Claude Code's name
     whole = capsys.readouterr().out
-    task = {"kind": "work", "role_kinds": ["work"]}
-    board = BoardServer(SwarmTools(tmp_path, "none", ToolsConfig(), nobody, task)).tool_list()
+    board = BoardServer(SwarmTools(tmp_path, "none", ToolsConfig(), nobody, {})).tool_list()
     report = next(entry for entry in board if entry["name"] == "report")
     first = whole[whole.index("{") : whole.index("\n}\n") + 2]
     assert json.loads(first) == report and report["_meta"] == {"anthropic/alwaysLoad": True}
-    assert whole.count("report, for Server swarm") == 17  # each kind's, rollup's the same as work's
+    assert whole.count("report, for Server swarm") == 1
     monkeypatch.setattr(tool_list, "atlas_tools", lambda config: FAKE_ATLAS)  # its own server, and f9-ai mcp's too
     assert cli.main(["list-all-mcp-tools", "--config", str(path)]) == 0
     out = capsys.readouterr().out

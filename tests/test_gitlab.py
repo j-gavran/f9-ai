@@ -27,7 +27,6 @@ from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.mcp import BoardServer
 from f9_ai.swarm.pool import GITLAB, Pool
 from f9_ai.swarm.resources import ResourceTools
-from f9_ai.swarm.roles import CrewAgent
 from f9_ai.swarm.tools import SwarmTools
 
 SETTINGS = GitLabConfig()
@@ -438,11 +437,10 @@ def test_the_agents_tools_carry_gitlabs_when_they_may_read_it(tmp_path, gitlab):
     assert (
         set(SPECS) <= {schema["function"]["name"] for schema in sources.schemas()} and GUIDE in sources.instructions()
     )
-    agent_spec = CrewAgent("worker-1", "worker", "m", None, "work", "read", 10, 1000, 30.0, "")
-    actor = {"name": "worker-1", "level": "member", "score": 0.0, "factor": 1.0}
-    rule = member.preamble(actor, agent_spec, [], "Digest", gitlab=list(SPECS))
+    budget = {"turns": 10, "tokens": 1000, "minutes": 30.0, "mode": "read"}
+    rule = member.preamble("worker-1", "read", [], "Digest", budget, gitlab=list(SPECS))
     assert "You can read CERN's GitLab with the gitlab_ tools" in rule and "You cannot post, comment" in rule
-    assert "GitLab" not in member.preamble(actor, agent_spec, [], "Digest")
+    assert "GitLab" not in member.preamble("worker-1", "read", [], "Digest", budget)
 
 
 def test_a_claude_agent_gets_gitlabs_tools_from_its_boards_server_as_its_owner_sees_them(tmp_path):

@@ -1,95 +1,35 @@
-"""Who may do what in a swarm: the ranks of the hierarchy and their powers, checked by the hub on every call."""
+"""Who may do what in a swarm, checked by the hub on every call: its Admin everything, an agent its posts, messages
+and report, the owner on the website their comments, messages, goal, caps and stop, a guest a message to the Admin,
+and the viewer reads.
+"""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-# Every power the hub knows. The config gives them to ranks, except the Admin's own.
+# What each kind of caller may do, but the Admin, which may do all of it.
 POWERS = {
-    "post",  # write posts of the member types on the board
-    "message",  # send direct messages
-    "report",  # finish one's own task with a conclusion
-    "vote",  # vote a post of another up or down
-    "create_task",  # members split off a few subtasks of their own task
-    "assign",  # assign and reassign tasks
-    "nudge",  # send an instruction that the agent must acknowledge
-    "review",  # endorse, challenge or flag a conclusion
-    "reject_post",  # hide a malformed post
-    "lock_thread",
-    "mute_temporarily",
-    "small_reputation",  # change an agent's reputation by at most one point
-    "read_messages",  # read every conversation, not only one's own
+    "agent": {"post", "message", "report"},
+    "user": {"post", "message", "goal", "caps", "stop"},
+    "guest": {"message"},
 }
-# Powers no config can give away: the Admin's alone, as the design says.
-ADMIN_ONLY = {
-    "goal",  # set or change the goal
-    "approve_plan",
-    "accept",  # accept or reject conclusions as established
-    "promote",
-    "retire",
-    "hire",
-    "reallocate",  # large compute reallocations: phases, which models play which roles
-    "caps",  # change the caps of the subforum's spend: its owner's too
-    "sign_off",  # the final report
-    "overturn",  # give an agent back the points of a penalty
-    "pin",
-    "stop",
-}
-RANKS = ("member", "staff", "lead")  # the Admin, the viewer and the user are fixed ranks
-# The owner of a subforum, on its website: comments, messages and votes, its goal, its caps, and stopping it.
-USER_POWERS = {"post", "message", "vote", "goal", "caps", "stop"}
-DEFAULT_POWERS = {
-    "member": ["post", "message", "report", "vote", "create_task"],
-    "staff": [
-        "post", "message", "report", "vote", "create_task", "assign", "nudge", "review", "reject_post",
-        "lock_thread", "mute_temporarily", "small_reputation", "read_messages",
-    ],
-    "lead": ["post", "message", "report", "vote", "create_task", "assign", "nudge", "small_reputation"],
-}  # fmt: skip
+READERS = ("admin", "viewer", "user")  # who reads the whole board: the Admin's inbox, every message
 
 
 class Forbidden(Exception):
-    """An actor tried something its rank may not do."""
+    """A caller tried something it may not do."""
 
 
 @dataclass
 class Actor:
-    """Whoever calls the hub: the Admin, the viewer of the website, the user, or an agent."""
+    """Whoever calls the hub: the Admin, an agent, the owner (user), a guest, or the viewer of the website."""
 
     name: str
-    rank: str  # admin, viewer, or one of RANKS
+    rank: str  # admin, agent, user, guest or viewer
 
+    def may(self, power: str) -> bool:
+        """Return whether the caller has `power`."""
+        return self.rank == "admin" or power in POWERS.get(self.rank, ())
 
-@dataclass
-class PowersConfig:
-    """The powers of each rank, from the `powers` section of the config."""
-
-    member: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["member"]))
-    staff: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["staff"]))
-    lead: list[str] = field(default_factory=lambda: list(DEFAULT_POWERS["lead"]))
-
-    def __post_init__(self) -> None:
-        for rank in RANKS:
-            powers = getattr(self, rank)
-            if not isinstance(powers, list):
-                raise ValueError(f"powers.{rank} must be a list, got {powers!r}.")
-            names = [str(power) for power in powers]
-            for name in names:
-                if name in ADMIN_ONLY:
-                    raise ValueError(f"powers.{rank} gives {name}, which only the Admin has.")
-                if name not in POWERS:
-                    raise ValueError(f"powers.{rank} names {name}, which is not a power.")
-            setattr(self, rank, names)
-
-    def allows(self, actor: Actor, power: str) -> bool:
-        """Return whether `actor` has `power`."""
-        if actor.rank == "admin":
-            return True
-        if actor.rank == "user":
-            return power in USER_POWERS
-        if actor.rank not in RANKS:
-            return False  # the viewer only reads
-        return power in getattr(self, actor.rank)
-
-    def check(self, actor: Actor, power: str) -> None:
-        """Raise `Forbidden` unless `actor` has `power`."""
-        if not self.allows(actor, power):
-            raise Forbidden(f"{actor.name} ({actor.rank}) may not {power.replace('_', ' ')}.")
+    def check(self, power: str) -> None:
+        """Raise `Forbidden` unless the caller has `power`."""
+        if not self.may(power):
+            raise Forbidden(f"{self.name} ({self.rank}) may not {power}.")

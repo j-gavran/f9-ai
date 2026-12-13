@@ -124,9 +124,8 @@ writes into them, which every agent shares: the agents have neither `index_repos
 `ingest_traces`, nor `manage_adr` to write, nor `detect_changes` with a config file of its own.
 
 An agent is told of the code base when F9 AI has one, and that its repositories are shared copies that it
-never changes: it changes code in its working directory. The Admin's manual says so too, and that it reads what a
-goal concerns before it plans, and names the repository, its files and its symbols in the tasks it makes. A Claude
-Code session that started `f9-ai mcp` before the code base came gets its tools once it connects again (`/mcp`).
+never changes: it changes code in its working directory. A Claude Code session that started `f9-ai mcp` before the
+code base came gets its tools once it connects again (`/mcp`).
 
 ## From the command line
 

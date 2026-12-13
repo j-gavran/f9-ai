@@ -8,10 +8,10 @@ import pytest
 from f9_ai.agents.sandbox import RUN_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.swarm import branches, mcp
-from f9_ai.swarm.admin import SPECS, AdminTools
+from f9_ai.swarm.admin import TOOLS, AdminTools
 from f9_ai.swarm.client import HubClient
 from f9_ai.swarm.mcp import BoardServer
-from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, CODE_TOOLS, KNOWLEDGE_GUIDE, SwarmTools
+from f9_ai.swarm.tools import AGENT_TOOLS, ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, SwarmTools
 
 
 class FakeHub:
@@ -32,9 +32,9 @@ class FakeHub:
         return {"id": 9} if path == "/api/posts" else {"post": 10, "status": "review"}
 
 
-def serve(lines, tmp_path, kind="work"):
+def serve(lines, tmp_path):
     hub = FakeHub()
-    tools = SwarmTools(tmp_path, "none", ToolsConfig(), hub, {"id": 1, "kind": kind})
+    tools = SwarmTools(tmp_path, "none", ToolsConfig(), hub, {"id": 1})
     out = io.StringIO()
     BoardServer(tools).serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
     return [json.loads(line) for line in out.getvalue().splitlines()], hub
@@ -49,7 +49,7 @@ def test_code_grep_within_a_folder_reaches_the_daemon_with_the_folder(tmp_path, 
         return "org/tool, main at 1234abcd, 1 matching line:\nsrc/fit.py:2:    return 1"
 
     monkeypatch.setattr(client, "_call", answer)
-    tools = SwarmTools(tmp_path, "none", ToolsConfig(), client, {"id": 1, "kind": "work"})
+    tools = SwarmTools(tmp_path, "none", ToolsConfig(), client, {"id": 1})
     found = tools.call("code_grep", json.dumps({"project": "org/tool", "pattern": "return", "path": "src"}))
     assert found.endswith("src/fit.py:2:    return 1")  # not a clash with the client's own path
     assert asked[-1] == (
@@ -88,7 +88,7 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
                 "jsonrpc": "2.0",
                 "id": 7,
                 "method": "tools/call",
-                "params": {"name": "post", "arguments": {"type": "conclusion", "title": "Clamp"}},
+                "params": {"name": "post", "arguments": {"type": "finding", "title": "Clamp at 1e-7"}},
             },
         ],
         tmp_path,
@@ -96,60 +96,35 @@ def test_the_board_tools_are_served_over_mcp(tmp_path):
     assert [answer["id"] for answer in answers] == [1, 2, 3, 4, 5, 6, 7]  # the notification gets no answer
     assert answers[0]["result"]["protocolVersion"] == "2025-03-26"
     told = answers[0]["result"]["instructions"]  # what Claude Code shows of the server when a session starts
-    assert told.startswith("Your subforum's board:") and KNOWLEDGE_GUIDE in told and CODE_GUIDE in told
-    assert ARXIV_GUIDE not in told  # no skill of its gives it arXiv's search
+    assert (
+        told.startswith("Your subforum's board:") and f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in told and CODE_GUIDE in told
+    )
     upfront = {
         tool["name"] for tool in answers[1]["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
     }
     assert upfront == {"report", "post", "board_search"}  # loaded at once; the others when Claude searches for them
-    assert {tool["name"] for tool in answers[1]["result"]["tools"]} == {
-        "board_search",
-        "board_topics",
-        "board_read",
-        "post",
-        "message",
-        "messages",
-        "profiles",
-        "vote",
-        "knowledge_search",
-        "knowledge_read",
-        *CODE_TOOLS,
-        "graph_node",
-        "split_task",
-        "release",
-        "propose",
-        "watch_job",
-        "end_job",
-        "report",
-    }
+    assert {tool["name"] for tool in answers[1]["result"]["tools"]} == set(AGENT_TOOLS)  # every agent's, all of them
     assert answers[2]["result"] == {
         "content": [{"type": "text", "text": "#3 [finding] log(0) in the loss (worker-2)"}],
         "isError": False,
     }
     assert answers[3]["result"]["content"][0]["text"].startswith("Your report is in as #10.")
-    assert hub.posted == [("/api/report", {"outcome": "done", "title": "Clamp", "body": "Checked", "task": 1})]
+    assert hub.posted[0] == ("/api/report", {"outcome": "done", "title": "Clamp", "body": "Checked", "task": 1})
     assert answers[4]["result"]["isError"] is True  # mode none has no file tools
     assert answers[5]["error"]["code"] == -32601
-    assert answers[6]["result"]["content"][0]["text"] == (
-        "Error: A conclusion is the report of your task: finish with the report tool."
-    )  # it comes with a review, through the report
-
-
-def test_a_review_reports_a_verdict(tmp_path):
-    answers, hub = serve(
-        [
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "report", "arguments": {"verdict": "endorse", "title": "Holds", "body": "Reran it"}},
-            }
-        ],
-        tmp_path,
-        kind="review",
+    assert answers[6]["result"]["content"][0]["text"] == "Posted #9."
+    assert hub.posted[1] == (
+        "/api/posts",
+        {
+            "type": "finding",
+            "title": "Clamp at 1e-7",
+            "body": "",
+            "reply_to": None,
+            "refs": [],
+            "task": 1,
+            "topics": [],
+        },
     )
-    assert hub.posted[0][1]["outcome"] == "endorse"
-    assert not answers[0]["result"]["isError"]
 
 
 def test_the_admin_tools_are_served_over_mcp():
@@ -162,12 +137,11 @@ def test_the_admin_tools_are_served_over_mcp():
     out = io.StringIO()
     BoardServer(AdminTools(hub)).serve(io.StringIO("".join(json.dumps(line) + "\n" for line in lines)), out)
     answers = [json.loads(line) for line in out.getvalue().splitlines()]
-    assert [tool["name"] for tool in answers[0]["result"]["tools"]] == list(SPECS)
+    assert [tool["name"] for tool in answers[0]["result"]["tools"]] == list(TOOLS)
     upfront = {
         tool["name"] for tool in answers[0]["result"]["tools"] if tool.get("_meta") == {"anthropic/alwaysLoad": True}
     }
-    assert upfront == {"add_task", "hire", "accept", "reject", "post"}
-    assert AdminTools(hub).instructions().endswith(CODE_GUIDE)
+    assert upfront == {"start", "wait", "post", "message"}  # loaded at once; the others when Claude searches for them
     assert answers[1]["result"]["content"][0]["text"] == "Accepted; the decisions are posts #11."
     assert hub.posted == [("/api/decide", {"posts": [4], "verdict": "accepted", "reason": "Verified by a rerun"})]
 
@@ -181,7 +155,7 @@ def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "Start"], check=True)
     directory = tmp_path / "swarm"
-    task = {"id": 4, "kind": "work", "title": "Make x two", "parent": None}
+    task = {"id": 4, "title": "Make x two"}
     path, branch = branches.worktree(repo, directory, task, "sonnet-1")
     (path / "calc.py").write_text("x = 2\n")  # as Claude Code's Edit leaves it
 
@@ -205,7 +179,7 @@ def test_the_work_of_a_claude_worker_is_committed_before_its_report(tmp_path):
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
 def test_a_claude_session_in_read_or_write_mode_gets_run_from_its_server(tmp_path, monkeypatch):
     hub = FakeHub()
-    tools = SwarmTools(tmp_path, "none", ToolsConfig(), hub, {"id": 1, "kind": "review"})
+    tools = SwarmTools(tmp_path, "none", ToolsConfig(), hub, {"id": 1})
     monkeypatch.delenv(RUN_VARIABLE, raising=False)
     assert mcp.checking(tools) is tools  # in full mode its Bash runs the commands: no run
     work = tmp_path / "work"
@@ -225,11 +199,3 @@ def test_a_claude_session_in_read_or_write_mode_gets_run_from_its_server(tmp_pat
     text = [json.loads(line) for line in out.getvalue().splitlines()][-1]["result"]["content"][0]["text"]
     assert "3" in text and "Read-only file system" in text and (work / "entries.txt").read_text() == "a\nb\nc\n"
     assert hub.posted == []  # the board heard nothing of it
-
-
-def test_a_board_agent_hears_of_arxivs_search_only_when_a_skill_gives_it(tmp_path):
-    task = {"id": 1, "kind": "work", "role_kinds": ["work"], "skill_tools": ["arxiv_search"]}
-    told = SwarmTools(tmp_path, "read", ToolsConfig(), None, task).instructions()
-    assert f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" in told
-    plain = SwarmTools(tmp_path, "read", ToolsConfig(), None, {**task, "skill_tools": []}).instructions()
-    assert KNOWLEDGE_GUIDE in plain and ARXIV_GUIDE not in plain

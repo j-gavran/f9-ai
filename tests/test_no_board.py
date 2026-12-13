@@ -894,11 +894,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         "f9_ai.swarm.subagent", f"~{ME}", ME, [research["id"], "claude", "none", "-", "-", "."]
     )  # fmt: skip
     assert job["env"]["F9_AI_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
-    assert "F9_AI_SUBAGENT_CAP" not in job["env"]  # no cap of dollars
     assert job["env"][EXTRA_VARIABLE] == "0"  # bob pledges no extra usage: it stops if his subscription is spent
-    capped = agents.start(ME, {"task": "Distil the board.", "model": "claude", "mode": "none", "cap_usd": 7.5})
-    assert pool.bobs.jobs[-1]["env"]["F9_AI_SUBAGENT_CAP"] == "7.5"  # its Claude session stops itself there
-    agents.stop(ME, capped["id"])  # it holds no slot of bob's pledge for the rest
     assert job["log"] == f"/tmp/f9-ai-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
     coding = agents.start(ME, {**write, "copy": copy("0000000000cc")})
     assert coding["runner"] == ME and pool.mine.jobs[-1]["args"][3:] == [str(yours / "0000000000cc"), "-", "."]
@@ -966,7 +962,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         kept[research["id"]]["status"] == "done" and kept[research["id"]]["client"] == "VS Code"
     )  # for the front page
     assert kept[waiting["id"]]["status"] == "failed" and kept[coding["id"]]["status"] == "stopped"
-    assert kept[claude["id"]]["ended"] and len(kept) == 6  # every one it started
+    assert kept[claude["id"]]["ended"] and len(kept) == 5  # every one it started
     agents.agents[claude["id"]].ended = time.time() - KEEP_SECONDS - 1
     agents.step()
     assert claude["id"] not in agents.agents
@@ -989,7 +985,7 @@ def test_the_daemon_checks_the_limits_a_hirer_gives_and_hands_them_on(pool):
     sized = agents.start(ME, {"task": "Read it all.", "model": "claude", "mode": "none", "max_turns": 3})
     assert sized["limits"] == {"max_turns": 3}
     env = pool.bobs.jobs[-1]["env"]  # on bob's runner, which pledges Claude
-    assert json.loads(env[LIMITS_VARIABLE]) == {"max_turns": 3} and "F9_AI_SUBAGENT_CAP" not in env
+    assert json.loads(env[LIMITS_VARIABLE]) == {"max_turns": 3}
     token = agents.agents[sized["id"]].token
     told = {"prompt_tokens": 100, "cached_tokens": 0, "completion_tokens": 10, "usd": 0.5, "turns": 2, "tools": {}}
     assert agents.progress(token, told) == {"stop": None}
@@ -1603,10 +1599,9 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
     assert seen[-1].sandbox == [str(copy), str(tmp_path)]  # the whole session in the sandbox: its copy and scratch
-    monkeypatch.setenv("F9_AI_SUBAGENT_CAP", "12.5")  # a pass of a distillation, say: its own cap of dollars
     monkeypatch.setenv(EXTRA_VARIABLE, "0.75")  # what the pool gave it to pay on top of the Claude subscription
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
-    assert caps == [0.0, 0.0, 12.5]  # claude.run_usd, 0: no cap of its own; then its own cap
+    assert caps == [0.0, 0.0, 0.0]  # claude.run_usd, 0: a subagent has no cap of dollars
     assert seen[0].extra_usd is None and seen[-1].extra_usd == 0.75
 
     class Limited(Session):  # the runner's Claude login met its usage limit

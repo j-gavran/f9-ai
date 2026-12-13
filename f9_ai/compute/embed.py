@@ -1,9 +1,9 @@
 """Embeddings of texts by F9 AI's embedding model, a llama.cpp server on the GPU pcs: the board's posts and tasks
-by meaning, for its search, its news and the planners' duplicates. And the scores of passages for a search, by its
+by meaning, for its search and its news. And the scores of passages for a search, by its
 reranking model, which orders what the knowledge base finds.
 
-A runner embeds for the daemon, as it runs the hub's checks: it reaches the pcs with its user's Kerberos ticket, and
-starts the servers, as for a model of the agents. Each pc of the model serves one: a batch is shared among those that
+A runner embeds for the daemon, as it runs the agents: it reaches the pcs with its user's Kerberos ticket, and starts
+the servers, as for a model of the agents. Each pc of the model serves one: a batch is shared among those that
 answer, each its part at once, and a search goes to the least busy, so that it waits for no batch where it need not.
 A server that fails gives its part to another.
 """

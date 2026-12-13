@@ -15,15 +15,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.swarm.board import Board
-from f9_ai.swarm.roles import RESERVED
+from f9_ai.swarm.specs import RESERVED
 
 HUB_START_TIMEOUT = 30.0  # seconds for the hub to bind its port
 GONE = ".gone-"  # the start of the name of a directory on its way out, see `discard`
 GONE_RETRY = 600.0  # seconds between tries at such a directory that would not all go, such as files of another user
-# The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, the specialists the
-# Admin may hire, and the skills of the agents. Skills come last, since they name specialists.
-SWARM_FILES = ("crew", "specialists", "skills", "prompts")  # prompts: a version of the optimized prompts
+# The files a swarm keeps a copy of, as NAME.yaml in its directory: the models of its crew, and the skills of its
+# agents.
+SWARM_FILES = ("crew", "skills")
 COMPACT_LEAST = 100000  # the least context at which Claude Code compacts a session: it ignores a smaller one
 
 
@@ -57,49 +58,18 @@ class SwarmConfig:
     stall_minutes: float = 20.0  # a task without a sign of life for this long has failed
     attempts: int = 2  # runs of a task that end without a report, by a crash or a stall, before it fails for good
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
-    admin_wait_minutes: float = 20.0  # an item waits this long, so that one wake handles several
-    admin_max_unread: int = 10  # so many items unread wake the Admin at once, however recent
-    compact_tokens: int = 150000  # of a freehand Admin's session: the context at which Claude Code compacts it
-    stall_hours: float = 2.0  # without a conclusion accepted for this long, the Admin decides: stop or continue
-    narrow_workers: int = 1  # work tasks at once in the narrow phase, while the swarm converges and reviews
-    checkpoint_hours: float = 4.0  # the scribe writes a checkpoint after this long
-    checkpoint_posts: int = 500  # or after this many posts, whichever comes first
-    answer_minutes: float = 5.0  # a question no other agent answered for this long becomes a task for a worker
+    compact_tokens: int = 150000  # of the Admin's session: the context at which Claude Code compacts it
     post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
-    max_splits: int = 3  # subtasks an agent may split off the task it works on
     # Closeness in meaning, from 0 to 1, by the board's vectors: measured on 278 tasks and 328 posts of past swarms.
-    duplicate_similarity: float = 0.95  # a planner's new task this close to one of the subforum is held back once
     news_similarity: float = 0.65  # a post or task of others this close to an agent's task is news for it
-    round_posts: int = 10  # new posts of others that the hub waits for, then calls the next round itself; 0: never
-    round_voters: int = 3  # agents a round gives a post to, at most, its votes counted; 0: every idle agent
-    dispatch_minutes: float = 2.0  # idle agents with nothing to take get tasks planned for them after this long
-    idle_minutes: float = 5.0  # agents idle for this long raise an item for the Admin; 0 turns it off
-    # Open work that waits this long behind a task under way, while at least replan_agents agents that could take it
-    # have nothing to do, has its plan re-formed by a planner; 0 minutes turns it off.
-    replan_minutes: float = 10.0
-    replan_agents: int = 3
-    # The gardener tends the work graph at most this often, when something changed since its last look; 0: never.
-    tend_minutes: float = 5.0
-    max_proposals: int = 3  # follow-ups an agent may propose from the task it works on
-    proposal_depth: int = 2  # proposals deep, of proposals, that one may start at once with no gardener's look
-    fallback_minutes: float = 10.0  # a task waiting this long for its role goes to one like it, see Crew.fallbacks
-    backlog_minutes: float = 3.0  # ready tasks no agent can take for this long, with room to hire: an item; 0: off
-    check: str = ""  # the shell command that checks work merged onto the integration branch, such as its tests
-    check_minutes: float = 10.0  # a check that runs longer fails
-    # A command that runs the test files {tests}: with it, the hub runs the tests a piece of work changes on the code
-    # before the work, and work whose tests pass there goes back, since no test of it fails without it.
-    check_before: str = ""
-    test_files: str = r"(^|/)test_[^/]*\.py$"  # the changed files that are tests, for check_before
+    # An agent's task, unless its Admin gives it other limits: the tools of its mode, as for `f9-ai run`, and its
+    # turns, its tokens, read or written, cache hits excluded, and its minutes, after which it must report.
+    agent_mode: str = "full"
+    agent_turns: int = 60
+    agent_tokens: int = 450000
+    agent_minutes: float = 45.0
 
     def __post_init__(self) -> None:
-        self.check_before = str(self.check_before or "").strip()
-        self.test_files = str(self.test_files)
-        if self.check_before and "{tests}" not in self.check_before:
-            raise ValueError("swarm.check_before must name the test files to run as {tests}.")
-        try:
-            re.compile(self.test_files)
-        except re.error as e:
-            raise ValueError(f"swarm.test_files is not a regular expression: {e}.") from e
         if not isinstance(self.skip_hosts, list):
             raise ValueError(f"swarm.skip_hosts must be a list, got {self.skip_hosts!r}.")
         self.knowledge_dir = str(Path(str(self.knowledge_dir)).expanduser()) if self.knowledge_dir else ""
@@ -122,60 +92,25 @@ class SwarmConfig:
         self.max_runs = int(self.max_runs)
         if self.stall_minutes <= 0 or self.attempts < 1 or self.max_runs < 1:
             raise ValueError("swarm.stall_minutes, swarm.attempts and swarm.max_runs must be positive.")
-        self.admin_wait_minutes = float(self.admin_wait_minutes)
-        self.admin_max_unread = int(self.admin_max_unread)
         self.compact_tokens = int(self.compact_tokens)
         if self.compact_tokens < COMPACT_LEAST:
             raise ValueError(f"swarm.compact_tokens must be at least {COMPACT_LEAST}, got {self.compact_tokens}.")
-        for name in ("narrow_workers",):
-            setattr(self, name, int(getattr(self, name)))
-            if getattr(self, name) < 1:
-                raise ValueError(f"swarm.{name} must be at least 1, got {getattr(self, name)}.")
-        self.checkpoint_hours = float(self.checkpoint_hours)
-        self.checkpoint_posts = int(self.checkpoint_posts)
-        if self.checkpoint_hours <= 0 or self.checkpoint_posts < 1:
-            raise ValueError("swarm.checkpoint_hours and checkpoint_posts must be positive.")
-        self.answer_minutes = float(self.answer_minutes)
-        if self.answer_minutes < 0:
-            raise ValueError(f"swarm.answer_minutes must be 0 or more, got {self.answer_minutes}.")
         self.post_every = int(self.post_every)
-        self.max_splits = int(self.max_splits)
-        self.round_posts = int(self.round_posts)
-        self.round_voters = int(self.round_voters)
-        if self.post_every < 0 or self.max_splits < 0 or self.round_posts < 0:
-            raise ValueError("swarm.post_every, max_splits and round_posts must be 0, which turns them off, or more.")
-        if self.round_voters < 0:
-            raise ValueError(f"swarm.round_voters must be 0, for every idle agent, or more, got {self.round_voters}.")
-        for name in ("duplicate_similarity", "news_similarity"):
-            setattr(self, name, float(getattr(self, name)))
-            if not 0 < getattr(self, name) <= 1:
-                raise ValueError(
-                    f"swarm.{name} is a closeness in meaning, above 0 and at most 1, not {getattr(self, name)}."
-                )
-        self.dispatch_minutes = float(self.dispatch_minutes)
-        self.idle_minutes = float(self.idle_minutes)
-        self.replan_minutes = float(self.replan_minutes)
-        self.replan_agents = int(self.replan_agents)
-        self.tend_minutes = float(self.tend_minutes)
-        self.max_proposals = int(self.max_proposals)
-        self.proposal_depth = int(self.proposal_depth)
-        if self.tend_minutes < 0 or self.max_proposals < 0 or self.proposal_depth < 0:
+        if self.post_every < 0:
+            raise ValueError(f"swarm.post_every must be 0, which turns it off, or more, got {self.post_every}.")
+        self.news_similarity = float(self.news_similarity)
+        if not 0 < self.news_similarity <= 1:
             raise ValueError(
-                "swarm.tend_minutes, max_proposals and proposal_depth must be 0, which turns them off, or more."
+                f"swarm.news_similarity is a closeness in meaning, above 0 and at most 1, not {self.news_similarity}."
             )
-        if self.replan_minutes < 0 or self.replan_agents < 1:
-            raise ValueError(
-                "swarm.replan_minutes must be 0, which turns it off, or more, and replan_agents at least 1."
-            )
-        if self.dispatch_minutes <= 0 or self.idle_minutes < 0:
-            raise ValueError(
-                "swarm.dispatch_minutes must be positive, and idle_minutes 0, which turns it off, or more."
-            )
-        self.stall_hours = float(self.stall_hours)
-        if self.stall_hours <= 0:
-            raise ValueError("swarm.stall_hours must be positive.")
-        if self.admin_wait_minutes < 0 or self.admin_max_unread < 1:
-            raise ValueError("swarm.admin_max_unread must be positive, admin_wait_minutes not negative.")
+        self.agent_mode = str(self.agent_mode)
+        if self.agent_mode not in MODE_TOOLS:
+            raise ValueError(f"swarm.agent_mode is one of {', '.join(MODE_TOOLS)}, not {self.agent_mode}.")
+        self.agent_turns = int(self.agent_turns)
+        self.agent_tokens = int(self.agent_tokens)
+        self.agent_minutes = float(self.agent_minutes)
+        if self.agent_turns < 1 or self.agent_tokens < 1 or self.agent_minutes <= 0:
+            raise ValueError("swarm.agent_turns, agent_tokens and agent_minutes must be positive.")
         self.dir = str(self.dir)
         self.skip_hosts = [str(host) for host in self.skip_hosts]
         positive = ("notify_at", "refresh", "meter_every")
@@ -229,10 +164,9 @@ OVER_GRACE = 30.0  # minutes past its time limit after which the hub closes a su
 
 def time_left(board: Board, now: float | None = None) -> dict[str, Any]:
     """Return the time of subforum `board` since its start, or since its owner opened it again once closed: the
-    minutes used, its time limit and wrap-up share if it has a limit, the minutes and the percent of the limit left,
-    the minutes until it wraps up, and its phase: plan before the wrap-up share, wrap from it, over past the limit;
-    none without a limit, when nothing but its Admin, its owner or a master closes it. The hub closes one OVER_GRACE
-    minutes past its limit.
+    minutes used, its time limit and wrap-up share if it has a limit, the minutes left, and its phase: plan before the
+    wrap-up share, wrap from it, over past the limit; none without a limit, when nothing but its Admin, its owner or a
+    master closes it. The hub closes one OVER_GRACE minutes past its limit.
     """
     now = time.time() if now is None else now
     used = max(0.0, (now - float(board.get("started") or board.get("created") or now)) / 60)
@@ -240,41 +174,10 @@ def time_left(board: Board, now: float | None = None) -> dict[str, Any]:
     percent = float(board.get("wrap_up_percent") or 0) or 100.0
     found: dict[str, Any] = {"used": used, "limit": limit, "wrap_percent": percent}
     if limit <= 0:
-        return {**found, "phase": "none", "left": None, "left_percent": None, "wrap_in": None}
+        return {**found, "phase": "none", "left": None}
     left = limit - used
-    wrap_in = limit * percent / 100 - used
-    phase = "over" if left <= 0 else "wrap" if wrap_in <= 0 else "plan"
-    return {**found, "phase": phase, "left": left, "left_percent": 100 * left / limit, "wrap_in": wrap_in}
-
-
-def time_text(found: dict[str, Any]) -> str:
-    """Return the time of a subforum, as `time_left` gives it, in a sentence for its Admin."""
-    if found["phase"] == "none":
-        return (
-            f"{found['used']:.0f} minutes since the start. No time limit: wrap up as soon as the goal is met, and "
-            "stop the swarm once the final report is written, as nothing else closes it."
-        )
-    limit, percent = found["limit"], found["wrap_percent"]
-    if found["phase"] == "over":
-        return (
-            f"the time limit of {limit:.0f} minutes is over, by {-found['left']:.0f} minutes: write the final report "
-            f"with write_report now, with what is done, and stop the swarm; the hub closes it {OVER_GRACE:g} minutes "
-            "past the limit."
-        )
-    left = f"{found['left']:.0f} of {limit:.0f} minutes left ({found['left_percent']:.0f}% of the time limit)"
-    if found["phase"] == "wrap":
-        return f"{left}. Wrap up now: {percent:g}% of the time limit is used."
-    return (
-        f"{left}, the most the swarm may take: wrap up as soon as the goal is met, and at the latest from "
-        f"{percent:g}% of it used, in {found['wrap_in']:.0f} minutes."
-    )
-
-
-def caps_text(usd: float, gpu_hours: float) -> str:
-    """Return the caps of a subforum, where 0 is none: `$5 of Claude spend and 10 GPU-hours`, or `none`."""
-    found = [f"${usd:g} of Claude spend"] if usd > 0 else []
-    found += [f"{gpu_hours:g} GPU-hours"] if gpu_hours > 0 else []
-    return " and ".join(found) or "none"
+    phase = "over" if left <= 0 else "wrap" if used >= limit * percent / 100 else "plan"
+    return {**found, "phase": phase, "left": left}
 
 
 def spend_text(usd: float, gpu_hours: float, cap_usd: float, cap_gpu_hours: float) -> str:
@@ -293,17 +196,14 @@ def create(
     budget_usd: float,
     budget_gpu_hours: float,
     files: dict[str, Path] | None = None,
-    check: str | None = None,
-    check_before: str | None = None,
     time_limit_minutes: float = 0.0,
     wrap_up_percent: float | None = None,
 ) -> Path:
     """Make the directory and the board of a new swarm, with the Admin's and the viewer's tokens, and return it.
 
-    A copy of each of `files`, its crew, specialists and skills files, goes into the directory: the swarm keeps them
-    while the files change. `check` is its check command, and `check_before` its command that runs the tests of a
-    piece of work on the code before it, when it has its own. `time_limit_minutes` is its time limit from its start,
-    0 for none, and `wrap_up_percent` the share of it from which its Admin wraps up.
+    A copy of each of `files`, its crew and skills files, goes into the directory: the swarm keeps them while the
+    files change. `time_limit_minutes` is its time limit from its start, 0 for none, and `wrap_up_percent` the share
+    of it from which its Admin wraps up.
     """
     minutes, percent = check_time(time_limit_minutes, wrap_up_percent or settings.wrap_up_percent)
     directory = settings.directory() / new_id(goal)
@@ -319,13 +219,8 @@ def create(
             ("budget_gpu_hours", str(budget_gpu_hours)),
             ("time_limit_minutes", str(minutes)),
             ("wrap_up_percent", str(percent)),
-            ("phase", "wide"),
         ):
             board.set(key, value)
-        if check is not None:
-            board.set("check", check.strip())
-        if check_before is not None:
-            board.set("check_before", check_before.strip())
         for name, rank in (("admin", "admin"), ("viewer", "viewer")):
             token_file = directory / f"{name}.token"
             token_file.write_text(board.add_actor(name, rank))
@@ -381,9 +276,7 @@ def discard(path: Path) -> None:
 
 
 def files_of(directory: Path) -> dict[str, Path]:
-    """Return the copies of the crew, specialists and skills files that the swarm in `directory` keeps, and the
-    prompts of the version it runs with, when it took optimized ones.
-    """
+    """Return the copies of the crew and skills files that the swarm in `directory` keeps."""
     found = {}
     for name in SWARM_FILES:
         copy = directory / f"{name}.yaml"
