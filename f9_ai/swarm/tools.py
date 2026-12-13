@@ -13,6 +13,8 @@ from f9_ai.atlas.search import McpError, compact
 from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.gitlab import GitLabError
 from f9_ai.swarm.board import MEMBER_TYPES, VOTED_TYPES, ref_of, task_number, task_ref
+from f9_ai.swarm.cds import GUIDE as CDS_GUIDE
+from f9_ai.swarm.cds import CdsError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.codebase import TOOLS, tool_specs
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
@@ -1035,11 +1037,14 @@ class SourceTools(CodeTools):
     atlas: Service | None
     indico: Service | None = None  # Indico, as the user whose work it is sees it, when they added a token
     gitlab: Service | None = None  # GitLab, read only, as the user whose work it is sees it, when they added a token
+    cds: Service | None = None  # CDS, as the user whose work it is sees it, when they added their CERN login
     config: ToolsConfig
     paths = False  # whether its client reads the base's files by their path, as a Claude Code session over MCP does
 
     def _relayed(self, service: Service, name: str, arguments: str) -> str:
-        """Run tool `name` of `service`, Indico or GitLab, with `arguments`, a JSON object, as the user of the token."""
+        """Run tool `name` of `service`, Indico, GitLab or CDS, with `arguments`, a JSON object, as the user of the
+        token.
+        """
         try:
             kwargs = json.loads(arguments or "{}")
         except json.JSONDecodeError as e:
@@ -1048,7 +1053,7 @@ class SourceTools(CodeTools):
             return "Error: arguments must be a JSON object."
         try:
             return truncate(service.call(name, kwargs), self.config.max_output_chars)
-        except (IndicoError, GitLabError) as e:
+        except (IndicoError, GitLabError, CdsError) as e:
             return f"Error: {e}"
 
     def _atlas(self, name: str, arguments: str) -> str:
@@ -1242,11 +1247,13 @@ class SwarmTools(SourceTools, Tools):
         atlas: Service | None = None,
         indico: Service | None = None,
         gitlab: Service | None = None,
+        cds: Service | None = None,
     ) -> None:
         super().__init__(workdir, mode, config)
         self.atlas = atlas  # the read-only tools of ATLAS Search, when the owner of its subforum added a token
         self.indico = indico  # the tools of Indico, when the owner of its subforum added a token
         self.gitlab = gitlab  # the read-only tools of GitLab, when the owner of its subforum added a token
+        self.cds = cds  # the tools of CDS, when the owner of its subforum added their CERN login
         self.client = client
         self.task = task
         self.before_report = before_report  # run before the report goes in, its line added to the report
@@ -1266,6 +1273,7 @@ class SwarmTools(SourceTools, Tools):
             f"task in with report, which ends it.\n\n{knowledge}\n\n{CODE_GUIDE}"
             + (f"\n\n{INDICO_GUIDE}" if self.indico is not None else "")
             + (f"\n\n{GITLAB_GUIDE}" if self.gitlab is not None else "")
+            + (f"\n\n{CDS_GUIDE}" if self.cds is not None else "")
         )
 
     def finishes(self, name: str) -> bool:
@@ -1295,6 +1303,7 @@ class SwarmTools(SourceTools, Tools):
         extra = {**(self.atlas.specs if self.atlas is not None else {})}
         extra.update(self.indico.specs if self.indico is not None else {})
         extra.update(self.gitlab.specs if self.gitlab is not None else {})
+        extra.update(self.cds.specs if self.cds is not None else {})
         for name, (description, schema) in extra.items():
             schemas.append(
                 {"type": "function", "function": {"name": name, "description": description, "parameters": schema}}
@@ -1302,12 +1311,12 @@ class SwarmTools(SourceTools, Tools):
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, of Indico or of GitLab, or a file
-        tool in `Tools`.
+        """Run tool `name`: a board tool here, a tool of ATLAS Search on its server, of Indico, of GitLab or of CDS,
+        or a file tool in `Tools`.
         """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
-        for service in (self.indico, self.gitlab):
+        for service in (self.indico, self.gitlab, self.cds):
             if service is not None and name in service.specs:
                 return self._relayed(service, name, arguments)
         if name not in board_tools(self.task["kind"], self.role_kinds, self.skill_tools, self.freehand):

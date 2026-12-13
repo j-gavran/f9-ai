@@ -43,6 +43,8 @@ import httpx
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE
 from f9_ai.atlas.search import AtlasTools, McpError
+from f9_ai.cds import has_ticket
+from f9_ai.cds import renew as renew_ticket
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_ai.compute.docling import markdown
@@ -52,6 +54,7 @@ from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm import copies, forums
+from f9_ai.swarm.cds import CdsError, CdsSession, CdsTools
 from f9_ai.swarm.client import API_VARIABLE, HubError
 from f9_ai.swarm.codebase import CODE, run_job
 from f9_ai.swarm.endpoint import Endpoint, answer, open_endpoint
@@ -62,6 +65,7 @@ from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch, short_
 from f9_ai.swarm.link import FORUM_HEADER, DaemonLink, prepare_shared, user_token
 from f9_ai.swarm.pool import (
     ATLAS,
+    CDS,
     DOCLING,
     GITLAB,
     INDICO,
@@ -133,8 +137,8 @@ def renew_login() -> str | None:
 
 def readiness(config: Config) -> dict[str, str | None]:
     """Return why each Claude and CERN model, the GPU pcs (LOCAL), ATLAS Search (ATLAS), Indico as you (INDICO),
-    GitLab as you (GITLAB), Docling (DOCLING), reranking (RERANK) and the way to CERN (TUNNEL) cannot be used from
-    here now; None when they can. The daemon counts what you pledge of those that are ready.
+    GitLab as you (GITLAB), CDS as you (CDS), Docling (DOCLING), reranking (RERANK) and the way to CERN (TUNNEL)
+    cannot be used from here now; None when they can. The daemon counts what you pledge of those that are ready.
     """
     found: dict[str, str | None] = {}
     answer: list[str | None] = []  # whether the gateway answers, asked once for every CERN model
@@ -171,6 +175,13 @@ def readiness(config: Config) -> dict[str, str | None]:
         found[TUNNEL] = None
     except GatewayError as e:
         found[TUNNEL] = str(e)
+    ticket = config.cds.ticket_path(config.cern.private())
+    if not os.path.isfile(ticket):
+        found[CDS] = "no CERN login for CDS: `f9-ai login` adds it"
+    elif not has_ticket(ticket):
+        found[CDS] = "your CERN login for CDS ended: `f9-ai login` renews it"
+    else:
+        found[CDS] = f"no way to CERN for CDS: {found[TUNNEL]}" if found[TUNNEL] else None
     return found
 
 
@@ -260,6 +271,9 @@ class Runner:
             None  # a session with ATLAS Search, with this user's token, kept for the next call
         )
         self._atlas_lock = threading.Lock()
+        # This user's session of CDS, signed in with the ticket of their CERN account at its first call, the way to
+        # CERN of this machine.
+        self.cds = CdsSession(config.cds, config.cds.ticket_path(config.cern.private()), lambda: proxy_url(config.cern))
         self._stopping = threading.Event()
         self._probing = False
         self._ready_at = 0.0
@@ -424,7 +438,16 @@ class Runner:
         return report
 
     def renew(self) -> None:
-        """Renew your Kerberos ticket and AFS token (see renew_login), and log it when they were not."""
+        """Renew your Kerberos ticket and AFS token (see renew_login), and the ticket of your CERN account for CDS,
+        when you added it; and log it when they were not.
+        """
+        ticket = self.config.cds.ticket_path(self.config.cern.private())
+        if os.path.isfile(ticket):
+            why = renew_ticket(ticket)
+            if why is not None:
+                logger.warning(
+                    f"The ticket of your CERN account for CDS was not renewed: {why}. `f9-ai login` renews it."
+                )
         why = renew_login()
         if why is not None:
             logger.warning(
@@ -518,6 +541,8 @@ class Runner:
             threading.Thread(target=self.cern_fetch, args=(job,), daemon=True, name=f"cern-{job['id']}").start()
         elif kind == "indico_fetch":
             threading.Thread(target=self.indico_fetch, args=(job,), daemon=True, name=f"indico-{job['id']}").start()
+        elif kind == "cds_fetch":
+            threading.Thread(target=self.cds_fetch, args=(job,), daemon=True, name=f"cds-{job['id']}").start()
         elif kind == "tool":
             threading.Thread(target=self.tool, args=(job,), daemon=True, name=f"tool-{job['id']}").start()
 
@@ -534,7 +559,7 @@ class Runner:
                 0,
                 self.call_service(str(job.get("service")), str(job.get("name") or ""), arguments),
             ]
-        except (IndicoError, GitLabError, McpError, ValueError) as e:
+        except (IndicoError, GitLabError, CdsError, McpError, ValueError) as e:
             result = ["fail", None, str(e)]
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
@@ -543,9 +568,11 @@ class Runner:
                 self.results[str(job["id"])] = result  # the next poll brings it
 
     def call_service(self, service: str, name: str, arguments: dict[str, Any]) -> str:
-        """Return what tool `name` of `service`, atlas, indico or gitlab, answers with `arguments`, with this user's
-        token; with no `name`, the tools of ATLAS Search, as JSON.
+        """Return what tool `name` of `service`, atlas, indico, gitlab or cds, answers with `arguments`, with this
+        user's token, or their CERN ticket for CDS; with no `name`, the tools of ATLAS Search, as JSON.
         """
+        if service == "cds":
+            return CdsTools(self.config.cds, self.cds).call(name, arguments)
         if service == "indico":
             token = self.config.indico.token(self.config.cern.private())
             if token is None:
@@ -557,7 +584,7 @@ class Runner:
                 raise GitLabError(f"{self.user} has no GitLab token here: `f9-ai login` adds it.")
             return GitLabTools(self.config.gitlab, token).call(name, arguments)
         if service != "atlas":
-            raise ValueError(f"No service {service}: atlas, indico or gitlab.")
+            raise ValueError(f"No service {service}: atlas, indico, gitlab or cds.")
         tools, fresh = self.atlas_session()
         try:
             return (
@@ -599,6 +626,21 @@ class Runner:
         except (IndicoError, HubError) as e:
             result = ["fail", None, str(e)]
         logger.info(f"Fetched {job['url']} from Indico with {self.user}'s token: {result[0]}")
+        try:
+            self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
+        except HubError:
+            with self._lock:
+                self.results[str(job["id"])] = result  # the next poll brings it
+
+    def cds_fetch(self, job: dict[str, Any]) -> None:
+        """Fetch a page or a file of CDS for the knowledge base, signed in with the ticket of this user's CERN
+        account, whose session's cookies go to CDS alone, at every redirect; and send it back at once, in parts.
+        """
+        try:
+            result: list[Any] = ["done", 0, self.send_page(job, self.cds.get(str(job["url"])))]
+        except (CdsError, HubError) as e:
+            result = ["fail", None, str(e)]
+        logger.info(f"Fetched {job['url']} from CDS as {self.user}: {result[0]}")
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
         except HubError:

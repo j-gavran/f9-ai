@@ -67,7 +67,8 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   ... (ATLAS-CONF-2016-051)*, with its PDF: INSPIRE's copy, found by the report number, or else CDS's own file,
   which a runner fetches through its tunnel to CERN, as CDS lets CERN's network in. Only the runner of a user who
   pledges the CERN models does, and through its tunnel it fetches nothing but `cds.cern.ch`. Without either, the
-  record and its abstract.
+  record and its abstract. A record that CDS restricts, such as an internal note of ATLAS, comes through the
+  runner of the user who adds it, signed in to CDS with their CERN login: see [CDS](cds.md#the-knowledge-base).
 - **A web page**, such as a thread of root-forum.cern.ch: its readable text, in Markdown, without scripts, menus and
   forms, and the text of its `<main>` alone when it has one. What a forum shows without JavaScript stays, such as
   the posts of a Discourse thread. Adding it again fetches it again, for a thread that grew.

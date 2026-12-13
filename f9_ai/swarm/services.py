@@ -1,7 +1,8 @@
-"""The tools of ATLAS Search, Indico and GitLab for an agent of a subforum or a user's subagent: through the daemon,
-which has each call made on the runner of the user whose work it does, with that user's own token. So a token serves
-its user's work alone, whichever runner runs the agent, and the runner's user needs none. A user's own sessions, such
-as their Claude Code's, call the services with their token directly.
+"""The tools of ATLAS Search, Indico, GitLab and CDS for an agent of a subforum or a user's subagent: through the
+daemon, which has each call made on the runner of the user whose work it does, with that user's own token, or the
+ticket of their CERN account for CDS. So a token serves its user's work alone, whichever runner runs the agent, and
+the runner's user needs none. A user's own sessions, such as their Claude Code's, call the services with their
+token directly.
 """
 
 from typing import Any, Protocol
@@ -9,12 +10,18 @@ from typing import Any, Protocol
 from f9_ai.atlas.search import McpError
 from f9_ai.gitlab import GitLabError
 from f9_ai.log import logger
+from f9_ai.swarm.cds import CdsError
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.indico import IndicoError
 
 RELAY_SECONDS = 300.0  # a call's answer, through the daemon and the user's runner, at most this long
 # What a failed call of each service raises.
-ERRORS: dict[str, type[RuntimeError]] = {"atlas": McpError, "indico": IndicoError, "gitlab": GitLabError}
+ERRORS: dict[str, type[RuntimeError]] = {
+    "atlas": McpError,
+    "indico": IndicoError,
+    "gitlab": GitLabError,
+    "cds": CdsError,
+}
 
 
 class Service(Protocol):
@@ -26,7 +33,7 @@ class Service(Protocol):
 
 
 class Relayed:
-    """The tools of `service`, atlas, indico or gitlab, that the agent or subagent of `client` calls through the
+    """The tools of `service`, atlas, indico, gitlab or cds, that the agent or subagent of `client` calls through the
     daemon.
     """
 
@@ -64,8 +71,11 @@ class Relayed:
             raise ERRORS[self.service](str(e)) from None
 
 
-def relayed(client: Any) -> tuple[Relayed | None, Relayed | None, Relayed | None]:
-    """Return the tools of ATLAS Search, of Indico and of GitLab for the caller of `client`, each None when it has
-    none.
+def relayed(client: Any) -> tuple[Relayed | None, Relayed | None, Relayed | None, Relayed | None]:
+    """Return the tools of ATLAS Search, of Indico, of GitLab and of CDS for the caller of `client`, each None when
+    it has none.
     """
-    return Relayed.of(client, "atlas"), Relayed.of(client, "indico"), Relayed.of(client, "gitlab")
+    return (
+        Relayed.of(client, "atlas"), Relayed.of(client, "indico"), Relayed.of(client, "gitlab"),
+        Relayed.of(client, "cds"),
+    )  # fmt: skip

@@ -25,6 +25,7 @@ from f9_ai.compute.hosts import HostUnavailable, LocalModel
 from f9_ai.config import Config
 from f9_ai.gitlab import GUIDE as GITLAB_GUIDE
 from f9_ai.log import logger
+from f9_ai.swarm.cds import GUIDE as CDS_GUIDE
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import CopyError, give_back, make_copy, patched_files, repo_root
 from f9_ai.swarm.indico import GUIDE as INDICO_GUIDE
@@ -208,7 +209,7 @@ class ResourceTools(SourceTools, Tools):
         """
         knowledge = f"{KNOWLEDGE_GUIDE} {ARXIV_GUIDE}" if "arxiv_search" in self.sources() else KNOWLEDGE_GUIDE
         parts = [self.intro, knowledge, CODE_GUIDE, *([ATLAS_GUIDE] if self.atlas is not None else [])]
-        for guide, service in ((INDICO_GUIDE, self.indico), (GITLAB_GUIDE, self.gitlab)):
+        for guide, service in ((INDICO_GUIDE, self.indico), (GITLAB_GUIDE, self.gitlab), (CDS_GUIDE, self.cds)):
             if service is not None:
                 parts.append(guide)
         return "\n\n".join(parts)
@@ -227,17 +228,18 @@ class ResourceTools(SourceTools, Tools):
         extra = {**(self.atlas.specs if self.atlas is not None else {})}
         extra.update(self.indico.specs if self.indico is not None else {})
         extra.update(self.gitlab.specs if self.gitlab is not None else {})
+        extra.update(self.cds.specs if self.cds is not None else {})
         for name, (description, schema) in extra.items():
             schemas.append(tool_schema(name, description, schema))
         return schemas
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`: of ATLAS Search on its server, of Indico or of GitLab, of the shared sources at the
+        """Run tool `name`: of ATLAS Search on its server, of Indico, of GitLab or of CDS, of the shared sources at the
         daemon, or a file tool.
         """
         if self.atlas is not None and name in self.atlas.specs:
             return self._atlas(name, arguments)
-        for service in (self.indico, self.gitlab):
+        for service in (self.indico, self.gitlab, self.cds):
             if service is not None and name in service.specs:
                 return self._relayed(service, name, arguments)
         if name not in self.sources():

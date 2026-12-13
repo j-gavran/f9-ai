@@ -11,6 +11,7 @@ from conftest import BASE
 from test_daemon import ME, wait_for
 
 from f9_ai.atlas.search import AtlasConfig
+from f9_ai.cds import CdsConfig
 from f9_ai.compute import docling as docling_module
 from f9_ai.compute import hosts
 from f9_ai.compute.docling import (
@@ -402,6 +403,7 @@ def test_a_runner_says_it_reads_pdfs_when_docling_is_installed(monkeypatch, tmp_
         atlas=AtlasConfig(),
         indico=IndicoConfig(),
         gitlab=GitLabConfig(),
+        cds=CdsConfig(),
         swarm=SimpleNamespace(code_dir=""),
     )
     assert runner_module.readiness(config)[DOCLING] is None

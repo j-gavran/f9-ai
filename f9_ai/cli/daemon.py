@@ -16,11 +16,14 @@ from typing import Any
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.atlas.search import AtlasTools, McpError
+from f9_ai.cds import forget, has_ticket, principal, principal_of
+from f9_ai.cds import sign_in as kinit
 from f9_ai.cern import vpn
-from f9_ai.cern.gateway import CernModel
+from f9_ai.cern.gateway import CernModel, proxy_url
 from f9_ai.config import Config
 from f9_ai.gitlab import GitLabError
 from f9_ai.gitlab import whoami as gitlab_whoami
+from f9_ai.swarm.cds import CdsError, CdsSession
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.indico import IndicoError, whoami
 from f9_ai.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
@@ -95,8 +98,8 @@ def login(
     if ask is None:
         _print(f"To pledge your Claude account and CERN models: {WEBSITE}.")
         _print(
-            "To have your agents read ATLAS Search, Indico's protected events or GitLab's merge requests: run "
-            "`f9-ai login` in a terminal."
+            "To have your agents read ATLAS Search, Indico's protected events, GitLab's merge requests or CDS's "
+            "internal notes: run `f9-ai login` in a terminal."
         )
     else:
         try:
@@ -121,6 +124,11 @@ def login(
         except (EOFError, KeyboardInterrupt):
             _print("")
             _print("GitLab as it was: `f9-ai login` asks again.")
+        try:
+            _print(ask_cds(config, ask))
+        except (EOFError, KeyboardInterrupt):
+            _print("")
+            _print("CDS as it was: `f9-ai login` asks again.")
     started = start_runner(config, config_file)
     _print("Your runner started: it gives F9 AI your pledge and runs its work." if started else "Your runner runs.")
     return 0
@@ -228,6 +236,58 @@ def ask_indico(config: Config, ask: Callable[[str], str], secret: Callable[[str]
         f"Indico is added, with your API token in {path}: Indico knows it as {name}. Your agents read the protected "
         "events you can see, on your runner, with your token alone, and the knowledge base takes the protected pages "
         "you add. Your runner tells F9 AI within two minutes."
+    )
+
+
+def ask_cds(config: Config, ask: Callable[[str], str]) -> str:
+    """Ask whether your agents and the knowledge base read CDS as you, ATLAS's internal notes too; keep, add or
+    remove the Kerberos ticket of your CERN account, whose password kinit asks for, unseen; and return what holds
+    now, in a line.
+    """
+    settings = config.cds
+    path = settings.ticket_path(config.cern.private())
+    had, holds = path.is_file(), has_ticket(path)
+    if holds:
+        question = f"Keep your CERN login for CDS, a Kerberos ticket of {principal_of(path)} in {path}?"
+    elif had:
+        question = "Your CERN login for CDS ended: sign in again, for the CDS records you can see?"
+    else:
+        question = "Add your CERN login, for the CDS records you can see, such as ATLAS's internal notes?"
+    if not yes(ask, question, holds):
+        if not had:
+            return "CDS is not added; `f9-ai login` asks again."
+        forget(path)
+        return "CDS is removed: the ticket of your CERN account is gone, and your agents read no CDS record."
+    if holds:
+        return "Your agents and the knowledge base read CDS as you."
+    known = principal_of(path).partition("@")[0]  # the user name of your last ticket: never your name here
+    while True:
+        default = f" [{known}]" if known else ""
+        account = ask(f"Your CERN user name, the one for lxplus, not your email{default}: ").strip() or known
+        try:
+            principal(settings, account)
+        except ValueError as e:
+            _print(str(e))
+        else:
+            break
+    _print(
+        "kinit asks for its password, which goes to CERN alone: F9 AI keeps the ticket it gives, renewable for "
+        f"{settings.renewable}, which your runner renews every hour; after that, `f9-ai login` asks again."
+    )
+    vpn.private_dir(config.cern)  # yours alone, on AFS too
+    why = kinit(settings, config.cern.private(), account)
+    if why is not None:
+        return f"CDS is not added: {why}."
+    try:  # signed in to CDS once, the way to CERN of this machine
+        CdsSession(settings, path, lambda: proxy_url(config.cern)).sign_in()
+    except CdsError as e:
+        signed = f" Signing in to CDS from here failed, which your runner tries again: {e}"
+    else:
+        signed = " It signs in to CDS."
+    return (
+        f"CDS is added, with a Kerberos ticket of {principal_of(path)} in {path}.{signed} Your agents read the CDS "
+        "records you can see, on your runner, with your ticket alone, and the knowledge base takes the restricted "
+        "records you add. Your runner tells F9 AI within two minutes."
     )
 
 

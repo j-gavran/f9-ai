@@ -9,8 +9,9 @@ It runs the agent as `f9-ai run` does, whole, on the runner's resources, as a bo
 the GPU pcs, a CERN one on the runner's key, Claude on the runner's login. On another user's runner it is sandboxed,
 as a task of another user's subforum is. Its tools are those of its mode in its folder, in the copy of its user's
 folder that COPY names, at SUBDIR from its top; and the shared sources with its own token: the knowledge base and
-arXiv, and ATLAS Search, Indico and GitLab when its user added a token, through its user's runner. Its report goes
-to the daemon, where its user reads it, with the patch of what it changed in the copy.
+arXiv, and ATLAS Search, Indico, GitLab and CDS when its user added a token, or their CERN login for CDS, through
+its user's runner. Its report goes to the daemon, where its user reads it, with the patch of what it changed in the
+copy.
 """
 
 import dataclasses
@@ -48,7 +49,7 @@ PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this of
 
 def sources_config(config: Config, folder: Path, checks: Path | None = None) -> Path:
     """Write the MCP config of a Claude subagent in `folder`, its scratch, its owner's alone: the shared sources with
-    its token, ATLAS Search, Indico and GitLab as its user sees them when they added a token, and run from `checks`,
+    its token, ATLAS Search, Indico, GitLab and CDS as its user sees them when they added them, and run from `checks`,
     its working directory, in read and write mode; return its file.
     """
     env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE)}
@@ -145,10 +146,11 @@ def work(
         chat = local_client(config, model, effort or model.effort, run, store, out)
     else:
         raise ValueError(f"{model_name} is no chat model.")
-    reads, indico, gitlab = relayed(client)  # as its user sees them, on their runner, with their token
+    reads, indico, gitlab, cds = relayed(client)  # as its user sees them, on their runner, with their token
     tools = ResourceTools(folder, mode, config.tools, client, reads)
     tools.indico = indico
     tools.gitlab = gitlab
+    tools.cds = cds
     limits = dataclasses.replace(config.agent, **json.loads(os.environ.get(LIMITS_VARIABLE) or "{}"))  # its hirer's
     return run, Agent(run, chat, tools, store, limits, before_turn=progress(client)).execute(), None
 

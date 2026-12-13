@@ -279,6 +279,20 @@ users who add a GitLab token at `f9-ai login`.
 | `token_file` | `gitlab.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
 | `timeout` | `60` | seconds a request may take |
 
+## `cds`
+
+[CDS](../sources/cds.md), CERN's, as each user sees it, ATLAS's internal notes too, for the agents and the knowledge
+base of the users who add their CERN login at `f9-ai login`: a Kerberos ticket of their CERN account.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | `https://cds.cern.ch` | the CDS its users sign in to: the only site the cookies of its session go to |
+| `sso` | `auth.cern.ch` | CERN's single sign-on: the only host the ticket signs in to |
+| `realm` | `CERN.CH` | the Kerberos realm of the CERN accounts, for an account given without one |
+| `ticket_file` | `cern.krb5cc` | the name of the ticket's file in `cern.private_dir`, readable by you alone |
+| `renewable` | `7d` | how long `kinit` asks the ticket to be renewable for, as `kinit -r` takes it; CERN may allow less |
+| `timeout` | `60` | seconds a request may take |
+
 ## `docling`
 
 [Docling](../sources/knowledge.md#markdown-with-docling) for the knowledge base's documents without a TeX source: it

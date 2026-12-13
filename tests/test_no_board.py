@@ -1013,7 +1013,7 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
             return {"taken": True}
 
         def get(self, path: str, **params: Any) -> Any:
-            assert path in ("/api/relay/atlas", "/api/relay/indico", "/api/relay/gitlab")
+            assert path in ("/api/relay/atlas", "/api/relay/indico", "/api/relay/gitlab", "/api/relay/cds")
             return {"tools": {}}  # its user added no token
 
     monkeypatch.setattr(subagent_module, "HubClient", Daemon)

@@ -16,7 +16,7 @@ hide:
 
 One shared install gives everyone the local models on the group's own GPUs, the CERN AI Gateway and the Claude
 subscriptions users pledge; Claude Code and VS Code on any of them; the knowledge base, the code base, ATLAS Search,
-Indico and GitLab's merge requests as tools; and swarms, teams of agents that take a goal, split it into tasks, check each other's work and
+Indico, GitLab's merge requests and CDS as tools; and swarms, teams of agents that take a goal, split it into tasks, check each other's work and
 merge what their Admin accepts. Its website shows what runs.
 
 <div class="f9-term" markdown>
@@ -78,9 +78,9 @@ agent for one task with `f9-ai run`. See [without a board](start/without-a-board
 **The group's sources**
 
 The [knowledge base](sources/knowledge.md) of papers, PDFs, manuals and talks, the [code base](sources/code-base.md)
-of the group's repositories, [ATLAS Search](sources/atlas.md), [Indico](sources/indico.md) and
-[GitLab's merge requests](sources/gitlab.md), read only: tools for your own Claude Code, with `f9-ai mcp`, and for
-every agent.
+of the group's repositories, [ATLAS Search](sources/atlas.md), [Indico](sources/indico.md),
+[GitLab's merge requests](sources/gitlab.md), read only, and [CDS](sources/cds.md): tools for your own Claude
+Code, with `f9-ai mcp`, and for every agent.
 
 </div>
 

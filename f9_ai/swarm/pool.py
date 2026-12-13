@@ -43,9 +43,15 @@ LOCAL = "local"  # the readiness of the GPU pcs, for a runner: Kerberos to reach
 ATLAS = "atlas-search"  # the readiness of ATLAS Search, for a runner: its user's token
 INDICO = "indico"  # the readiness of Indico as its user, for a runner: their Indico API token
 GITLAB = "gitlab"  # the readiness of GitLab as its user, read only, for a runner: their GitLab token
+CDS = "cds"  # the readiness of CDS as its user, for a runner: the ticket of their CERN account, and a way to CERN
 # The services whose tools an agent calls with the token of the user whose work it does, on that user's runner: by
 # the name the agents' calls give, the readiness that says a runner has the token, and the service's name.
-SERVICES = {"atlas": (ATLAS, "ATLAS Search"), "indico": (INDICO, "Indico"), "gitlab": (GITLAB, "GitLab")}
+SERVICES = {
+    "atlas": (ATLAS, "ATLAS Search"),
+    "indico": (INDICO, "Indico"),
+    "gitlab": (GITLAB, "GitLab"),
+    "cds": (CDS, "CDS"),
+}
 SWARM_USE = "claude_swarm_use"  # on a user's own board: what F9 AI used of their Claude week, see quota.attribute
 # A runner back this soon after its last reading, as after a restart of the daemon, counts the agents of F9 AI seen
 # since then; one back later was off, and the rise since is mostly its user's own.
@@ -1103,6 +1109,23 @@ class Pool:
             why = f"{user or 'Its user'} has no runner with an Indico API token now: `f9-ai login` adds one."
             return "fail", f"Indico protects {url}, and {why}", b""
         found = self._ask("", runner, {"kind": "indico_fetch", "url": url}, timeout)
+        status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        return status, output, b"".join(found.parts)
+
+    def through_cds(self, url: str, user: str, timeout: float) -> tuple[str, str, bytes]:
+        """Return how the runner of `user` fetched `url`, a page or a file of CDS, signed in to CDS with the ticket of
+        their CERN account: "done", what came (its address, media type and charset, as JSON) and its bytes; or
+        "fail" and why. Of their runner alone: nobody's ticket serves someone else.
+        """
+        key = SERVICES["cds"][0]
+        with self._lock:
+            runner = self._newest(
+                [found for found in self.runners.values() if found.user == user and found.ready.get(key, "") is None]
+            )
+        if runner is None:
+            why = f"{user or 'Its user'} has no runner signed in to CDS now: `f9-ai login` adds their CERN login."
+            return "fail", f"CDS restricts {url}, and {why}", b""
+        found = self._ask("", runner, {"kind": "cds_fetch", "url": url}, timeout)
         status, _, output = found.result or ("timeout", None, "The runner gave no result in time.")
         return status, output, b"".join(found.parts)
 

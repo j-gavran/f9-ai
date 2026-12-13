@@ -12,6 +12,7 @@ from f9_ai.agents.agent import AgentConfig
 from f9_ai.agents.claude import EFFORTS, ClaudeConfig, ClaudeModel
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.atlas.search import AtlasConfig
+from f9_ai.cds import CdsConfig
 from f9_ai.cern.gateway import CernConfig, CernModel
 from f9_ai.compute.docling import DoclingConfig
 from f9_ai.compute.hosts import Host, HostConfig, LocalModel, ServerConfig
@@ -26,8 +27,8 @@ from f9_ai.swarm.roles import CrewFile, CrewModel, DeskModels, Role, Skill, Spec
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "powers", "reputation",
-    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "indico", "gitlab", "docling",
-    "optimize",
+    "roles", "crew", "specialists", "skills", "state_dir", "daemon", "atlas", "indico", "gitlab", "cds",
+    "docling", "optimize",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-ai"  # per user, the config may be shared
@@ -115,6 +116,7 @@ class Config:
     atlas: AtlasConfig = dataclasses.field(default_factory=AtlasConfig)  # ATLAS Search, for its users' agents
     indico: IndicoConfig = dataclasses.field(default_factory=IndicoConfig)  # Indico, protected events too, the same
     gitlab: GitLabConfig = dataclasses.field(default_factory=GitLabConfig)  # GitLab's merge requests, read only
+    cds: CdsConfig = dataclasses.field(default_factory=CdsConfig)  # CDS, ATLAS's internal notes too, the same
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
     optimize: OptimizeConfig = dataclasses.field(default_factory=OptimizeConfig)  # the prompt optimization's defaults
     prompts: PromptsFile = dataclasses.field(default_factory=PromptsFile)  # a subforum's version of the prompts
@@ -492,6 +494,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
         indico=_build(IndicoConfig, _mapping(data.get("indico"), "indico"), "indico"),
         gitlab=_build(GitLabConfig, _mapping(data.get("gitlab"), "gitlab"), "gitlab"),
+        cds=_build(CdsConfig, _mapping(data.get("cds"), "cds"), "cds"),
         docling=docling,
         optimize=optimize,
         prompts=prompts,
