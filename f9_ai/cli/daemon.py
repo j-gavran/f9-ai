@@ -16,7 +16,7 @@ from typing import Any
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.atlas.search import AtlasTools, McpError
-from f9_ai.cds import forget, has_ticket, principal_of
+from f9_ai.cds import forget, has_ticket, principal, principal_of
 from f9_ai.cds import sign_in as kinit
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel, proxy_url
@@ -260,8 +260,16 @@ def ask_cds(config: Config, ask: Callable[[str], str]) -> str:
         return "CDS is removed: the ticket of your CERN account is gone, and your agents read no CDS record."
     if holds:
         return "Your agents and the knowledge base read CDS as you."
-    known = principal_of(path).partition("@")[0] or getpass.getuser()
-    account = ask(f"Your CERN account [{known}]: ").strip() or known
+    known = principal_of(path).partition("@")[0]  # the user name of your last ticket: never your name here
+    while True:
+        default = f" [{known}]" if known else ""
+        account = ask(f"Your CERN user name, the one for lxplus, not your email{default}: ").strip() or known
+        try:
+            principal(settings, account)
+        except ValueError as e:
+            _print(str(e))
+        else:
+            break
     _print(
         "kinit asks for its password, which goes to CERN alone: F9 AI keeps the ticket it gives, renewable for "
         f"{settings.renewable}, which your runner renews every hour; after that, `f9-ai login` asks again."

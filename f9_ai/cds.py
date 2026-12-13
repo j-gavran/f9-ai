@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 KERBEROS_SECONDS = 30.0  # seconds klist, a renewal or kdestroy may take
 LIFETIME = re.compile(r"\d+[smhd]?")  # a lifetime as kinit -r takes it, such as 7d
 PRINCIPAL = re.compile(r"^Default principal: (\S+)", re.MULTILINE)  # in what klist says of a ticket's file
+USER_NAME = re.compile(r"[^\s@/]+")  # a CERN user name, such as jdoe: no spaces, no @, no /
 
 
 @dataclass
@@ -92,17 +93,36 @@ def principal_of(path: Path) -> str:
     return found.group(1) if found else ""
 
 
-def sign_in(settings: CdsConfig, private: Path, account: str) -> str | None:
-    """Have kinit ask the password of CERN account `account`, such as jdoe, on the terminal, and keep its ticket in the
-    private folder `private`; return why not, None when done.
+def principal(settings: CdsConfig, account: str) -> str:
+    """Return the Kerberos principal of CERN account `account`, by its user name, such as jdoe, or its principal, such
+    as jdoe@CERN.CH; raise ValueError for anything else, such as an email address.
     """
-    principal = account if "@" in account else f"{account}@{settings.realm}"
-    command = ["kinit", "-r", settings.renewable, "-c", f"FILE:{settings.ticket_path(private)}", principal]
+    given = account.strip()
+    name, at, realm = given.partition("@")
+    if not given:
+        raise ValueError("Give your CERN user name, the one you use for lxplus, such as jdoe.")
+    if not USER_NAME.fullmatch(name) or (at and realm != settings.realm):
+        raise ValueError(
+            f"{given} is not a CERN user name: give the name alone, the one you use for lxplus, such as jdoe, not your "
+            "email."
+        )
+    return f"{name}@{settings.realm}"
+
+
+def sign_in(settings: CdsConfig, private: Path, account: str) -> str | None:
+    """Have kinit ask the password of CERN account `account`, its user name, such as jdoe, on the terminal, and keep its
+    ticket in the private folder `private`; return why not, None when done.
+    """
+    try:
+        found = principal(settings, account)
+    except ValueError as e:
+        return str(e).rstrip(".")
+    command = ["kinit", "-r", settings.renewable, "-c", f"FILE:{settings.ticket_path(private)}", found]
     try:
         done = subprocess.run(command, check=False)  # its prompt and its errors on the terminal
     except OSError as e:
         return f"kinit could not run: {e}"
-    return None if done.returncode == 0 else f"kinit did not sign in {principal}"
+    return None if done.returncode == 0 else f"kinit did not sign in {found}"
 
 
 def renew(path: Path) -> str | None:

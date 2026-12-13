@@ -4,6 +4,7 @@ whose ticket, what login keeps, and the restricted records of the knowledge base
 """
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -189,6 +190,10 @@ def test_kinit_keeps_the_ticket_which_is_renewed_and_forgotten(tmp_path, monkeyp
     assert ticket_module.sign_in(SETTINGS, tmp_path, "adoe") is None
     assert ran[-1] == ["kinit", "-r", "7d", "-c", f"FILE:{path}", "adoe@CERN.CH"]  # its password on the terminal
     assert ticket_module.sign_in(SETTINGS, tmp_path, "bob@CERN.CH") is None and ran[-1][-1] == "bob@CERN.CH"
+    count = len(ran)  # an email address: no kinit
+    said = ticket_module.sign_in(SETTINGS, tmp_path, "ann.doe@cern.ch")
+    assert said is not None and said.startswith("ann.doe@cern.ch is not a CERN user name: give the name alone")
+    assert said.endswith("not your email") and len(ran) == count  # login ends its sentence
     path.write_bytes(b"a ticket")
     assert not ticket_module.has_ticket(path) and ran[-1] == ["klist", "-s", "-c", f"FILE:{path}"]
     assert ticket_module.principal_of(path) == "adoe@CERN.CH"  # even when it ended
@@ -574,6 +579,16 @@ def test_a_record_that_cds_restricts_comes_as_its_adder_sees_it_through_their_ru
         kb.add(NOTE, "dave")
 
 
+def test_a_cern_account_is_its_user_name_or_its_principal_never_an_email():
+    assert ticket_module.principal(SETTINGS, " adoe ") == "adoe@CERN.CH"
+    assert ticket_module.principal(SETTINGS, "adoe@CERN.CH") == "adoe@CERN.CH"
+    for wrong in ("ann.doe@cern.ch", "adoe@FNAL.GOV", "adoe@", "Ann Doe", "host/adoe"):
+        with pytest.raises(ValueError, match=f"^{re.escape(wrong)} is not a CERN user name: give the name alone"):
+            ticket_module.principal(SETTINGS, wrong)
+    with pytest.raises(ValueError, match=r"^Give your CERN user name, the one you use for lxplus, such as jdoe\.$"):
+        ticket_module.principal(SETTINGS, "  ")
+
+
 def test_login_keeps_a_ticket_of_your_cern_account_for_cds(config_file, tmp_path, monkeypatch, capsys):
     config = load_config(config_file(cern={"private_dir": str(tmp_path / "private"), "proxy": ""}))
     (tmp_path / "private").mkdir()
@@ -588,7 +603,7 @@ def test_login_keeps_a_ticket_of_your_cern_account_for_cds(config_file, tmp_path
     monkeypatch.setattr(cli_daemon, "kinit", kinit)
     monkeypatch.setattr(cli_daemon, "has_ticket", lambda found: found.is_file())
     monkeypatch.setattr(cli_daemon, "principal_of", lambda found: "adoe@CERN.CH" if found.is_file() else "")
-    monkeypatch.setattr(cli_daemon.getpass, "getuser", lambda: "adoe")
+    monkeypatch.setattr(cli_daemon.getpass, "getuser", lambda: "adoe")  # your name here, never offered
     sessions: list[Path] = []
     failure: list[CdsError] = []
 
@@ -614,10 +629,14 @@ def test_login_keeps_a_ticket_of_your_cern_account_for_cds(config_file, tmp_path
 
     assert cli_daemon.ask_cds(config, answering("")) == "CDS is not added; `f9-ai login` asks again." and not signed
     assert asked == ["Add your CERN login, for the CDS records you can see, such as ATLAS's internal notes? [y/N] "]
-    said = cli_daemon.ask_cds(config, answering("y", ""))  # yes, and your account as it is here
-    assert asked[-1] == "Your CERN account [adoe]: " and signed == ["adoe"] and sessions == [path]
+    said = cli_daemon.ask_cds(config, answering("y", "", "ann.doe@cern.ch", "adoe"))  # no name, an email, a name
+    name = "Your CERN user name, the one for lxplus, not your email"
+    assert asked[-3:] == [f"{name}: "] * 3 and signed == ["adoe"] and sessions == [path]
     assert said.startswith(f"CDS is added, with a Kerberos ticket of adoe@CERN.CH in {path}. It signs in to CDS.")
-    assert "kinit asks for its password, which goes to CERN alone" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "kinit asks for its password, which goes to CERN alone" in out
+    assert "Give your CERN user name, the one you use for lxplus, such as jdoe." in out
+    assert "ann.doe@cern.ch is not a CERN user name: give the name alone" in out
     assert cli_daemon.ask_cds(config, answering("")) == "Your agents and the knowledge base read CDS as you."
     assert asked[-1] == f"Keep your CERN login for CDS, a Kerberos ticket of adoe@CERN.CH in {path}? [Y/n] "
     forgotten: list[Path] = []
@@ -630,7 +649,8 @@ def test_login_keeps_a_ticket_of_your_cern_account_for_cds(config_file, tmp_path
     monkeypatch.setattr(cli_daemon, "kinit", lambda settings, private, account: f"kinit did not sign in {account}")
     said = cli_daemon.ask_cds(config, answering("y", ""))
     assert asked[-2] == "Your CERN login for CDS ended: sign in again, for the CDS records you can see? [y/N] "
-    assert asked[-1] == "Your CERN account [adoe]: " and said == "CDS is not added: kinit did not sign in adoe."
+    assert asked[-1] == f"{name} [adoe]: "  # the user name of your last ticket
+    assert said == "CDS is not added: kinit did not sign in adoe."
 
 
 def test_the_agents_tools_carry_cdss_when_their_user_added_their_cern_login(tmp_path):

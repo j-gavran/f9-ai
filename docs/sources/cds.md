@@ -11,7 +11,9 @@ Claude Code, and the knowledge base.
 CDS has no tokens. A program signs in through CERN's single sign-on with a Kerberos ticket of your CERN account,
 as CERN's own `auth-get-sso-cookie` does. `f9-ai login` asks for it, after GitLab:
 
-1. Answer yes, and give your CERN account. Your user name here is the default.
+1. Answer yes, and give your CERN user name, the one you use for lxplus, not your email. When you sign in again,
+   the user name of your last ticket is the default. A service account's user name works too: CDS then shows what
+   that account may see.
 2. `kinit` asks for your CERN password, in the terminal. The password goes to CERN alone, and F9 AI never sees it.
    `kinit` keeps the ticket it gets in your private folder, `~/.config/f9-ai-private/cern.krb5cc`, which only you
    can read. The ticket can be renewed for a week (`cds.renewable`), or less if CERN allows less.
