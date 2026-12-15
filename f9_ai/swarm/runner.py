@@ -902,7 +902,7 @@ class Runner:
                 server.shutdown()
                 server.server_close()
         if self.state is not None:
-            self.state.unlink(missing_ok=True)
+            drop_state(self.state, os.getpid())
         self.link.close()
         logger.info("The runner stopped")
 
@@ -910,6 +910,16 @@ class Runner:
 def state_file(config: Config) -> Path:
     """Return the file that says your runner on this machine runs, with its pid."""
     return config.state_dir / f"runner-{socket.gethostname().split('.')[0]}.json"
+
+
+def drop_state(state: Path, pid: int) -> None:
+    """Delete `state` if it is the file of the runner `pid`: a runner that took over since wrote its own there."""
+    try:
+        named = json.loads(state.read_text())["pid"]
+    except (OSError, ValueError, KeyError):
+        return
+    if named == pid:
+        state.unlink(missing_ok=True)
 
 
 def main(argv: list[str]) -> int:

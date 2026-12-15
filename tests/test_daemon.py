@@ -1105,6 +1105,20 @@ def test_a_runner_stops_at_once_when_its_daemon_is_gone(swarm, tmp_path, monkeyp
     assert not state.exists()  # so `f9-ai runner stop` sees it gone
 
 
+def test_a_runner_that_was_taken_over_leaves_the_state_file_of_the_new_one(swarm, tmp_path):
+    daemon, config, url = swarm
+    state = tmp_path / "runner.json"
+    running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), sign_in(daemon), state)
+    thread = threading.Thread(target=running.run, daemon=True)
+    thread.start()
+    wait_for(state.exists)
+    newer = {"pid": os.getpid() + 1, "api": "", "started": time.time()}  # the runner that took over wrote its own
+    state.write_text(json.dumps(newer))
+    running.stop()  # as the daemon tells it to, at its next poll
+    thread.join(timeout=30)
+    assert not thread.is_alive() and json.loads(state.read_text()) == newer  # so `f9-ai login` sees the new one run
+
+
 def test_runner_stop_kills_a_runner_that_does_not_stop_in_time(config_file, capsys, monkeypatch, tmp_path):
     daemon = {"host": "f9pc12.ijs.si", "dir": str(tmp_path / "daemon"), "forums": str(tmp_path / "forums")}
     config = load_config(config_file(daemon=daemon))
@@ -1112,11 +1126,16 @@ def test_runner_stop_kills_a_runner_that_does_not_stop_in_time(config_file, caps
     state.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(cli_daemon, "START_SECONDS", 1.0)
 
-    def runner(ignores_sigterm: bool) -> subprocess.Popen:
-        """Start a stand-in of a runner, reaped as it ends, as init reaps a runner whose command ended."""
-        code = "import signal, time\n"
+    def runner(ignores_sigterm: bool, taken_over: bool = False) -> subprocess.Popen:
+        """Start a stand-in of a runner, reaped as it ends, as init reaps a runner whose command ended; one
+        `taken_over` sees another runner write the state file as it stops.
+        """
+        code = "import json, signal, sys, time\n"
         if ignores_sigterm:
             code += "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        if taken_over:
+            newer = f"open({str(state)!r}, 'w').write(json.dumps({{'pid': 1}}))"
+            code += f"signal.signal(signal.SIGTERM, lambda *_: ({newer}, sys.exit(0)))\n"
         code += "print('up', flush=True)\ntime.sleep(60)\n"
         process = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
         assert process.stdout is not None and process.stdout.readline() == "up\n"
@@ -1132,6 +1151,9 @@ def test_runner_stop_kills_a_runner_that_does_not_stop_in_time(config_file, caps
     out = capsys.readouterr().out
     assert "did not stop within 1 s, so it was killed" in out and "Your runner stopped" not in out
     assert stuck.wait(5) == -signal.SIGKILL and not state.exists()
+    replaced = runner(ignores_sigterm=False, taken_over=True)
+    assert cli_daemon.runner("stop", config, Path("config.yaml")) == 0
+    assert replaced.wait(5) == 0 and json.loads(state.read_text()) == {"pid": 1}  # that of the one that took over
 
 
 def Board_(tmp_path):
