@@ -28,7 +28,7 @@ from f9_ai.swarm.client import HubError
 from f9_ai.swarm.indico import IndicoError, whoami
 from f9_ai.swarm.link import CHECK_SECONDS, DaemonConfig, DaemonLink, sign_in, token_path, user_token
 from f9_ai.swarm.pool import pledge_text
-from f9_ai.swarm.runner import readiness, state_file
+from f9_ai.swarm.runner import drop_state, readiness, state_file
 
 SCREEN = "f9-ai"  # the screen session of the daemon on its machine
 START_SECONDS = 60.0  # for the daemon or a runner to start
@@ -485,7 +485,7 @@ def runner(action: str, config: Config, config_file: Path) -> int:
         deadline = time.monotonic() + START_SECONDS
         while alive(pid) and time.monotonic() < deadline:  # the process itself: its state file goes before it ends
             time.sleep(0.5)
-        state_file(config).unlink(missing_ok=True)
+        drop_state(state_file(config), pid)
         if alive(pid):
             os.kill(pid, signal.SIGKILL)
             _print(
