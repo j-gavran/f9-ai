@@ -1359,6 +1359,7 @@ def test_docling_reads_the_pdfs_without_a_tex_source_after_pdftotext_and_tries_a
     table = "## Results\n\n| bin | events |\n|---|---|\n| 1 | 42 |\n\n$$E_T^{miss} > 200$$ for the muon fit"
     assert not base.keep_reading(doc, queued, table)
     doc, queued = base.unread()
+    assert base.unread([doc]) is None  # none but the one read now waits
     assert doc == before and base.keep_reading(doc, queued, table) and base.unread() is None
     text = (base.documents_dir / doc / "text.md").read_text()
     assert text.startswith("# Jets\n\n") and "Only a PDF." in text and "| 1 | 42 |" in text  # its head, then the table

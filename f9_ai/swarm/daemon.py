@@ -199,6 +199,8 @@ class Swarm:
         self._lock = threading.RLock()
         self._stopping = threading.Event()
         self._read_wait = ""  # why Docling waits, said in the log once
+        self._reading: set[str] = set()  # the documents whose PDF or image Docling reads now
+        self._reading_lock = threading.Lock()
         # What the website shows every user, each made by one request at a time: see Cached.
         self._front = Cached(FRONT_SECONDS, self._make_front)
         self._forums = Cached(FRONT_SECONDS, self._make_forums)
@@ -1474,9 +1476,10 @@ class Swarm:
             logger.info(f"The knowledge base names the users who added {named} document(s)")
 
     def read_forever(self) -> None:
-        """Have the runners read the knowledge base's PDFs and images without a TeX source with Docling's model, one
-        at a time, the longest waiting first, those from before it read them too. Each keeps pdftotext's text, or
-        none, until then, and for good when Docling cannot read it. Write the web pages from before in Markdown first.
+        """Have the runners read the knowledge base's PDFs and images without a TeX source with Docling's model, as
+        many at once as the pcs of the model, the longest waiting first, those from before it read them too: one PDF
+        leaves its pcs idle between its pages and the next PDF's. Each keeps pdftotext's text, or none, until then,
+        and for good when Docling cannot read it. Write the web pages from before in Markdown first.
         """
         if self.knowledge is None or not self.config.docling.enabled:
             return
@@ -1491,44 +1494,62 @@ class Swarm:
         queued = self.knowledge.queue_unread()
         if queued:
             logger.info(f"Docling will read the PDFs and images of {queued} document(s) of the knowledge base")
+        model = self.config.models.get(self.config.docling.model)
+        readers = len(model.hosts) if isinstance(model, LocalModel) else 1
+        for number in range(2, readers + 1):
+            threading.Thread(target=self.read_on, daemon=True, name=f"reader-{number}").start()
+        self.read_on()
+
+    def read_on(self) -> None:
+        """Have a runner read one PDF or image that waits after the other, until the daemon stops."""
         wait = READ_EVERY
         while not self._stopping.wait(wait):
             wait = self.read_round()
 
     def read_round(self) -> float:
-        """Have a runner read the PDF or image that waits the longest with Docling, and return how long to wait for
-        the next: at once after one, longer when none waits or no runner could take it.
+        """Have a runner read the PDF or image that waits the longest with Docling, but those read now, and return how
+        long to wait for the next: at once after one, longer when none waits or no runner could take it.
         """
         knowledge = self.knowledge
-        found = knowledge.unread() if knowledge is not None else None
-        if knowledge is None or found is None:
+        if knowledge is None:
             return READ_EVERY
+        with self._reading_lock:  # so that two readers never take the same
+            found = knowledge.unread(self._reading)
+            if found is None:
+                return READ_EVERY
+            self._reading.add(found[0])
         doc, queued = found
-        path = knowledge.original(doc)
-        if path is None:  # its files changed by hand
-            knowledge.missed_reading(doc, queued, "It has no PDF or image to read.")
+        try:
+            path = knowledge.original(doc)
+            if path is None:  # its files changed by hand
+                knowledge.missed_reading(doc, queued, "It has no PDF or image to read.")
+                return 0.1
+            settings = self.config.docling
+            try:  # as long as its pages may take, should one pc read them all: never that of the longest of all
+                pages = min(docling.pages_of(path), settings.max_pages)
+            except (RuntimeError, OSError):  # a PDF that pdfium cannot open: the runner says why
+                pages = 1
+            timeout = READ_START + pages * settings.page_seconds / settings.concurrency
+            status, output = self.pool.convert(path, timeout)
+            if status == "wait":
+                if output != self._read_wait:
+                    logger.info(f"Docling waits to read the PDFs: {output[:300]}")
+                self._read_wait = output
+                return READ_BACKOFF
+            self._read_wait = ""
+            if status == "done":
+                if knowledge.keep_reading(doc, queued, output):
+                    logger.info(f"Docling read {path.name} of {doc}")
+            elif knowledge.missed_reading(doc, queued, output[:300]):
+                logger.warning(
+                    f"Docling could not read {path.name} of {doc}, which keeps the text it has: {output[:300]}"
+                )
+            else:
+                logger.info(f"Docling could not read {path.name} of {doc}, and tries again later: {output[:300]}")
             return 0.1
-        settings = self.config.docling
-        try:  # as long as its pages may take, should one pc read them all: never that of the longest of all
-            pages = min(docling.pages_of(path), settings.max_pages)
-        except (RuntimeError, OSError):  # a PDF that pdfium cannot open: the runner says why
-            pages = 1
-        timeout = READ_START + pages * settings.page_seconds / settings.concurrency
-        status, output = self.pool.convert(path, timeout)
-        if status == "wait":
-            if output != self._read_wait:
-                logger.info(f"Docling waits to read the PDFs: {output[:300]}")
-            self._read_wait = output
-            return READ_BACKOFF
-        self._read_wait = ""
-        if status == "done":
-            if knowledge.keep_reading(doc, queued, output):
-                logger.info(f"Docling read {path.name} of {doc}")
-        elif knowledge.missed_reading(doc, queued, output[:300]):
-            logger.warning(f"Docling could not read {path.name} of {doc}, which keeps the text it has: {output[:300]}")
-        else:
-            logger.info(f"Docling could not read {path.name} of {doc}, and tries again later: {output[:300]}")
-        return 0.1
+        finally:
+            with self._reading_lock:
+                self._reading.discard(doc)
 
     def map_forever(self) -> None:
         """Draw the knowledge base's map of meaning anew whenever its heads changed: looked at every MAP_EVERY
