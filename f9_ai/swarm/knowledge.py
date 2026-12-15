@@ -29,7 +29,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -1805,12 +1805,14 @@ class Knowledge:
         name = original_of(meta.get("files") or []) if meta is not None else ""
         return self.documents_dir / doc / name if name else None
 
-    def unread(self) -> tuple[str, float] | None:
-        """Return the document whose PDF or image waits for Docling the longest, with when it was queued; None when
-        none waits.
+    def unread(self, skip: Collection[str] = ()) -> tuple[str, float] | None:
+        """Return the document whose PDF or image waits for Docling the longest, but those of `skip`, which are read
+        now, with when it was queued; None when none waits.
         """
+        marks = ", ".join("?" * len(skip))  # placeholders alone
+        query = f"SELECT doc, queued FROM reading WHERE doc NOT IN ({marks}) ORDER BY queued LIMIT 1"  # noqa: S608
         with self._lock:
-            row = self._db.execute("SELECT doc, queued FROM reading ORDER BY queued LIMIT 1").fetchone()
+            row = self._db.execute(query, tuple(skip)).fetchone()
         return (str(row[0]), float(row[1])) if row is not None else None
 
     def waiting_to_read(self, docs: list[str]) -> list[str]:

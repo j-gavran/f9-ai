@@ -2,6 +2,7 @@ import base64
 import json
 import struct
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -18,7 +19,7 @@ from f9_ai.cli import daemon as cli_daemon
 from f9_ai.cli import knowledge as knowledge_cli
 from f9_ai.cli import main as cli
 from f9_ai.compute import embed as embed_module
-from f9_ai.compute.hosts import HostUnavailable
+from f9_ai.compute.hosts import HostUnavailable, LocalModel
 from f9_ai.config import load_config
 from f9_ai.swarm import daemon as daemon_module
 from f9_ai.swarm import knowledge as knowledge_module
@@ -694,6 +695,48 @@ def test_a_read_may_take_as_long_as_the_pages_of_its_own_pdf(base, monkeypatch, 
     knowledge.add("", "jang", content=base64.b64encode(b"%PDF-1.4 the slides").decode(), filename="slides.pdf")
     daemon.read_round()  # a PDF that pdfium cannot open: the runner says why at once
     assert asked[-1] == daemon_module.READ_START + settings.page_seconds / settings.concurrency
+
+
+def test_the_daemon_reads_as_many_pdfs_at_once_as_the_pcs_of_docling_each_once(base, monkeypatch):
+    daemon, config, _ = base
+    knowledge = daemon.knowledge
+    knowledge.uses_docling = True
+    config.docling.enabled = True
+    name = next(name for name, model in config.models.items() if isinstance(model, LocalModel))
+    monkeypatch.setattr(config.docling, "model", name)
+    monkeypatch.setattr(config.models[name], "hosts", ["pc02", "pc10", "pc11"])  # three pcs serve it
+    monkeypatch.setattr(daemon_module, "READ_EVERY", 0.05)
+    monkeypatch.setattr(daemon_module.docling, "check", lambda settings: None)
+    docs = []
+    for number in range(4):
+        content = base64.b64encode(f"%PDF-1.4 talk {number}".encode()).decode()
+        docs.append(knowledge.add("", "jang", content=content, filename=f"talk{number}.pdf")["id"])
+    reading: list[Path] = []  # what the runners read now
+    lock = threading.Lock()
+    go_on = threading.Event()
+
+    def convert(path, timeout):
+        with lock:
+            reading.append(path)
+        go_on.wait(30)
+        return "done", f"## The talk of {path.parent.name}"
+
+    monkeypatch.setattr(daemon.pool, "convert", convert)
+    reader = threading.Thread(target=daemon.read_forever, daemon=True)
+    reader.start()
+    wait_for(lambda: len(reading) == 3)
+    time.sleep(0.3)  # and no fourth while the three read
+    assert len(reading) == 3 and len({path.parent.name for path in reading}) == 3  # one each
+    assert {path.parent.name for path in reading} == set(docs[:3])  # the longest waiting first
+    go_on.set()
+    wait_for(lambda: knowledge.unread() is None)
+    assert len(reading) == 4 and {path.parent.name for path in reading} == set(docs)  # each read once
+    for doc in docs:
+        assert f"## The talk of {doc}" in (knowledge.documents_dir / doc / "text.md").read_text()
+    daemon.stop()  # the readers stop with the daemon
+    reader.join(10)
+    wait_for(lambda: not any(thread.name.startswith("reader-") for thread in threading.enumerate()))
+    assert not reader.is_alive()
 
 
 def test_the_daemon_reads_no_pdf_with_a_preset_docling_does_not_have(base, caplog):

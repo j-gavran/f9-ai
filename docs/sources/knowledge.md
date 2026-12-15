@@ -154,9 +154,11 @@ text, and a text or Markdown file of yours stays as it is.
 
 For the PDFs and images:
 
-- **Who reads them.** The daemon keeps a queue of those that wait, the longest waiting first, and hands them one at a
-  time to a runner that reaches the GPU pcs and has Docling, whoever's it is, as it does the embeddings: a runner
-  started before Docling came is not asked. The runner reads the PDF in the knowledge base's folder, shares its pages
+- **Who reads them.** The daemon keeps a queue of those that wait, the longest waiting first, and hands them to a
+  runner that reaches the GPU pcs and has Docling, whoever's it is, as it does the embeddings: a runner started
+  before Docling came is not asked. It hands out as many at once as the pcs of the model, each file to one reader
+  only, since one PDF at a time left the pcs idle between its pages and the next PDF's about half of the time. The
+  runner reads the PDF in the knowledge base's folder, shares its pages
   among the pcs that serve the model, one pc for every four pages at most, and renders each page as an image for
   the server of its pc, four at once; the pcs read their parts at once. It starts the model's server on a pc with
   room, as for any model, next to another small model if both fit; the server stops once idle. A blank page, white
