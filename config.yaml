@@ -657,7 +657,7 @@ daemon:
 # your machine.
 swarm:
   dir: /tmp/f9-ai-{user}/swarms      # a swarm of your own: local disk, not AFS, for its board, logs and tokens
-  skip_hosts: [pc11]         # pcs F9 AI leaves alone; pc11 is under maintenance (2026-12-16)
+  skip_hosts: []             # pcs F9 AI leaves alone
   knowledge_dir: /ceph/grid/home/atlas/jang/local_llm/knowledge_base  # the knowledge base: papers with their TeX,
                              # web pages and PDFs, sources only, with their summaries. Every user reads it; the daemon
                              # writes it, for the agents that add to it; its index is beside the board
