@@ -158,11 +158,13 @@ class Session:
 
 class BoardServer:
     """Answer the MCP requests of one Claude Code session with the board tools of its task, or the Admin's, or with
-    F9 AI's resources without a board, as `f9-ai mcp` serves them.
+    F9 AI's resources without a board, as `f9-ai mcp` serves them; with `parallel`, its tool calls at once, as
+    `f9-ai mcp` does for the agents of a client that share it, such as opencode's.
     """
 
-    def __init__(self, tools: ToolSet) -> None:
+    def __init__(self, tools: ToolSet, parallel: bool = False) -> None:
         self.tools = tools
+        self.parallel = parallel
         self.client_roots = False  # whether the client has roots to give
         self._roots: list[Path] | None = None  # as the client last gave them
         self._asked = 0
@@ -282,12 +284,14 @@ class BoardServer:
         return {"jsonrpc": "2.0", "id": request["id"], "result": result}
 
     def serve(self, stdin: TextIO, stdout: TextIO) -> None:
-        """Answer requests from `stdin` on `stdout` until stdin closes, in their order: a tool call in a thread of its
-        own, while this one hears the client's answers to what the call asks it, and its cancel.
+        """Answer requests from `stdin` on `stdout` until stdin closes, in their order, or a tool call while others
+        run with `parallel`: a tool call in a thread of its own, while this one hears the client's answers to what the
+        call asks it, and its cancel.
         """
         self._stdout = stdout
         threading.Thread(target=self._read, args=(stdin,), daemon=True, name="mcp-stdin").start()
-        while not (self._ended and self._running is None and not self._pending):
+        # The answers still due are sent before it ends: those of cancelled calls never are.
+        while not (self._ended and self._running is None and not self._pending and self._working <= self._cancelled):
             if self._running is None and self._pending:
                 self._take(self._pending.popleft())
                 continue
@@ -312,8 +316,8 @@ class BoardServer:
             self._events.put(("end", None))
 
     def _take(self, line: str) -> None:
-        """Answer `line` of the client, or keep it for after the tool call that runs: the client's answers to this
-        server's requests, and a cancel, are taken at once.
+        """Answer `line` of the client, or keep it for after the tool call that runs, unless `parallel`: the client's
+        answers to this server's requests, and a cancel, are taken at once.
         """
         if not line.strip():
             return
@@ -340,7 +344,8 @@ class BoardServer:
             self._pending.append(line)
             return
         if isinstance(message, dict) and message.get("method") == "tools/call" and "id" in message:
-            self._running = message["id"]
+            if not self.parallel:
+                self._running = message["id"]
             with self._changed:
                 self._working.add(message["id"])
             threading.Thread(target=self._work, args=(message,), daemon=True, name="mcp-call").start()

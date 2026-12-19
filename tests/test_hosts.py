@@ -1,4 +1,5 @@
 import getpass
+import http.server
 import json
 import os
 import socket
@@ -353,7 +354,10 @@ def test_supervisor_stops_the_server_after_it_is_idle(tmp_path):
         supervisor.kill()
     assert remote.read_state(settings, server) is None
     assert not _alive(server_pid)
-    assert "Stopped the server: idle for" in (tmp_path / "remote" / f"server-{port}.log").read_text()
+    log = (tmp_path / "remote" / f"server-{port}.log").read_text()
+    assert "Stopped the server: idle for" in log
+    remote_dir = tmp_path / "remote"
+    assert f"Runs in {remote_dir}, home {remote_dir}" in log  # never in a home on AFS, which once hung CUDA's start
 
 
 def test_a_server_without_an_idle_timeout_stays_up_until_it_is_stopped(tmp_path):
@@ -626,13 +630,97 @@ def test_a_request_without_thinking_goes_at_the_lowest_effort_of_the_model(monke
     monkeypatch.setattr(model_module, "model_info", lambda root: ("m", 1000))
     sent = []
     monkeypatch.setattr(model_module, "stream_reply", lambda *args, **kwargs: sent.append(args[-1]) or Reply())
-    client = model_module.ModelClient(SimpleNamespace(root="http://pc", model=model), 100, effort="high")
+    server = SimpleNamespace(
+        root="http://pc", model=model, slot_for=lambda slot: None, slot_served=lambda *tokens: None
+    )
+    client = model_module.ModelClient(server, 100, effort="high")
     client.chat([], [])
     client.chat([], [], think=False)  # such as an agent's notes, before it hands its work off
     assert sent == [
         {"chat_template_kwargs": {"reasoning_effort": "high"}},
         {"chat_template_kwargs": {"reasoning_effort": "off", "enable_thinking": False}},
     ]
+
+
+class Slots(http.server.ThreadingHTTPServer):
+    """A llama.cpp server's /slots, as it answers by default: no prompts, only what each slot does."""
+
+    daemon_threads = True
+
+    def __init__(self, slots: list[dict]) -> None:
+        super().__init__(("127.0.0.1", 0), SlotsHandler)
+        self.slots = slots
+
+
+class SlotsHandler(http.server.BaseHTTPRequestHandler):
+    server: Slots
+
+    def do_GET(self) -> None:
+        data = json.dumps(self.server.slots).encode()
+        self.send_response(200 if self.path == "/slots" else 404)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format, *args):  # noqa: A002  the signature of the base class
+        pass
+
+
+def test_a_server_tells_the_slot_a_conversation_asks_for_and_the_one_that_served_it(config_file, monkeypatch):
+    slots = [
+        {"id": 0, "n_ctx": 8192, "is_processing": False, "id_task": 7, "n_prompt_tokens": 1099},
+        {"id": 1, "n_ctx": 8192, "is_processing": False, "id_task": 9, "n_prompt_tokens": 1060},
+        {"id": 2, "n_ctx": 8192, "is_processing": True, "id_task": 11, "n_prompt_tokens": 1100},
+        {"id": 3, "n_ctx": 8192, "is_processing": False},  # it served nothing yet
+    ]
+    fake = Slots(slots)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    try:
+        server = load_config(config_file()).make_hosts()[0].servers["m"]
+        monkeypatch.setattr(hosts.Server, "root", property(lambda self: f"http://127.0.0.1:{fake.server_address[1]}"))
+        assert server.idle_slots() == {0: (7, 1099), 1: (9, 1060), 3: (-1, 0)}
+        assert server.slot_for(None) is None and server.slot_for((0, 7)) == 0
+        assert server.slot_for((0, 6)) is None  # it served another request since: that one's transcript is there
+        assert server.slot_for((2, 11)) is None  # busy: a request that asks for it would wait
+        assert server.slot_served(1000, 100) == (0, 7)  # it holds the 1000 tokens read and 99 of the 100 written
+        assert server.slot_served(1000, 60) == (1, 9)  # and this one those of a shorter answer
+        slots[1]["n_prompt_tokens"] = 1099
+        assert server.slot_served(1000, 100) == (1, 9)  # as near: the task that came last
+        assert server.slot_served(2000, 100) is None and server.slot_served(0, 0) is None  # none holds them
+        monkeypatch.setattr(hosts.Server, "root", property(lambda self: "http://127.0.0.1:1"))
+        assert server.idle_slots() == {} and server.slot_for((0, 7)) is None  # a server that does not answer: none
+    finally:
+        fake.shutdown()
+
+
+def test_the_model_client_asks_for_the_slot_that_caches_its_transcript_while_it_is_idle(config_file, monkeypatch):
+    server = load_config(config_file()).make_hosts()[0].servers["m"]
+    idle = {0: (7, 300), 1: (9, 1099)}
+    monkeypatch.setattr(hosts.Server, "idle_slots", lambda self: dict(idle))
+    monkeypatch.setattr(hosts.Server, "root", property(lambda self: "http://pc"))
+    monkeypatch.setattr(model_module, "model_info", lambda root: ("m", 8192))
+    sent = []
+
+    def reply(*args, **kwargs):
+        sent.append(args[-1])
+        return Reply(prompt_tokens=1000, completion_tokens=100)
+
+    monkeypatch.setattr(model_module, "stream_reply", reply)
+    client = model_module.ModelClient(server, 100)
+    client.chat([], [])
+    assert sent[-1] is None and client.slot == (1, 9)  # llama.cpp chose: slot 1 holds what it read and wrote
+    client.chat([], [])
+    assert sent[-1] == {"id_slot": 1}  # its next request asks for it
+    idle[1] = (12, 1099)  # another request was served there since
+    client.chat([], [])
+    assert sent[-1] is None and client.slot == (1, 12)  # it caches that one now: llama.cpp chooses
+    del idle[1]  # another request takes it
+    client.chat([], [])
+    assert sent[-1] is None and client.slot is None  # llama.cpp chooses rather than make it wait
+    client.slot = (0, 7)
+    client._go_on(load_config(config_file()).make_hosts()[1].servers["m"])
+    assert client.slot is None  # a slot of another pc's server is none of this one
 
 
 def test_tools_the_model_may_not_call_stay_in_the_request_with_tool_choice_none():

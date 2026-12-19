@@ -32,7 +32,8 @@ tools run here, on local files               binary and models read from /ceph
    [the endpoint](../start/without-a-board.md#vs-codes-own-chat-and-your-runners-endpoint).
 4. **Start.** On a pc whose GPU has room, `f9-ai` copies `remote.py` to `/tmp/f9-ai-$USER` and
    starts `remote.py supervise` in a detached `screen` session named after the port. The supervisor runs
-   llama-server and waits for it to load.
+   llama-server in that folder, with its home there too, so that CUDA's cache is on the pc: starts in a home on AFS
+   hung for up to 10 minutes. Then it waits for the server to load.
 5. **Connect.** An ssh tunnel from a free local port to the server's port on the pc stays open for later
    runs.
 6. **Work.** The agent loop streams the model's replies, runs the tools it calls and saves the transcript

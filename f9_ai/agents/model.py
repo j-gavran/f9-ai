@@ -109,6 +109,7 @@ class ModelClient:
         self._client: openai.OpenAI | None = None
         self.max_tokens = max_tokens
         self.effort = effort
+        self.slot: tuple[int, int] | None = None  # the slot of the server that caches its transcript, see slot_for
 
     def chat(
         self,
@@ -136,6 +137,7 @@ class ModelClient:
         """Send the requests to `server` from now on: on another pc, its context may be smaller, at a fallback."""
         if server is not self.server:
             self.server = server
+            self.slot = None
             self.model, self.n_ctx = model_info(server.root)
 
     def _stream(
@@ -154,10 +156,15 @@ class ModelClient:
             )
         # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
         kwargs = self.server.model.chat_template_kwargs(self.effort, think)
-        extra = {"chat_template_kwargs": kwargs} if kwargs else None
-        return stream_reply(
-            self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra, calls=calls
+        extra: dict[str, Any] = {"chat_template_kwargs": kwargs} if kwargs else {}
+        asked = self.server.slot_for(self.slot)
+        if asked is not None:
+            extra["id_slot"] = asked
+        reply = stream_reply(
+            self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra or None, calls=calls
         )
+        self.slot = self.server.slot_served(reply.prompt_tokens, reply.completion_tokens)
+        return reply
 
 
 def stream_reply(

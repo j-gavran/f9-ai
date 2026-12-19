@@ -47,7 +47,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `backend` | `local` | |
 | `family` | required | a review goes to an agent on a model of another family than the work's when one is free, else to any agent but the author |
 | `file` | required | the model file, as seen from the pcs |
-| `port` | required | the port of its server on each pc, bound to `127.0.0.1` |
+| `port` | required | the port of its server on each pc, bound to `127.0.0.1`; not `daemon.endpoint_port`, which a runner's endpoint holds on its pc |
 | `hosts` | required | the pcs that may serve it, best first |
 | `args` | required | the server command line after the binary, with `{model}` (the file), `{port}` and `{name}` filled in; the model's sampling (`--temp`, `--top-p`, `--top-k`, `--min-p`) goes here, and `--metrics`, with which the Compute page shows how fast the server works |
 | `kind` | `chat` | `chat`, a model for agents; `embedding`, the model of the board's [search by meaning](../swarm/members.md#the-board-by-meaning): the first of this kind embeds, on the GPU (`--embedding` in its args); `rerank`, the model that orders what a [search of the knowledge base](../sources/knowledge.md#finding) finds: the first of this kind (`--rerank` in its args); or `document`, a vision model that reads the pages of PDFs and images for [Docling](../sources/knowledge.md#markdown-with-docling). No agent runs on the last three |
@@ -324,7 +324,7 @@ own, on the machine that starts it. See [Running a swarm](../swarm/running.md#th
 | `forums` | empty | the folder of each subforum's copy of its repository and files, which every runner reaches at the same path; group f9 writes in it |
 | `subagents` | empty | the folder of the copies of your folders that agents with files work on without a board, `<user>/<id>/repo`, which every runner reaches; group f9 writes in it. Empty: no agent with files without a board. See [Without a board](without-a-board.md) |
 | `poll_seconds` | `20` | how long a runner's poll waits for work |
-| `endpoint_port` | `0`; `8095` in the shared config | the port of your runner's endpoint of F9 AI's models on 127.0.0.1, or the next free one when another user's runner has it; `0` for none. See [Without a board](without-a-board.md) |
+| `endpoint_port` | `0`; `8095` in the shared config | the port of your runner's endpoint of F9 AI's models on 127.0.0.1, or the next free one when another user's runner has it, never a model's; `0` for none. See [Without a board](without-a-board.md) |
 | `login_first` | `false`; `true` in the shared config | `f9-ai run` needs your login; on a local or CERN model also your runner, as its agent uses F9 AI's models through your runner's endpoint, in your fair share; `--host` still runs on that pc directly |
 | `backups` | empty | a private folder for a copy of the board each day, empty for none: it holds every token |
 | `keep_backups` | `14` | the copies kept |

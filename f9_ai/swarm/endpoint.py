@@ -189,10 +189,11 @@ def answer(
     path: str,
     request: dict[str, Any],
     root: str = "",
+    slot: int | None = None,
 ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
     """Yield the answer of `model` to `request` at `path`, made here: its status, its kind and its body as it comes.
-    A local model's from its server at `root`, which speaks both APIs; a CERN one's from the gateway on this user's
-    key, Anthropic's API translated to OpenAI's.
+    A local model's from its server at `root`, which speaks both APIs, on its `slot` if given; a CERN one's from the
+    gateway on this user's key, Anthropic's API translated to OpenAI's.
     """
     timeout = httpx.Timeout(READ_SECONDS, connect=30.0)
     asked, think = asked_effort(path, request)
@@ -207,6 +208,8 @@ def answer(
             body.update({"chat_template_kwargs": kwargs} if kwargs else {})
         if path in OPENAI and body.get("stream"):  # its last event says what it used, for F9 AI's books
             body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
+        if slot is not None:
+            body["id_slot"] = slot
         with httpx.Client(timeout=timeout) as http, http.stream("POST", f"{root}{path}", json=body) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
         return
@@ -361,6 +364,7 @@ class Conversation:
     until: float = 0.0  # when its place frees, by time.monotonic(), once none of its requests is answered
     looks: float = math.inf  # when it looks next for a slot free on another pc
     lock: threading.Lock = field(default_factory=threading.Lock)  # its requests choose its server one at a time
+    slot: tuple[str, int, int] | None = None  # the pc, the slot of its server that caches it and its task there
 
 
 class Places:
@@ -461,6 +465,29 @@ class Places:
             conversation.held = True
             conversation.looks = time.monotonic() + MOVE_SECONDS  # placed anew: it may take turns there
             return conversation.server
+
+    def slot(self, key: str, server: Server) -> int | None:
+        """Return the slot of `server` that the next request of conversation `key` asks for, the one that caches its
+        transcript while it is idle; None for llama.cpp to choose, see Server.slot_for.
+        """
+        with self.lock:
+            conversation = self.conversations.get(key)
+            last = conversation.slot if conversation is not None else None
+        if last is None or last[0] != server.host.name:
+            return None
+        return server.slot_for((last[1], last[2]))
+
+    def served(self, key: str, server: Server, usage: dict[str, int]) -> None:
+        """Keep the slot of `server` that served the request of conversation `key` that just ended, which `usage`, the
+        tokens it used, tells, see Server.slot_served.
+        """
+        with self.lock:
+            conversation = self.conversations.get(key)
+        if conversation is None:
+            return
+        read = sum(usage.get(name, 0) for name in ("input_tokens", "cache_read_input_tokens"))
+        found = server.slot_served(read + usage.get("cache_creation_input_tokens", 0), usage.get("output_tokens", 0))
+        conversation.slot = None if found is None else (server.host.name, *found)
 
     def move(self, model: LocalModel, hosts: list[Host], conversation: Conversation, server: Server) -> Server:
         """Return the server `conversation` goes on: `server`, or one with a free slot on another pc when the other
@@ -624,7 +651,8 @@ class Endpoint(ThreadingHTTPServer):
 
 def open_endpoint(config: Config, leases: Leases | None = None) -> Endpoint | None:
     """Open your endpoint on the configured port, or on one of the next ones when another user's runner on this
-    machine has it, and write its port and key in your private folder; None when the config has none.
+    machine has it, but none of a model's, and write its port and key in your private folder; None when the config
+    has none.
     """
     port = config.daemon.endpoint_port
     if not port:
@@ -634,7 +662,10 @@ def open_endpoint(config: Config, leases: Leases | None = None) -> Endpoint | No
         key = str(json.loads(path.read_text())["key"])
     except (OSError, ValueError, KeyError):
         key = secrets.token_urlsafe(32)
+    servers = {model.port for model in config.local_models()}  # a server of F9 AI's may need it on this pc
     for tried in range(port, port + TRIES):
+        if tried in servers:
+            continue
         try:
             endpoint = Endpoint(config, key, tried, leases)
         except OSError:
@@ -761,16 +792,18 @@ class EndpointHandler(BaseHTTPRequestHandler):
         lease = None if path == COUNT else self.server.take(model.name)
         started, meter, status = time.monotonic(), Metered(), 0
         key, tools = conversation_key(model, request), bool(request.get("tools"))
+        kept = tools and path != COUNT  # a conversation's turn, on the slot that caches its transcript
         try:
-            with (
-                places.place(model, found, key, tools, host) as server,
-                answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks),
-            ):
-                if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
-                    body = b"".join(chunks)
-                    self.write(status, "application/json", [too_long(body) or body])
-                    return
-                self.write(status, kind, meter.watch(chunks, kind))
+            with places.place(model, found, key, tools, host) as server:
+                slot = places.slot(key, server) if kept else None
+                with answer(self.server.config, model, path, request, server.root, slot) as (status, kind, chunks):
+                    if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
+                        body = b"".join(chunks)
+                        self.write(status, "application/json", [too_long(body) or body])
+                        return
+                    self.write(status, kind, meter.watch(chunks, kind))
+                if kept and status == 200:
+                    places.served(key, server, meter.usage())
         finally:
             self.server.give_back(lease)
         if status == 200 and path != COUNT:
