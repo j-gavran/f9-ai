@@ -1,8 +1,8 @@
 """`f9-ai benchmark`: measure chat models of the GPU pcs one after another, and print a table of what each did.
 
-Each model runs on a pc whose GPU is free, which F9 AI keeps off meanwhile: the benchmark reserves it. Its server
-starts as F9 AI starts it, with the args of its config, but on a port of its own, where no run comes, and it stops
-once measured.
+Each model runs on a pc whose GPU is free, and no one else holds. Its server starts as F9 AI starts it, with the args
+of its config, but on a port of its own, where no run comes, and it stops once measured. F9 AI starts a server only
+where the GPU has room for it, so none of its own starts next to the one measured.
 """
 
 import argparse
@@ -13,20 +13,19 @@ from typing import Any
 
 import httpx
 import openai
+import yaml
 
 from f9_ai.agents.model import ModelClient
 from f9_ai.cli.chat import LOG_IN
 from f9_ai.compute.benchmark import TASK_TOKENS, Bench, Result, table
 from f9_ai.compute.hosts import PROBE_EVERY, STARTABLE, Host, HostState, HostUnavailable, LocalModel, Server, probe_all
-from f9_ai.config import Config
+from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger
 from f9_ai.swarm.allocations import taken_out, why_out
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.resources import user_client
 
 PORT = 8199  # of the benchmark's servers on the pcs: no model of the config has it, so that no run comes to them
-RESERVE_MINUTES = 60  # F9 AI keeps off the pc of a model this long at most, until its benchmark ends
-FULL_MINUTES = 180  # with the full-context check
 REQUEST_TIMEOUT = 4 * 3600.0  # seconds: a whole context of a million tokens takes long to read
 
 
@@ -35,13 +34,16 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     benchmark = commands.add_parser(
         "benchmark",
         parents=[common],
+        add_help=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         help="measure chat models of the GPU pcs one after another: speeds, GPU memory, tool calls",
     )
+    benchmark.add_argument("-h", "--help", action=ModelsHelp, help="show this help, with the models, and exit")
     benchmark.add_argument("models", nargs="+", metavar="MODEL", help="a chat model of the GPU pcs, by its name")
     benchmark.add_argument(
         "--pc",
-        help="run every model on this pc, once F9 AI's servers there stopped (default: for each model, the first of "
-        "its pcs whose GPU is free)",
+        help="run every model on this pc, waiting up to the startup timeout for its GPU to be free (default: for each "
+        "model, the first of its pcs whose GPU is free)",
     )
     benchmark.add_argument(
         "--full-context",
@@ -49,6 +51,31 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="also fill about 90%% of each model's context and check that it finds three codes hidden there: up to an "
         "hour a model",
     )
+
+
+class ModelsHelp(argparse.Action):
+    """`--help` of `f9-ai benchmark`: its usage, then the models it measures, the chat models of the GPU pcs in the
+    config that `--config` names, if it comes first, else in the default one.
+    """
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        kwargs["default"] = argparse.SUPPRESS
+        super().__init__(option_strings, argparse.SUPPRESS, nargs=0, **kwargs)
+
+    def __call__(
+        self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option: str | None = None
+    ) -> None:
+        path = config_path(getattr(namespace, "config", None))
+        try:
+            names = []
+            for model in load_config(path).local_models():
+                if model.kind == "chat":
+                    names.append(model.name)
+            parser.epilog = f"models of {path}:\n  " + "\n  ".join(names)
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            parser.epilog = f"bad config {path}: {e}"
+        parser.print_help()
+        parser.exit()
 
 
 def main(args: argparse.Namespace, config: Config) -> int:
@@ -61,7 +88,7 @@ def main(args: argparse.Namespace, config: Config) -> int:
         raise ValueError(f"Host '{args.pc}' is not in the config.")
     client = user_client(config)
     if client is None and config.daemon.login_first:
-        raise ValueError(f"{LOG_IN} The benchmark reserves the pcs it uses.")
+        raise ValueError(LOG_IN)
     me = str(client.get("/api/user")["user"]) if client is not None else ""
     results: list[Result] = []
     try:
@@ -101,7 +128,7 @@ def measure(
     me: str,
     result: Result,
 ) -> None:
-    """Measure `model` into `result` on its pc, reserved meanwhile unless you hold it already, and stop its server."""
+    """Measure `model` into `result` on a pc whose GPU is free, and stop its server."""
     out: dict[str, Any] = client.get("/api/out") if client is not None else {}
     host = pick(hosts, model, args.pc, out, me)
     result.pc = host.name
@@ -109,7 +136,6 @@ def measure(
     measured.port = PORT
     bench_host = Host(host.config, [measured], config.ssh_options, config.state_dir)
     server = bench_host.servers[model.name]
-    held = reserve(client, host.name, out, FULL_MINUTES if args.full_context else RESERVE_MINUTES)
     try:
         server.stop()  # one of yours left on the port, by a benchmark that was killed
         before = free_gpu(bench_host, measured)
@@ -128,8 +154,6 @@ def measure(
             server.stop()
         except HostUnavailable as e:
             logger.warning(f"{model.name} may still run on {host.name}: {e}")
-        if held is not None and client is not None:
-            release(client, held)
 
 
 def pick(hosts: list[Host], model: LocalModel, pc: str | None, out: dict[str, Any], me: str) -> Host:
@@ -164,28 +188,9 @@ def open_to(out: dict[str, Any], pc: str, model: str, me: str) -> bool:
     return not taken_out(out.get("out") or {}, pc, model)
 
 
-def reserve(client: HubClient | None, pc: str, out: dict[str, Any], minutes: int) -> str | None:
-    """Reserve pc `pc` for `minutes`, which stops F9 AI's servers there and keeps F9 AI off it, and return the id of the
-    reservation; None without a login, or when you hold the pc already: that reservation stays as it is.
-    """
-    if client is None or (out.get("reserved") or {}).get(pc):
-        return None
-    found = client.post("/api/reservations", {"pc": pc, "minutes": minutes})
-    logger.info(f"Reserved {pc} for the benchmark, for {minutes} minutes at most")
-    return str(found["reservation"]["id"])
-
-
-def release(client: HubClient, ident: str) -> None:
-    """Release reservation `ident`: the pc is F9 AI's again."""
-    try:
-        client.post("/api/reservations/release", {"id": ident})
-    except HubError as e:
-        logger.warning(f"The benchmark's reservation stays until it ends: {e}")
-
-
 def free_gpu(host: Host, model: LocalModel) -> HostState:
-    """Return the state of `host` once its GPU is free for `model`, as F9 AI's servers there stop for the reservation;
-    raise HostUnavailable when it is not within the startup timeout, or when the pc does not answer.
+    """Return the state of `host` once its GPU is free for `model`, as the servers there stop when idle; raise
+    HostUnavailable when it is not within the startup timeout, or when the pc does not answer.
     """
     max_used = host.settings.max_gpu_used_mib
     deadline = time.monotonic() + host.settings.startup_timeout

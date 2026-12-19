@@ -69,7 +69,7 @@ A new llama.cpp can change how a chat template, or the tool calls in it, is read
 measure every model with it: copy `config.yaml`, set `server.binary` in the copy to the new build, and run
 [`f9-ai benchmark --config COPY MODEL ...`](../start/commands.md#f9-ai-benchmark) with the models you use. Each must
 say `ok` for its tool calls and take less GPU memory than its `vram_mib`, and should be as fast as with the build in
-use. The benchmark reserves each pc it uses, so that no server of F9 AI runs next to the one it measures.
+use. The benchmark runs each model where the GPU is free, so that no server of F9 AI runs next to the one it measures.
 
 Then put it in place with a rename: `cp` onto the binary of a running server fails with "Text file busy", and a
 rename leaves that server its binary. The build before is not kept: to go back, build its release again.

@@ -50,8 +50,10 @@ class Server:
         self.seen: list[str] = []
         self.lock = threading.Lock()
         self.limits: list[int | None] = []
+        self.thinking: list[bool] = []  # of each request
 
     def __call__(self, messages: list[dict], tools: list[dict], think: bool, max_tokens: int | None) -> Reply:
+        self.thinking.append(think)
         if tools:
             if messages[-1]["role"] == "tool":
                 return Reply(content=f"The file says: {messages[-1]['content']}")
@@ -120,6 +122,7 @@ def test_speeds_come_from_the_timings_of_the_server_and_each_step_keeps_the_most
     result = run.result
     assert server.limits[0] == 1  # the server counted the tokens of samples of the files first
     assert abs(len(server.seen[4]) // 3 - 30000) < 100  # so the long context has the tokens it should
+    assert all(server.thinking)  # every request thinks, the tool check's too, as agents' requests do
     assert result.context == 100000
     assert result.tools == "ok"
     assert result.short == result.long == 100.0  # 400 tokens in 4 s
@@ -214,7 +217,7 @@ def free(capacity: int = 1, used: int = 100) -> HostState:
 
 
 class Daemon:
-    """The F9 AI daemon as the benchmark asks it: who you are, the pcs out now, and reservations."""
+    """The F9 AI daemon as the benchmark asks it: who you are and the pcs out now; it keeps what it was sent."""
 
     def __init__(self, out: dict[str, Any] | None = None) -> None:
         self.out = out or {}
@@ -284,7 +287,7 @@ def started(config, monkeypatch):
     return done
 
 
-def test_each_model_is_measured_on_a_reserved_pc_on_a_port_of_its_own_then_stopped_and_the_pc_released(
+def test_each_model_is_measured_on_a_free_pc_on_a_port_of_its_own_then_stopped_and_no_pc_is_reserved(
     config, started, monkeypatch
 ):
     daemon = Daemon()
@@ -292,16 +295,11 @@ def test_each_model_is_measured_on_a_reserved_pc_on_a_port_of_its_own_then_stopp
     result = Result("m")
     cli.measure(config, config.make_hosts(), config.model("m"), args(), daemon, "jang", result)
     assert started == [("stop", "a", cli.PORT), ("start", "a", cli.PORT), ("stop", "a", cli.PORT)]
-    assert daemon.posts == [
-        ("/api/reservations", {"pc": "a", "minutes": cli.RESERVE_MINUTES}),
-        ("/api/reservations/release", {"id": "r1"}),
-    ]
+    assert daemon.posts == []  # F9 AI's servers elsewhere on the pcs go on as they were
     assert result.pc == "a" and result.slots == 2 and result.two is not None and not result.error
 
 
-def test_a_failed_benchmark_stops_its_server_and_releases_the_pc_and_one_you_hold_stays_yours(
-    config, started, monkeypatch
-):
+def test_a_failed_benchmark_stops_its_server(config, started, monkeypatch):
     def broken(server, *args, **kwargs):
         raise HostUnavailable("m stopped on a: out of memory")
 
@@ -310,11 +308,7 @@ def test_a_failed_benchmark_stops_its_server_and_releases_the_pc_and_one_you_hol
     with pytest.raises(HostUnavailable):
         cli.measure(config, config.make_hosts(), config.model("m"), args(), daemon, "jang", Result("m"))
     assert started[-1] == ("stop", "a", cli.PORT)
-    assert daemon.posts[-1] == ("/api/reservations/release", {"id": "r1"})
-    held = Daemon({"out": {"a": ["*"]}, "reserved": {"a": {"user": "jang", "until": 0}}})
-    with pytest.raises(HostUnavailable):
-        cli.measure(config, config.make_hosts(), config.model("m"), args(), held, "jang", Result("m"))
-    assert held.posts == []  # your own reservation of the pc stays as it is
+    assert daemon.posts == []
 
 
 def test_the_command_prints_the_table_and_fails_when_a_model_failed(config_file, started, monkeypatch, capsys):
@@ -326,14 +320,26 @@ def test_the_command_prints_the_table_and_fails_when_a_model_failed(config_file,
     assert out.splitlines()[1].split()[:2] == ["m", "a"]
 
     def failing(*arguments, **kwargs):
-        raise HubError("the daemon refused the reservation")
+        raise HubError("the daemon did not answer")
 
     monkeypatch.setattr(cli, "measure", failing)
     assert f9_main(["benchmark", "m", "--config", path]) == 1
-    assert "m: the daemon refused the reservation" in capsys.readouterr().out
+    assert "m: the daemon did not answer" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         f9_main(["benchmark", "m", "--pc", "z", "--config", path])
     assert "Host 'z' is not in the config" in capsys.readouterr().err
+
+
+def test_the_help_lists_the_chat_models_of_the_gpu_pcs_in_the_config_it_names(config_file, capsys):
+    path = str(config_file())
+    with pytest.raises(SystemExit) as stop:
+        f9_main(["benchmark", "--config", path, "--help"])
+    assert stop.value.code == 0
+    out = capsys.readouterr().out
+    assert out.split(f"models of {path}:\n")[1].split() == ["m", "small"]  # not the config's Claude model
+    with pytest.raises(SystemExit):
+        f9_main(["benchmark", "--config", "/no/such/config.yaml", "-h"])
+    assert "bad config /no/such/config.yaml" in capsys.readouterr().out
 
 
 def args(**changes: Any) -> argparse.Namespace:

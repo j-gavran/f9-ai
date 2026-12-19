@@ -3,7 +3,9 @@ requests at once, the GPU memory it takes, whether its tool calls work and, on r
 full context holds.
 
 `f9-ai benchmark` starts the server; `Bench` sends it the same requests for every model and keeps what it measured in
-a `Result`. Speeds come from llama.cpp's timings when the server gives them, else from the clock.
+a `Result`. Speeds come from llama.cpp's timings when the server gives them, else from the clock. Every request thinks
+at the model's default effort, as agents' requests do: a template may put the effort first in the prompt, where a
+change would have the server read a whole conversation again.
 """
 
 import json
@@ -107,11 +109,11 @@ def source_text(chars: int, hide: bool = False) -> str:
 
 
 def timed_chat(
-    client: ChatModel, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, max_tokens: int
+    client: ChatModel, messages: list[dict[str, Any]], tools: list[dict[str, Any]], max_tokens: int
 ) -> tuple[Reply, float]:
     """Send `messages` to `client` and return its reply with the seconds it took."""
     start = time.monotonic()
-    reply = client.chat(messages, tools, think, max_tokens)
+    reply = client.chat(messages, tools, max_tokens=max_tokens)
     return reply, time.monotonic() - start
 
 
@@ -192,21 +194,17 @@ class Bench:
         return timed
 
     def ask(
-        self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]] | None = None,
-        think: bool = True,
-        max_tokens: int = TASK_TOKENS,
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None, max_tokens: int = TASK_TOKENS
     ) -> tuple[Reply, float]:
         """Send `messages` to the model and return its reply with the seconds it took."""
-        return self.counted(timed_chat(self.client, messages, tools or [], think, max_tokens))
+        return self.counted(timed_chat(self.client, messages, tools or [], max_tokens))
 
     def check_tools(self) -> str:
         """Return "ok" when the model calls a tool as asked and answers from what it returned, else what went wrong."""
         messages: list[dict[str, Any]] = [
             {"role": "user", "content": "What does the file notes.txt say? Read it with the read_file tool."}
         ]
-        reply, _ = self.ask(messages, [READ_FILE], think=False, max_tokens=ANSWER_TOKENS)
+        reply, _ = self.ask(messages, [READ_FILE], ANSWER_TOKENS)
         if not reply.tool_calls:
             return "no tool call"
         call = reply.tool_calls[0]
@@ -226,7 +224,7 @@ class Bench:
             }
         )
         messages.append({"role": "tool", "tool_call_id": call.id, "content": NOTES})
-        answer, _ = self.ask(messages, [READ_FILE], think=False, max_tokens=ANSWER_TOKENS)
+        answer, _ = self.ask(messages, [READ_FILE], ANSWER_TOKENS)
         return "ok" if "Thursday" in answer.content else "did not answer from the result"
 
     def speed(self, tokens: int) -> tuple[float | None, float | None]:
@@ -253,7 +251,7 @@ class Bench:
             futures = []
             for task in TASKS[:2]:
                 messages = [{"role": "user", "content": f"{INTRO}{files}\n\n{task}"}]
-                futures.append(pool.submit(timed_chat, self.connect(), messages, [], True, TASK_TOKENS))
+                futures.append(pool.submit(timed_chat, self.connect(), messages, [], TASK_TOKENS))
             replies = []
             for future in futures:
                 replies.append(self.counted(future.result()))
@@ -272,8 +270,6 @@ class Bench:
         self.chars_per_token = self.chars_of(source_text(int(tokens * self.chars_per_token)))
         files = source_text(int(tokens * self.chars_per_token), hide=True)
         messages: list[dict[str, Any]] = [{"role": "user", "content": f"{INTRO}{files}\n\n{QUESTION}"}]
-        # Thinking, as the task after it: a template may put the effort of thinking first in the prompt, and a change
-        # there would have the server read the whole context again.
         answer, _ = self.ask(messages, max_tokens=ANSWER_TOKENS)
         found = 0
         for _, code in HIDDEN:
@@ -298,7 +294,7 @@ class Bench:
         for index in range(count):
             pieces.append(files[index * step : index * step + SAMPLE_CHARS])
         sample = "".join(pieces)
-        reply, _ = self.ask([{"role": "user", "content": sample}], think=False, max_tokens=1)
+        reply, _ = self.ask([{"role": "user", "content": sample}], max_tokens=1)
         return len(sample) / reply.prompt_tokens if reply.prompt_tokens else self.chars_per_token
 
 
