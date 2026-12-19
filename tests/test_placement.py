@@ -332,6 +332,33 @@ def test_the_endpoints_conversations_spread_over_the_slots_and_hold_them_while_t
     assert held() == ["a"] and not places.conversations["broken"].held  # no place on a server that failed
 
 
+def test_an_endpoints_conversation_asks_for_the_slot_that_caches_it_while_it_is_idle(placement, monkeypatch):
+    config = placement[0]
+    idle = {0: (7, 300), 1: (9, 1099)}
+    monkeypatch.setattr(hosts.Server, "idle_slots", lambda self: dict(idle))
+    places, model = endpoint.Places(config), config.models["m"]
+    used = {"input_tokens": 900, "cache_read_input_tokens": 100, "output_tokens": 100}
+
+    def turn(key: str) -> tuple[str, int | None]:
+        with places.place(model, {}, key, True) as server:
+            asked = places.slot(key, server)
+            places.served(key, server, used)
+            return server.host.name, asked
+
+    assert turn("main") == ("a", None)  # its first request: llama.cpp chooses, and its usage tells the slot
+    assert turn("main") == ("a", 1)  # the slot that holds the 1000 tokens it read and 99 of the 100 it wrote
+    idle[1] = (12, 1099)  # another request was served there since
+    assert turn("main") == ("a", None)  # it caches that one now: llama.cpp chooses
+    assert places.conversations["main"].slot == ("a", 1, 12)  # it served this one, say
+    del idle[1]  # another request takes it
+    assert turn("main") == ("a", None)  # llama.cpp chooses rather than make it wait
+    assert places.conversations["main"].slot is None  # no slot holds what it used
+    idle[1] = (14, 1099)
+    turn("main")
+    places.conversations["main"].slot = ("b", 1, 14)  # a slot of another pc's server is none of this one
+    assert turn("main") == ("a", None)
+
+
 def test_an_endpoints_conversation_looks_for_a_free_slot_a_minute_after_it_is_placed(placement, monkeypatch):
     config = placement[0]
     now = [1000.0]

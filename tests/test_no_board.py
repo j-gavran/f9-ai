@@ -90,6 +90,7 @@ class Upstream(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), UpstreamHandler)
         self.seen: list[tuple[str, dict[str, Any]]] = []
         self.plain = False  # a stream with a call of a tool, else a plain answer
+        self.slots: list[dict[str, Any]] | None = None  # what its /slots says, as llama.cpp's: none, as the gateway
 
     @property
     def root(self) -> str:
@@ -98,6 +99,15 @@ class Upstream(ThreadingHTTPServer):
 
 class UpstreamHandler(BaseHTTPRequestHandler):
     server: Upstream
+
+    def do_GET(self) -> None:
+        found = self.server.slots if self.path == "/slots" else None
+        data = json.dumps(found).encode()
+        self.send_response(404 if found is None else 200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -395,17 +405,47 @@ def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
         endpoint.shutdown()
 
 
+def test_the_endpoint_asks_for_the_slot_that_caches_a_conversation_while_it_is_idle(config, upstream, monkeypatch):
+    server = config.make_hosts()[0].servers["m"]
+    monkeypatch.setattr(hosts.Server, "root", property(lambda self: upstream.root))
+    monkeypatch.setattr(hosts.Server, "ensure", lambda self, state=None, abort=None, start=True: None)
+    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, join=False: server)
+    upstream.slots = [  # slot 0 holds the 1000 tokens of its answer read and all but the last of the 100 written
+        {"id": 0, "n_ctx": 8192, "is_processing": False, "id_task": 3, "n_prompt_tokens": 1099},
+        {"id": 1, "n_ctx": 8192, "is_processing": False, "id_task": 2, "n_prompt_tokens": 50},
+    ]
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{endpoint.server_address[1]}/v1/messages"
+    turn = {
+        "model": "m", "max_tokens": 50, "stream": True, "messages": [{"role": "user", "content": "Read a."}],
+        "tools": [{"name": "read", "input_schema": {"type": "object"}}],
+    }  # fmt: skip
+    try:
+        for request in (turn, turn, {**turn, "tools": []}):  # two turns, then one without tools, as for a title
+            assert httpx.post(url, json=request, headers={"x-api-key": "secret"}).status_code == 200
+        upstream.slots[0]["id_task"] = 5  # another request was served there since
+        for request in (turn, turn):  # llama.cpp chooses, then slot 0 again, which served it
+            assert httpx.post(url, json=request, headers={"x-api-key": "secret"}).status_code == 200
+        upstream.slots[0]["is_processing"] = True  # another request takes it meanwhile
+        assert httpx.post(url, json=turn, headers={"x-api-key": "secret"}).status_code == 200
+    finally:
+        endpoint.shutdown()
+    assert [body.get("id_slot") for path, body in upstream.seen] == [None, 0, None, None, 0, None]
+
+
 def test_your_runner_opens_the_endpoint_on_a_free_port_and_keeps_its_key(config):
     first = open_endpoint(config)
     assert first is not None and first.server_address[1] == 18095
     try:
+        config.models["small"].port = 18096  # a server of F9 AI's may need it on this pc
         second = open_endpoint(config)  # another user's runner on the machine has the port
-        assert second is not None and second.server_address[1] == 18096
+        assert second is not None and second.server_address[1] == 18097
         second.server_close()
         path = endpoint_module.endpoint_file(config)
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         found = endpoint_of(config)
-        assert found is not None and found["port"] == 18096 and found["key"] == first.key  # the key stays yours
+        assert found is not None and found["port"] == 18097 and found["key"] == first.key  # the key stays yours
         path.write_text(json.dumps({**found, "pid": 999999999}))
         assert endpoint_of(config) is None  # a runner that is gone serves none
     finally:
@@ -1954,6 +1994,61 @@ def test_the_mcp_server_speaks_a_revision_it_knows_and_never_answers_a_call_canc
     sent = [json.loads(line) for line in out.getvalue().splitlines()]
     assert sent[0]["result"]["protocolVersion"] == "2025-11-25"  # before servers asked their clients no more
     assert [message.get("id") for message in sent] == [1, "f9-ai-roots-1"]  # a cancelled call is never answered
+
+
+@pytest.mark.parametrize(("parallel", "order"), [(False, [1, 2, 3]), (True, [1, 3, 2])])
+def test_tool_calls_wait_for_each_other_unless_parallel_and_all_are_answered_before_the_server_ends(parallel, order):
+    release = threading.Event()
+
+    class Tools:
+        upfront: tuple[str, ...] = ()
+
+        def schemas(self) -> list[dict[str, Any]]:
+            return []
+
+        def call(self, name: str, arguments: str) -> str:
+            if name == "slow":
+                release.wait(10)
+            return name
+
+        def instructions(self) -> str:
+            return ""
+
+    server = BoardServer(Tools(), parallel=parallel)
+    reader, writer = os.pipe()
+    out = io.StringIO()
+    serving = threading.Thread(target=server.serve, args=(os.fdopen(reader), out), daemon=True)
+    serving.start()
+    for message in [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "slow", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "quick", "arguments": {}}},
+    ]:
+        os.write(writer, (json.dumps(message) + "\n").encode())
+    os.close(writer)  # the client is done sending while the slow call runs
+    deadline = time.monotonic() + 0.5
+    while '"id": 3' not in out.getvalue() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ('"id": 3' in out.getvalue()) == parallel  # the quick call waits for the slow one, unless parallel
+    assert serving.is_alive()  # the slow call's answer is still due
+    release.set()
+    serving.join(5)
+    assert not serving.is_alive()
+    assert [json.loads(line)["id"] for line in out.getvalue().splitlines()] == order
+
+
+def test_f9_ai_mcp_answers_its_tool_calls_in_parallel(config_file, monkeypatch):
+    path = str(config_file())
+    served: list[bool] = []
+
+    class Served(BoardServer):
+        def serve(self, reader: Any, writer: Any) -> None:
+            served.append(self.parallel)
+
+    monkeypatch.setattr(cli, "atlas_tools", lambda config: None)
+    monkeypatch.setattr(cli, "BoardServer", Served)
+    assert cli.main(["mcp", "--config", path]) == 0
+    assert served == [True]  # the agents of opencode that share it search while one waits for a hire
 
 
 def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_names_alone(

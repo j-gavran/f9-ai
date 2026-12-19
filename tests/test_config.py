@@ -224,6 +224,7 @@ def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itsel
         ({"models": models(m={"args": "--jinja"})}, "args and hosts must be lists"),
         ({"models": models(m={"hosts": ["a", "z"]})}, "names z, which is not in hosts"),
         ({"models": models(small={"port": 8080})}, "both use port 8080 on b"),
+        ({"daemon": {"endpoint_port": 8081}}, "models.small uses port 8081, daemon.endpoint_port"),
         ({"models": models(m={"family": ""})}, "models.m.family must be set"),
         ({"models": models(m={"kind": "vision"})}, "kind 'vision'"),
         ({"models": models(m={"backend": "cloud"})}, "backend 'cloud'"),

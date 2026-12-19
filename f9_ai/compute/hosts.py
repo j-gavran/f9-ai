@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
+import httpx
+
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.compute import remote
 from f9_ai.compute.speeds import since_start
@@ -29,6 +31,7 @@ CONTROL_DIR = "/tmp/f9-ai-ssh-{user}"  # noqa: S108
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
 YIELD_IDLE = 120.0  # seconds idle before a server stops on another model's only pc, when its own model has others
 MOVE_SECONDS = 60.0  # how often a run, or a conversation of your endpoint, that takes turns looks for a free slot
+SLOTS_SECONDS = 2.0  # a look at the slots of a server, before and after a request
 KINDS = ("chat", "embedding", "rerank", "document")
 
 # Ranks of a host for one model, best first.
@@ -722,6 +725,51 @@ class Server:
     def root(self) -> str:
         """Return the local URL of the server, through the tunnel."""
         return self.tunnel.root
+
+    def slot_for(self, last: tuple[int, int] | None) -> int | None:
+        """Return the slot that a conversation's next request asks for by id_slot: that of its `last` request, as
+        `slot_served` told it, while it is idle and served no other request since, as it caches the conversation's
+        transcript then. Left to choose, llama.cpp moves a conversation to another idle slot whenever its prompt
+        matches its own less than by --slot-prompt-similarity, as after a long tool result, and reads it all again
+        there. None when the slot is busy, as a request that asks for it would wait, or served another, or the server
+        does not say: llama.cpp chooses then.
+        """
+        if last is None:
+            return None
+        slot, task = last
+        found = self.idle_slots().get(slot)
+        return slot if found is not None and found[0] == task else None
+
+    def slot_served(self, prompt_tokens: int, completion_tokens: int) -> tuple[int, int] | None:
+        """Return the slot that served the request that just ended, and its task there, by the request's usage: the
+        idle slot that holds the `prompt_tokens` it read and up to the `completion_tokens` it wrote, nearest to all of
+        them, as llama.cpp keeps them but the last; of the task that came last if two are as near. None when none
+        holds them, or the server does not say.
+        """
+        if prompt_tokens <= 0:
+            return None
+        written = prompt_tokens + completion_tokens
+        served, best = None, (written + 1, 0)
+        for slot, (task, tokens) in self.idle_slots().items():
+            if prompt_tokens <= tokens <= written and (written - tokens, -task) < best:
+                served, best = (slot, task), (written - tokens, -task)
+        return served
+
+    def idle_slots(self) -> dict[int, tuple[int, int]]:
+        """Return the slots that no request is processing, each with the id of the last task it served, which llama.cpp
+        numbers in the order their requests come, and the tokens it holds: -1 and 0 for none. Empty when the server
+        does not say.
+        """
+        try:
+            found = httpx.get(f"{self.root}/slots", timeout=SLOTS_SECONDS).json()
+        except (httpx.HTTPError, ValueError):
+            return {}
+        idle = {}
+        for slot in found if isinstance(found, list) else []:
+            if isinstance(slot, dict) and isinstance(slot.get("id"), int) and not slot.get("is_processing"):
+                task, tokens = slot.get("id_task"), slot.get("n_prompt_tokens")
+                idle[slot["id"]] = (task if isinstance(task, int) else -1, tokens if isinstance(tokens, int) else 0)
+        return idle
 
     def start(self) -> None:
         """Launch the supervised server in a detached screen session on the host."""

@@ -316,6 +316,12 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         raise ValueError(f"docling.model names {docling.model}, which is not a local model of kind document.")
     if docling.enabled and not docling.preset:
         raise ValueError("docling.preset names none of Docling's presets, which says how docling.model is asked.")
+    daemon = _build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon")
+    for name, model in models.items():
+        if isinstance(model, LocalModel) and daemon.endpoint_port and model.port == daemon.endpoint_port:
+            raise ValueError(
+                f"models.{name} uses port {model.port}, daemon.endpoint_port: a runner's endpoint holds it on its pc."
+            )
     return Config(
         hosts=hosts,
         models=models,
@@ -328,7 +334,7 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         crew=crew,
         files=found,
         state_dir=state_dir,
-        daemon=_build(DaemonConfig, _mapping(data.get("daemon"), "daemon"), "daemon"),
+        daemon=daemon,
         atlas=_build(AtlasConfig, _mapping(data.get("atlas"), "atlas"), "atlas"),
         indico=_build(IndicoConfig, _mapping(data.get("indico"), "indico"), "indico"),
         gitlab=_build(GitLabConfig, _mapping(data.get("gitlab"), "gitlab"), "gitlab"),

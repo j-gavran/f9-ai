@@ -132,7 +132,16 @@ share of the drafts accepted depends on what the model writes.
   being read again. With `--slot-prompt-similarity 0.9`, as Inkling's and Muse Glimmer's servers have it, a switch
   between two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share a long
   start kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm
-  with more agents than slots read a third of its prompts again. On a pc whose owner needs its RAM, the caches can be
+  with more agents than slots read a third of its prompts again.
+- Each agent, and each conversation of your runner's endpoint, asks llama.cpp for the slot that caches its transcript
+  (`id_slot`): the slot that served its last request, while that slot is idle and has served no other request since.
+  Left to choose, llama.cpp moves a conversation alone on a server of two slots to the other slot whenever the new
+  part of its prompt is more than a tenth of it, as after a long tool result, and reads it all again there: replayed
+  on Muse-Glimmer-1.5-30B, such a conversation read 80% more than it had to. A lower `--slot-prompt-similarity`
+  would keep it on its slot, but then two conversations took each other's slots through their common start, and
+  read 4 to 6 times as much. When its slot is busy, or has served another request since, a request asks for none:
+  it would wait for that slot, or swap transcripts with the other conversation at every turn. llama.cpp chooses
+  then, and the conversation keeps the slot it chose. On a pc whose owner needs its RAM, the caches can be
   off (`server.cache_ram_mib: 0` in its entry of `hosts`): a server there takes about 16 GB less, and reads a transcript
   again when its slot served another agent.
 - Qwen4-35B-A3B's servers keep its engram in RAM, 10.7 GiB, read whole from ceph at the start (`--load-mode none

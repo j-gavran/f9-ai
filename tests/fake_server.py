@@ -21,6 +21,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    print(f"Runs in {os.getcwd()}, home {os.environ.get('HOME')}", flush=True)
     time.sleep(float(sys.argv[2]))  # the "model loading" time
     context = int(sys.argv[sys.argv.index("-c") + 1]) if "-c" in sys.argv else 0
     if context > int(os.environ.get("FAKE_MAX_CONTEXT", context)):

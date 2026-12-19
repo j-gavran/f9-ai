@@ -155,9 +155,10 @@ it failed for want of a login or a tunnel:
 - **The daemon.** It opens its tunnel to the daemon at its first call, and again when the tunnel broke. A call waits
   for a daemon that restarts as long as it waits for its answer, a minute. When ssh opens no tunnel, as with an
   expired Kerberos ticket, its tools say to run `kinit && aklog`, and it reconnects at the next call.
-- **A cancelled call.** Each tool call runs in a thread of its own. When Claude Code cancels one, such as when you
-  press Esc while `agent_status` waits, its answer is never sent, and the next call is answered at once: a late
-  answer made Claude Code drop the connection.
+- **Calls at once.** Each tool call runs in a thread of its own, while the next ones run too: the agents of an
+  assistant that share one `f9-ai mcp`, as opencode's do, search while another waits in `agent_status`. When Claude
+  Code cancels a call, such as when you press Esc while `agent_status` waits, its answer is never sent: a late answer
+  made Claude Code drop the connection.
 - **What only you can do.** When agents wait as no runner runs their model, and yours does not run either,
   `hire_agent`, `agent_status` and `models` say so, with how to start it: `f9-ai runner start`, after
   `kinit && aklog` when your ticket expired. Claude Code tells you.

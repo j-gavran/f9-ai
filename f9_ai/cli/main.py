@@ -502,7 +502,7 @@ def main(argv: list[str] | None = None) -> int:
         tools.indico = indico_tools(config.indico, config.cern.private())  # your own Indico API token
         tools.gitlab = gitlab_tools(config.gitlab, config.cern.private())  # your own GitLab token, read only
         tools.cds = cds_tools(config.cds, config.cern)  # the ticket of your own CERN account
-        server = BoardServer(tools)
+        server = BoardServer(tools, parallel=True)  # its tools hold no order: a search need not wait for a hire
         tools.roots = server.roots  # VS Code's workspace folders, for the agents' default folder
         tools.asker = lambda: client_name(server.client_name)  # what starts the agents, for the front page
         tools.cancelled = server.cancelled  # a wait for agents ends once its call is cancelled

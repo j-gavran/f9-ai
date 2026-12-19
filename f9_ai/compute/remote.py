@@ -474,7 +474,8 @@ def supervise(settings: dict[str, Any]) -> int:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
 
-    env = {**os.environ, **server["env"]}
+    # It runs in the folder of this pc, with its home there too: CUDA's cache in a home on AFS once hung its start.
+    env = {**os.environ, "HOME": str(directory), **server["env"]}
     contexts = [(int(context), int(vram)) for context, vram in server.get("contexts") or []]
     if contexts:
         gpus = gpu_state(settings["programs"])[0]
@@ -492,7 +493,7 @@ def supervise(settings: dict[str, Any]) -> int:
         with log.open("ab") as output:
             # A new session lets the whole server process group be stopped at once.
             process = subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env,
+                command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env, cwd=directory,
                 start_new_session=True,
             )  # fmt: skip
         state = {"pid": os.getpid(), "server_pid": process.pid}
