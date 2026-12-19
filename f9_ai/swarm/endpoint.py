@@ -161,9 +161,18 @@ def asked_effort(path: str, request: dict[str, Any]) -> tuple[str, bool]:
     return ("", False) if effort == "none" else (effort, True)
 
 
+def efforts_of(model: Model) -> list[str]:
+    """Return the efforts a request may ask `model` for: a CERN model's, a local one's that has a default, else none,
+    as one without a default thinks as its chat template likes.
+    """
+    if isinstance(model, CernModel) or (isinstance(model, LocalModel) and model.effort is not None):
+        return model.efforts
+    return []
+
+
 def effort_of(model: LocalModel | CernModel, asked: str) -> str | None:
     """Return the effort `model` answers a request asked at `asked` at: the nearest of its own, else its default."""
-    levels = model.efforts if isinstance(model, CernModel) or model.effort is not None else []
+    levels = efforts_of(model)
     return nearest_effort(levels, asked) if asked and levels else model.effort
 
 

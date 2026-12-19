@@ -200,6 +200,7 @@ f9-ai endpoint --vscode      # or written into VS Code's settings here, when VS 
 - **Claude Code** on a model of F9 AI: `f9-ai chat`.
 - **Another assistant of OpenAI's API**, such as Continue or Cline: base URL `http://127.0.0.1:8095/v1`, any key,
   and a model of `f9-ai endpoint`.
+- **opencode**: `f9-ai endpoint --opencode`, see [below](#opencode).
 
 A request names a model. A local one starts on a free GPU when it is not up, as for `f9-ai run`, and its server
 answers through the ssh tunnel: llama.cpp speaks both APIs. A CERN one goes to the gateway through the eduVPN
@@ -208,3 +209,50 @@ Claude Code's own small one, gets the first of `agent.models`. The endpoint leas
 the pool, and takes it on a server that runs, or starts one where the GPU is free; an idle server stops by itself.
 It asks the pool where each request to a CERN model runs: on your own key, or on a pledge whose runner answers it,
 through the daemon. `daemon.endpoint_port` sets the port, `0` none.
+
+## opencode
+
+[opencode](https://opencode.ai), an open-source coding agent in the terminal, runs on F9 AI's models too, with F9
+AI's tools. Run this on the machine where opencode and your runner run:
+
+```bash
+f9-ai endpoint --opencode
+```
+
+It needs opencode 2, started once, which makes its config folder, `~/.config/opencode`: the command asks opencode
+where it is. In its `opencode.jsonc` there, or its `opencode.json`, it puts two entries in place of earlier ones of
+F9 AI's, and keeps the rest:
+
+- **The provider `f9`**: F9 AI's local and CERN models through your runner's endpoint, as `f9/Qwen4-35B-A3B` and so
+  on. Each has the tokens of one request on a free GPU, and opencode compacts a session before it fills them. A
+  model's efforts are its variants, such as `f9/Qwen4-35B-A3B#low`, and `#none` turns thinking off where the model
+  can. A model without a default effort has no variants: it thinks as its chat template decides.
+- **The MCP server `f9-ai`**: F9 AI's tools, its knowledge base, ATLAS Search, Indico, GitLab and agents.
+
+opencode reads the file again by itself. Pick a model with `/models`, or make one the default in the file:
+`"model": "f9/Qwen4-35B-A3B"`. The file is plain JSON afterwards: when it had comments, the file as it was stays
+beside it, as `opencode.jsonc.bak`. Run the command again when your runner's port changes, or F9 AI's models do.
+It changes nothing for opencode 1, whose config has another shape: update it to opencode 2 first.
+
+**Subagents.** An opencode subagent runs on a model of F9 AI when its file names it. This one,
+`~/.config/opencode/agents/reviewer.md`, reviews on a CERN model and changes nothing:
+
+```markdown
+---
+description: Reviews the current changes for bugs, reading only
+mode: subagent
+model: f9/cern-glm-5.3-flash#high
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+---
+List the bugs of the current changes, most severe first, with file and line.
+```
+
+Ask opencode's agent to use the reviewer subagent. opencode runs a subagent's tools in your folder, and only its
+model runs on F9 AI, each request in a slot of your fair share: subagents that work at once take a slot each.
+F9 AI's own `hire_agent` instead runs a whole agent on F9 AI, on a copy of the folder, Claude from the pledges too.

@@ -6,7 +6,9 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -21,7 +23,15 @@ from f9_ai.config import Config, Model
 from f9_ai.log import logger
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import give_back
-from f9_ai.swarm.endpoint import AGENT, chat_models, default_model, endpoint_env, endpoint_of, window
+from f9_ai.swarm.endpoint import (
+    AGENT,
+    chat_models,
+    default_model,
+    efforts_of,
+    endpoint_env,
+    endpoint_of,
+    window,
+)
 from f9_ai.swarm.resources import fetch_patch, start_subagent, user_client
 from f9_ai.swarm.runner import claude_login
 
@@ -64,6 +74,12 @@ LAPTOP = {
     "Linux": "~/.config/Code/User/",
 }  # fmt: skip: where VS Code keeps chatLanguageModels.json on the machine it runs on
 DEFAULT_TOKENS = 32_768  # of a model whose args set no context
+OPENCODE = "f9"  # the provider of F9 AI's models in opencode's config: they are f9/MODEL there
+OPENCODE_BIN = Path.home() / ".opencode" / "bin" / "opencode"  # where opencode's installer puts it, on PATH or not
+OPENCODE_FILES = ("opencode.jsonc", "opencode.json")  # its config in its folder, the first when neither is there
+# Versions of opencode 1, as opencode's installer tells them, in what --version prints, such as opencode v2.6.4.
+OPENCODE_1 = re.compile(r"(?<![\d.])(1\.|0\.[1-9]|0\.0\.[1-9])")
+THINKING_OFF = ("off", "none")  # the lowest effort of a model when it thinks not at all at it
 
 
 def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
@@ -111,6 +127,11 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="give VS Code's chat connected to this machine F9 AI's tools: their server in Copilot's "
         f"mcp-config.json at PATH (default: {COPILOT_MCP})",
+    )
+    endpoint.add_argument(
+        "--opencode",
+        action="store_true",
+        help="add F9 AI's models and tools to the config of opencode 2 here, ~/.config/opencode/opencode.jsonc",
     )
 
 
@@ -394,8 +415,137 @@ def write_vscode(target: Path, provider: dict[str, Any]) -> Path:
     return path
 
 
+def opencode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
+    """Return F9 AI's models as a provider of opencode's config: your runner's endpoint `found`, with OpenAI's API,
+    each model with the tokens of one request on a free GPU, and the efforts the endpoint takes of it as its variants.
+    """
+    models = {}
+    for model in chat_models(config):
+        tokens = window(model, largest=True) or DEFAULT_TOKENS
+        where = "local" if isinstance(model, LocalModel) else "CERN"
+        reasoning: dict[str, Any] = {"supported": True}
+        entry: dict[str, Any] = {
+            "name": f"{model.name} (F9, {where})",
+            "capabilities": {"tools": True, "input": ["text"], "output": ["text"], "reasoning": reasoning},
+            "limit": {"context": tokens, "output": min(REPLY_TOKENS, tokens // 4)},
+        }
+        efforts = efforts_of(model)
+        if efforts and efforts[0] in THINKING_OFF:
+            # The endpoint's word for thinking off, at this lowest effort. opencode builds no such variant from
+            # the efforts for an OpenAI-compatible provider, so it is its own.
+            entry["variants"] = [{"id": "none", "settings": {"reasoningEffort": "none"}}]
+            efforts = efforts[1:]
+        if efforts:
+            reasoning["effort"] = efforts
+        models[model.name] = entry
+    return {
+        "name": "F9 AI",
+        "package": "@opencode/ai/providers/openai-compatible",
+        "settings": {"baseURL": f"http://127.0.0.1:{found['port']}/v1", "apiKey": ANY_KEY},
+        # As F9 AI's own agents send them: a turn's reasoning goes back with it, and max_tokens, which every
+        # server reads and the endpoint caps for a CERN model.
+        "compatibility": {"reasoningField": "reasoning_content", "maxTokensField": "max_tokens"},
+        "models": models,
+    }
+
+
+def opencode_says(binary: str, *args: str) -> str:
+    """Return what opencode at `binary` prints for `args`, raising when it fails."""
+    done = subprocess.run([binary, *args], capture_output=True, text=True, timeout=60)
+    if done.returncode != 0:
+        raise ValueError(f"`opencode {' '.join(args)}` failed: {(done.stderr or done.stdout).strip()[-300:]}")
+    return done.stdout.strip()
+
+
+def opencode_folder() -> Path:
+    """Return the folder of opencode's config, as opencode says, raising unless opencode 2 runs here and has it."""
+    found = shutil.which("opencode") or (str(OPENCODE_BIN) if OPENCODE_BIN.is_file() else None)
+    if found is None:
+        raise ValueError("opencode does not run here: install it, as https://opencode.ai says, then run this again.")
+    version = opencode_says(found, "--version")
+    if OPENCODE_1.search(version):
+        raise ValueError(
+            f"This opencode, {version}, is opencode 1, whose config has another shape: update it to opencode 2, as "
+            "https://opencode.ai/docs/migrate-v1 says, then run this again."
+        )
+    folder = Path(opencode_says(found, "debug", "paths", "config"))
+    if not folder.is_absolute() or not folder.is_dir():
+        raise ValueError(f"opencode has no config folder {folder} yet: start opencode once, then run this again.")
+    return folder
+
+
+def uncommented(text: str) -> str:
+    """Return JSONC `text` as JSON: without its comments and trailing commas, its strings as they are."""
+    out: list[str] = []
+    comma = -1  # where in `out` the last comma is, while only space and comments follow it
+    at = 0
+    while at < len(text):
+        char = text[at]
+        if char == '"':
+            end = at + 1
+            while end < len(text) and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[at : end + 1])
+            comma = -1
+            at = end + 1
+        elif text.startswith("//", at):
+            end = text.find("\n", at)
+            at = len(text) if end < 0 else end
+        elif text.startswith("/*", at):
+            end = text.find("*/", at + 2)
+            at = len(text) if end < 0 else end + 2
+        else:
+            if char in "}]" and comma >= 0:
+                out[comma] = ""
+            if char == ",":
+                comma = len(out)
+            elif not char.isspace():
+                comma = -1
+            out.append(char)
+            at += 1
+    return "".join(out)
+
+
+def write_opencode(provider: dict[str, Any]) -> tuple[Path, Path | None]:
+    """Put `provider` and F9 AI's tools in opencode's config, in place of earlier ones of F9 AI's, the rest kept;
+    return the file, and a copy of it as it was when it held what JSON has not, such as comments.
+    """
+    folder = opencode_folder()
+    path = folder / OPENCODE_FILES[0]
+    for name in OPENCODE_FILES:
+        if (folder / name).is_symlink() or (folder / name).exists():
+            path = folder / name
+            break
+    if path.is_symlink() and not path.exists():
+        raise ValueError(f"{path} links to {os.readlink(path)}, which is not there: fix it, then run this again.")
+    text = path.read_text() if path.exists() else ""
+    plain = uncommented(text)
+    try:
+        data: Any = json.loads(plain) if plain.strip() else {"$schema": "https://opencode.ai/config.json"}
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is no JSON object, as opencode reads it: fix it, then run this again.")
+    providers = data.setdefault("providers", {})
+    mcp = data.setdefault("mcp", {})
+    servers = mcp.setdefault("servers", {}) if isinstance(mcp, dict) else None
+    if not isinstance(providers, dict) or not isinstance(servers, dict):
+        raise ValueError(f"{path} has providers or mcp.servers that are no objects: fix them, then run this again.")
+    providers[OPENCODE] = provider
+    server = mcp_server()
+    servers["f9-ai"] = {"type": "local", "command": [server["command"], *server["args"]]}
+    kept = None
+    if plain != text:  # comments or trailing commas, which the file loses as plain JSON
+        kept = path.with_name(f"{path.name}.bak")
+        shutil.copy(path, kept)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as file:
+        file.write(json.dumps(data, indent=2) + "\n")
+    return path, kept
+
+
 def endpoint(args: argparse.Namespace, config: Config) -> int:
-    """Print your runner's endpoint and its models, and give them to VS Code's own chat."""
+    """Print your runner's endpoint and its models, and give them to VS Code's own chat or to opencode."""
     found = endpoint_of(config)
     if found is None:
         sys.stdout.write("Your runner does not run here, or serves no endpoint: start it with `f9-ai runner start`.\n")
@@ -418,9 +568,18 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
             f"{provider['models'][0]['name']}. A reload of VS Code shows them, if it does not yet.\n"
         )
         return 0
+    first = default_model(config)
+    if args.opencode:
+        path, kept = write_opencode(opencode_provider(config, found))
+        sys.stdout.write(
+            f"F9 AI's models and tools are in opencode's config now, {path}: in opencode, pick a model with /models, "
+            f"such as {OPENCODE}/{first.name if first else 'MODEL'}, or name one in an agent's file. F9 AI's tools "
+            "come from its MCP server f9-ai. Run this again when your runner's port changes.\n"
+            + (f"The file is plain JSON now: as it was, with its comments, it is in {kept}.\n" if kept else "")
+        )
+        return 0
     url = f"http://127.0.0.1:{found['port']}"
     names = [model.name for model in chat_models(config)]
-    first = default_model(config)
     key = str(found["key"])
     sys.stdout.write(
         f"Your endpoint: {url}, on this machine, for you alone: F9 AI's models\n"
@@ -443,6 +602,7 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
         "Claude Code on a model of F9 AI, with its tools: f9-ai chat.\n"
         f"Another assistant of OpenAI's API, such as Continue or Cline: base URL {url}/v1, any key, and a model\n"
         f"above; a request for another model gets {first.name if first else 'none'}.\n"
+        "opencode 2 here, with F9 AI's tools: f9-ai endpoint --opencode adds them to its config.\n"
         + (f"Your key, for a program of another user: {key}\n" if args.show_key else "")
     )
     return 0

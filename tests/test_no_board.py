@@ -1410,6 +1410,119 @@ def test_the_endpoint_command_gives_the_swarms_models_to_vs_codes_own_chat(confi
     )
 
 
+def fake_opencode(script: Path, version: str, folder: Path) -> None:
+    """Write an opencode at `script` that says it is `version` and keeps its config in `folder`."""
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo {version}; else echo {folder}; fi\n')
+    script.chmod(0o755)
+
+
+def test_the_endpoint_command_adds_the_models_and_tools_to_opencode_2_alone(config_file, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CERN_API_KEY", "cern-key")
+    models = {
+        **BASE["models"],
+        "m": {**BASE["models"]["m"], "efforts": ["off", "low", "high"], "effort": "high"},  # thinks not at all at off
+        "glm": {**GLM, "efforts": ["low", "max"]},
+    }
+    cern = {"url": "http://127.0.0.1:9/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
+    path = config_file(models=models, cern=cern, daemon={"endpoint_port": 18095}, agent={"models": ["m"]})
+    found = endpoint_module.endpoint_file(load_config(path))
+    found.parent.mkdir(parents=True, exist_ok=True)
+    found.write_text(json.dumps({"port": 18095, "key": "the-key", "pid": os.getpid()}))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))  # never the machine's own opencode, nor its config
+    installed = tmp_path / "home" / ".opencode" / "bin" / "opencode"  # where its installer puts it, off PATH
+    monkeypatch.setattr(chat_module, "OPENCODE_BIN", installed)
+    folder = tmp_path / "home" / ".config" / "opencode"
+    args = ["endpoint", "--config", str(path), "--opencode"]
+    assert cli.main(args) == 1 and "opencode does not run here" in capsys.readouterr().err
+    for old in ("1.0.150", "opencode v1.0.150", "0.15.8"):  # bare, or as opencode 2 says its own
+        fake_opencode(installed, old, folder)
+        assert cli.main(args) == 1 and f"opencode, {old}, is opencode 1" in capsys.readouterr().err
+    for new in ("2.6.4", "opencode v2.10.1", "0.0.0-beta-17236", "opencode v12.0.0"):
+        assert not chat_module.OPENCODE_1.search(new)
+    fake_opencode(tmp_path / "bin" / "opencode", "opencode v2.6.4", folder)  # on PATH, found first
+    assert cli.main(args) == 1 and "start opencode once" in capsys.readouterr().err
+    assert not (tmp_path / "home" / ".config").exists()  # nothing written
+    folder.mkdir(parents=True)
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert "in opencode's config now" in out and "such as f9/m" in out and "plain JSON" not in out
+    written = folder / "opencode.jsonc"
+    assert stat.S_IMODE(written.stat().st_mode) == 0o600 and "the-key" not in written.read_text()
+    data = json.loads(written.read_text())
+    assert data["$schema"] == "https://opencode.ai/config.json"
+    provider = data["providers"]["f9"]
+    assert provider["package"] == "@opencode/ai/providers/openai-compatible"
+    assert provider["settings"] == {"baseURL": "http://127.0.0.1:18095/v1", "apiKey": "f9"}  # any key: it knows you
+    assert provider["compatibility"] == {"reasoningField": "reasoning_content", "maxTokensField": "max_tokens"}
+    assert list(provider["models"]) == ["m", "small", "glm"]  # its local and CERN models, never Claude
+    m = provider["models"]["m"]
+    assert m["name"] == "m (F9, local)" and m["capabilities"]["tools"] is True
+    assert m["capabilities"]["reasoning"] == {"supported": True, "effort": ["low", "high"]}
+    assert m["variants"] == [{"id": "none", "settings": {"reasoningEffort": "none"}}]  # thinking off
+    small = provider["models"]["small"]
+    assert small["capabilities"]["reasoning"] == {"supported": True} and "variants" not in small  # no default
+    glm = provider["models"]["glm"]
+    assert glm["capabilities"]["reasoning"] == {"supported": True, "effort": ["low", "max"]} and "variants" not in glm
+    assert (glm["name"], glm["limit"]) == ("glm (F9, CERN)", {"context": 8192, "output": 2048})
+    server = data["mcp"]["servers"]["f9-ai"]
+    assert server["type"] == "local" and server["command"][-1] == "mcp"  # f9-ai mcp
+
+
+def test_the_endpoint_command_keeps_the_rest_of_opencodes_config(config, tmp_path, monkeypatch, capsys):
+    found = endpoint_module.endpoint_file(config)
+    found.parent.mkdir(parents=True, exist_ok=True)
+    found.write_text(json.dumps({"port": 18095, "key": "the-key", "pid": os.getpid()}))
+    folder = tmp_path / "opencode"
+    folder.mkdir()
+    fake_opencode(tmp_path / "bin" / "opencode", "2.6.4", folder)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(chat_module, "OPENCODE_BIN", tmp_path / "none")
+    args = ["endpoint", "--config", str(tmp_path / "config.yaml"), "--opencode"]
+    dotfiles = tmp_path / "dotfiles" / "opencode.jsonc"  # elsewhere, linked in, as a dotfile manager does
+    dotfiles.parent.mkdir()
+    own = (
+        '{\r\n  "$schema": "https://opencode.ai/config.json", // its schema\r\n  "model": "acme/coder",\r\n'
+        '  /* a "provider", of mine */\r\n'
+        '  "providers": {"acme": {"settings": {"baseURL": "http://a.example/v1",},}, "f9": {"old": 1},},\r\n'
+        '  "mcp": {"playwright": {"type": "local", "command": ["npx", "@playwright/mcp"]}},\r\n}\r\n'
+    )
+    dotfiles.write_text(own)
+    (folder / "opencode.jsonc").symlink_to(dotfiles)
+    assert cli.main(args) == 0
+    assert f"with its comments, it is in {folder / 'opencode.jsonc.bak'}" in capsys.readouterr().out
+    assert (folder / "opencode.jsonc").is_symlink() and (folder / "opencode.jsonc.bak").read_bytes() == own.encode()
+    data = json.loads(dotfiles.read_text())  # written through the link
+    assert data["model"] == "acme/coder"
+    assert data["providers"]["acme"] == {"settings": {"baseURL": "http://a.example/v1"}}  # its trailing commas gone
+    assert data["providers"]["f9"]["settings"]["baseURL"] == "http://127.0.0.1:18095/v1"  # the old one replaced
+    assert data["mcp"]["playwright"]["command"] == ["npx", "@playwright/mcp"]  # opencode 1's shape, kept beside
+    assert list(data["mcp"]["servers"]) == ["f9-ai"]
+    before = dotfiles.read_text()
+    assert cli.main(args) == 0 and "plain JSON" not in capsys.readouterr().out  # it is: nothing to keep this time
+    assert dotfiles.read_text() == before and (folder / "opencode.jsonc.bak").read_bytes() == own.encode()
+    (folder / "opencode.jsonc").unlink()
+    (folder / "opencode.json").write_text('{"model": "acme/coder"}')  # its config in opencode.json: kept there
+    assert cli.main(args) == 0 and not (folder / "opencode.jsonc").exists()
+    assert json.loads((folder / "opencode.json").read_text())["providers"]["f9"]["name"] == "F9 AI"
+    (folder / "opencode.json").unlink()
+    (folder / "opencode.jsonc").symlink_to(tmp_path / "gone.jsonc")
+    assert cli.main(args) == 1 and "which is not there" in capsys.readouterr().err
+    assert not (tmp_path / "gone.jsonc").exists()  # nothing made at the end of a broken link
+    (folder / "opencode.jsonc").unlink()
+    for broken in ("[]", '{"model": ', '{"providers": []}', '{"mcp": {"servers": 1}}'):
+        (folder / "opencode.jsonc").write_text(broken)
+        assert cli.main(args) == 1 and "fix" in capsys.readouterr().err
+        assert (folder / "opencode.jsonc").read_text() == broken  # left as it was
+
+
+def test_jsonc_loses_its_comments_and_trailing_commas_but_no_string():
+    text = '{"a": "//no comment", "b": "x\\"/*y*/", /* c */ "d": [1, 2,], // e\n "f": {"g": ",}",},}'
+    found = {"a": "//no comment", "b": 'x"/*y*/', "d": [1, 2], "f": {"g": ",}"}}
+    assert json.loads(chat_module.uncommented(text)) == found
+    assert chat_module.uncommented('{"a": 1}') == '{"a": 1}'  # JSON as it is
+
+
 def test_the_daemon_leases_slots_and_runs_your_subagents_through_its_api(swarm, runner, monkeypatch, tmp_path):  # noqa: F811
     daemon, config, url = swarm
     monkeypatch.setattr(daemon, "capacity", lambda model: 2)  # two slots of m on the pcs: the tests reach none
