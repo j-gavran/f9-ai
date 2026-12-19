@@ -229,23 +229,25 @@ class CernClient:
         tools: list[dict[str, Any]],
         think: bool = True,
         max_tokens: int | None = None,
+        calls: bool = True,
     ) -> Reply:
-        """Send `messages` and return the assembled reply, without thinking if not `think`, and with `max_tokens`
-        output tokens at most instead of the client's. A dropped connection, a busy gateway or a rate limit is
-        tried again for a few minutes, then reported: the gateway unreachable, or its model failing.
+        """Send `messages` and return the assembled reply, without thinking if not `think`, with `max_tokens`
+        output tokens at most instead of the client's, and, without `calls`, with `tools` the model may not call. A
+        dropped connection, a busy gateway or a rate limit is tried again for a few minutes, then reported: the
+        gateway unreachable, or its model failing.
         """
         extra = self.spec.extra_body(self.effort, think) or None
         limit = min(max_tokens or self.max_tokens, self.max_tokens)
         for attempt, wait in enumerate(RETRY_SECONDS, 1):
             try:
-                return stream_reply(self._client, self.model, messages, tools, limit, extra)
+                return stream_reply(self._client, self.model, messages, tools, limit, extra, calls=calls)
             except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
                 logger.info(
                     f"The gateway did not answer ({type(e).__name__}), retry {attempt}/{len(RETRY_SECONDS)} in {wait} s"
                 )
                 time.sleep(wait)
         try:
-            return stream_reply(self._client, self.model, messages, tools, limit, extra)
+            return stream_reply(self._client, self.model, messages, tools, limit, extra, calls=calls)
         except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
             raise self._failed(e) from e
 

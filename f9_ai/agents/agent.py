@@ -19,6 +19,7 @@ from f9_ai.log import logger
 KEEP_RECENT = 6  # trailing messages that eliding leaves alone
 MAX_NUDGES = 2  # follow-ups when a reply is cut off or empty
 MAX_OVERRUNS = 3  # replies cut off in their reasoning before the run must report
+THINKING_OVERRUNS = 1  # of those, how many are followed by a turn that thinks still, told to think less
 MAX_REFUSALS = 2  # tool calls refused while the final report is due, before it is asked for without tools
 WRAP_UP = 5  # turns left when the model is told to wrap up
 CHARS_PER_TOKEN = 3  # a cautious guess at the tokens of the messages since the last turn
@@ -56,7 +57,7 @@ FACTS: the paths, names, line numbers, commands, outputs and numbers you found a
 CHANGED: every file you created or modified, and what you changed in it.
 NEXT: what is left to do, in order.
 
-Be specific and complete: what you leave out is lost."""
+Be specific and complete: what you leave out is lost. Write the notes as your reply: you cannot call tools now."""
 RESUME = """Your notes from the earlier part of this task. The tool output behind them was discarded to free your \
 context, so these notes are all you have of it.
 
@@ -82,6 +83,11 @@ def overflowed(error: openai.APIError) -> bool:
     before or while it streams, or vLLM's.
     """
     return "context" in str(error).lower()
+
+
+def overran(reply: Reply) -> bool:
+    """Return whether `reply` was cut off in its reasoning: its whole output budget went to thinking."""
+    return reply.finish_reason == "length" and not reply.content.strip() and not reply.tool_calls
 
 
 @dataclass
@@ -306,14 +312,17 @@ class Agent:
                         break
                     continue
                 cut_off = reply.finish_reason == "length"
-                if cut_off and not reply.content.strip():
-                    # The reasoning took the whole output budget: drop it, and go on without thinking for a turn.
+                if overran(reply):
+                    # The reasoning took the whole output budget: drop it, and go on, told to think less. The next
+                    # turn thinks still, since one without would have the server read the whole transcript again,
+                    # where a chat template puts the effort first in the prompt; after more overruns, it does not.
                     self.run.messages[-1].pop("reasoning_content", None)
                     overruns += 1
                     if overruns < MAX_OVERRUNS:
-                        logger.info(f"Cut off in its reasoning ({overruns}/{MAX_OVERRUNS}), going on without thinking")
+                        think = overruns <= THINKING_OVERRUNS
+                        going = "told to think less" if think else "without thinking"
+                        logger.info(f"Cut off in its reasoning ({overruns}/{MAX_OVERRUNS}), going on {going}")
                         self._tell(OVERRUN)
-                        think = False
                         continue
                     logger.info("Cut off in its reasoning too often, asking for a final report")
                     self._tell(STOP_REPORT)
@@ -366,19 +375,28 @@ class Agent:
     def _hand_off(self, left: int) -> bool:
         """Free the context: the model writes handoff notes, which replace what followed the task. Return False when
         the run may not compact anymore, and must report.
+
+        The notes are asked for as a turn is, with the run's tools, though it may call none, and with thinking, so
+        that the server reads only the request: a chat template may put the tools and the effort first in the
+        prompt. When none come, as when the thinking took the whole output budget, they are asked for once more
+        without tools or thinking, which the server reads whole.
         """
         if self.run.compactions >= self.max_compactions or left <= 1:
             return False
         request = {"role": "user", "content": NOTES}
         try:
-            reply = self.model.chat([*self.run.messages, request], [], think=False, max_tokens=NOTES_TOKENS)
+            reply = self.model.chat([*self.run.messages, request], self.tools.schemas(), calls=False)
+            self._count(reply)
+            if not reply.content.strip():
+                logger.info("No notes came, asking for them once more without thinking")
+                reply = self.model.chat([*self.run.messages, request], [], think=False, max_tokens=NOTES_TOKENS)
+                self._count(reply)
         except openai.APIError as e:
             if not overflowed(e):
                 raise
             logger.info("Too full to write notes, shortened the old tool outputs instead")
             elide(self.run.messages, keep_recent=2)
             return True
-        self._count(reply)
         notes = reply.content.strip()
         if not notes:
             logger.info("The model wrote no notes, shortened the old tool outputs instead")
@@ -396,7 +414,8 @@ class Agent:
         return True
 
     def _conclude(self) -> Reply:
-        """Ask for the final report, without thinking, so that the whole output budget goes to it.
+        """Ask for the final report, thinking as the run's turns do, so that the server reads only what is new; when
+        the thinking takes the whole output budget, once more without, so that the budget goes to the report.
 
         The tools stay offered, since a model asked without them may write a call out as text, where the server
         parses none. A call is refused rather than run, and the report asked for again, unless it is the tool that
@@ -404,8 +423,15 @@ class Agent:
         still calls other tools gets its run written out as plain text, with no calls to imitate, and no tools.
         """
         handed = False
+        think = True
         for _ in range(MAX_REFUSALS):
-            reply = self._ask(self.tools.schemas(), think=False)
+            reply = self._ask(self.tools.schemas(), think)
+            if think and overran(reply):
+                logger.info("Cut off in its reasoning, asking for the report once more without thinking")
+                self.run.messages[-1].pop("reasoning_content", None)
+                self._tell(STOP_REPORT)
+                think = False
+                reply = self._ask(self.tools.schemas(), think)
             if not reply.tool_calls:
                 if self._handing() is None or handed:
                     return reply
@@ -419,7 +445,9 @@ class Agent:
         text = f"{self.run.messages[1]['content']}\n\n{WORK}\n\n{plain(self.run.messages[2:])}\n\n{REPORT_NOW}"
         return self._ask([], think=False, sent=[self.run.messages[0], {"role": "user", "content": text}])
 
-    def _chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, own: bool) -> Reply:
+    def _chat(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, own: bool, calls: bool
+    ) -> Reply:
         """Return the model's reply to `messages`. A request that the context of its server cannot hold goes again:
         with the old tool outputs shortened, when the messages are the run's own (`own`) and have some, since
         several large outputs in one turn can overflow it before the notes are due; else after a wait, since on a
@@ -430,7 +458,7 @@ class Agent:
         while True:
             attempt += 1
             try:
-                return self.model.chat(messages, tools, think=think)
+                return self.model.chat(messages, tools, think=think, calls=calls)
             except openai.APIError as e:
                 if not overflowed(e):
                     raise
@@ -461,25 +489,40 @@ class Agent:
         return next((name for name in names if self.tools.finishes(name)), None)
 
     def _close(self) -> Reply:
-        """The report is in, which ends the task: ask for one closing reply, without tools, and no more."""
+        """The report is in, which ends the task: ask for one closing reply, and no more. It comes as a turn does,
+        with the run's tools, though it may call none, and with thinking, so that the server reads only what is new.
+        """
         self.written = None
         logger.info("The report is in, asking for the closing reply")
-        return self._ask([], think=False)
+        return self._ask(self.tools.schemas(), calls=False)
 
-    def _ask(self, tools: list[dict[str, Any]], think: bool = True, sent: list[dict[str, Any]] | None = None) -> Reply:
+    def _ask(
+        self,
+        tools: list[dict[str, Any]],
+        think: bool = True,
+        sent: list[dict[str, Any]] | None = None,
+        calls: bool = True,
+    ) -> Reply:
         """Get one model turn, append it to the transcript and save. `sent` replaces the transcript as what the
-        model reads.
+        model reads. Without `calls`, the model may call none of `tools`.
         """
         self.run.turns += 1
         start = time.monotonic()
-        reply = self._chat(self.run.messages if sent is None else sent, tools, think, own=sent is None)
+        reply = self._chat(self.run.messages if sent is None else sent, tools, think, sent is None, calls)
         message: dict[str, Any] = {"role": "assistant", "content": reply.content}
         if reply.reasoning:
             message["reasoning_content"] = reply.reasoning  # chat templates may keep reasoning across turns
         if reply.tool_calls:
             message["tool_calls"] = []
             for call in reply.tool_calls:
-                function = {"name": call.name, "arguments": call.arguments}
+                arguments = call.arguments
+                try:
+                    json.loads(arguments)
+                except json.JSONDecodeError:
+                    # Cut off by the output limit, say: a server fails every request whose transcript holds such
+                    # arguments. The call still runs with them, and the tool's error says what was wrong.
+                    arguments = "{}"
+                function = {"name": call.name, "arguments": arguments}
                 message["tool_calls"].append({"id": call.id, "type": "function", "function": function})
         self.run.messages.append(message)
         self._count(reply)

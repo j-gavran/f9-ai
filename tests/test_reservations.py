@@ -472,7 +472,7 @@ def test_the_model_client_goes_on_where_its_run_moves_before_a_request(monkeypat
     monkeypatch.setattr(model_module, "model_info", lambda root: (root, 1000 if root == "http://old" else 500))
     tries = []
 
-    def stream(self, messages, tools, think, max_tokens):
+    def stream(self, messages, tools, think, max_tokens, calls):
         tries.append(self.server.root)
         return "reply"
 
@@ -489,7 +489,7 @@ def test_the_model_client_goes_on_where_it_is_placed_when_the_connection_drops(m
     monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
     tries = []
 
-    def stream(self, messages, tools, think, max_tokens):
+    def stream(self, messages, tools, think, max_tokens, calls):
         tries.append(self.server.root)
         if len(tries) == 1:
             raise openai.APIConnectionError(request=httpx.Request("POST", "http://old/v1/chat/completions"))

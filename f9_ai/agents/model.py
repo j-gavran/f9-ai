@@ -56,6 +56,7 @@ class Reply:
     cached_tokens: int = 0  # the part of the prompt the server had cached
     completion_tokens: int = 0
     tokens_per_second: float | None = None
+    timings: dict[str, Any] = field(default_factory=dict)  # llama.cpp's own measures of the request, if it gives them
 
 
 class ChatModel(Protocol):
@@ -69,8 +70,9 @@ class ChatModel(Protocol):
         tools: list[dict[str, Any]],
         think: bool = True,
         max_tokens: int | None = None,
+        calls: bool = True,
     ) -> Reply:
-        """Send `messages` and return the assembled reply."""
+        """Send `messages` and return the assembled reply; without `calls`, the model may call none of `tools`."""
         ...
 
 
@@ -114,20 +116,21 @@ class ModelClient:
         tools: list[dict[str, Any]],
         think: bool = True,
         max_tokens: int | None = None,
+        calls: bool = True,
     ) -> Reply:
-        """Send `messages` and return the assembled reply, without thinking if not `think`, and with `max_tokens`
-        output tokens at most instead of the client's.
+        """Send `messages` and return the assembled reply, without thinking if not `think`, with `max_tokens`
+        output tokens at most instead of the client's, and, without `calls`, with `tools` the model may not call.
         """
         if self.move is not None:
             self._go_on(self.move(self.server))
         for attempt in range(1, ATTEMPTS):
             try:
-                return self._stream(messages, tools, think, max_tokens)
+                return self._stream(messages, tools, think, max_tokens, calls)
             except openai.APIConnectionError as e:
                 logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
                 self._go_on(self.place(self.server))
-        return self._stream(messages, tools, think, max_tokens)
+        return self._stream(messages, tools, think, max_tokens, calls)
 
     def _go_on(self, server: Server) -> None:
         """Send the requests to `server` from now on: on another pc, its context may be smaller, at a fallback."""
@@ -136,7 +139,12 @@ class ModelClient:
             self.model, self.n_ctx = model_info(server.root)
 
     def _stream(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], think: bool, max_tokens: int | None
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        think: bool,
+        max_tokens: int | None,
+        calls: bool,
     ) -> Reply:
         base_url = f"{self.server.root}/v1"
         # A reopened tunnel gets a new local port, and so a new client.
@@ -147,7 +155,9 @@ class ModelClient:
         # llama.cpp passes these through to the chat template, which may read the effort or a thinking switch.
         kwargs = self.server.model.chat_template_kwargs(self.effort, think)
         extra = {"chat_template_kwargs": kwargs} if kwargs else None
-        return stream_reply(self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra)
+        return stream_reply(
+            self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra, calls=calls
+        )
 
 
 def stream_reply(
@@ -157,15 +167,19 @@ def stream_reply(
     tools: list[dict[str, Any]],
     max_tokens: int,
     extra_body: dict[str, Any] | None,
+    calls: bool = True,
 ) -> Reply:
     """Ask `model` of the OpenAI-compatible `client` for its next turn, streamed, and return it assembled, with
-    `extra_body` added to the request, such as the kwargs of a chat template.
+    `extra_body` added to the request, such as the kwargs of a chat template. Without `calls`, `tools` stay in the
+    request but the model may call none of them: a chat template may write the tools first in the prompt, which
+    without them would change, and the server would read the whole conversation again.
     """
     # Messages carry `reasoning_content`, which the OpenAI types do not know about.
     chunks = client.chat.completions.create(
         model=model,
         messages=cast("list[ChatCompletionMessageParam]", messages),
         tools=cast("list[ChatCompletionToolParam]", tools) if tools else openai.omit,
+        tool_choice="none" if tools and not calls else openai.omit,
         max_tokens=max_tokens,
         extra_body=extra_body,
         stream=True,
@@ -174,7 +188,7 @@ def stream_reply(
     reply = Reply()
     content = []
     reasoning = []
-    calls: dict[int, ToolCall] = {}
+    called: dict[int, ToolCall] = {}
     for chunk in chunks:
         if chunk.usage is not None:
             reply.prompt_tokens = chunk.usage.prompt_tokens
@@ -184,6 +198,7 @@ def stream_reply(
                 reply.cached_tokens = details.cached_tokens
         timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
         if timings:
+            reply.timings = timings
             reply.tokens_per_second = timings.get("predicted_per_second")
             if timings.get("cache_n") is not None:
                 reply.cached_tokens = int(timings["cache_n"])
@@ -199,7 +214,7 @@ def stream_reply(
             content.append(choice.delta.content)
             stream(choice.delta.content)
         for part in choice.delta.tool_calls or []:
-            call = calls.setdefault(part.index, ToolCall(id=""))
+            call = called.setdefault(part.index, ToolCall(id=""))
             if part.id:
                 call.id = part.id
             if part.function is not None:
@@ -210,6 +225,6 @@ def stream_reply(
     stream("\n")
     reply.content = "".join(content)
     reply.reasoning = "".join(reasoning)
-    for index in sorted(calls):
-        reply.tool_calls.append(calls[index])
+    for index in sorted(called):
+        reply.tool_calls.append(called[index])
     return reply

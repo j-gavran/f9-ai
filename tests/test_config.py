@@ -5,6 +5,7 @@ import yaml
 from conftest import BASE
 
 from f9_ai.agents.claude import ClaudeModel
+from f9_ai.cli.benchmark import PORT as BENCHMARK_PORT
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import DEFAULT_PATH, check_effort, load_config, nearest_effort
 from f9_ai.swarm.crew import efforts_of
@@ -31,6 +32,10 @@ def test_repo_config_loads():
         "nemotron-3.5-bolt-74b-a9b-long-context",
         "inkling-2-mini",
         "inkling-2-mini-long-context",
+        "Muse-Glimmer-1.5-30B",
+        "Muse-Glimmer-1.5-30B-long-context",
+        "Muse-Glimmer-1.5-30B-Q5",
+        "Muse-Glimmer-1.5-30B-Q5-long-context",
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
@@ -56,6 +61,7 @@ def test_repo_config_loads():
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
+    assert BENCHMARK_PORT not in [model.port for model in config.local_models()]  # no agent comes to a benchmark
     firsts = [config.models[name].hosts[0] for name in big]
     # Models starting together load on different pcs, as far as there are pcs: but pc17 and pc12, whose owners use them.
     assert set(firsts) == {"pc04", "pc13", "pc14", "pc16", "pc18"}
