@@ -18,41 +18,47 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-The build is llama.cpp release **b13019** (December 2026), from its checkout on ceph,
-`/ceph/grid/home/atlas/jang/local_llm/llama.cpp`, at that tag. A new model can need a newer llama.cpp:
-Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, and NVIDIA's 24 GB build of Nemotron 3.5 Bolt keeps a
+Every model runs on one build, llama.cpp release **b13512** (December 2026). A new model can need a newer llama.cpp:
+Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, NVIDIA's 24 GB build of Nemotron 3.5 Bolt keeps a
 number of experts for each layer, which b10455 could not read
-(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`).
+(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), and Muse Glimmer 1.5's one slot
+of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there.
 
-To build another release, move the checkout to its tag, then build on a pc with the CUDA toolkit in `/opt/cuda`
-(`ls /opt/cuda/bin/nvcc` tells), into a build directory on local disk, with the architectures of the pcs' GPUs:
+Build a release from a worktree of the checkout on ceph, `/ceph/grid/home/atlas/jang/local_llm/llama.cpp`, at its
+tag, on a pc with the CUDA toolkit in `/opt/cuda` (`ls /opt/cuda/bin/nvcc` tells), on local disk, with the
+architectures of the pcs' GPUs:
 
 ```bash
 src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp
-git -C $src fetch --tags origin && git -C $src checkout b13019    # the release to build
+tag=b13512      # the release to build
 archs="75;89"   # the CUDA architectures of the pcs' GPUs, by compute capability: 7.5 is 75, 8.9 is 89
-mkdir -p /data0/$USER/llama-build && cd /data0/$USER/llama-build
-cmake -S $src -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
+git -C $src fetch --tags origin
+git -C $src worktree add --detach /data0/$USER/llama-src-$tag $tag
+cmake -S /data0/$USER/llama-src-$tag -B /data0/$USER/llama-build-$tag -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF \
   -DCMAKE_CUDA_ARCHITECTURES="$archs" -DBUILD_SHARED_LIBS=OFF \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-  -DGGML_CUDA_FA_QUANTS="q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;q8_0-q4_0"
-ninja -j 30 llama-server
+  -DGGML_CUDA_FA_QUANTS="q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3;q8_0-q4_0" \
+  -DLLAMA_BUILD_NUMBER=${tag#b} -DLLAMA_USE_PREBUILT_UI=OFF
+ninja -C /data0/$USER/llama-build-$tag -j 30 llama-server
 ```
 
 `GGML_CUDA_FA_QUANTS` names the pairs of key and value cache types whose FlashAttention kernels for generating
-are compiled: llama.cpp's four, and q8_0-q4_0, the caches of Qwen3.8-27B. Without its kernel, a
-server converts its whole cache to f16 at every token it generates, and says so once in its log: `no
+are compiled: llama.cpp's five, and q8_0-q4_0, the caches of Qwen3.8-27B, Qwen4-35B-A3B and Muse Glimmer 1.5. Without
+its kernel, a server converts its whole cache to f16 at every token it generates, and says so once in its log: `no
 FlashAttention vector kernel compiled for K/V types q8_0-q4_0, converting K and V to f16 instead (slow)`. A model
-with other cache types needs its pair added here.
+with other cache types needs its pair added here. `LLAMA_BUILD_NUMBER` is the number `llama-server --version` shows,
+and `LLAMA_USE_PREBUILT_UI=OFF` takes the server's web page from the source instead of downloading it.
 
 It takes about 5 minutes on 32 threads. The binary is static, apart from the CUDA runtime that every pc has in
 `/opt/cuda`. Check that it holds every architecture:
 
 ```bash
-/opt/cuda/bin/cuobjdump --list-elf bin/llama-server | grep -o "sm_[0-9]*" | sort | uniq -c
+/opt/cuda/bin/cuobjdump --list-elf /data0/$USER/llama-build-$tag/bin/llama-server | grep -o "sm_[0-9]*" | sort | uniq -c
 ```
+
+Once it is installed, remove the worktree: `git -C $src worktree remove /data0/$USER/llama-src-$tag`.
 
 ## Install
 
@@ -61,15 +67,17 @@ GPU, by the pc's ssh name in `hosts`:
 
 ```bash
 new=/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-new
-mkdir -p $new && cp bin/llama-server $new/
+mkdir -p $new && cp /data0/$USER/llama-build-$tag/bin/llama-server $new/
 ssh PC $new/llama-server --list-devices
 ```
 
 A new llama.cpp can change how a chat template, or the tool calls in it, is read, and the memory a model takes. So
 measure every model with it: copy `config.yaml`, set `server.binary` in the copy to the new build, and run
-[`f9-ai benchmark --config COPY MODEL ...`](../start/commands.md#f9-ai-benchmark) with the models you use. Each must
-say `ok` for its tool calls and take less GPU memory than its `vram_mib`, and should be as fast as with the build in
-use. The benchmark runs each model where the GPU is free, so that no server of F9 AI runs next to the one it measures.
+[`f9-ai benchmark --config COPY MODEL ...`](../start/commands.md#f9-ai-benchmark) with every chat model. Each must
+say `ok` for its tool calls and take less GPU memory than its `vram_mib`, and should be as fast as its
+[measurements](models.md#measured). The benchmark runs each model where the GPU is free, so that no server of F9 AI
+runs next to the one it measures. The models that no agent runs on, such as the embedding model, give the same
+answers on a good build: compare a few of theirs with the build in use's.
 
 Then put it in place with a rename: `cp` onto the binary of a running server fails with "Text file busy", and a
 rename leaves that server its binary. The build before is not kept: to go back, build its release again.
@@ -88,67 +96,18 @@ cp $new/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llam
 
 ## Upgrade
 
-```bash
-cd /ceph/grid/home/atlas/jang/local_llm/llama.cpp
-git pull
-```
+Build the newest release, `git ls-remote --tags --refs https://github.com/ggml-org/llama.cpp 'b*'` lists them, and
+install it as above. One build serves every model: a model that needs a newer llama.cpp moves them all to it, so
+that only one build is ever kept.
 
-then build and install as above, and rerun the [measurements](models.md#measured) of the models you use with
-`f9-ai benchmark`: a new llama.cpp can change the memory a model takes, and the `vram_mib` of each model must stay
-above it.
+## Inkling 2 Mini's files
 
-## A newer build, for Muse Glimmer 1.5
-
-Muse Glimmer 1.5 runs on llama.cpp **b13502**, which its entries name as their `binary`:
-`/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server`. b13019 serves it too, as fast for one
-agent, but with its draft model it takes 0.35 GB more of the GPU: its one slot of 1M ran out of memory on b13019,
-and two agents at once wrote 15% slower. The other models stay on b13019 until they are measured on a newer build.
-
-It is built as above, from a worktree of the checkout at the tag, so that the checkout stays at b13019, with the
-build number set and the web page of the server taken from the source rather than downloaded:
-
-```bash
-git -C $src worktree add --detach /data0/$USER/llama-src-b13502 b13502
-cmake -S /data0/$USER/llama-src-b13502 -B /data0/$USER/llama-build-b13502 ... \
-  -DLLAMA_BUILD_NUMBER=13502 -DLLAMA_USE_PREBUILT_UI=OFF   # the flags above, then these
-```
-
-## Unsloth's build, for Inkling 2
-
-Inkling 2 Mini runs on Unsloth's own release of llama.cpp, such as **b12651-mix-c7059d6**: Unsloth merged the pull
-requests of its looped layers, its attention and its DSpark draft model into it, and publishes the merged source with
-it; its git branch alone does not have them. Upstream llama.cpp has them now, but reads only files in its own
-layout: Unsloth's files of November 21, which the model's entry in `config.yaml` explains, stop b13019 at
-`check_tensor_dims: tensor 'blk.24.attn_q.weight' not found`. So `inkling-2-mini` and
-`inkling-2-mini-long-context` run on Unsloth's build, which their `binary` in `config.yaml` names. Build it the same
-way, from that source, with the web page of the server left out (`-DLLAMA_USE_PREBUILT_UI=OFF`: the build would
-fetch it, and fails on a source archive). Unpack each release into a folder of its own: the CUDA part of the build
-compiles every `.cu` file in its folders, so a release unpacked over another also builds the files it dropped.
-
-```bash
-tag=b12651-mix-c7059d6
-url=https://github.com/unslothai/llama.cpp/releases/download/$tag
-src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth
-new=/data0/$USER/llama-src-unsloth-$tag
-cd /data0/$USER && curl -LO $url/llama.cpp-source-$tag.tar.gz && curl -LO $url/llama-prebuilt-sha256.json
-grep -c "$(sha256sum llama.cpp-source-$tag.tar.gz | cut -d' ' -f1)" llama-prebuilt-sha256.json  # 1 or more
-mkdir -p $new && tar xzf llama.cpp-source-$tag.tar.gz -C $new --strip-components=1
-mkdir -p /data0/$USER/llama-build-unsloth-$tag && cd /data0/$USER/llama-build-unsloth-$tag
-cmake -S $new -B . -G Ninja ...  # the flags of the build above, and -DLLAMA_USE_PREBUILT_UI=OFF
-ninja -j 30 llama-server
-```
-
-It takes about 8 minutes on 32 threads. Unsloth's releases differ in speed: b12651-mix-c7059d6 generates 1.45
-times as fast as b12588-mix-c0c3de8 on a 4090, with the same files and settings. So measure a new one against the
-build in use (`bin/llama-server` with the model's `args`), then install it as above, with its source next to it:
-
-```bash
-cp bin/llama-server $src/portable/llama-server.new && mv $src/portable/llama-server.new $src/portable/llama-server
-rsync -a --delete --exclude /portable $new/ $src/   # the source of the build in use
-```
-
-With Unsloth's files in upstream's layout, the model can go back to the build above, by dropping its `binary`, once
-they are measured there: on Unsloth's build they took 0.3 GB more and ran out of memory at 30k.
+Unsloth's repository of Inkling 2 Mini keeps two layouts of the same weights. Its files of November 23, at its top
+level, are in upstream llama.cpp's layout, and these are the ones the model runs with. Its files of November 21, now
+in `Old_Support/` and as `dspark-Inkling-2-Mini-Q8_0_Old.gguf`, are in the layout of Unsloth's own release of
+llama.cpp, b12651-mix-c7059d6, which alone reads them: upstream llama.cpp stops at
+`check_tensor_dims: tensor 'blk.24.attn_q.weight' not found`. On b13512, the files of November 23 take 0.6 to 2.3 GB
+less of the GPU than those of November 21 took on Unsloth's build, and write 1.2 to 1.35 times as fast.
 
 ## Download a model
 

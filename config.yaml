@@ -4,7 +4,8 @@
 
 # How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
-  # A portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s (sm_75).
+  # llama.cpp b13512, a portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s
+  # (sm_75). Every model runs on it (docs/compute/llama.md).
   binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
   env: {}                    # extra environment variables for the servers
   idle_timeout: 600          # seconds without a connected client, or a run that keeps it, before a server stops
@@ -52,6 +53,8 @@ ssh:
 # the cost meter. A model of the CERN AI Gateway (backend: cern) is free with your API key, see the cern section.
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort a subforum's crew fixes, or the Admin starts an agent at, wins over it, and `run --effort` over both.
+# The comments say how each model's settings were chosen, measured on the llama.cpp build of their day: every
+# model runs on b13512 now, and docs/compute/models.md#measured has what each takes and how fast it is there.
 models:
   Qwen3.8-27B:
     family: qwen
@@ -283,14 +286,14 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
     port: 8090
     hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # pc18 first, as gemma-4-31b: more models than pcs
-    vram_mib: 23650            # measured 23.1 GB with 64k in each of its two slots and its draft, 23.2 GB at most
+    vram_mib: 23650            # measured 23.2 GB at most with 64k in each of its two slots and its draft, on
+                               # Unsloth's build; 20.8 GB on b13512 with a 30k-token transcript
     # Inkling 2 Mini for two agents at once: two slots of 64k, as inkling-2-mini-long-context's server serves one
-    # agent with 192k (its entry tells the model, the build and the draft). Each generates at 67 to 72 tok/s, 133 in
-    # all, at the start of a task as with 30k of transcript, against 113 for one alone, which is as fast as on one
-    # slot: its agents spend a third to half of their time in tools, and the other one uses the GPU meanwhile.
+    # agent with 192k (its entry tells the model, its files and the draft). Two at once generate 181 tok/s in all,
+    # against 137 for one alone, 138 with 30k of transcript, which is as fast as on one slot: its agents spend a third
+    # to half of their time in tools, and the other one uses the GPU meanwhile.
     # The cache stays f16 (a q8_0 cache is slower on this model), -ub 256, the DSpark draft drafts three tokens in each
     # slot; 64k each is what fits next to the second slot's scratch, which grows with its context.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "131072", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "256", --flash-attn, "on",
@@ -305,41 +308,37 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Inkling-2-Mini-GGUF/Inkling-2-Mini-UD-IQ4_XS.gguf
     port: 8091
     hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]   # as inkling-2-mini's
-    vram_mib: 24250            # measured 23.8 GB at most, with up to 178k of its 192k read, its draft with it
+    vram_mib: 24250            # measured 23.1 GB at most, with up to 177k of its 192k read, its draft with it
     fallbacks:
-      - {context: 163840, vram_mib: 23050}   # measured 22.3 GB loaded
-      - {context: 131072, vram_mib: 21750}   # measured 21.0 GB loaded
-    # Thinking Machines' Inkling 2 Mini, Unsloth's UD-IQ4_XS, 15.7 GB: a mixture of 128 experts, 8 active, whose
-    # middle 12 of 24 layers run three times, 5.4B parameters active per token; text alone here (no --mmproj).
-    # Unsloth measures it as close to the 8-bit weights as its UD-Q4_K_XL (mean KLD 0.0109 against 0.0107), which
-    # is 1.9 GB larger: 192k fit instead of 144k, at the same speed. It needs Unsloth's llama.cpp
-    # b12651-mix-c7059d6, built as the other (docs/compute/llama.md): 1.45 times as fast as b12588-mix-c0c3de8,
-    # which also ran out of GPU memory, twice, on a 100k-token prompt after a 30k one. Unsloth's files of
-    # November 23, the same weights in mainline llama.cpp's layout with a draft of 0.5 GB, were as fast, took
-    # 0.3 GB more and ran out of memory at 30k: these are the files of November 21, which its repository now keeps
-    # in Old_Support/ and as dspark-Inkling-2-Mini-Q8_0_Old.gguf. Only 8 of its 48 layer passes attend to the
-    # whole context, the others to a window of 1024 tokens: 32 KiB per token in f16. Its attention, with a
-    # relative-position bias, is fastest with an f16 cache in a single stream (llama.cpp's banded FlashAttention):
-    # a q8_0 cache takes 2.2 GB less at 192k but is 6% slower at the start of a task, 21% at 30k and 31% at 100k,
-    # and two slots need 3.4 GB more for their scratch, more than is left. So one slot of
-    # 192k, -ub 256, as the scratch grows with the batch times the context. Of its 1M, no more fits a 24 GB GPU:
-    # 1M would take 34 GB for its cache alone. On b12588, with the experts of its last 4 layers on the CPU, 256k fit
-    # at 45 to 58 tok/s and half the prompt speed, and failed for lack of scratch at 165k; of its 12 layers that run
-    # once, 352k at 38 to 48 tok/s.
-    # Unsloth's DSpark draft, 0.4 GB, proposes three tokens at a time: 113 tok/s at the start of a task, 116 with
-    # 30k of transcript, 91 at 100k, 67 at 178k; two, which Unsloth advises for this build, were as fast at the start
-    # and slower after, and 94 tok/s without a draft. A prompt is read at 2,700 tok/s, 2,200 at 178k. Filled
-    # to 178k, it found three codes hidden at 10%, 50% and 90% of it, and took three more turns. Its agents spent a
-    # third to half of their time in tools, with the GPU idle: inkling-2-mini serves two of them at once, in two
-    # slots, and this one serves one agent with its whole context. Two agents taking turns on its one slot, as it once
-    # served them, kept the transcript of the one that waits in RAM, 88 KiB a token (10.4 GB at 121k).
-    # llama.cpp keeps a slot whose start matches a request by more than --slot-prompt-similarity, 0.10 by default,
-    # and reads the rest again without looking in that cache: two agents of a swarm share a long start, 19k of 35k and
-    # 70k, so each switch read 30k to 74k tokens again, 4 of 10 minutes of a GPU. At 0.9 a switch saves the transcript
-    # it leaves in RAM and loads the other's from there; an agent's next turn, 98% the same, keeps the slot.
+      - {context: 163840, vram_mib: 23050}   # measured 22.3 GB loaded, on Unsloth's build
+      - {context: 131072, vram_mib: 21750}   # measured 21.0 GB loaded, on Unsloth's build
+    # Thinking Machines' Inkling 2 Mini, Unsloth's UD-IQ4_XS, 15.7 GB, in upstream llama.cpp's layout
+    # (docs/compute/llama.md): a mixture of 128 experts, 8 active, whose middle 12 of 24 layers run three times, 5.4B
+    # parameters active per token; text alone here (no --mmproj). Unsloth measures it as close to the 8-bit weights as
+    # its UD-Q4_K_XL (mean KLD 0.0109 against 0.0107), which is 1.9 GB larger: 192k fit instead of 144k, at the same
+    # speed. Until December 2026 it ran on Unsloth's own llama.cpp, b12651-mix-c7059d6, with Unsloth's files of November
+    # 21; upstream llama.cpp reads only those of November 23, which on b13512 take 0.6 to 2.3 GB less of the GPU and
+    # write 1.2 to 1.35 times as fast. Only 8 of its 48 layer passes attend to the whole context, the others to a window
+    # of 1024 tokens: 32 KiB per token in f16. Its attention, with a relative-position bias, is fastest with an f16
+    # cache in a single stream (llama.cpp's banded FlashAttention): on Unsloth's build, a q8_0 cache took 2.2 GB less at
+    # 192k but was 6% slower at the start of a task, 21% at 30k and 31% at 100k, and two slots needed 3.4 GB more for
+    # their scratch, more than was left. So one slot of 192k, -ub 256, as the scratch grows with the batch times the
+    # context. Of its 1M, no more fits a 24 GB GPU: 1M would take 34 GB for its cache alone. On b12588, with the experts
+    # of its last 4 layers on the CPU, 256k fit at 45 to 58 tok/s and half the prompt speed, and failed for lack of
+    # scratch at 165k; of its 12 layers that run once, 352k at 38 to 48 tok/s.
+    # Unsloth's DSpark draft, 0.5 GB, proposes three tokens at a time, 46% of them kept: 141 tok/s at the start of a
+    # task, 132 with 30k of transcript, 105 at 177k. On Unsloth's build, two drafted tokens were as fast at the start
+    # and slower after, and no draft 94 tok/s against 113. A prompt is read at 2,750 tok/s, one of 177k at 1,400,
+    # against 2,200 on Unsloth's build. Filled to 177k, it found three codes hidden at 10%, 50% and 90% of it. Its
+    # agents spent a third to half of their time in tools, with the GPU idle: inkling-2-mini serves two of them at once,
+    # in two slots, and this one serves one agent with its whole context. Two agents taking turns on its one slot, as it
+    # once served them, kept the transcript of the one that waits in RAM, 88 KiB a token (10.4 GB at 121k).
+    # llama.cpp keeps a slot whose start matches a request by more than --slot-prompt-similarity, 0.10 by default, and
+    # reads the rest again without looking in that cache: two agents of a swarm share a long start, 19k of 35k and 70k,
+    # so each switch read 30k to 74k tokens again, 4 of 10 minutes of a GPU. At 0.9 a switch saves the transcript it
+    # leaves in RAM and loads the other's from there; an agent's next turn, 98% the same, keeps the slot.
     # The sampling is its model card's. Its chat template keeps the thinking of earlier turns and takes
     # reasoning_effort, which no request without thinking turns off (enable_thinking means nothing to it).
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp-unsloth/portable/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "196608", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "256", --flash-attn, "on",
@@ -361,7 +360,6 @@ models:
     # Muse Glimmer 1.5 for two agents at once: two slots of 256k, as Muse-Glimmer-1.5-30B-long-context's server serves
     # one agent with 1M (its entry tells the model, the draft and the build). One alone writes 119 tok/s, 123 with 30k
     # of transcript; two at once 172 in all. The values of its cache at 8 bits, as they fit here: the long one's at 4.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "524288", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "512", --fit, "off",
@@ -393,13 +391,12 @@ models:
     # left the thinking out read all 943k again.
     # Unsloth's DFlash-2 draft, 1.9 GB, proposes 7 tokens at a time, as in llama.cpp's own example, 28-34% of them
     # kept: twice the speed without it, 54 tok/s and 50 with 30k. Drafts of 3 to 15 tokens gave 96 to 115 tok/s on the
-    # same tasks, 7 the most with 30k of transcript. It needs llama.cpp b13502 (docs/compute/llama.md): on b13019, with
-    # the draft, 1M ran out of memory, and two agents at once wrote 15% slower. Batches of 256 tokens (-ub 256): the
-    # scratch grows with the batch times the context, and at 512 the draft did not fit next to 1M.
+    # same tasks, 7 the most with 30k of transcript. It needs llama.cpp b13502 or later (docs/compute/llama.md): on
+    # b13019, with the draft, 1M ran out of memory, and two agents at once wrote 15% slower. Batches of 256 tokens
+    # (-ub 256): the scratch grows with the batch times the context, and at 512 the draft did not fit next to 1M.
     # The sampling is Meta's. Its chat template keeps the thinking of earlier turns and takes reasoning_effort, low to
     # xhigh: its own default, xhigh, is what Meta advises for agents and coding. --slot-prompt-similarity 0.9, as
     # Inkling's, for agents of a swarm that share a long start (see inkling-2-mini-long-context).
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "1048576", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "256", --fit, "off",
@@ -424,7 +421,6 @@ models:
     # as Muse-Glimmer-1.5-30B's otherwise (see Muse-Glimmer-1.5-30B-long-context). Its 6 GB more of weights leave room
     # for 96k in each of two slots, with the values of the cache at 4 bits, against 256k, and it writes slower: 105
     # tok/s alone, 90 with 30k of transcript, two at once 143 in all; 41 without the draft.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "196608", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "512", --fit, "off",
@@ -447,7 +443,6 @@ models:
     # Muse Glimmer 1.5 in Unsloth's UD-Q5_K_XL for one agent: one slot of 256k, the most that fits next to its 21.8 GB,
     # where the 4-bit build holds 1M. 104 tok/s, 99 with 30k of transcript. Filled to 233k, it found the three codes
     # hidden at 10%, 50% and 90% of it. Otherwise as Muse-Glimmer-1.5-30B-Q5.
-    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
            -ub, "256", --fit, "off",

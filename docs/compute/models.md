@@ -25,9 +25,9 @@ a pc that loads one model is not started on for another. The context of each is 
 | `glm-4.7-flash` | GLM-4.7-Flash | Unsloth UD-Q4_K_XL, 17.5 GB | 24 GB | for crews that pick it: fast, long contexts |
 | `nemotron-3.5-bolt-74b-a9b` | Nemotron-3.5-Bolt-74B-A9B | NVIDIA's 24 GB build, IQ2_XXS experts, 22.0 GB | 24 GB | for crews that pick it: two agents at once, 128k each |
 | `nemotron-3.5-bolt-74b-a9b-long-context` | Nemotron-3.5-Bolt-74B-A9B | the same, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | one agent with 256k |
-| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: two agents at once, 64k each |
+| `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.5 GB, both in [upstream llama.cpp's layout](llama.md#inkling-2-minis-files) | 24 GB | for crews that pick it: two agents at once, 64k each |
 | `inkling-2-mini-long-context` | Inkling 2 Mini | the same | 24 GB | one agent with 192k |
-| `Muse-Glimmer-1.5-30B` | Muse Glimmer 1.5 30B | Unsloth UD-Q4_K_XL, 15.7 GB, from Meta's 4-bit build, with Unsloth's DFlash-2 draft, 1.9 GB, on [llama.cpp b13502](llama.md#a-newer-build-for-muse-glimmer-15) | 24 GB | for crews that pick it: two agents at once, 256k each |
+| `Muse-Glimmer-1.5-30B` | Muse Glimmer 1.5 30B | Unsloth UD-Q4_K_XL, 15.7 GB, from Meta's 4-bit build, with Unsloth's DFlash-2 draft, 1.9 GB | 24 GB | for crews that pick it: two agents at once, 256k each |
 | `Muse-Glimmer-1.5-30B-long-context` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 1M |
 | `Muse-Glimmer-1.5-30B-Q5` | Muse Glimmer 1.5 30B | Unsloth UD-Q5_K_XL, 21.8 GB, from Meta's 16-bit weights, with the same draft and build | 24 GB | for crews that pick it: two agents at once, 96k each |
 | `Muse-Glimmer-1.5-30B-Q5-long-context` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
@@ -74,26 +74,31 @@ calls (`tool_call_format: xml`).
 
 ## Measured
 
-Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
+Measured with [`f9-ai benchmark`](../start/commands.md#f9-ai-benchmark) on llama.cpp b13512 and pc18's 4090, of
+24 GB, unless noted. The speeds are those of an agent's coding task at its start and with a 30k-token transcript,
+thinking included, and of two tasks sent at once to a server of two slots; the GPU memory is the most its server
+took meanwhile, or with its context filled where the speed says so. A model's `vram_mib` in `config.yaml` covers its
+whole context. With a draft, the speed of a single task varies by up to a fifth from one run to the next, as the
+share of the drafts accepted depends on what the model writes.
 
 | Model | Context of an agent | GPU memory | Speed |
 |---|---|---|---|
-| `Qwen3.8-27B` | 144k in two slots of 72k; K cache q8_0, V q4_0; MTP drafts three tokens at a time | 24.1 GB | 92 to 106 tok/s alone, 50-63% of the drafts accepted; two at once 166 in all, 116 with 32k each |
-| `Qwen3.8-27B-long-context` | 144k, one slot; the same caches and draft | 23.7 GB | 115 tok/s, 97 with a 30k-token transcript, 67 at 135k |
-| `Qwen4-35B-A3B` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.7 GB | 204 tok/s alone, 175 with a 30k-token transcript, 56-57% of the drafts accepted; two at once 252 in all, 243 with 30k each; 153 alone without the draft |
-| `Qwen4-35B-A3B-long-context` | 192k, one slot; the same caches and draft | 23.8 GB | 203 tok/s, 175 with a 30k-token transcript, 124 at 180k; prompts read at 7,100 tok/s, 5,900 at 180k |
-| `gemma-4-31b` | 64k, one slot | 21.4 GB | 43 tok/s |
-| `gemma-4-26b-a4b` | 256k, one slot | 18.8 GB | 175 tok/s |
-| `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context |
-| `glm-4.7-flash` | 198k, shared by two slots | 23.3 GB | 180 tok/s |
-| `nemotron-3.5-bolt-74b-a9b` | 256k in two slots of 128k, without a draft | 22.8 GB | 114 tok/s alone, 105 with a 30k-token transcript; two at once 172 in all, 142 with 30k each |
-| `nemotron-3.5-bolt-74b-a9b-long-context` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
-| `inkling-2-mini` | 128k in two slots of 64k; f16 cache; DSpark drafts three tokens at a time | 23.2 GB | 113 tok/s alone, 111 with a 30k-token transcript; two at once 133 in all, with 30k each too |
-| `inkling-2-mini-long-context` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.8 GB | 113 tok/s, 116 with a 30k-token transcript, 91 at 100k, 67 at 178k; 94 without the draft |
-| `Muse-Glimmer-1.5-30B` | 512k in two slots of 256k; K and V cache q8_0; DFlash-2 drafts seven tokens at a time | 21.4 GB | 119 tok/s alone, 123 with a 30k-token transcript, 34% of the drafts accepted; two at once 172 in all |
-| `Muse-Glimmer-1.5-30B-long-context` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 119 tok/s, 108 with a 30k-token transcript, 54 at 943k, 28% of the drafts accepted; 54 and 50 without the draft; prompts read at 3,150 tok/s, 1,060 on average over 943k |
-| `Muse-Glimmer-1.5-30B-Q5` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 105 tok/s alone, 90 with a 30k-token transcript, 33% of the drafts accepted; two at once 143 in all; 41 without the draft |
-| `Muse-Glimmer-1.5-30B-Q5-long-context` | 256k, one slot; the same caches and draft | 23.8 GB | 104 tok/s, 99 with a 30k-token transcript; prompts read at 2,900 tok/s |
+| `Qwen3.8-27B` | 144k in two slots of 72k; K cache q8_0, V q4_0; MTP drafts three tokens at a time | 23.0 GB | 111 tok/s alone, 99 with a 30k-token transcript, 68% of the drafts accepted; two at once 179 in all |
+| `Qwen3.8-27B-long-context` | 144k, one slot; the same caches and draft | 23.0 GB | 113 tok/s, 95 with a 30k-token transcript, 64 at 133k; prompts read at 2,800 tok/s, one of 133k at 1,900 |
+| `Qwen4-35B-A3B` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.0 GB | 207 tok/s alone, 180 with a 30k-token transcript, 162 at 90k, 55% of the drafts accepted; two at once 281 in all |
+| `Qwen4-35B-A3B-long-context` | 192k, one slot; the same caches and draft | 22.7 GB | 202 tok/s, 193 with a 30k-token transcript, 166 at 177k; prompts read at 7,300 tok/s, one of 177k at 6,100 |
+| `gemma-4-31b` | 64k, one slot | 21.4 GB | 44 tok/s, 34 with a 30k-token transcript |
+| `gemma-4-26b-a4b` | 256k, one slot | 18.9 GB | 192 tok/s, 146 with a 30k-token transcript |
+| `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context, on the build of November 2026 |
+| `glm-4.7-flash` | 198k in two slots of 99k | 23.2 GB | 173 tok/s alone, 101 with a 30k-token transcript; two at once 248 in all |
+| `nemotron-3.5-bolt-74b-a9b` | 256k in two slots of 128k, without a draft | 22.8 GB | 114 tok/s alone, 105 with a 30k-token transcript; two at once 176 in all |
+| `nemotron-3.5-bolt-74b-a9b-long-context` | 256k, one slot; LiLiCorr drafts two tokens at a time | 23.9 GB | 180 tok/s, 178 with a 30k-token transcript, 125 at 235k, 78% of the drafts accepted; prompts read at 2,300 tok/s, one of 235k at 1,900 |
+| `inkling-2-mini` | 128k in two slots of 64k; f16 cache; DSpark drafts three tokens at a time | 20.8 GB | 137 tok/s alone, 138 with a 30k-token transcript, 49% of the drafts accepted; two at once 181 in all |
+| `inkling-2-mini-long-context` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.1 GB | 141 tok/s, 132 with a 30k-token transcript, 105 at 177k, 46% of the drafts accepted; prompts read at 2,750 tok/s, one of 177k at 1,400, against 2,200 on Unsloth's build |
+| `Muse-Glimmer-1.5-30B` | 512k in two slots of 256k; K and V cache q8_0; DFlash-2 drafts seven tokens at a time | 21.4 GB | 119 tok/s alone, 116 with a 30k-token transcript, 31% of the drafts accepted; two at once 186 in all |
+| `Muse-Glimmer-1.5-30B-long-context` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 126 tok/s, 107 with a 30k-token transcript, 30% of the drafts accepted; prompts read at 3,100 tok/s; on b13502, 54 tok/s at 943k, 54 and 50 without the draft, and 1,060 tok/s read on average over 943k |
+| `Muse-Glimmer-1.5-30B-Q5` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 87 tok/s alone, 89 with a 30k-token transcript, 29% of the drafts accepted; two at once 163 in all; 41 without the draft, on b13502 |
+| `Muse-Glimmer-1.5-30B-Q5-long-context` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
@@ -104,10 +109,11 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   each slot, Muse-Glimmer-1.5-30B-long-context 768k or 512k, Muse-Glimmer-1.5-30B-Q5 64k or 48k in each slot,
   Muse-Glimmer-1.5-30B-Q5-long-context 192k or 128k. A server starts with the largest context the free memory holds, and
   tries the next when it runs out of memory while loading; agents read the context from their server.
-  Qwen3.8-27B-long-context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at 10%, 50% and 90% of
-  it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,900 tok/s; Nanbeige4.3-33B recalled a fact from the
-  first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three codes, read in 81 s, and took
-  three more turns. Muse-Glimmer-1.5-30B-long-context, filled to 943k, found the three codes, read in 15 minutes, and
+  On b13512, Qwen3.8-27B-long-context, filled to 133k, read it at 1,900 tok/s and found three codes hidden at 10%,
+  50% and 90% of it; Qwen4-35B-A3B-long-context did the same at 177k, read at 6,100 tok/s,
+  nemotron-3.5-bolt-74b-a9b-long-context at 235k, read at 1,900 tok/s, and inkling-2-mini-long-context at 177k, read
+  at 1,400 tok/s. Nanbeige4.3-33B recalled a fact from the first line of 48k, read in 27 s, and on b13502
+  Muse-Glimmer-1.5-30B-long-context, filled to 943k, found the three codes, read in 15 minutes, and
   Muse-Glimmer-1.5-30B-Q5-long-context at 233k, read in 2 minutes.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and every `-long-context` model: an
   agent gets the whole context, and a second agent's request waits for the first's.
@@ -115,7 +121,7 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   Muse-Glimmer-1.5-30B and Muse-Glimmer-1.5-30B-Q5, each with half of the context (`--parallel 2`): 72k on Qwen3.8-27B,
   96k on Qwen4-35B-A3B, 99k on glm-4.7-flash, 128k on nemotron-3.5-bolt-74b-a9b, 64k on inkling-2-mini, 256k on
   Muse-Glimmer-1.5-30B and 96k on Muse-Glimmer-1.5-30B-Q5. Two agents generate at once, each slower than one alone, but
-  1.2 to 1.8 times as much in all, and each slot keeps its own agent's transcript cached, so two agents taking turns
+  1.3 to 1.6 times as much in all, and each slot keeps its own agent's transcript cached, so two agents taking turns
   read nothing again. The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the
   other's context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
   with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that way. With
