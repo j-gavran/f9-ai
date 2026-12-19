@@ -126,10 +126,10 @@ each model the same requests, then stops the server and releases the pc. A pc yo
 | full context | with `--full-context`: a slot filled to about 90% with three codes hidden at a tenth, a half and nine tenths, how many codes the model found, the speeds there, and what a task after the question read again |
 
 The speeds are llama.cpp's own timings. The tasks run at the model's default effort, as agents do, and its thinking
-counts as written. The model samples its answers, so its speeds vary by up to a tenth from one run to the next: smaller
-differences between two models say little. A model takes a few minutes, and up to an hour with `--full-context` at a
-million tokens. The exit code is 1 when a model failed, such as one whose server ran out of GPU memory: the error is
-under the table.
+counts as written. The model samples its answers, so its speeds vary from one run to the next: by up to a tenth for the
+three tasks, more for the one task of the full-context check. Smaller differences between two models say little. A model
+takes a few minutes, and up to an hour with `--full-context` at a million tokens. The exit code is 1 when a model
+failed, such as one whose server ran out of GPU memory: the error is under the table.
 
 ## `f9-ai complain`
 

@@ -107,7 +107,8 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
   Qwen3.8-27B-long-context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at 10%, 50% and 90% of
   it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,900 tok/s; Nanbeige4.3-33B recalled a fact from the
   first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three codes, read in 81 s, and took
-  three more turns. Muse-Glimmer-1.5-30B-long-context, filled to 943k, found the three codes, read in 15 minutes.
+  three more turns. Muse-Glimmer-1.5-30B-long-context, filled to 943k, found the three codes, read in 15 minutes, and
+  Muse-Glimmer-1.5-30B-Q5-long-context at 233k, read in 2 minutes.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and every `-long-context` model: an
   agent gets the whole context, and a second agent's request waits for the first's.
 - **Two slots** on the servers of Qwen3.8-27B, Qwen4-35B-A3B, glm-4.7-flash, nemotron-3.5-bolt-74b-a9b, inkling-2-mini,
