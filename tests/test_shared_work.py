@@ -53,7 +53,7 @@ class Script:
     def __init__(self, *replies):
         self.replies = list(replies)
 
-    def chat(self, messages, tools, think=True, max_tokens=None):
+    def chat(self, messages, tools, think=True, max_tokens=None, calls=True):
         return self.replies.pop(0) if self.replies else Reply(content="Done.", prompt_tokens=10)
 
 

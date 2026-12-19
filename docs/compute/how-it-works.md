@@ -104,18 +104,27 @@ tools run here, on local files               binary and models read from /ceph
 - A request that its server cannot hold, such as one with several large tool outputs, goes again with the old
   tool outputs shortened, then after a wait; one that still does not fit ends the run with its report, as
   `full`, and a swarm's task goes on in its next run.
+- Every request of a run goes with the run's tools and its thinking, the handoff notes, the final report and
+  the closing reply after a swarm's report tool included, so that the server reads only what is new: a chat
+  template may write the tools and the effort of thinking first in the prompt, and a request with others would
+  have the server read the whole transcript again. Where no tool call may come, the tools stay in the request
+  with `tool_choice: none`, which llama.cpp still writes into the prompt.
 - Past `compact_at` of it, the model writes handoff notes: what it did, the facts it still needs, the files
   it changed and what is left. The tool output behind them is dropped, and the run goes on from the notes,
-  up to `max_compactions` times. A context full again after that ends the run with its report, as `full`.
-  The review bot works the same way.
+  up to `max_compactions` times. When no notes come, as when the thinking took the whole output budget, they
+  are asked for once more without thinking. A context full again after that ends the run with its report, as
+  `full`. The review bot works the same way.
 - Five turns before the turn limit, the model is told to wrap up. At the limit, and when a run must stop,
-  it is asked for its final report without thinking, so the whole output budget goes to the report. A tool
-  call it makes then is refused, not run, and the report asked for again. After two refusals, the run is
-  written out as plain text, with no tool calls for the model to imitate, and the report asked for without
-  tools: a model asked without tools in its usual conversation may write a call out as text instead.
-- A reply cut off in its reasoning, with nothing written, is dropped, and the next turn runs without
-  thinking. After three such replies the run must report. An empty or cut-off answer gets up to two
-  follow-ups.
+  it is asked for its final report; when its thinking takes the whole output budget, once more without
+  thinking, so that the budget goes to the report. A tool call it makes then is refused, not run, and the
+  report asked for again. After two refusals, the run is written out as plain text, with no tool calls for
+  the model to imitate, and the report asked for without tools: a model asked without tools in its usual
+  conversation may write a call out as text instead.
+- A reply cut off in its reasoning, with nothing written, is dropped, and the model is told to think less;
+  after the second such reply, the next turn runs without thinking. After three the run must report. An
+  empty or cut-off answer gets up to two follow-ups. A tool call cut off in its arguments stays in the transcript
+  with empty ones, `{}`, since a server fails every request whose transcript holds arguments that are no JSON; the
+  tool's error tells the model what was wrong.
 - The transcript, with every message, tool call and output, is saved to
   `~/.local/state/f9-ai/runs/<id>.json` after every turn, the messages the notes replaced included.
   Runs record their prompt tokens, the part of them the server had cached, and the output tokens, and their

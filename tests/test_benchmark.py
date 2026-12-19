@@ -36,7 +36,14 @@ class FakeChat:
         self.answer = answer
         self.n_ctx = n_ctx
 
-    def chat(self, messages: list[dict], tools: list[dict], think: bool = True, max_tokens: int | None = None) -> Reply:
+    def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        think: bool = True,
+        max_tokens: int | None = None,
+        calls: bool = True,
+    ) -> Reply:
         return self.answer(messages, tools, think, max_tokens)
 
 

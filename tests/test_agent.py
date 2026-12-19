@@ -40,11 +40,19 @@ class FakeModel:
     def __init__(self, replies: list[Reply | Exception]) -> None:
         self.replies = replies
         self.sent: list[list[dict]] = []
-        self.calls: list[tuple[bool, bool, int | None]] = []  # with tools, thinking, and the output budget
+        # With tools, tool calls allowed, thinking, and the output budget.
+        self.calls: list[tuple[bool, bool, bool, int | None]] = []
 
-    def chat(self, messages: list[dict], tools: list[dict], think: bool = True, max_tokens: int | None = None) -> Reply:
+    def chat(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        think: bool = True,
+        max_tokens: int | None = None,
+        calls: bool = True,
+    ) -> Reply:
         self.sent.append([dict(message) for message in messages])
-        self.calls.append((bool(tools), think, max_tokens))
+        self.calls.append((bool(tools), calls, think, max_tokens))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -122,7 +130,7 @@ def test_turn_limit_asks_for_a_report_without_tools(tmp_path, store):
     assert final == "Unfinished."
     assert run.status == "max_turns"
     assert model.sent[-1][-1] == {"role": "user", "content": TURN_LIMIT}
-    assert model.calls[-1] == (True, False, None)  # the report: no thinking to crowd it out
+    assert model.calls[-1] == (True, True, True, None)  # the report: as a turn, so the server reads only what is new
 
 
 class ReportingTools(Tools):
@@ -166,12 +174,12 @@ def test_the_report_tool_runs_when_the_final_report_is_due(tmp_path, store):
     assert not (tmp_path / "x").exists()  # the other call of that reply is refused
     assert {"role": "tool", "tool_call_id": "c2", "content": REFUSED} in run.messages
     assert run.messages[-2]["content"].startswith("Your report is in as #7.")
-    # The closing reply comes without tools: the report is in.
-    assert [(tools, think) for tools, think, _ in model.calls] == [
-        (True, True),
-        (True, False),
-        (True, False),
-        (False, False),
+    # The closing reply comes with the tools, which it may not call: the report is in.
+    assert [(tools, calls, think) for tools, calls, think, _ in model.calls] == [
+        (True, True, True),
+        (True, True, True),
+        (True, True, True),
+        (True, False, True),
     ]
 
 
@@ -187,7 +195,7 @@ def test_the_run_ends_with_one_closing_reply_once_the_report_is_in(tmp_path, sto
     run = new_run(tmp_path)
     final = Agent(run, model, ReportingTools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
     assert (final, run.status, run.turns, len(model.replies)) == ("Reported.", "done", 3, 1)
-    assert model.calls[-1] == (False, False, None)  # the closing reply: no tools, no thinking
+    assert model.calls[-1] == (True, False, True, None)  # the closing reply: the tools, but no call, and thinking
 
 
 def test_a_report_written_as_text_is_asked_for_once_more_with_the_report_tool(tmp_path, store):
@@ -245,11 +253,11 @@ def test_a_tool_call_while_the_report_is_due_is_refused_not_run(tmp_path, store)
     assert "You called write_file(path='x', content=<1 chars>)." in request["content"]
     assert request["content"].endswith(REPORT_NOW)
     assert run.messages[-1] == {"role": "assistant", "content": "Unfinished."}  # the transcript keeps the report
-    assert [(tools, think) for tools, think, _ in model.calls] == [
-        (True, True),
-        (True, False),
-        (True, False),
-        (False, False),
+    assert [(tools, calls, think) for tools, calls, think, _ in model.calls] == [
+        (True, True, True),
+        (True, True, True),
+        (True, True, True),
+        (False, True, False),
     ]
 
 
@@ -261,7 +269,7 @@ def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
     final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5, max_turns=10)).execute()
     assert (final, run.status, run.compactions) == ("It is all x.", "done", 1)
     assert model.sent[1][-1] == {"role": "user", "content": NOTES}
-    assert model.calls[1] == (False, False, NOTES_TOKENS)  # the notes: no tools, no thinking
+    assert model.calls[1] == (True, False, True, None)  # the notes: as a turn, but no call
     assert [message["role"] for message in run.messages] == ["system", "user", "user", "assistant"]
     resumed = run.messages[2]["content"]
     assert resumed.startswith("Your notes from the earlier part of this task.") and notes in resumed
@@ -283,7 +291,31 @@ def test_a_context_full_again_after_its_compactions_ends_the_run(tmp_path, store
     final = Agent(run, model, Tools(tmp_path, "read"), store, config).execute()
     assert (final, run.status, run.compactions) == ("Partial.", "full", 1)
     assert model.sent[-1][-1]["content"].endswith(FULL)
-    assert model.calls[-1] == (True, False, None)
+    assert model.calls[-1] == (True, True, True, None)
+
+
+def test_notes_lost_to_thinking_are_asked_for_once_more_without_it(tmp_path, store):
+    write_big(tmp_path)
+    notes = "DONE: read big.txt\nNEXT: report"
+    lost = Reply(reasoning="hmm " * 500, finish_reason="length")
+    model = FakeModel([read_big("c1"), lost, Reply(content=notes), Reply(content="It is all x.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(compact_at=0.5, max_turns=10)).execute()
+    assert (final, run.compactions) == ("It is all x.", 1)
+    assert model.calls[1:3] == [(True, False, True, None), (False, True, False, NOTES_TOKENS)]
+    assert notes in run.messages[2]["content"]
+
+
+def test_a_report_cut_off_in_its_reasoning_is_asked_for_once_more_without_thinking(tmp_path, store):
+    looping = [Reply(tool_calls=[ToolCall(f"c{i}", "list_dir", "{}")]) for i in range(2)]
+    lost = Reply(reasoning="hmm " * 500, finish_reason="length")
+    model = FakeModel([*looping, lost, Reply(content="Unfinished.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=2)).execute()
+    assert (final, run.status) == ("Unfinished.", "max_turns")
+    assert [think for _, _, think, _ in model.calls] == [True, True, True, False]
+    assert "reasoning_content" not in run.messages[-3]  # the reasoning that ate the budget is dropped
+    assert model.sent[-1][-1] == {"role": "user", "content": STOP_REPORT}
 
 
 @pytest.mark.parametrize("error", [too_long, exceeded], ids=["at once", "while streaming"])
@@ -347,15 +379,29 @@ def test_the_model_is_told_to_wrap_up_five_turns_before_the_limit(tmp_path, stor
     )
 
 
-def test_a_reply_cut_off_in_its_reasoning_goes_on_without_thinking(tmp_path, store):
+def test_a_reply_cut_off_in_its_reasoning_goes_on_told_to_think_less_then_without_thinking(tmp_path, store):
     lost = Reply(reasoning="hmm " * 500, finish_reason="length")
-    model = FakeModel([lost, Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")]), Reply(content="Done.")])
+    listing = Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")])
+    model = FakeModel([lost, listing, lost, Reply(content="Done.")])
     run = new_run(tmp_path)
     final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
     assert (final, run.status) == ("Done.", "done")
     assert "reasoning_content" not in run.messages[2]  # the reasoning that ate the budget is dropped
     assert model.sent[1][-1] == {"role": "user", "content": OVERRUN}
-    assert [think for _, think, _ in model.calls] == [True, False, True]
+    # The turn after the first thinks still, as a turn without may have the server read the whole transcript
+    # again; the one after the second does not.
+    assert [think for _, _, think, _ in model.calls] == [True, True, True, False]
+
+
+def test_a_tool_call_cut_off_in_its_arguments_stays_readable_for_the_server(tmp_path, store):
+    cut = Reply(tool_calls=[ToolCall("c1", "read_file", '{"path": "big')], finish_reason="length")
+    model = FakeModel([cut, Reply(content="Done.")])
+    run = new_run(tmp_path)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
+    assert final == "Done."
+    # llama.cpp fails every request whose transcript holds arguments that are no JSON; the tool says what was wrong.
+    assert model.sent[1][2]["tool_calls"][0]["function"] == {"name": "read_file", "arguments": "{}"}
+    assert model.sent[1][3]["content"].startswith("Error: arguments are not valid JSON")
 
 
 def test_replies_cut_off_in_their_reasoning_too_often_end_the_run(tmp_path, store):
@@ -365,7 +411,7 @@ def test_replies_cut_off_in_their_reasoning_too_often_end_the_run(tmp_path, stor
     final = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=10)).execute()
     assert (final, run.status) == ("What I have.", "done")
     assert model.sent[-1][-1]["content"].endswith(STOP_REPORT)
-    assert model.calls[-1] == (True, False, None)
+    assert [think for _, _, think, _ in model.calls] == [True, True, False, True]
 
 
 def test_store_round_trip_and_lookup(tmp_path, store):
@@ -476,7 +522,7 @@ def test_the_swarm_can_send_messages_and_stop_a_run(tmp_path, store):
     assert run.messages[4] == {"role": "user", "content": "[worker-2] The clamp is in losses.py."}
     assert run.messages[-2]["content"].startswith("Your token budget is spent. Do not call any more tools.")
     assert model.sent[-1][-1]["role"] == "user"
-    assert model.calls[-1] == (True, False, None)  # the report was asked for without thinking
+    assert model.calls[-1] == (True, True, True, None)  # the report was asked for as a turn
 
 
 def test_a_message_joins_the_task_rather_than_follow_it(tmp_path, store):

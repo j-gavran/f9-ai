@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import openai
 import pytest
 
 from f9_ai.agents import model as model_module
@@ -624,7 +625,7 @@ def test_a_request_without_thinking_goes_at_the_lowest_effort_of_the_model(monke
     )
     monkeypatch.setattr(model_module, "model_info", lambda root: ("m", 1000))
     sent = []
-    monkeypatch.setattr(model_module, "stream_reply", lambda *args: sent.append(args[-1]) or Reply())
+    monkeypatch.setattr(model_module, "stream_reply", lambda *args, **kwargs: sent.append(args[-1]) or Reply())
     client = model_module.ModelClient(SimpleNamespace(root="http://pc", model=model), 100, effort="high")
     client.chat([], [])
     client.chat([], [], think=False)  # such as an agent's notes, before it hands its work off
@@ -632,6 +633,22 @@ def test_a_request_without_thinking_goes_at_the_lowest_effort_of_the_model(monke
         {"chat_template_kwargs": {"reasoning_effort": "high"}},
         {"chat_template_kwargs": {"reasoning_effort": "off", "enable_thinking": False}},
     ]
+
+
+def test_tools_the_model_may_not_call_stay_in_the_request_with_tool_choice_none():
+    sent: list[dict] = []
+
+    def create(**request):
+        sent.append(request)
+        return iter([])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    tools = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]
+    model_module.stream_reply(client, "m", [], tools, 100, None)
+    model_module.stream_reply(client, "m", [], tools, 100, None, calls=False)  # such as for the closing reply
+    model_module.stream_reply(client, "m", [], [], 100, None, calls=False)
+    assert [request["tools"] for request in sent[:2]] == [tools, tools]  # the same prompt for the server
+    assert [request["tool_choice"] for request in sent] == [openai.omit, "none", openai.omit]
 
 
 def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(config_file, monkeypatch):

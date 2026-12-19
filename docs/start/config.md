@@ -129,9 +129,9 @@ A model of the CERN AI Gateway, free with your API key, see [CERN AI Gateway](..
 | `template_kwargs` | `{}` | sent to the chat template with every request, such as `enable_thinking: true` for a template that switches thinking on and off |
 | `key_file` | `""` | a key of its own, such as another team's: a file in the private folder unless absolute. Empty: the `cern` section's |
 
-A request without thinking, such as for the handoff notes, goes at the model's lowest effort, the first of its
-`efforts`, which is `none` for a model that can stop thinking; and with `enable_thinking` false when the model
-has `template_kwargs`.
+A request without thinking, such as the turn after a model's reasoning took a turn's whole output budget twice,
+goes at the model's lowest effort, the first of its `efforts`, which is `none` for a model that can stop thinking;
+and with `enable_thinking` false when the model has `template_kwargs`.
 
 ```yaml
 models:

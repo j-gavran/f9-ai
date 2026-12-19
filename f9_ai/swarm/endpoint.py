@@ -290,8 +290,11 @@ class EndpointClient:
         tools: list[dict[str, Any]],
         think: bool = True,
         max_tokens: int | None = None,
+        calls: bool = True,
     ) -> Reply:
-        """Send `messages` and return the assembled reply, without thinking if not `think`."""
+        """Send `messages` and return the assembled reply, without thinking if not `think`, and, without `calls`,
+        with `tools` the model may not call.
+        """
         extra: dict[str, Any] = {}
         if isinstance(self.spec, LocalModel):
             kwargs = self.spec.chat_template_kwargs(self.effort, think)
@@ -299,7 +302,8 @@ class EndpointClient:
                 extra["chat_template_kwargs"] = kwargs
         elif isinstance(self.spec, CernModel) and self.effort:
             extra["reasoning_effort"] = self.effort if think or not self.spec.efforts else self.spec.efforts[0]
-        return stream_reply(self._client, self.model, messages, tools, max_tokens or self.max_tokens, extra or None)
+        limit = max_tokens or self.max_tokens
+        return stream_reply(self._client, self.model, messages, tools, limit, extra or None, calls=calls)
 
 
 class Places:

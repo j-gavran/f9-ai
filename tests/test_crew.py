@@ -139,7 +139,7 @@ class Scripted:
         self.seen = []
         self.tools: dict[str, dict] = {}
 
-    def chat(self, messages, tools, think=True, max_tokens=None):
+    def chat(self, messages, tools, think=True, max_tokens=None, calls=True):
         self.seen.append([dict(message) for message in messages])
         if not self.tools:  # those of its task: its last turn may have none
             self.tools = {spec["function"]["name"]: spec["function"] for spec in tools}
@@ -620,7 +620,7 @@ class ScriptedModel:
     def __init__(self):
         self.turn = 0
 
-    def chat(self, messages, tools, think=True, max_tokens=None):
+    def chat(self, messages, tools, think=True, max_tokens=None, calls=True):
         self.turn += 1
         if self.turn == 1:
             call = ToolCall("c1", "board_search", '{"query": "focal"}')
