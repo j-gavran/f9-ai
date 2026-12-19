@@ -33,8 +33,9 @@ ssh:
 # server needs the GPU to itself. `fallbacks` are smaller contexts, each with the memory it needs: a server starts
 # with the largest the free memory holds, and its supervisor tries the next when it runs out of memory loading.
 # The 24 GB pcs serve Qwen3.8-27B, Qwen4-35B-A3B, gemma-4-31b, gemma-4-26b-a4b, glm-4.7-flash,
-# nemotron-3.5-bolt-74b-a9b and inkling-2-mini (nanbeige4.3-33b is commented out below). Qwen3.8-27B, Qwen4-35B-A3B,
-# nemotron-3.5-bolt-74b-a9b and inkling-2-mini each come twice: the plain name serves two agents at once, in two
+# nemotron-3.5-bolt-74b-a9b, inkling-2-mini and Muse-Glimmer-1.5-30B, in a 4-bit and a 5-bit build (Q5)
+# (nanbeige4.3-33b is commented out below). Qwen3.8-27B, Qwen4-35B-A3B, nemotron-3.5-bolt-74b-a9b, inkling-2-mini
+# and both builds of Muse-Glimmer-1.5-30B each come twice: the plain name serves two agents at once, in two
 # slots that share the GPU, and NAME-long-context one agent with the longest context the GPU holds. Of the 8 GB
 # cards, pc02, pc10 and pc11 serve the embedding model, the reranking model and granite-docling-258m, which reads
 # PDFs, alone
@@ -348,6 +349,114 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     effort: medium           # low, medium or high: 0.2, 0.7 or 0.9 of its chat template's scale, whose own default is
                              # 0.9; medium is faster for routine tasks
+  Muse-Glimmer-1.5-30B:
+    family: muse
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
+    port: 8095
+    hosts: [pc16, pc18, pc13, pc14, pc04, pc17, pc12]
+    vram_mib: 21900            # measured 21.4 GB with 256k in each of its two slots
+    fallbacks:
+      - {context: 393216, vram_mib: 20850}   # measured 20.3 GB
+      - {context: 262144, vram_mib: 19800}   # measured 19.3 GB
+    # Muse Glimmer 1.5 for two agents at once: two slots of 256k, as Muse-Glimmer-1.5-30B-long-context's server serves
+    # one agent with 1M (its entry tells the model, the draft and the build). One alone writes 119 tok/s, 123 with 30k
+    # of transcript; two at once 172 in all. The values of its cache at 8 bits, as they fit here: the long one's at 4.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "524288", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "512", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --spec-type, draft-dflash2, -ngld, "99", --spec-draft-n-max, "7",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, medium, high, xhigh]
+    effort: xhigh
+  Muse-Glimmer-1.5-30B-long-context:
+    family: muse
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
+    port: 8098
+    hosts: [pc16, pc18, pc13, pc14, pc04, pc17, pc12]   # as Muse-Glimmer-1.5-30B's
+    vram_mib: 24300            # measured 23.9 GB, as much with 943k of its 1M read
+    fallbacks:
+      - {context: 786432, vram_mib: 22650}   # measured 22.1 GB
+      - {context: 524288, vram_mib: 20900}   # measured 20.4 GB
+    # Meta's Muse Glimmer 1.5 (2026-12), Unsloth's UD-Q4_K_XL, 15.7 GB: a dense model of 30B parameters whose 52 layers
+    # attend to a window of 2,048 tokens, but every fourth to the whole context, up to 1M, with 2 key-value heads of
+    # 128 dimensions: 5.3 KiB a token with the keys at 8 bits and the values at 4. Unsloth converted it from Meta's
+    # own 4-bit build, trained for 4 bits (QAD), 99.9% of its weights exact; Meta's build keeps that cache at 4 bits
+    # too. Text alone here (no --mmproj). Unsloth's UD-Q5_K_XL, made from the 16-bit weights, takes 6 GB more: see
+    # Muse-Glimmer-1.5-30B-Q5.
+    # One slot of 1M: 119 tok/s at the start of a task, 108 with 30k of transcript, 54 at 943k; prompts are read at
+    # 3,150 tok/s at 30k, 1,060 on average over 943k, in 15 minutes. Filled to 943k, it found the three codes hidden at
+    # 10%, 50% and 90% of it. An agent's next turn reads only its new message again, its thinking kept: a request that
+    # left the thinking out read all 943k again.
+    # Unsloth's DFlash-2 draft, 1.9 GB, proposes 7 tokens at a time, as in llama.cpp's own example, 28-34% of them
+    # kept: twice the speed without it, 54 tok/s and 50 with 30k. Drafts of 3 to 15 tokens gave 96 to 115 tok/s on the
+    # same tasks, 7 the most with 30k of transcript. It needs llama.cpp b13502 (docs/compute/llama.md): on b13019, with
+    # the draft, 1M ran out of memory, and two agents at once wrote 15% slower. Batches of 256 tokens (-ub 256): the
+    # scratch grows with the batch times the context, and at 512 the draft did not fit next to 1M.
+    # The sampling is Meta's. Its chat template keeps the thinking of earlier turns and takes reasoning_effort, low to
+    # xhigh: its own default, xhigh, is what Meta advises for agents and coding. --slot-prompt-similarity 0.9, as
+    # Inkling's, for agents of a swarm that share a long start (see inkling-2-mini-long-context).
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "1048576", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "256", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-dflash2, -ngld, "99", --spec-draft-n-max, "7",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, medium, high, xhigh]
+    effort: xhigh
+  Muse-Glimmer-1.5-30B-Q5:
+    family: muse
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q5_K_XL.gguf
+    port: 8099
+    hosts: [pc14, pc18, pc13, pc16, pc04, pc17, pc12]
+    vram_mib: 24100            # measured 23.6 GB with 96k in each of its two slots
+    fallbacks:
+      - {context: 131072, vram_mib: 23800}   # measured 23.3 GB
+      - {context: 98304, vram_mib: 23650}    # measured 23.1 GB
+    # Muse Glimmer 1.5 in Unsloth's UD-Q5_K_XL, 21.8 GB, made from Meta's 16-bit weights (mean KLD 0.0105 by Unsloth's
+    # measure), for two agents at once, as Muse-Glimmer-1.5-30B-Q5-long-context's server serves one; the same server
+    # as Muse-Glimmer-1.5-30B's otherwise (see Muse-Glimmer-1.5-30B-long-context). Its 6 GB more of weights leave room
+    # for 96k in each of two slots, with the values of the cache at 4 bits, against 256k, and it writes slower: 105
+    # tok/s alone, 90 with 30k of transcript, two at once 143 in all; 41 without the draft.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "196608", --parallel, "2", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "512", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-dflash2, -ngld, "99", --spec-draft-n-max, "7",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, medium, high, xhigh]
+    effort: xhigh
+  Muse-Glimmer-1.5-30B-Q5-long-context:
+    family: muse
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q5_K_XL.gguf
+    port: 8100
+    hosts: [pc14, pc18, pc13, pc16, pc04, pc17, pc12]   # as Muse-Glimmer-1.5-30B-Q5's
+    vram_mib: 24300            # measured 23.8 GB
+    fallbacks:
+      - {context: 196608, vram_mib: 23900}   # measured 23.4 GB
+      - {context: 131072, vram_mib: 23450}   # measured 23.0 GB
+    # Muse Glimmer 1.5 in Unsloth's UD-Q5_K_XL for one agent: one slot of 256k, the most that fits next to its 21.8 GB,
+    # where the 4-bit build holds 1M. 104 tok/s, 99 with 30k of transcript. Otherwise as Muse-Glimmer-1.5-30B-Q5.
+    binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "256", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q4_0,
+           --spec-type, draft-dflash2, -ngld, "99", --spec-draft-n-max, "7",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, medium, high, xhigh]
+    effort: xhigh
   # qwen3.5-9b is out: the 8 GB cards serve the embedding model and the model that reads PDFs alone.
   # qwen3.5-9b:
   #   family: qwen

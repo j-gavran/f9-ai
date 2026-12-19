@@ -27,6 +27,10 @@ a pc that loads one model is not started on for another. The context of each is 
 | `nemotron-3.5-bolt-74b-a9b-long-context` | Nemotron-3.5-Bolt-74B-A9B | the same, with NVIDIA's LiLiCorr draft, 1 GB | 24 GB | one agent with 256k |
 | `inkling-2-mini` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.4 GB, on [Unsloth's llama.cpp](llama.md#unsloths-build-for-inkling-2) | 24 GB | for crews that pick it: two agents at once, 64k each |
 | `inkling-2-mini-long-context` | Inkling 2 Mini | the same | 24 GB | one agent with 192k |
+| `Muse-Glimmer-1.5-30B` | Muse Glimmer 1.5 30B | Unsloth UD-Q4_K_XL, 15.7 GB, from Meta's 4-bit build, with Unsloth's DFlash-2 draft, 1.9 GB, on [llama.cpp b13502](llama.md#a-newer-build-for-muse-glimmer-15) | 24 GB | for crews that pick it: two agents at once, 256k each |
+| `Muse-Glimmer-1.5-30B-long-context` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 1M |
+| `Muse-Glimmer-1.5-30B-Q5` | Muse Glimmer 1.5 30B | Unsloth UD-Q5_K_XL, 21.8 GB, from Meta's 16-bit weights, with the same draft and build | 24 GB | for crews that pick it: two agents at once, 96k each |
+| `Muse-Glimmer-1.5-30B-Q5-long-context` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
@@ -46,21 +50,21 @@ once. The reranking model takes 1.1 GB beside them, with one slot of 2048 tokens
 to 1800 characters. It scores the 40 best passages of a search, each up to 1500 characters, in 1.7 s, and stays up
 as the embedding model does.
 
-Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than
-Qwen3.8-27B, which then took all of them. Since each subforum's owner picks the models of its crew, the others came
-back for the crews that pick them, with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B, Thinking
-Machines' Inkling 2 Mini and Qwen4-35B-A3B; Nanbeige4.3-33B is out of the config. Qwen4-35B-A3B, about twice as
+Gemma 4 31B, then Nanbeige4.3-33B, served two of the 24 GB pcs for a while and did worse as agents than Qwen3.8-27B,
+which then took all of them. Since each subforum's owner picks the models of its crew, the others came back for the
+crews that pick them, with GLM-4.7-Flash, NVIDIA's 24 GB build of Nemotron-3.5-Bolt-74B-A9B, Thinking Machines' Inkling
+2 Mini, Qwen4-35B-A3B and Meta's Muse Glimmer 1.5; Nanbeige4.3-33B is out of the config. Qwen4-35B-A3B, about twice as
 fast as Qwen3.8-27B, is the default now (`agent.models`): of `f9-ai run` without `--model`, and of an agent that
-`hire_agent` starts without a model. The crew the website suggests for a new swarm has every local model, and its
-Admin picks among them. Their licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige and Inkling models, MIT for
+`hire_agent` starts without a model. The crew the website suggests for a new swarm has every local model, and its Admin
+picks among them. Their licenses: Apache 2.0 for the Qwen, Gemma, Nanbeige, Inkling and Muse Glimmer models, MIT for
 GLM-4.7-Flash, OpenMDW-1.1 for Nemotron, commercial use allowed for all.
 
-Qwen3.8-27B, Qwen4-35B-A3B, Nemotron and Inkling each come twice, as two entries of the same model. The plain name
-serves two agents at once on a GPU, each in a slot of its own with half of the context the GPU holds; the name with
-`-long-context` serves one agent with all of it. Agents spend a third to half of their time in tools, while their
-GPU waits: in two slots the other agent uses it meanwhile, so two agents together do more on one GPU than one
-does. An agent hands its work off when its slot is nearly full, so a task whose transcript grows long, such as one
-that reads many files, gets more done on the long one.
+Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling and both builds of Muse Glimmer each come twice, as two entries of the
+same model. The plain name serves two agents at once on a GPU, each in a slot of its own with half of the context the
+GPU holds; the name with `-long-context` serves one agent with all of it. Agents spend a third to half of their time in
+tools, while their GPU waits: in two slots the other agent uses it meanwhile, so two agents together do more on one GPU
+than one does. An agent hands its work off when its slot is nearly full, so a task whose transcript grows long, such as
+one that reads many files, gets more done on the long one.
 
 The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are smaller
 than the plain Q4_K_M builds. Nanbeige's IQ4_XS build is made with an importance matrix, close to Q4_K_M in
@@ -86,37 +90,43 @@ Measured on the pcs' GPUs, of 24 GB unless noted, with 400-token answers.
 | `nemotron-3.5-bolt-74b-a9b-long-context` | 256k, one slot; LiLiCorr drafts two tokens at a time | 24.0 GB | 162 to 175 tok/s with a 37k-token transcript, 72-80% of the drafts accepted; 102 without the draft |
 | `inkling-2-mini` | 128k in two slots of 64k; f16 cache; DSpark drafts three tokens at a time | 23.2 GB | 113 tok/s alone, 111 with a 30k-token transcript; two at once 133 in all, with 30k each too |
 | `inkling-2-mini-long-context` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.8 GB | 113 tok/s, 116 with a 30k-token transcript, 91 at 100k, 67 at 178k; 94 without the draft |
+| `Muse-Glimmer-1.5-30B` | 512k in two slots of 256k; K and V cache q8_0; DFlash-2 drafts seven tokens at a time | 21.4 GB | 119 tok/s alone, 123 with a 30k-token transcript, 34% of the drafts accepted; two at once 172 in all |
+| `Muse-Glimmer-1.5-30B-long-context` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 119 tok/s, 108 with a 30k-token transcript, 54 at 943k, 28% of the drafts accepted; 54 and 50 without the draft; prompts read at 3,150 tok/s, 1,060 on average over 943k |
+| `Muse-Glimmer-1.5-30B-Q5` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 105 tok/s alone, 90 with a 30k-token transcript, 33% of the drafts accepted; two at once 143 in all; 41 without the draft |
+| `Muse-Glimmer-1.5-30B-Q5-long-context` | 256k, one slot; the same caches and draft | 23.8 GB | 104 tok/s, 99 with a 30k-token transcript; prompts read at 2,900 tok/s |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to another
   user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: Qwen3.8-27B and
   Qwen3.8-27B-long-context 128k, 112k or 96k, both Qwen4-35B-A3B 160k or 128k, nanbeige4.3-33b 48k or 40k, both
-  nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini-long-context 160k or 128k. A server starts with the largest
-  context the free memory holds, and tries the next when it runs out of memory while loading; agents read the context
-  from their server. Qwen3.8-27B-long-context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at
-  10%, 50% and 90% of it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,900 tok/s; Nanbeige4.3-33B
-  recalled a fact from the first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three
-  codes, read in 81 s, and took three more turns.
+  nemotron-3.5-bolt-74b-a9b 192k or 128k, inkling-2-mini-long-context 160k or 128k, Muse-Glimmer-1.5-30B 192k or 128k in
+  each slot, Muse-Glimmer-1.5-30B-long-context 768k or 512k, Muse-Glimmer-1.5-30B-Q5 64k or 48k in each slot,
+  Muse-Glimmer-1.5-30B-Q5-long-context 192k or 128k. A server starts with the largest context the free memory holds, and
+  tries the next when it runs out of memory while loading; agents read the context from their server.
+  Qwen3.8-27B-long-context, filled to 135k, read it at 1,900 tok/s and found three codes hidden at 10%, 50% and 90% of
+  it; Qwen4-35B-A3B-long-context did the same at 180k, read at 5,900 tok/s; Nanbeige4.3-33B recalled a fact from the
+  first line of 48k, read in 27 s, and Inkling 2 Mini, filled to 178k, found the three codes, read in 81 s, and took
+  three more turns. Muse-Glimmer-1.5-30B-long-context, filled to 943k, found the three codes, read in 15 minutes.
 - **One slot** on the servers of gemma-4-31b, gemma-4-26b-a4b, nanbeige4.3-33b and every `-long-context` model: an
   agent gets the whole context, and a second agent's request waits for the first's.
-- **Two slots** on the servers of Qwen3.8-27B, Qwen4-35B-A3B, glm-4.7-flash, nemotron-3.5-bolt-74b-a9b and
-  inkling-2-mini, each with half of the context (`--parallel 2`): 72k on Qwen3.8-27B, 96k on Qwen4-35B-A3B, 99k
-  on glm-4.7-flash, 128k on nemotron-3.5-bolt-74b-a9b and 64k on inkling-2-mini. Two agents generate at once, each
-  slower than one alone, but 1.2 to 1.8 times as much in all, and each slot keeps its own agent's transcript cached,
-  so two agents taking turns read nothing again.
-  The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the other's
-  context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
-  with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that
-  way. With fixed slots an agent hands its work off at 90% of its own slot instead; in the swarms so far, 7% of
-  the tasks of Qwen3.8-27B grew past 80k.
-- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), Qwen4-35B-A3B's 8 GiB: when an
-  agent's turn comes after another agent's, and its slot served the other one, its transcript comes back from RAM
-  instead of being read again. With `--slot-prompt-similarity 0.9`, as Inkling's servers have it, a switch between
-  two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share a long start
-  kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm with
-  more agents than slots read a third of its prompts again. On a pc whose owner needs its RAM, the caches can be off
-  (`server.cache_ram_mib: 0` in its entry of `hosts`): a server there takes about 16 GB less, and reads a transcript
+- **Two slots** on the servers of Qwen3.8-27B, Qwen4-35B-A3B, glm-4.7-flash, nemotron-3.5-bolt-74b-a9b, inkling-2-mini,
+  Muse-Glimmer-1.5-30B and Muse-Glimmer-1.5-30B-Q5, each with half of the context (`--parallel 2`): 72k on Qwen3.8-27B,
+  96k on Qwen4-35B-A3B, 99k on glm-4.7-flash, 128k on nemotron-3.5-bolt-74b-a9b, 64k on inkling-2-mini, 256k on
+  Muse-Glimmer-1.5-30B and 96k on Muse-Glimmer-1.5-30B-Q5. Two agents generate at once, each slower than one alone, but
+  1.2 to 1.8 times as much in all, and each slot keeps its own agent's transcript cached, so two agents taking turns
+  read nothing again. The slots used to share one pool (`--kv-unified`), so that one agent could use all of it while the
+  other's context was small. But when two long agents did not fit together, llama.cpp failed every request in progress
+  with "Context size has been exceeded" and dropped both caches: in one swarm, 13 tasks lost their agent that way. With
+  fixed slots an agent hands its work off at 90% of its own slot instead; in the swarms so far, 7% of the tasks of
+  Qwen3.8-27B grew past 80k.
+- Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), Qwen4-35B-A3B's 8 GiB: when an agent's
+  turn comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead of
+  being read again. With `--slot-prompt-similarity 0.9`, as Inkling's and Muse Glimmer's servers have it, a switch
+  between two agents goes through that cache: at llama.cpp's default, 0.10, two agents whose transcripts share a long
+  start kept the slot and read 30k to 74k tokens again at each switch. With one slot and the default, 8 GiB, a swarm
+  with more agents than slots read a third of its prompts again. On a pc whose owner needs its RAM, the caches can be
+  off (`server.cache_ram_mib: 0` in its entry of `hosts`): a server there takes about 16 GB less, and reads a transcript
   again when its slot served another agent.
 - Qwen4-35B-A3B's servers keep its engram in RAM, 10.7 GiB, read whole from ceph at the start (`--load-mode none
   --lazy-mode off`): by default llama.cpp would map the file and read the rows the model needs from ceph as it goes.
@@ -164,12 +174,21 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
   than 192k fits with some of its experts on the CPU: with those of its last 4 layers, 256k ran at 45 to 58 tok/s and
   read prompts at half the speed, and failed at 165k for lack of scratch; with those of its 12 layers that run once,
   352k ran at 38 to 48 tok/s.
+- **Muse Glimmer 1.5** is dense, 30B parameters in 52 layers: 39 attend to a window of 2,048 tokens and every fourth,
+  13, to the whole context, without position encoding. Those 13 cache 2 key-value heads of 128 dimensions: 6.9 KiB a
+  token with the keys and values at 8 bits, 5.3 KiB with the values at 4, as Meta's own 4-bit build keeps them. Next to
+  its 15.7 GB of weights and its draft, 1.9 GB, its whole 1M fits in one slot with the values at 4 bits and batches of
+  256 tokens (`-ub 256`), as the scratch grows with the batch times the context: at 512, or with the values at 8 bits,
+  it ran out of memory at the start. Two slots hold 256k each at 8 bits, or 384k at 4; with 512k each, two requests at
+  once ran out of memory. Unsloth's UD-Q5_K_XL, from the 16-bit weights, is 6 GB larger: next to it, 256k fit in one
+  slot, or 96k in each of two, with the values at 4 bits, and it writes a little slower.
 
 ## Adding a model
 
 1. Put the GGUF file on ceph, under the layout of its Hugging Face repository.
 2. Add an entry under `models` in `config.yaml`, with a free `port` and the `hosts` that may serve it.
-3. Start it once (`f9-ai server start PC --model NAME`) and read the memory it takes from
-   `f9-ai check`. Set `vram_mib` a little above it. With `--metrics` in its `args`, `f9-ai check` and the
-   Compute page show how fast it generates and reads.
-4. Check that its chat template handles tools: run a small task with `--model NAME -v`.
+3. Measure it with [`f9-ai benchmark NAME`](../start/commands.md#f9-ai-benchmark), next to the models it should
+   replace or join: `f9-ai benchmark NEW NEW-long-context OLD OLD-long-context`. Set `vram_mib` a little above the
+   GPU memory it took. Its tool calls must say `ok`, and with `--full-context` it must find the three codes at the
+   end of its context. With `--metrics` in its `args`, `f9-ai check` and the Compute page show how fast it generates
+   and reads in use.

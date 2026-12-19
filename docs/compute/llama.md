@@ -66,10 +66,10 @@ ssh PC $new/llama-server --list-devices
 ```
 
 A new llama.cpp can change how a chat template, or the tool calls in it, is read, and the memory a model takes. So
-start the server of every model with it, by hand, with the model's `args` from `config.yaml`; send each a request
-with a tool call, then the tool's result; and compare its GPU memory with its `vram_mib`. Do it on a pc you have
-reserved on the Compute page, where no server of F9 AI runs: a server of F9 AI takes a process of a binary that is
-not in its config for someone else's job, and gives the GPU up to it.
+measure every model with it: copy `config.yaml`, set `server.binary` in the copy to the new build, and run
+[`f9-ai benchmark --config COPY MODEL ...`](../start/commands.md#f9-ai-benchmark) with the models you use. Each must
+say `ok` for its tool calls and take less GPU memory than its `vram_mib`, and should be as fast as with the build in
+use. The benchmark reserves each pc it uses, so that no server of F9 AI runs next to the one it measures.
 
 Then put it in place with a rename: `cp` onto the binary of a running server fails with "Text file busy", and a
 rename leaves that server its binary. The build before is not kept: to go back, build its release again.
@@ -93,8 +93,25 @@ cd /ceph/grid/home/atlas/jang/local_llm/llama.cpp
 git pull
 ```
 
-then build and install as above, and rerun the [measurements](models.md#measured) of the models you use:
-a new llama.cpp can change the memory a model takes, and the `vram_mib` of each model must stay above it.
+then build and install as above, and rerun the [measurements](models.md#measured) of the models you use with
+`f9-ai benchmark`: a new llama.cpp can change the memory a model takes, and the `vram_mib` of each model must stay
+above it.
+
+## A newer build, for Muse Glimmer 1.5
+
+Muse Glimmer 1.5 runs on llama.cpp **b13502**, which its entries name as their `binary`:
+`/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-b13502/llama-server`. b13019 serves it too, as fast for one
+agent, but with its draft model it takes 0.35 GB more of the GPU: its one slot of 1M ran out of memory on b13019,
+and two agents at once wrote 15% slower. The other models stay on b13019 until they are measured on a newer build.
+
+It is built as above, from a worktree of the checkout at the tag, so that the checkout stays at b13019, with the
+build number set and the web page of the server taken from the source rather than downloaded:
+
+```bash
+git -C $src worktree add --detach /data0/$USER/llama-src-b13502 b13502
+cmake -S /data0/$USER/llama-src-b13502 -B /data0/$USER/llama-build-b13502 ... \
+  -DLLAMA_BUILD_NUMBER=13502 -DLLAMA_USE_PREBUILT_UI=OFF   # the flags above, then these
+```
 
 ## Unsloth's build, for Inkling 2
 

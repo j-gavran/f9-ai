@@ -22,6 +22,7 @@ from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.cern import cli as cern_commands
 from f9_ai.cern.gateway import CernClient, CernModel
+from f9_ai.cli import benchmark as benchmark_commands
 from f9_ai.cli import chat as chat_commands
 from f9_ai.cli import code as code_commands
 from f9_ai.cli import complain as complain_commands
@@ -58,6 +59,7 @@ EPILOG = """examples:
   f9-ai hosts                                                  which GPU hosts are up, free or busy
   f9-ai check                                                  full report: GPU use, who uses it, who is logged in
   f9-ai server start PC                                        start the servers of PC, a pc of hosts, and print their URLs
+  f9-ai benchmark MODEL [MODEL ...]                            measure models on free GPU pcs and print a table
   f9-ai complain --pc 12                                       keep F9 AI off pc12's GPU for 30 minutes from now
   f9-ai code add https://gitlab.cern.ch/GROUP/REPO             add a repository to the code base, which agents read
   f9-ai list-all-tools                                         every tool of the agents, as their models see it
@@ -138,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     complain_commands.add_commands(subcommands, common)
     code_commands.add_commands(subcommands, common)
     tool_list.add_commands(subcommands, common)
+    benchmark_commands.add_commands(subcommands, common)
     return parser
 
 
@@ -508,6 +511,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "server":
         return cmd_server(args, config, parser)
+    if args.command == "benchmark":
+        try:
+            return benchmark_commands.main(args, config)
+        except ValueError as e:
+            parser.error(str(e))
     if args.command == "runs":
         list_runs(RunStore(config.state_dir / "runs"))
     elif args.command == "hosts":

@@ -95,8 +95,8 @@ model's chat-template settings too, as agents get them, such as Gemma's switch f
 `MAX_THINKING_TOKENS=0`, say), and then the model answers without thinking, at its lowest effort. Claude Code shows the
 thinking, keeps it, and sends it back with the turns after, so each turn's thinking carries over to the next, as it
 does for an agent: the server of a local model hands it to the model's chat template, whose own settings keep it,
-Qwen's, GLM's, Nemotron's and Inkling's in every turn, Gemma's in its turns of tool calls; a CERN model gets it as its
-`reasoning_content`.
+Qwen's, GLM's, Nemotron's, Inkling's and Muse Glimmer's in every turn, Gemma's in its turns of tool calls; a CERN
+model gets it as its `reasoning_content`.
 
 **Its window.** Claude Code compacts the conversation before it fills the context of one request: it keeps the
 room of its longest reply free, and some more. A local model's server shares its context between its slots, such as

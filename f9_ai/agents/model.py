@@ -56,6 +56,7 @@ class Reply:
     cached_tokens: int = 0  # the part of the prompt the server had cached
     completion_tokens: int = 0
     tokens_per_second: float | None = None
+    timings: dict[str, Any] = field(default_factory=dict)  # llama.cpp's own measures of the request, if it gives them
 
 
 class ChatModel(Protocol):
@@ -184,6 +185,7 @@ def stream_reply(
                 reply.cached_tokens = details.cached_tokens
         timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
         if timings:
+            reply.timings = timings
             reply.tokens_per_second = timings.get("predicted_per_second")
             if timings.get("cache_n") is not None:
                 reply.cached_tokens = int(timings["cache_n"])

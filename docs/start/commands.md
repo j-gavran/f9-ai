@@ -96,6 +96,41 @@ f9-ai server stop PC
 `start` prints the local URL of each server, through its ssh tunnel. `stop` stops only servers you
 started. A server started by hand is never stopped.
 
+## `f9-ai benchmark`
+
+Measures chat models of the GPU pcs one after another, the same way each, and prints a table of what each did. Use
+it to try a new model: put its file on ceph, add its entry to `config.yaml`, then measure it next to the models you
+know.
+
+```bash
+f9-ai benchmark NEW NEW-long-context Qwen4-35B-A3B     # each on the first of its pcs whose GPU is free
+f9-ai benchmark NEW --pc pc18                          # on pc18, once F9 AI's servers there stopped
+f9-ai benchmark NEW-long-context --full-context        # also fill its whole context: slow
+```
+
+For each model it reserves the pc, as `f9-ai complain` does, so that F9 AI keeps off it, and starts the model's
+server as F9 AI would, with the args of its config, but on a port of its own, 8199, where no agent comes. It sends
+each model the same requests, then stops the server and releases the pc. A pc you hold already stays yours.
+
+| Column | What it shows |
+|---|---|
+| slots x context | the server's slots, and the tokens of each |
+| load s | seconds from the start of the server until it answered: minutes when it reads the file cold from ceph |
+| GPU MiB | the most GPU memory the server took, for the model's `vram_mib` |
+| read/s | tokens per second it read 30,000 tokens of source files at |
+| write/s, write/s long | tokens per second it wrote three coding tasks at, the turns of one conversation, after 2,000 and after 30,000 tokens of files |
+| drafts kept | the share of drafted tokens kept, for a model with a draft model |
+| two at once/s | tokens per second of two tasks sent at once, together, on a server with two slots |
+| re-read | the most tokens a later turn read again, as an agent's next turn does: a few dozen when the server's cache works, the whole conversation when it does not |
+| tools | `ok` when the model called a tool as asked and answered from its result, else what went wrong |
+| full context | with `--full-context`: a slot filled to 90% with three codes hidden at a tenth, a half and nine tenths, how many codes the model found, the speeds there, and what a task after the question read again |
+
+The speeds are llama.cpp's own timings. The tasks run at the model's default effort, as agents do, and its thinking
+counts as written. The model samples its answers, so its speeds vary by up to a tenth from one run to the next: smaller
+differences between two models say little. A model takes a few minutes, and up to an hour with `--full-context` at a
+million tokens. The exit code is 1 when a model failed, such as one whose server ran out of GPU memory: the error is
+under the table.
+
 ## `f9-ai complain`
 
 Keeps F9 AI off the GPU of a pc you need, for 30 minutes from now. It reserves the pc, as the Compute page of
