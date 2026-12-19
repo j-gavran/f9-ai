@@ -301,6 +301,8 @@ def test_the_endpoints_conversations_spread_over_the_slots_and_hold_them_while_t
 
     def where(key: str, tools: bool = True) -> str:
         with places.place(model, {}, key, tools) as server:
+            if tools:  # its answer calls them
+                places.served(key, server, {}, True)
             return str(server.host.name)
 
     def held() -> list[str]:
@@ -309,7 +311,9 @@ def test_the_endpoints_conversations_spread_over_the_slots_and_hold_them_while_t
     with ExitStack() as stack:  # a session and its subagents, all at once
         chosen = []
         for key in ("main", "first", "second", "third"):
-            chosen.append(stack.enter_context(places.place(model, {}, key, True)).host.name)
+            server = stack.enter_context(places.place(model, {}, key, True))
+            places.served(key, server, {}, True)
+            chosen.append(server.host.name)
     assert chosen == ["a", "b", "a", "b"]  # a server each first, then the second slot of each
     probes = len(probed)
     assert where("second") == "a" and len(probed) == probes  # on its own server, which it holds: no probe
@@ -321,7 +325,7 @@ def test_the_endpoints_conversations_spread_over_the_slots_and_hold_them_while_t
         assert title.host.name == "a" and sorted(held()) == ["a", "b"]  # it holds no place
         assert where("other") == "a"  # next to main, as if the title's request were not there
     assert where("next", tools=False) == "b" and places.conversations["next"].held  # its own server, which it holds
-    assert where("other") == "a" and not places.conversations["next"].held  # it gave its place up after it
+    assert where("other") == "a" and places.conversations["next"].held  # its last answer called tools: it holds on
     now[0] += endpoint.QUIET_SECONDS + 1
     assert where("first") == "b"  # back to its pc, which may still cache it, though a is as free
     now[0] += endpoint.FORGET_SECONDS + endpoint.QUIET_SECONDS
@@ -342,7 +346,7 @@ def test_an_endpoints_conversation_asks_for_the_slot_that_caches_it_while_it_is_
     def turn(key: str) -> tuple[str, int | None]:
         with places.place(model, {}, key, True) as server:
             asked = places.slot(key, server)
-            places.served(key, server, used)
+            places.served(key, server, used, True)
             return server.host.name, asked
 
     assert turn("main") == ("a", None)  # its first request: llama.cpp chooses, and its usage tells the slot
@@ -379,6 +383,7 @@ def test_an_endpoints_conversation_looks_for_a_free_slot_a_minute_after_it_is_pl
 
     def where() -> str:
         with places.place(model, {}, "main", True) as server:
+            places.served("main", server, {}, True)  # it goes on, its tools run
             return str(server.host.name)
 
     assert where() == "a" and looked == []  # placed just now
@@ -457,3 +462,24 @@ def test_a_new_endpoint_drops_the_places_it_held_before_its_runner_restarted_its
     assert len(before.store.recent(10)) == 2
     after = endpoint.Places(config)  # the same process, restarted: its pid is the same
     assert [run.pid for run in after.store.recent(10)] == [os.getppid()]
+
+
+def test_an_endpoints_conversation_frees_its_place_at_once_after_an_answer_that_calls_no_tools(placement, monkeypatch):
+    config = placement[0]
+    now = [1000.0]
+    monkeypatch.setattr(endpoint, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    places, model = endpoint.Places(config), config.models["m"]
+
+    def turn(key: str, calls: bool | None) -> str:
+        """Place a turn of conversation `key` whose answer calls tools or not, or fails: None."""
+        with places.place(model, {}, key, True) as server:
+            if calls is not None:
+                places.served(key, server, {}, calls)
+            return str(server.host.name)
+
+    assert [turn(key, True) for key in ("one", "two", "three")] == ["a", "b", "a"]  # a full, b has a slot left
+    assert turn("one", False) == "a"  # its last answer, such as a subagent's report: it frees its slot at once
+    assert turn("four", True) == "a"  # beside three, though b has as many of yours
+    assert sorted(found.host for found in places.store.recent(10)) == ["a", "a", "b"]  # one's place is gone
+    assert turn("four", None) == "a"  # a request that brings no answer, such as one that failed, changes nothing
+    assert turn("one", True) == "b"  # four holds on beside three: a is full
