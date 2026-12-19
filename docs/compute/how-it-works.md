@@ -27,7 +27,9 @@ tools run here, on local files               binary and models read from /ceph
 3. **Place.** Your runs place themselves one at a time, under a lock in the state directory, and count
    your runs already placed on a server as taking a place there: a slot, or a turn on one. Several runs started
    together therefore spread over the free slots: one per idle server first, then a second one per server. A resumed run
-   prefers the pc it ran on, whose server still caches its prompt.
+   prefers the pc it ran on, whose server still caches its prompt. Your runner's endpoint places each conversation
+   it serves the same way, such as a subagent of opencode, see
+   [the endpoint](../start/without-a-board.md#vs-codes-own-chat-and-your-runners-endpoint).
 4. **Start.** On a pc whose GPU has room, `f9-ai` copies `remote.py` to `/tmp/f9-ai-$USER` and
    starts `remote.py supervise` in a detached `screen` session named after the port. The supervisor runs
    llama-server and waits for it to load.

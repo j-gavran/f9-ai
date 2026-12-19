@@ -143,6 +143,10 @@ class RunStore:
         tmp.write_text(json.dumps(dataclasses.asdict(run), indent=1, ensure_ascii=False))
         tmp.replace(path)
 
+    def remove(self, run: Run) -> None:
+        """Delete the record of `run`, if it has one."""
+        (self.directory / f"{run.id}.json").unlink(missing_ok=True)
+
     def load(self, ref: str) -> Run:
         """Load the run that `ref` names: a path, an id or a unique id prefix."""
         path = Path(ref)

@@ -210,6 +210,16 @@ the pool, and takes it on a server that runs, or starts one where the GPU is fre
 It asks the pool where each request to a CERN model runs: on your own key, or on a pledge whose runner answers it,
 through the daemon. `daemon.endpoint_port` sets the port, `0` none.
 
+Each conversation with a local model gets a server, chosen as [an agent's run](../compute/how-it-works.md)
+chooses its own. Conversations at once, such as an assistant's subagents, spread over the free slots of the
+model's pcs, and start a server on a free GPU when none has room. A conversation goes on on its server, which
+keeps its transcript cached, so a turn reads only what is new. The endpoint knows a conversation by its start, its
+system prompt and first message, which an assistant sends again at every turn; each subagent starts its own.
+A conversation holds its slot for 5 minutes after a request, while its tools run. A request without tools, such
+as one for a session's title, holds none, and starts no server while one of the model answers or loads for you:
+a session's first request and its title's start one server between them. When your other conversations fill a
+conversation's server, it looks every minute for a free slot on another pc and moves there, as a run does.
+
 ## opencode
 
 [opencode](https://opencode.ai), an open-source coding agent in the terminal, runs on F9 AI's models too, with F9
@@ -229,12 +239,19 @@ F9 AI's, and keeps the rest:
   can. A model without a default effort has no variants: it thinks as its chat template decides.
 - **The MCP server `f9-ai`**: F9 AI's tools, its knowledge base, ATLAS Search, Indico, GitLab and agents.
 
+It first asks which of the models get a subagent of opencode; Enter keeps those that have one. Each is a general
+agent on one model, such as `f9-Qwen4-35B-A3B` on `f9/Qwen4-35B-A3B`: opencode's own prompt and all its tools, as
+its `general` subagent has them, questions to you aside. Its description tells opencode's agent where the model
+runs and how many tokens it reads at once, so that it hands each piece of work to a fitting one, several at once.
+They are files in `~/.config/opencode/agents/f9-ai/`, a folder of F9 AI's alone: the command writes it anew each
+time, and keeps your own agents beside it. Without a terminal, it keeps the subagents there are.
+
 opencode reads the file again by itself. Pick a model with `/models`, or make one the default in the file:
 `"model": "f9/Qwen4-35B-A3B"`. The file is plain JSON afterwards: when it had comments, the file as it was stays
 beside it, as `opencode.jsonc.bak`. Run the command again when your runner's port changes, or F9 AI's models do.
 It changes nothing for opencode 1, whose config has another shape: update it to opencode 2 first.
 
-**Subagents.** An opencode subagent runs on a model of F9 AI when its file names it. This one,
+**Subagents.** A subagent of your own runs on a model of F9 AI when its file names it. This one,
 `~/.config/opencode/agents/reviewer.md`, reviews on a CERN model and changes nothing:
 
 ```markdown
@@ -253,6 +270,8 @@ permissions:
 List the bugs of the current changes, most severe first, with file and line.
 ```
 
-Ask opencode's agent to use the reviewer subagent. opencode runs a subagent's tools in your folder, and only its
-model runs on F9 AI, each request in a slot of your fair share: subagents that work at once take a slot each.
-F9 AI's own `hire_agent` instead runs a whole agent on F9 AI, on a copy of the folder, Claude from the pledges too.
+Ask opencode's agent to use a subagent, such as `f9-Qwen4-35B-A3B` or the reviewer. opencode runs a subagent's
+tools in your folder, and only its model runs on F9 AI, each request in a slot of your fair share: subagents that
+work at once take a slot each, on servers of their own while the pcs have room, see
+[the endpoint](#vs-codes-own-chat-and-your-runners-endpoint). F9 AI's own `hire_agent` instead runs a whole agent on
+F9 AI, on a copy of the folder, Claude from the pledges too.
