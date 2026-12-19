@@ -19,6 +19,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import socket
 import threading
@@ -48,6 +49,7 @@ from f9_ai.swarm.translate import (
     count_tokens,
     from_openai,
     normalized,
+    stop_of,
     stream_events,
     text_of,
     to_openai,
@@ -64,8 +66,9 @@ COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
 WHOLE_BYTES = 4_000_000  # of an answer that is no stream, the first bytes, where it says what it used
 AGENT = "f9-ai"  # the User-Agent of f9-ai's own requests, such as those of `f9-ai run`
 HOST_HEADER = "X-F9-AI-Host"  # the pc a request asks its local model on, as `f9-ai run --host` does
-QUIET_SECONDS = 300.0  # a conversation that offered tools holds its slot this long after its request: they run
+QUIET_SECONDS = 300.0  # a conversation holds its slot this long after an answer that calls tools: they run
 FORGET_SECONDS = 3600.0  # a conversation quiet this long is forgotten: should it go on, it is placed as a new one
+ENDED = re.compile(rb'"(?:stop|finish)_reason":\s*"')  # a line of a stream that says why its answer ended
 
 
 TCP_TABLES = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # every connection of this machine, with its user
@@ -365,6 +368,7 @@ class Conversation:
     looks: float = math.inf  # when it looks next for a slot free on another pc
     lock: threading.Lock = field(default_factory=threading.Lock)  # its requests choose its server one at a time
     slot: tuple[str, int, int] | None = None  # the pc, the slot of its server that caches it and its task there
+    calls: bool = False  # the answer to its last turn calls tools, which its client runs next
 
 
 class Places:
@@ -398,9 +402,10 @@ class Places:
         self, model: LocalModel, found: dict[str, Any], key: str, tools: bool, host: str = ""
     ) -> Iterator[Server]:
         """Yield the server of conversation `key` with `model` that answers its request, which offers `tools` or none:
-        on a pc not out of the model by `found`, or on pc `host` alone if asked. A request with tools holds the
-        conversation's place until it has been quiet for QUIET_SECONDS, while its client runs the tools its model
-        called; one without, such as for a session's title, frees it at once.
+        on a pc not out of the model by `found`, or on pc `host` alone if asked. After an answer that calls tools, as
+        `served` keeps it, the conversation holds its place until it has been quiet for QUIET_SECONDS, while its
+        client runs them; after any other, such as a subagent's last, it frees it at once. A request that brings
+        no answer, such as one that failed or one that counts tokens, leaves it as it was.
         """
         hosts = self.hosts(model, found, host)
         conversation = self.conversation(model, key)
@@ -410,7 +415,7 @@ class Places:
             with self.lock:
                 conversation.asking -= 1
                 if not conversation.asking:
-                    conversation.until = time.monotonic() + (QUIET_SECONDS if tools else 0.0)
+                    conversation.until = time.monotonic() + (QUIET_SECONDS if conversation.calls else 0.0)
 
     def conversation(self, model: LocalModel, key: str) -> Conversation:
         """Return conversation `key` with `model`, a new one the first time, as one more of its requests is answered:
@@ -477,14 +482,16 @@ class Places:
             return None
         return server.slot_for((last[1], last[2]))
 
-    def served(self, key: str, server: Server, usage: dict[str, int]) -> None:
-        """Keep the slot of `server` that served the request of conversation `key` that just ended, which `usage`, the
-        tokens it used, tells, see Server.slot_served.
+    def served(self, key: str, server: Server, usage: dict[str, int], calls: bool) -> None:
+        """Keep what the request of conversation `key` that just ended on `server` tells: whether its answer `calls`
+        tools, which holds the conversation's place while its client runs them, and the slot that served it, which
+        `usage`, the tokens it used, tells, see Server.slot_served.
         """
         with self.lock:
             conversation = self.conversations.get(key)
         if conversation is None:
             return
+        conversation.calls = calls
         read = sum(usage.get(name, 0) for name in ("input_tokens", "cache_read_input_tokens"))
         found = server.slot_served(read + usage.get("cache_creation_input_tokens", 0), usage.get("output_tokens", 0))
         conversation.slot = None if found is None else (server.host.name, *found)
@@ -509,31 +516,37 @@ class Places:
 
 
 class Metered:
-    """What an answer used, found as it passes: the lines of a stream that say it, or the start of a whole answer."""
+    """What an answer used and why it ended, found as it passes: the lines of a stream that say it, or the start of
+    a whole answer.
+    """
 
     def __init__(self) -> None:
         self.found: list[bytes] = []
         self.stream = False
 
     def watch(self, chunks: Iterable[bytes], kind: str) -> Iterator[bytes]:
-        """Yield `chunks`, an answer of `kind`, keeping what says what it used."""
+        """Yield `chunks`, an answer of `kind`, keeping what says what it used and why it ended."""
         self.stream = "event-stream" in kind
         tail, kept = b"", 0
         for chunk in chunks:
             if self.stream:
                 lines = (tail + chunk).split(b"\n")
                 tail = lines.pop()
-                self.found.extend(line for line in lines if b'"usage"' in line)
+                self.found.extend(line for line in lines if b'"usage"' in line or ENDED.search(line))
             elif kept < WHOLE_BYTES:
                 self.found.append(chunk)
                 kept += len(chunk)
             yield chunk
-        if self.stream and b'"usage"' in tail:
+        if self.stream and (b'"usage"' in tail or ENDED.search(tail)):
             self.found.append(tail)
 
     def usage(self) -> dict[str, int]:
         """Return the tokens the answer used, as Anthropic's API names them; none it does not say."""
         return usage_of((b"\n" if self.stream else b"").join(self.found))
+
+    def stop(self) -> str:
+        """Return why the answer ended, as Anthropic's API names it, such as tool_use; empty when it does not say."""
+        return stop_of((b"\n" if self.stream else b"").join(self.found))
 
 
 class Leases(Protocol):
@@ -803,7 +816,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
                         return
                     self.write(status, kind, meter.watch(chunks, kind))
                 if kept and status == 200:
-                    places.served(key, server, meter.usage())
+                    places.served(key, server, meter.usage(), meter.stop() == "tool_use")
         finally:
             self.server.give_back(lease)
         if status == 200 and path != COUNT:

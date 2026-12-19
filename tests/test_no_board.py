@@ -90,6 +90,7 @@ class Upstream(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), UpstreamHandler)
         self.seen: list[tuple[str, dict[str, Any]]] = []
         self.plain = False  # a stream with a call of a tool, else a plain answer
+        self.stop = "tool_use"  # why its Anthropic stream ends: a call of a tool, or end_turn for a last answer
         self.slots: list[dict[str, Any]] | None = None  # what its /slots says, as llama.cpp's: none, as the gateway
 
     @property
@@ -126,9 +127,10 @@ class UpstreamHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/v1/messages":  # llama.cpp's Anthropic API, or Anthropic's own: a stream of its own
             start = {"type": "message_start", "message": {"usage": {"input_tokens": 1000, "output_tokens": 1}}}
+            end = {"type": "message_delta", "delta": {"stop_reason": self.server.stop}, "usage": {"output_tokens": 100}}
             data = (
                 f"event: message_start\ndata: {json.dumps(start)}\n\n"
-                'event: message_delta\ndata: {"type": "message_delta", "usage": {"output_tokens": 100}}\n\n'
+                f"event: message_delta\ndata: {json.dumps(end)}\n\n"
                 "event: message_stop\ndata: {}\n\n"
             ).encode()
             kind = "text/event-stream"
@@ -432,6 +434,40 @@ def test_the_endpoint_asks_for_the_slot_that_caches_a_conversation_while_it_is_i
     finally:
         endpoint.shutdown()
     assert [body.get("id_slot") for path, body in upstream.seen] == [None, 0, None, None, 0, None]
+
+
+def test_the_endpoint_holds_a_conversations_place_after_an_answer_that_calls_tools_alone(config, upstream, monkeypatch):
+    server = config.make_hosts()[0].servers["m"]
+    monkeypatch.setattr(hosts.Server, "root", property(lambda self: upstream.root))
+    monkeypatch.setattr(hosts.Server, "ensure", lambda self, state=None, abort=None, start=True: None)
+    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, join=False: server)
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{endpoint.server_address[1]}/v1"
+    anthropic = {
+        "model": "m", "max_tokens": 50, "stream": True, "messages": [{"role": "user", "content": "Read a."}],
+        "tools": [{"name": "read", "input_schema": {"type": "object"}}],
+    }  # fmt: skip
+    openai = {**anthropic, "tools": [{"type": "function", "function": {"name": "read", "parameters": {}}}]}
+
+    def holds(path: str, request: dict[str, Any]) -> bool:
+        assert httpx.post(f"{url}{path}", json=request, headers={"x-api-key": "secret"}).status_code == 200
+        key = endpoint_module.conversation_key(config.models["m"], request)  # the same of both APIs
+        return endpoint.places.conversations[key].until > time.monotonic() + endpoint_module.QUIET_SECONDS / 2
+
+    try:
+        assert holds("/messages", anthropic)  # its model calls a tool, which its client runs before it goes on
+        assert holds("/messages/count_tokens", anthropic)  # meanwhile, a count of its tokens changes nothing
+        upstream.stop = "end_turn"
+        assert not holds("/messages", anthropic)  # its last answer: its slot is free at once
+        assert holds("/chat/completions", openai)  # llama.cpp says tool_calls in a chunk of its own
+        upstream.plain = True
+        assert not holds("/chat/completions", openai)
+        upstream.plain = False  # an answer that would call a tool
+        title = {**openai, "messages": [{"role": "user", "content": "A title for: Read a."}], "tools": []}
+        assert not holds("/chat/completions", title)  # a request without tools holds nothing
+    finally:
+        endpoint.shutdown()
 
 
 def test_your_runner_opens_the_endpoint_on_a_free_port_and_keeps_its_key(config):
@@ -1176,6 +1212,47 @@ def test_a_request_brings_back_the_results_of_the_tools_its_client_ran():
     assert called_tools({"messages": [{"role": "user", "content": "Hi"}]}) == {}  # a session's first
     assert called_tools({"messages": [{"role": "tool", "tool_call_id": "c1", "content": "x"}]}) == {}  # of no answer
     assert called_tools({"messages": "nonsense"}) == {} and called_tools({}) == {}
+
+
+def test_the_endpoint_finds_why_an_answer_ended_as_it_passes():
+    called = [  # llama.cpp's: why it ended in a chunk of its own, after chunks that say not yet
+        {"choices": [{"finish_reason": None, "index": 0, "delta": {"content": 'Read "a": {"stop_reason":"end"}'}}]},
+        {"choices": [{"finish_reason": None, "index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1"}]}}]},
+        {"choices": [{"finish_reason": "tool_calls", "index": 0, "delta": {}}]},
+        {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 7}},
+    ]
+    body = "".join(f"data: {json.dumps(chunk, separators=(',', ':'))}\n\n" for chunk in called).encode()
+    stream = endpoint_module.Metered()
+    assert b"".join(stream.watch(iter([body[:70], body[70:], b"data: [DONE]\n\n"]), "text/event-stream")) == (
+        body + b"data: [DONE]\n\n"
+    )
+    assert stream.stop() == "tool_use" and len(stream.found) == 2  # the line that says it and the usage: no other
+    unended = body[: body.index(b'\n\ndata: {"choices":[]')]  # no usage asked for, nor an end after its last line
+    last = endpoint_module.Metered()
+    assert b"".join(last.watch(iter([unended]), "text/event-stream")) == unended and last.stop() == "tool_use"
+    ended = [
+        ("message_start", {"message": {"stop_reason": None, "usage": {"input_tokens": 10, "output_tokens": 0}}}),
+        ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": '"stop_reason":"tool_use"'}}),
+        ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 5}}),
+        ("message_stop", {}),
+    ]
+    body = b"".join(translate.event(kind, data) for kind, data in ended)
+    stream = endpoint_module.Metered()
+    assert b"".join(stream.watch(iter([body]), "text/event-stream")) == body
+    assert stream.stop() == "end_turn" and stream.usage() == {"input_tokens": 10, "output_tokens": 5}
+    cut = endpoint_module.Metered()
+    assert b"".join(cut.watch(iter([body[:200]]), "text/event-stream")) and cut.stop() == ""  # cut off: it does not say
+    for answer, stop in (
+        (
+            {"content": [{"type": "tool_use", "id": "t", "name": "read", "input": {}}], "stop_reason": "tool_use"},
+            "tool_use",
+        ),
+        ({"choices": [{"message": {"content": "Hi"}, "finish_reason": "length"}]}, "max_tokens"),
+        ({"choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}]}, "end_turn"),
+    ):
+        whole = endpoint_module.Metered()
+        data = json.dumps(answer).encode()
+        assert b"".join(whole.watch(iter([data]), "application/json")) == data and whole.stop() == stop
 
 
 def test_the_endpoint_finds_what_an_answer_used_as_it_passes():
@@ -2115,8 +2192,9 @@ def test_the_endpoints_subagents_get_servers_of_their_own_though_they_carry_thei
     headers = {"x-api-key": "secret", "x-session-affinity": "ses_1"}  # opencode's: its main session's, at every request
     tools = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]
 
-    def where(path: str, **request: Any) -> str:
-        answer = httpx.post(f"{url}{path}", json={"model": "m", "tools": tools, **request}, headers=headers)
+    def where(path: str, **request: Any) -> str:  # its answer, a stream, calls a tool: the conversation goes on
+        sent = {"model": "m", "tools": tools, "stream": True, **request}
+        answer = httpx.post(f"{url}{path}", json=sent, headers=headers)
         assert answer.status_code == 200
         return str(upstream.seen[-1][0].split("/")[1])  # the pc whose server it reached
 

@@ -216,7 +216,9 @@ chooses its own. Conversations at once, such as an assistant's subagents, spread
 model's pcs, and start a server on a free GPU when none has room. A conversation goes on on its server, which
 keeps its transcript cached, so a turn reads only what is new. The endpoint knows a conversation by its start, its
 system prompt and first message, which an assistant sends again at every turn; each subagent starts its own.
-A conversation holds its slot for 5 minutes after a request, while its tools run. A request without tools, such
+A conversation holds its slot for 5 minutes after an answer that calls tools, while they run. Any other answer
+frees it at once, such as a subagent's last, so that the next conversation can take it; should the conversation
+go on, it goes back to its pc when there is room, whose server may still cache it. A request without tools, such
 as one for a session's title, holds none, and starts no server while one of the model answers or loads for you:
 a session's first request and its title's start one server between them. When your other conversations fill a
 conversation's server, it looks every minute for a free slot on another pc and moves there, as a run does.

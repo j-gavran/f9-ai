@@ -378,11 +378,8 @@ def count_tokens(request: dict[str, Any]) -> int:
     return max(1, len(text) // 4)
 
 
-def usage_of(answer: bytes) -> dict[str, int]:
-    """Return the tokens that an answer of Anthropic's API or OpenAI's used, a stream or whole, as Anthropic's API
-    names them: in, read from the cache, written to it, and out; none it does not say.
-    """
-    found: dict[str, int] = {}
+def items_of(answer: bytes) -> Iterator[dict[str, Any]]:
+    """Return the JSON objects of an answer of Anthropic's API or OpenAI's: the events of a stream, or the whole."""
     text = answer.decode(errors="replace")
     datas = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")] or [text]
     for data in datas:
@@ -390,8 +387,33 @@ def usage_of(answer: bytes) -> dict[str, int]:
             item = json.loads(data)
         except json.JSONDecodeError:
             continue
-        if not isinstance(item, dict):
-            continue
+        if isinstance(item, dict):
+            yield item
+
+
+def stop_of(answer: bytes) -> str:
+    """Return why an answer of Anthropic's API or OpenAI's ended, a stream or whole, as Anthropic's API names it,
+    such as tool_use for one that calls tools; empty when it does not say.
+    """
+    found = ""
+    for item in items_of(answer):
+        delta = item.get("delta")
+        if isinstance(delta, dict) and delta.get("stop_reason"):  # Anthropic's, at the end of a stream
+            found = str(delta["stop_reason"])
+        elif item.get("stop_reason"):  # Anthropic's, whole
+            found = str(item["stop_reason"])
+        for choice in item.get("choices") or []:  # OpenAI's, whole or at the end of a stream
+            if isinstance(choice, dict) and choice.get("finish_reason"):
+                found = STOP_REASONS.get(str(choice["finish_reason"]), "end_turn")
+    return found
+
+
+def usage_of(answer: bytes) -> dict[str, int]:
+    """Return the tokens that an answer of Anthropic's API or OpenAI's used, a stream or whole, as Anthropic's API
+    names them: in, read from the cache, written to it, and out; none it does not say.
+    """
+    found: dict[str, int] = {}
+    for item in items_of(answer):
         usage = item.get("usage") or (item.get("message") or {}).get("usage") or {}
         if not isinstance(usage, dict):
             continue
