@@ -4,6 +4,8 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,6 +28,7 @@ from f9_ai.compute.hosts import (
     choose_server,
 )
 from f9_ai.config import load_config
+from f9_ai.swarm import endpoint
 
 
 def idle_with_two_slots() -> ServerState:
@@ -280,3 +283,150 @@ def test_a_run_that_takes_turns_moves_at_a_turn_to_a_free_slot_on_another_pc(con
     assert hosts.free_slot(host_list, model, run, store, on_a) == (on_b, False)  # next to one of yours
     assert ensured == [("b", False), ("b", False)]  # never started for it: a slot that answers now, or none
     assert store.load(run.id).host == "b"  # the other runs count it there from now on
+
+
+def test_the_endpoints_conversations_spread_over_the_slots_and_hold_them_while_they_go_on(placement, monkeypatch):
+    config, _, _, failing = placement
+    probed: list[str] = []
+    probe = hosts.Host.probe
+
+    def counted(host: Host, with_log: bool = False) -> HostState:
+        probed.append(host.name)
+        return probe(host, with_log)
+
+    monkeypatch.setattr(hosts.Host, "probe", counted)
+    now = [1000.0]
+    monkeypatch.setattr(endpoint, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    places, model = endpoint.Places(config), config.models["m"]
+
+    def where(key: str, tools: bool = True) -> str:
+        with places.place(model, {}, key, tools) as server:
+            return str(server.host.name)
+
+    def held() -> list[str]:
+        return [found.host for found in places.store.recent(10)]
+
+    with ExitStack() as stack:  # a session and its subagents, all at once
+        chosen = []
+        for key in ("main", "first", "second", "third"):
+            chosen.append(stack.enter_context(places.place(model, {}, key, True)).host.name)
+    assert chosen == ["a", "b", "a", "b"]  # a server each first, then the second slot of each
+    probes = len(probed)
+    assert where("second") == "a" and len(probed) == probes  # on its own server, which it holds: no probe
+    now[0] += endpoint.QUIET_SECONDS - 1
+    assert where("main") == "a" and sorted(held()) == ["a", "a", "b", "b"]  # their tools run: they hold their slots
+    now[0] += 2
+    assert where("next") == "b" and sorted(held()) == ["a", "b"]  # those quiet since have freed their slots
+    with places.place(model, {}, "title", False) as title:  # without tools, such as for a session's title
+        assert title.host.name == "a" and sorted(held()) == ["a", "b"]  # it holds no place
+        assert where("other") == "a"  # next to main, as if the title's request were not there
+    assert where("next", tools=False) == "b" and places.conversations["next"].held  # its own server, which it holds
+    assert where("other") == "a" and not places.conversations["next"].held  # it gave its place up after it
+    now[0] += endpoint.QUIET_SECONDS + 1
+    assert where("first") == "b"  # back to its pc, which may still cache it, though a is as free
+    now[0] += endpoint.FORGET_SECONDS + endpoint.QUIET_SECONDS
+    assert where("again") == "a" and list(places.conversations) == ["again"]  # the others are forgotten
+    failing.update({"a", "b"})
+    with pytest.raises(HostUnavailable), places.place(model, {}, "broken", True):
+        pass
+    assert held() == ["a"] and not places.conversations["broken"].held  # no place on a server that failed
+
+
+def test_an_endpoints_conversation_looks_for_a_free_slot_a_minute_after_it_is_placed(placement, monkeypatch):
+    config = placement[0]
+    now = [1000.0]
+    monkeypatch.setattr(endpoint, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    looked: list[str] = []
+    answers: list = [HostUnavailable("ssh to b.example timed out after 30 s."), (None, True), ("b", False)]
+
+    def free_slot(hosts: list[Host], model, run: Run, store: RunStore, server: Server) -> tuple[Server, bool]:
+        looked.append(server.host.name)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        moved, turns = answer
+        return (server if moved is None else hosts[1].servers["m"]), turns
+
+    monkeypatch.setattr(endpoint, "free_slot", free_slot)
+    places, model = endpoint.Places(config), config.models["m"]
+
+    def where() -> str:
+        with places.place(model, {}, "main", True) as server:
+            return str(server.host.name)
+
+    assert where() == "a" and looked == []  # placed just now
+    now[0] += hosts.MOVE_SECONDS
+    assert where() == "a" and looked == ["a"]  # the look failed: it stays
+    now[0] += 1
+    assert where() == "a" and looked == ["a"]  # a minute between two looks
+    now[0] += hosts.MOVE_SECONDS
+    assert where() == "a" and looked == ["a", "a"]  # it takes turns, and no other pc has a free slot
+    now[0] += hosts.MOVE_SECONDS
+    assert where() == "b" and looked == ["a", "a", "a"]  # it moves
+    now[0] += 4 * hosts.MOVE_SECONDS
+    assert where() == "b" and len(looked) == 3  # a slot of its own: it looks no more
+
+
+def test_a_sessions_first_request_and_its_titles_at_once_start_one_server_between_them(placement, monkeypatch):
+    config = placement[0]
+    stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 100, 24564, 0)])
+    states = {"a": stopped, "b": stopped}
+    started: list[str] = []
+
+    def ensure(server: Server, state: HostState | None = None, abort=None, start: bool = True) -> None:
+        started.append(server.host.name)
+        states[server.host.name] = host_state(m=ServerState(supervised=True))  # it loads, for a minute or two
+
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: states[host.name])
+    monkeypatch.setattr(hosts.Server, "ensure", ensure)
+    model = config.models["m"]
+    for first, second in ((("title", False), ("main", True)), (("main", True), ("title", False))):
+        states.update(a=stopped, b=stopped)
+        started.clear()
+        places = endpoint.Places(config)
+        with places.place(model, {}, *first) as one, places.place(model, {}, *second) as other:
+            assert one.host.name == other.host.name == "a" and started == ["a", "a"]  # one server, which loads
+            with places.place(model, {}, "subagent", True) as server:
+                assert server.host.name == "b"  # a loads for the main session: the subagent starts its own
+    states.update(a=stopped, b=stopped)
+    started.clear()
+    places = endpoint.Places(config)
+    place_runs(places.store, "b")  # the main session is placed on b, whose start has not begun yet
+    with places.place(model, {}, "title", False) as server:
+        assert server.host.name == "b" and started == ["b"]  # it joins b, which loads anyway: a stays stopped
+
+
+def test_a_request_without_tools_shares_a_slot_of_your_full_server_rather_than_start_another(placement, monkeypatch):
+    config = placement[0]
+    stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 100, 24564, 0)])
+    states = {"a": host_state(m=idle_with_two_slots()), "b": stopped}
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: states[host.name])
+    places, model = endpoint.Places(config), config.models["m"]
+    place_runs(places.store, "a", "a")  # your conversations hold both slots of a
+    with places.place(model, {}, "title", False) as server:
+        assert server.host.name == "a"  # a slot to share for a moment, not a server that loads for minutes
+    with places.place(model, {}, "subagent", True) as server:
+        assert server.host.name == "b"
+
+
+def test_an_endpoints_conversation_placed_anew_without_tools_leaves_no_place_behind(placement):
+    config = placement[0]
+    places, model = endpoint.Places(config), config.models["m"]
+    with places.place(model, {}, "main", True) as server:
+        assert server.host.name == "a"
+    with places.place(model, {"out": {"a": ["m"]}}, "main", False) as server:  # a master took a out of m since
+        assert server.host.name == "b"
+    assert places.store.recent(10) == [] and not places.conversations["main"].held
+
+
+def test_a_new_endpoint_drops_the_places_it_held_before_its_runner_restarted_itself_with_its_pid(placement):
+    config = placement[0]
+    before = endpoint.Places(config)
+    with before.place(config.models["m"], {}, "main", True):
+        pass
+    other = new_run(7)
+    other.pid, other.host, other.model = os.getppid(), "b", "m"  # of another process of yours here, which runs
+    before.store.save(other)
+    assert len(before.store.recent(10)) == 2
+    after = endpoint.Places(config)  # the same process, restarted: its pid is the same
+    assert [run.pid for run in after.store.recent(10)] == [os.getppid()]

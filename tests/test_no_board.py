@@ -20,6 +20,7 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 from conftest import BASE
 from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
@@ -31,6 +32,8 @@ from f9_ai.agents.tools import ToolsConfig
 from f9_ai.cern.gateway import CernModel
 from f9_ai.cli import chat as chat_module
 from f9_ai.cli import main as cli
+from f9_ai.compute import hosts
+from f9_ai.compute.hosts import GpuInfo, HostState, ServerState, SlotState
 from f9_ai.config import load_config
 from f9_ai.swarm import copies, member, translate
 from f9_ai.swarm import endpoint as endpoint_module
@@ -278,7 +281,9 @@ def test_thinking_goes_both_ways_between_anthropics_api_and_openais():
 
 def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, upstream, monkeypatch):
     monkeypatch.setattr(
-        endpoint_module.Places, "server", lambda places, model, found, host="": upstream
+        endpoint_module.Places,
+        "place",
+        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
     )  # a server that is up
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
@@ -352,7 +357,11 @@ def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
     cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
     daemon = {"endpoint_port": 18095, "subagents": str(tmp_path / "subagents")}
     config = load_config(config_file(models=models, cern=cern, daemon=daemon, agent={"models": ["m"]}))
-    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model, found, host="": upstream)
+    monkeypatch.setattr(
+        endpoint_module.Places,
+        "place",
+        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
+    )
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}"
@@ -1040,7 +1049,11 @@ def test_a_subagent_runs_on_its_runners_resources_and_sends_its_report(config_fi
 
 
 def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, monkeypatch):
-    monkeypatch.setattr(endpoint_module.Places, "server", lambda places, model, found, host="": upstream)
+    monkeypatch.setattr(
+        endpoint_module.Places,
+        "place",
+        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
+    )
     monkeypatch.setattr(endpoint_module.time, "sleep", lambda seconds: None)
     asked: list[str] = []
 
@@ -1516,6 +1529,68 @@ def test_the_endpoint_command_keeps_the_rest_of_opencodes_config(config, tmp_pat
         assert (folder / "opencode.jsonc").read_text() == broken  # left as it was
 
 
+def test_the_endpoint_command_asks_which_models_get_a_general_subagent_of_opencode(
+    config_file, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CERN_API_KEY", "cern-key")
+    cern = {"url": "http://127.0.0.1:9/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
+    path = config_file(models={**BASE["models"], "glm": GLM}, cern=cern, daemon={"endpoint_port": 18095})
+    found = endpoint_module.endpoint_file(load_config(path))
+    found.parent.mkdir(parents=True, exist_ok=True)
+    found.write_text(json.dumps({"port": 18095, "key": "the-key", "pid": os.getpid()}))
+    folder = tmp_path / "opencode"
+    (folder / "agents").mkdir(parents=True)
+    (folder / "agents" / "reviewer.md").write_text("---\nmode: subagent\n---\nReview.\n")  # your own: kept
+    fake_opencode(tmp_path / "bin" / "opencode", "2.6.4", folder)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(chat_module, "OPENCODE_BIN", tmp_path / "none")
+    answers: list[str] = []
+    asked: list[str] = []
+
+    def answer(question: str) -> str:
+        asked.append(question)
+        if not answers:
+            raise EOFError
+        return answers.pop(0)
+
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr(chat_module.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    args = ["endpoint", "--config", str(path), "--opencode"]
+    agents = folder / "agents" / "f9-ai"
+
+    def run(reply: str) -> list[str]:
+        answers.append(reply)
+        assert cli.main(args) == 0
+        return sorted(file.name for file in agents.glob("*.md"))
+
+    assert run("1 3") == ["glm.md", "m.md"]
+    out = capsys.readouterr().out
+    assert "  1. m: local" in out and "  3. glm: CERN AI Gateway" in out and "Subagents on them" in out
+    assert asked[-1].endswith("[none]: ") and "f9-m, f9-glm" in out
+    head = (agents / "m.md").read_text().split("---")[1]
+    m = yaml.safe_load(head)
+    assert (m["name"], m["mode"], m["model"]) == ("f9-m", "subagent", "f9/m")
+    assert m["permissions"] == [{"action": "question", "resource": "*", "effect": "deny"}]  # as opencode's general
+    assert "General-purpose agent on m, a local model of F9 AI" in m["description"]
+    assert "goes to CERN" in yaml.safe_load((agents / "glm.md").read_text().split("---")[1])["description"]
+    assert (agents / "m.md").read_text().endswith("---\n")  # no prompt of its own: opencode's
+    assert run("") == ["glm.md", "m.md"] and asked[-1].endswith("[1 3]: ")  # Enter keeps them
+    assert run("2,2") == ["small.md"]  # the others go
+    assert (folder / "agents" / "reviewer.md").is_file()
+    (folder / "opencode.jsonc").write_text('{"model": "acme/coder"}')
+    answers.append("4")
+    assert cli.main(args) == 1 and "Pick numbers from 1 to 3, all or none, not '4'" in capsys.readouterr().err
+    assert (folder / "opencode.jsonc").read_text() == '{"model": "acme/coder"}'  # asked first: nothing written
+    assert sorted(file.name for file in agents.glob("*.md")) == ["small.md"]
+    assert run("all") == ["glm.md", "m.md", "small.md"]
+    assert run("none") == [] and "No subagents on them" in capsys.readouterr().out
+    run("1")
+    assert cli.main(args) == 0 and sorted(file.name for file in agents.glob("*.md")) == ["m.md"]  # Ctrl-D keeps them
+    monkeypatch.setattr(chat_module.sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    asked.clear()
+    assert cli.main(args) == 0 and not asked and [file.name for file in agents.glob("*.md")] == ["m.md"]
+
+
 def test_jsonc_loses_its_comments_and_trailing_commas_but_no_string():
     text = '{"a": "//no comment", "b": "x\\"/*y*/", /* c */ "d": [1, 2,], // e\n "f": {"g": ",}",},}'
     found = {"a": "//no comment", "b": 'x"/*y*/', "d": [1, 2], "f": {"g": ",}"}}
@@ -1886,7 +1961,7 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
 ):
     chosen: list[list[str]] = []
 
-    def choose(hosts: list[Any], model: Any, run: Any, store: Any) -> Any:
+    def choose(hosts: list[Any], model: Any, run: Any, store: Any, join: bool = False) -> Any:
         chosen.append([host.name for host in hosts])
         return SimpleNamespace(host=hosts[0], ensure=lambda: None, root=upstream.root)
 
@@ -1894,9 +1969,14 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
     places = endpoint_module.Places(config)
     model = config.models["m"]
     found = {"out": {"a": ["m"]}, "hours": {}, "closed": []}
-    assert places.server(model, {}).host.name == "a" and chosen == [["a", "b"]]
-    assert places.server(model, found).host.name == "b" and chosen[-1] == ["b"]  # a went out: another server
-    assert places.server(model, {}, "a").host.name == "a" and chosen[-1] == ["a"]  # the pc a run names
+
+    def where(found: dict[str, Any], host: str = "") -> str:
+        with places.place(model, found, "k", True, host) as server:
+            return str(server.host.name)
+
+    assert where({}) == "a" and chosen == [["a", "b"]]
+    assert where(found) == "b" and chosen[-1] == ["b"]  # a went out: another server
+    assert where({}, "a") == "a" and chosen[-1] == ["a"]  # the pc a run names
     with pytest.raises(endpoint_module.HostUnavailable, match="F9 AI's masters took a out of m"):
         places.hosts(model, found, "a")
     with pytest.raises(ValueError, match="z is no pc of F9 AI"):
@@ -1926,6 +2006,43 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
         endpoint.shutdown()
 
 
+def test_the_endpoints_subagents_get_servers_of_their_own_though_they_carry_their_sessions_id(
+    config, upstream, monkeypatch
+):
+    slots = [SlotState(0, False, 1, 65536, 0, 0, 0, 0), SlotState(1, False, 2, 65536, 0, 0, 0, 0)]
+    idle = HostState(servers={"m": ServerState(healthy=True, slots=slots)}, gpus=[GpuInfo(0, "RTX", 22000, 24564, 0)])
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: idle)  # a server of two slots on a and b
+    monkeypatch.setattr(hosts.Server, "ensure", lambda server, state=None, abort=None, start=True: None)
+    monkeypatch.setattr(hosts.Server, "root", property(lambda server: f"{upstream.root}/{server.host.name}"))
+    endpoint = Endpoint(config, "secret", 0)
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{endpoint.server_address[1]}"
+    headers = {"x-api-key": "secret", "x-session-affinity": "ses_1"}  # opencode's: its main session's, at every request
+    tools = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]
+
+    def where(path: str, **request: Any) -> str:
+        answer = httpx.post(f"{url}{path}", json={"model": "m", "tools": tools, **request}, headers=headers)
+        assert answer.status_code == 200
+        return str(upstream.seen[-1][0].split("/")[1])  # the pc whose server it reached
+
+    main = [{"role": "system", "content": "You are a coding agent."}, {"role": "user", "content": "Fix the bug."}]
+    sub = [{"role": "system", "content": "You are a subagent."}]
+    try:
+        assert where("/v1/chat/completions", messages=main) == "a"
+        assert where("/v1/chat/completions", messages=[*sub, {"role": "user", "content": "Read a.py."}]) == "b"
+        assert where("/v1/chat/completions", messages=[*sub, {"role": "user", "content": "Read b.py."}]) == "a"
+        later = [*main, {"role": "assistant", "content": "Reading."}, {"role": "user", "content": "x = 1"}]
+        assert where("/v1/chat/completions", messages=later) == "a"  # the main session goes on on its server
+        system = [{"type": "text", "text": "You are Claude Code.", "cache_control": {"type": "ephemeral"}}]
+        first = {"role": "user", "content": [{"type": "text", "text": "Hi", "cache_control": {"type": "ephemeral"}}]}
+        assert where("/v1/messages", system=system, messages=[first]) == "b"  # a is full: its two conversations
+        first = {"role": "user", "content": [{"type": "text", "text": "Hi"}]}  # the marks of its cache moved on
+        turns = [first, {"role": "assistant", "content": "Hello."}, {"role": "user", "content": "Go on."}]
+        assert where("/v1/messages", system=system[0]["text"], messages=turns) == "b"
+    finally:
+        endpoint.shutdown()
+
+
 def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, monkeypatch):
     chosen: list[list[str]] = []
 
@@ -1949,11 +2066,11 @@ def test_a_run_on_a_pc_you_name_goes_through_your_runner_too(config_file, tmp_pa
     monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
     named: list[str] = []
 
-    def server(places: Any, model: Any, found: Any, host: str = "") -> Any:
+    def place(places: Any, model: Any, found: Any, key: str, tools: bool, host: str = "") -> Any:
         named.append(host)
         raise ValueError(f"seen on {host}")  # the run ends here: where it asked is all this test needs
 
-    monkeypatch.setattr(endpoint_module.Places, "server", server)
+    monkeypatch.setattr(endpoint_module.Places, "place", place)
     run = ["run", "--config", str(path), "--model", "m", "--host", "b", "-m", "none", "Done?"]
     with pytest.raises(SystemExit):
         cli.main(run)

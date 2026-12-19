@@ -14,8 +14,10 @@ folder, as a bearer token or Anthropic's x-api-key.
 """
 
 import contextlib
+import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import socket
@@ -23,6 +25,7 @@ import threading
 import time
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
@@ -33,7 +36,7 @@ import openai
 from f9_ai.agents.model import Reply, stream_reply
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern.gateway import CernModel, GatewayError, api_key, proxy_url
-from f9_ai.compute.hosts import Host, HostUnavailable, LocalModel, Server, choose_server
+from f9_ai.compute.hosts import MOVE_SECONDS, Host, HostUnavailable, LocalModel, Server, choose_server, free_slot
 from f9_ai.config import Config, Model, nearest_effort
 from f9_ai.log import logger
 from f9_ai.swarm.allocations import hosts_for, taken_out, why_out
@@ -46,6 +49,7 @@ from f9_ai.swarm.translate import (
     from_openai,
     normalized,
     stream_events,
+    text_of,
     to_openai,
     usage_of,
 )
@@ -60,6 +64,8 @@ COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
 WHOLE_BYTES = 4_000_000  # of an answer that is no stream, the first bytes, where it says what it used
 AGENT = "f9-ai"  # the User-Agent of f9-ai's own requests, such as those of `f9-ai run`
 HOST_HEADER = "X-F9-AI-Host"  # the pc a request asks its local model on, as `f9-ai run --host` does
+QUIET_SECONDS = 300.0  # a conversation that offered tools holds its slot this long after its request: they run
+FORGET_SECONDS = 3600.0  # a conversation quiet this long is forgotten: should it go on, it is placed as a new one
 
 
 TCP_TABLES = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # every connection of this machine, with its user
@@ -237,6 +243,20 @@ def answer(
             yield 200, "text/event-stream", stream_events(found.iter_lines(), model.name)
 
 
+def conversation_key(model: LocalModel, request: dict[str, Any]) -> str:
+    """Return the key of the conversation with `model` that `request` goes on: a hash of its start, the system prompt
+    and the first turn, which a client sends alike at each of its requests. Every subagent of opencode or Claude Code
+    starts its own, though their requests carry the session of the main one. The text counts, not the marks of a
+    prompt cache, which move from turn to turn; a prompt without turns, of /v1/completions, goes on one of its own.
+    """
+    start = [model.name, text_of(request.get("system"))]
+    for message in request.get("messages") or []:
+        start.append(f"{message.get('role')}: {text_of(message.get('content'))}")
+        if message.get("role") != "system":
+            break
+    return hashlib.sha256(json.dumps(start).encode()).hexdigest()
+
+
 def window(model: Model, largest: bool = False) -> int | None:
     """Return the context of one request of `model`: of a CERN model, as its config says; of a local one, the
     smallest its server may start with, by the free GPU, or the `largest`, a free GPU's, shared by its slots unless
@@ -315,18 +335,46 @@ class EndpointClient:
         return stream_reply(self._client, self.model, messages, tools, limit, extra or None, calls=calls)
 
 
+def forget(store: RunStore) -> None:
+    """Delete the records of `store` that this process made before it restarted itself, as your runner does: they
+    would count as places for good, as it keeps its pid.
+    """
+    for path in store.directory.glob("*.json"):
+        try:
+            run = store.load(str(path))
+        except (OSError, ValueError, TypeError):  # being replaced, or unreadable: it holds no place
+            continue
+        if run.client == socket.gethostname() and run.pid == os.getpid():
+            store.remove(run)
+
+
+@dataclass
+class Conversation:
+    """A conversation of the endpoint's requests with a local model, which has a server of its own as an agent's run
+    has: its place there counts as a run's while it holds it.
+    """
+
+    run: Run  # its place, the pc and the model, in the endpoint's store while it holds it
+    server: Server | None = None
+    held: bool = False  # its place counts on its server
+    asking: int = 0  # its requests answered now
+    until: float = 0.0  # when its place frees, by time.monotonic(), once none of its requests is answered
+    looks: float = math.inf  # when it looks next for a slot free on another pc
+    lock: threading.Lock = field(default_factory=threading.Lock)  # its requests choose its server one at a time
+
+
 class Places:
-    """The servers of the local models that the endpoint's requests went to, kept while they answer: a request
-    to a model that has none starts one, as a run does.
+    """The servers that the endpoint's conversations with local models go on, chosen as agents' runs choose theirs:
+    conversations at once spread over the free slots of a model's pcs, and start a server on a free GPU when none
+    has room; each goes on on its own, which caches its transcript.
     """
 
     def __init__(self, config: Config) -> None:
         self.config = config
         self.store = RunStore(config.state_dir / "endpoint")
-        self.servers: dict[str, Server] = {}
-        self.runs: dict[str, Run] = {}
-        self.locks: dict[str, threading.Lock] = {}
+        self.conversations: dict[str, Conversation] = {}
         self.lock = threading.Lock()
+        forget(self.store)
 
     def hosts(self, model: LocalModel, found: dict[str, Any], host: str = "") -> list[Host]:
         """Return the pcs a server of `model` may start on now: those not out of the model, by `found`, the pcs out
@@ -341,30 +389,96 @@ class Places:
             raise HostUnavailable(f"{why_out(found, host, model.name)}: ask on another pc, or on none")
         return [known for known in hosts if known.name == host]
 
-    def server(self, model: LocalModel, found: dict[str, Any], host: str = "") -> Server:
-        """Return a server of `model` that answers, starting one on a free GPU when it has none: on a pc of `hosts`.
-        A server it chose before on a pc out of the model now is left to the agents on it.
+    @contextmanager
+    def place(
+        self, model: LocalModel, found: dict[str, Any], key: str, tools: bool, host: str = ""
+    ) -> Iterator[Server]:
+        """Yield the server of conversation `key` with `model` that answers its request, which offers `tools` or none:
+        on a pc not out of the model by `found`, or on pc `host` alone if asked. A request with tools holds the
+        conversation's place until it has been quiet for QUIET_SECONDS, while its client runs the tools its model
+        called; one without, such as for a session's title, frees it at once.
         """
         hosts = self.hosts(model, found, host)
-        with self.lock:
-            lock = self.locks.setdefault(model.name, threading.Lock())
-        with lock:
-            server = self.servers.get(model.name)
-            if server is not None and server.host.name in {known.name for known in hosts}:
-                try:
-                    server.ensure()
-                    return server
-                except HostUnavailable as e:
-                    logger.info(f"The endpoint's {model.name} on {server.host.name} is gone, another is chosen: {e}")
-            run = self.runs.get(model.name)
-            if run is None:
-                run = Run.new(f"The endpoint's requests to {model.name}", "none", Path.home(), "")
+        conversation = self.conversation(model, key)
+        try:
+            yield self.server(model, hosts, conversation, tools)
+        finally:
+            with self.lock:
+                conversation.asking -= 1
+                if not conversation.asking:
+                    conversation.until = time.monotonic() + (QUIET_SECONDS if tools else 0.0)
+
+    def conversation(self, model: LocalModel, key: str) -> Conversation:
+        """Return conversation `key` with `model`, a new one the first time, as one more of its requests is answered:
+        the places of the others that have been quiet long enough free, and those quiet for FORGET_SECONDS are
+        forgotten.
+        """
+        now = time.monotonic()
+        with self.lock:  # its record goes before any new request of it can place it again
+            for name, other in list(self.conversations.items()):
+                if other.asking or other.until > now:
+                    continue
+                if other.held:
+                    self.store.remove(other.run)
+                    other.held = False
+                if now - other.until >= FORGET_SECONDS:
+                    del self.conversations[name]
+            found = self.conversations.get(key)
+            if found is None:
+                run = Run.new(f"A conversation of the endpoint with {model.name}", "none", Path.home(), "")
                 run.client = socket.gethostname()
                 run.pid = os.getpid()
-                self.runs[model.name] = run
-            server = choose_server(hosts, model, run, self.store)
-            self.servers[model.name] = server
+                found = self.conversations[key] = Conversation(run)
+            found.asking += 1
+            return found
+
+    def server(self, model: LocalModel, hosts: list[Host], conversation: Conversation, tools: bool) -> Server:
+        """Return the server `conversation` goes on with `model`, on a pc of `hosts`, for a request with `tools` or
+        without: its own while it holds its place and the server answers there, or one with a free slot on another
+        pc when others crowd it; else one chosen as a run chooses, its pc of before first, whose server may still
+        cache its transcript. A request without tools holds no place, and starts no server while one answers or
+        loads for you: a session's first request and the one for its title, at once, start one server between them.
+        """
+        with conversation.lock:  # no other thread touches it meanwhile: it is asking, the sweep leaves it alone
+            server = conversation.server
+            if conversation.held and server is not None and server.host.name in {known.name for known in hosts}:
+                try:
+                    server.ensure()
+                    return self.move(model, hosts, conversation, server)
+                except HostUnavailable as e:
+                    logger.info(f"The endpoint's {model.name} on {server.host.name} is gone, another is chosen: {e}")
+            if conversation.held:  # placed anew, its record comes again with its new pc
+                self.store.remove(conversation.run)
+                conversation.held = False
+            conversation.server = None
+            try:
+                conversation.server = choose_server(hosts, model, conversation.run, self.store, join=not tools)
+            except Exception:
+                self.store.remove(conversation.run)  # placed on a pc whose server then failed
+                raise
+            if not tools:
+                return conversation.server
+            conversation.held = True
+            conversation.looks = time.monotonic() + MOVE_SECONDS  # placed anew: it may take turns there
+            return conversation.server
+
+    def move(self, model: LocalModel, hosts: list[Host], conversation: Conversation, server: Server) -> Server:
+        """Return the server `conversation` goes on: `server`, or one with a free slot on another pc when the other
+        conversations crowd its slots, see free_slot; looked for a minute after it was placed, then every minute
+        until it has a slot of its own, as an agent's run does.
+        """
+        if time.monotonic() < conversation.looks:
             return server
+        conversation.looks = time.monotonic() + MOVE_SECONDS  # a look that fails is tried again in a minute
+        try:
+            found, turns = free_slot(hosts, model, conversation.run, self.store, server)
+        except Exception as e:  # noqa: BLE001  it goes on where it is
+            logger.info(f"The endpoint's conversation stays on {server.host.name}: {e}")
+            return server
+        if not turns:
+            conversation.looks = math.inf
+        conversation.server = found
+        return found
 
 
 class Metered:
@@ -642,12 +756,16 @@ class EndpointHandler(BaseHTTPRequestHandler):
         after a lease of a slot of the GPU pcs, in your fair share, unless it only counts tokens.
         """
         found, host = self.server.out(), self.headers.get(HOST_HEADER) or ""
-        self.server.places.hosts(model, found, host)  # a pc out of the model now, before a turn is waited for
+        places = self.server.places
+        places.hosts(model, found, host)  # a pc out of the model now, before a turn is waited for
         lease = None if path == COUNT else self.server.take(model.name)
         started, meter, status = time.monotonic(), Metered(), 0
+        key, tools = conversation_key(model, request), bool(request.get("tools"))
         try:
-            server = self.server.places.server(model, found, host)
-            with answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks):
+            with (
+                places.place(model, found, key, tools, host) as server,
+                answer(self.server.config, model, path, request, root=server.root) as (status, kind, chunks),
+            ):
                 if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
                     body = b"".join(chunks)
                     self.write(status, "application/json", [too_long(body) or body])

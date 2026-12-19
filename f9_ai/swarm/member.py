@@ -26,7 +26,7 @@ from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
 from f9_ai.agents.tools import MODE_TOOLS
 from f9_ai.cern.gateway import CernClient, CernModel, GatewayError, ModelFailing
-from f9_ai.compute.hosts import Aborted, HostUnavailable, LocalModel, Server, choose_server, free_slot
+from f9_ai.compute.hosts import MOVE_SECONDS, Aborted, HostUnavailable, LocalModel, Server, choose_server, free_slot
 from f9_ai.config import Config, load_config
 from f9_ai.log import logger, setup_logging
 from f9_ai.swarm.allocations import hosts_for, taken_out
@@ -40,7 +40,6 @@ from f9_ai.swarm.specs import Skill
 from f9_ai.swarm.tools import AGENT_TOOLS, SwarmTools
 
 KEEP_SECONDS = 60.0  # how often a run touches the keep file of its server, see Server.keep
-MOVE_SECONDS = 60.0  # how often a run that takes turns on a slot looks for one free on another pc
 FINISHING = """Finish with the report tool (on Claude Code: mcp__swarm__report), then reply with one line and no \
 tool call. A report that is not true costs you: never claim you ran, tested or checked something you did not."""
 

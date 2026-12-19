@@ -77,6 +77,7 @@ DEFAULT_TOKENS = 32_768  # of a model whose args set no context
 OPENCODE = "f9"  # the provider of F9 AI's models in opencode's config: they are f9/MODEL there
 OPENCODE_BIN = Path.home() / ".opencode" / "bin" / "opencode"  # where opencode's installer puts it, on PATH or not
 OPENCODE_FILES = ("opencode.jsonc", "opencode.json")  # its config in its folder, the first when neither is there
+OPENCODE_AGENTS = Path("agents") / "f9-ai"  # F9 AI's subagents in opencode's config folder, a folder of its own
 # Versions of opencode 1, as opencode's installer tells them, in what --version prints, such as opencode v2.6.4.
 OPENCODE_1 = re.compile(r"(?<![\d.])(1\.|0\.[1-9]|0\.0\.[1-9])")
 THINKING_OFF = ("off", "none")  # the lowest effort of a model when it thinks not at all at it
@@ -131,7 +132,8 @@ def add_commands(subcommands: Any, common: argparse.ArgumentParser) -> None:
     endpoint.add_argument(
         "--opencode",
         action="store_true",
-        help="add F9 AI's models and tools to the config of opencode 2 here, ~/.config/opencode/opencode.jsonc",
+        help="add F9 AI's models and tools to the config of opencode 2 here, ~/.config/opencode/opencode.jsonc, and "
+        "a general subagent on each model you pick",
     )
 
 
@@ -506,11 +508,10 @@ def uncommented(text: str) -> str:
     return "".join(out)
 
 
-def write_opencode(provider: dict[str, Any]) -> tuple[Path, Path | None]:
-    """Put `provider` and F9 AI's tools in opencode's config, in place of earlier ones of F9 AI's, the rest kept;
-    return the file, and a copy of it as it was when it held what JSON has not, such as comments.
+def write_opencode(folder: Path, provider: dict[str, Any]) -> tuple[Path, Path | None]:
+    """Put `provider` and F9 AI's tools in opencode's config in `folder`, in place of earlier ones of F9 AI's, the
+    rest kept; return the file, and a copy of it as it was when it held what JSON has not, such as comments.
     """
-    folder = opencode_folder()
     path = folder / OPENCODE_FILES[0]
     for name in OPENCODE_FILES:
         if (folder / name).is_symlink() or (folder / name).exists():
@@ -544,6 +545,79 @@ def write_opencode(provider: dict[str, Any]) -> tuple[Path, Path | None]:
     return path, kept
 
 
+def opencode_agent(model: Model) -> str:
+    """Return the file of opencode's subagent on `model`: a general agent, with opencode's own prompt and every tool
+    but its question to you, as opencode's own general subagent has them.
+    """
+    where = (
+        "a local model of F9 AI on the GPU pcs of the F9 group: free, and what it reads stays on them"
+        if isinstance(model, LocalModel)
+        else "a model of the CERN AI Gateway through F9 AI: free, and what it reads goes to CERN"
+    )
+    tokens = window(model, largest=True) or DEFAULT_TOKENS
+    description = (
+        f"General-purpose agent on {model.name}, {where}. Use it for researching complex questions and executing "
+        f"multi-step tasks, and to execute several units of work in parallel. It reads {tokens // 1024}k tokens at once."
+    )
+    lines = [
+        "---",
+        f"name: {json.dumps(f'{OPENCODE}-{model.name}')}",  # JSON's strings are YAML's too
+        f"description: {json.dumps(description)}",
+        "mode: subagent",
+        f"model: {json.dumps(f'{OPENCODE}/{model.name}')}",
+        "permissions:",
+        "  - action: question",
+        '    resource: "*"',
+        "    effect: deny",
+        "---",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def ask_subagents(models: list[Model], current: list[Model]) -> list[Model]:
+    """Return the models of `models` you pick in the terminal for opencode's subagents, `current` by default."""
+    sys.stdout.write(
+        "opencode's subagents on F9 AI's models: each a general agent, which can do all that opencode's own general "
+        "subagent can, on one model.\n"
+    )
+    for number, model in enumerate(models, 1):
+        has = ", has one" if model in current else ""
+        sys.stdout.write(f"{number:>3}. {model_line(model)}{has}\n")
+    default = " ".join(str(models.index(model) + 1) for model in current) or "none"
+    try:
+        answer = input(f"Which models get one? Numbers such as 1 3, all or none [{default}]: ").strip() or default
+    except EOFError:
+        return current
+    if answer.lower() == "all":
+        return models
+    if answer.lower() == "none":
+        return []
+    chosen: list[Model] = []
+    for word in answer.replace(",", " ").split():
+        if not word.isdigit() or not 1 <= int(word) <= len(models):
+            raise ValueError(f"Pick numbers from 1 to {len(models)}, all or none, not {word!r}.")
+        if models[int(word) - 1] not in chosen:
+            chosen.append(models[int(word) - 1])
+    return chosen
+
+
+def write_opencode_agents(folder: Path, models: list[Model]) -> Path:
+    """Put opencode's subagent on each of `models` in F9 AI's folder of them in opencode's config `folder`, in place of
+    those it had there; return that folder.
+    """
+    directory = folder / OPENCODE_AGENTS
+    directory.mkdir(parents=True, exist_ok=True)
+    names = set()
+    for model in models:
+        path = directory / f"{model.name}.md"
+        path.write_text(opencode_agent(model))
+        names.add(path.name)
+    for path in directory.glob("*.md"):
+        if path.name not in names:
+            path.unlink()
+    return directory
+
+
 def endpoint(args: argparse.Namespace, config: Config) -> int:
     """Print your runner's endpoint and its models, and give them to VS Code's own chat or to opencode."""
     found = endpoint_of(config)
@@ -570,12 +644,24 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
         return 0
     first = default_model(config)
     if args.opencode:
-        path, kept = write_opencode(opencode_provider(config, found))
+        folder = opencode_folder()
+        models = chat_models(config)
+        current = [model for model in models if (folder / OPENCODE_AGENTS / f"{model.name}.md").is_file()]
+        chosen = ask_subagents(models, current) if sys.stdin.isatty() else current
+        path, kept = write_opencode(folder, opencode_provider(config, found))
+        directory = write_opencode_agents(folder, chosen)
+        agents = ", ".join(f"{OPENCODE}-{model.name}" for model in chosen)
         sys.stdout.write(
             f"F9 AI's models and tools are in opencode's config now, {path}: in opencode, pick a model with /models, "
             f"such as {OPENCODE}/{first.name if first else 'MODEL'}, or name one in an agent's file. F9 AI's tools "
             "come from its MCP server f9-ai. Run this again when your runner's port changes.\n"
             + (f"The file is plain JSON now: as it was, with its comments, it is in {kept}.\n" if kept else "")
+            + (
+                f"Subagents on them, in {directory}: {agents}. Ask opencode's agent to hand one work, as to its own "
+                "general subagent.\n"
+                if chosen
+                else f"No subagents on them: run this in a terminal to pick some. They go in {directory}.\n"
+            )
         )
         return 0
     url = f"http://127.0.0.1:{found['port']}"

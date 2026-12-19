@@ -28,6 +28,7 @@ KEEP_SSH_SECONDS = 1800  # an ssh connection to a pc stays open this long after 
 CONTROL_DIR = "/tmp/f9-ai-ssh-{user}"  # noqa: S108
 PROBE_EVERY = 15.0  # seconds between checks that a starting server is still alive
 YIELD_IDLE = 120.0  # seconds idle before a server stops on another model's only pc, when its own model has others
+MOVE_SECONDS = 60.0  # how often a run, or a conversation of your endpoint, that takes turns looks for a free slot
 KINDS = ("chat", "embedding", "rerank", "document")
 
 # Ranks of a host for one model, best first.
@@ -893,7 +894,12 @@ def probe_all(hosts: list[Host]) -> list[HostState]:
 
 
 def choose_server(
-    hosts: list[Host], model: LocalModel, run: Run, store: RunStore, abort: Callable[[], bool] | None = None
+    hosts: list[Host],
+    model: LocalModel,
+    run: Run,
+    store: RunStore,
+    abort: Callable[[], bool] | None = None,
+    join: bool = False,
 ) -> Server:
     """Pick the best server of `model` for `run`, record it in the run, start it if needed, and return it.
 
@@ -903,7 +909,8 @@ def choose_server(
     together spread over the free slots. The lock covers the probe and the
     pick, not the server start, which can take minutes. A resumed run goes back to its previous host
     unless that server is busy, so the server can reuse the prompt it has cached. While a server loads, `abort`
-    is asked now and then whether the run still needs it.
+    is asked now and then whether the run still needs it. With `join`, for a single request that holds no place,
+    such as one for a chat's title, it is not recorded, and starts no server while one answers or loads for you.
     """
     preferred = run.host if run.model == model.name else None
     failed: set[str] = set()
@@ -927,6 +934,8 @@ def choose_server(
                 if rank is None:
                     reasons.append(f"{host.name}: {state.why_not(model, max_used, coming)}")
                     continue
+                if join and rank == STARTABLE:
+                    rank = BUSY + 1  # a slot to share for a moment, or a server that loads anyway, comes first
                 if host.name == preferred and rank < BUSY:
                     rank = -1
                 # A server to start goes to a pc that is no other model's only one, when one has room: else that
@@ -943,7 +952,8 @@ def choose_server(
             *_, host, state = min(candidates, key=lambda candidate: candidate[:5])
             run.host = host.name
             run.model = model.name
-            store.save(run)  # from here on, the other runs count this one on its server
+            if not join:
+                store.save(run)  # from here on, the other runs count this one on its server
         server = host.servers[model.name]
         try:
             server.ensure(state, abort)
