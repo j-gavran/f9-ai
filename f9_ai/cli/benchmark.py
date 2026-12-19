@@ -46,7 +46,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     benchmark.add_argument(
         "--full-context",
         action="store_true",
-        help="also fill 90%% of each model's context and check that it finds three codes hidden there: up to an "
+        help="also fill about 90%% of each model's context and check that it finds three codes hidden there: up to an "
         "hour a model",
     )
 
