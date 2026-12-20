@@ -127,7 +127,7 @@ each model the same requests, then stops the server.
 | two at once/s | tokens per second of two tasks sent at once, together, on a server with two slots |
 | re-read | the most tokens a later turn read again, as an agent's next turn does: a few dozen when the server's cache works, the whole conversation when it does not |
 | tools | `ok` when the model called a tool as asked and answered from its result, else what went wrong |
-| full context | with `--full-context`: a slot filled to about 90% with three codes hidden at a tenth, a half and nine tenths, how many codes the model found, the speeds there, and what a task after the question read again |
+| full context | with `--full-context`: a slot filled to about 90% with three codes hidden at a tenth, a half and nine tenths, how many codes the model found, the speeds there, and what a task after the question read again. When it missed a code, what it answered instead is under the table |
 
 The speeds are llama.cpp's own timings. Every request thinks at the model's default effort, the tool check's too, as
 agents' requests do, and its thinking counts as written. The model samples its answers, so its speeds vary from one run
