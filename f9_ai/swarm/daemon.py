@@ -20,6 +20,7 @@ import gzip
 import json
 import logging
 import math
+import mimetypes
 import os
 import pwd
 import queue
@@ -37,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import yaml
 
@@ -1677,6 +1678,9 @@ class Swarm:
                 text = query.get("q", "")
                 if not text.strip():
                     raise KnowledgeError("Say what to find in it: words, or a question.")
+                file = query.get("file", "")
+                if file and file != "text.md":  # its words in that file, such as a TeX source's
+                    return base.find_in(parts[1], file, text, int(query.get("k", FIND)))
                 vectors = self.pool.embed([text], query=True)
                 return base.find(parts[1], text, int(query.get("k", FIND)), vectors[0] if vectors else None)
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "file":
@@ -1765,6 +1769,13 @@ class Swarm:
             raise KnowledgeError(output if output.startswith("CDS restricts") else f"CDS restricts {url}: {output}")
         found = json.loads(output)
         return Page(str(found["url"]), str(found["type"]), body, str(found.get("charset") or "utf-8"))
+
+    def knowledge_download(self, token: str, doc: str) -> tuple[Path, str]:
+        """Return the file of document `doc` of the knowledge base as it came, and its name, for whoever reads it."""
+        if self.knowledge is None:
+            raise NotFound("F9 AI has no knowledge base: set swarm.knowledge_dir in its config.")
+        self.knowledge_caller(token)
+        return self.knowledge.download(doc)
 
     def knowledge_image(self, token: str, doc: str, path: str) -> tuple[bytes, str]:
         """Return image `path` of document `doc` of the knowledge base, and its media type, for whoever reads it."""
@@ -2030,6 +2041,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["raw"]:
                 body, kind = swarm.knowledge_image(token, parts[3], query.get("file", ""))
                 self._send(200, body, kind)
+                return
+            if parts[:2] == ["api", "knowledge"] and parts[2:3] == ["documents"] and parts[4:] == ["download"]:
+                self._send_file(*swarm.knowledge_download(token, parts[3]))
                 return
             if parts[:2] == ["api", "knowledge"]:
                 self._json(200, swarm.knowledge_api(token, method, parts[2:], query, data))
@@ -2382,6 +2396,19 @@ class DaemonHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "public, max-age=604800" if keep else "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_file(self, path: Path, name: str) -> None:
+        """Send file `path` for the browser to save as `name`, never to show: a web page would run as the site."""
+        fallback = name.encode("ascii", "replace").decode().replace("?", "_").replace('"', "_")
+        self.send_response(200)
+        self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
+        self.send_header("Content-Disposition", f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with path.open("rb") as file:
+            shutil.copyfileobj(file, self.wfile, 1 << 20)
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002  the signature of the base class
         logger.debug(f"daemon: {format % args}")

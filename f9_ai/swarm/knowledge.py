@@ -69,6 +69,8 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 150_000_000  # of a document: a download, a file that a person adds, and a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+UNSAFE_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')  # what a file name of a laptop may not hold
+NAME_CHARS = 120  # of a title, as the name of a file downloaded
 KINDS = ("arxiv", "web", "doi", "pdf", "file")  # of the documents the base adds, by their sources
 # The index's summarized of a document whose summary is of an earlier version of it, which came again with another
 # text: 0 for none, 1 for one of now.
@@ -99,6 +101,7 @@ RENDERERS = 4  # pdftoppm at once, each rendering a part of the pages of one PDF
 CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
 CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
+PASSAGES_PER_DOC = 5  # passages each way for each document a search asks for, as some documents have many
 FUSION = 60  # the constant of reciprocal rank fusion
 NEAREST = 4096  # passages the vector index gives at most: the nearest of the whole base, of which a topic keeps its own
 EXACT_DOCS = 30  # a topic of at most this many documents has each of its passages measured against the query
@@ -110,6 +113,7 @@ SEARCH_SORTS = ("relevance", "newest", "added")  # how a search orders the docum
 INDICO_URL = re.compile(r"^https?://indico\.")  # indico.cern.ch, indico.global and the others
 ARXIV_MONTH = re.compile(r"^arxiv-(?:[A-Za-z.-]+_)?(\d{2})(\d{2})")  # of 2403.07053, or hep-ph/0503172 before 2007
 READ_CHARS = 20_000  # of a file, per read
+AROUND_LINES = 2  # lines a find in a file shows on each side of a line that matches
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
 TOP_CITES = 3  # citations of each document that the graph keeps: of the documents of the base cited most
@@ -689,6 +693,18 @@ def original_of(files: Iterable[str]) -> str:
         return ""
     others = sorted(name for name in names if name.startswith("document."))
     return next((name for name in ["paper.pdf", *others, "page.html"] if name in names), "")
+
+
+def download_name(meta: dict[str, Any], file: str) -> str:
+    """Return the name to save file `file` of document `meta` under: a file's own name, else its title."""
+    own = Path(str(meta.get("source") or ""))
+    suffix = ".md" if file == "text.md" else Path(file).suffix
+    if meta.get("kind") == "file" and own.stem and (file == "text.md" or own.suffix.lower() == suffix.lower()):
+        name = own.stem
+    else:
+        name = str(meta.get("title") or "")
+    name = " ".join(UNSAFE_NAME.sub(" ", name).split())[:NAME_CHARS].rstrip(" .")
+    return f"{name or meta.get('id') or 'document'}{suffix}"
 
 
 def pdf_text(path: Path) -> str:
@@ -1670,8 +1686,10 @@ class Knowledge:
             old = self._meta(doc) or (self._meta(twin) if twin is not None else None)
             written = {"title": meta.get("title") or title, "authors": meta.get("authors")}  # its text's head
             if not meta.get("title"):
-                meta["title"] = title or Path(str(meta.get("source") or doc)).name
-                if not title:
+                # Added again, with a text that names none: the title it was given stays.
+                given = str(old.get("title") or "") if old is not None and not old.get("untitled") else ""
+                meta["title"] = title or given or Path(str(meta.get("source") or doc)).name
+                if not title and not given:
                     meta["untitled"] = True  # named by its address, until its text names it, see keep_reading
             edited = [key for key in (old or {}).get("edited") or [] if key in EDITABLE]
             for key in edited:  # what a person or an agent corrected stays, whatever its source says now
@@ -2143,10 +2161,32 @@ class Knowledge:
             if path.is_file() and not path.name.startswith(".") and not _is_image(name):
                 files.append({"path": name, "bytes": path.stat().st_size})
         images = images_of(folder)
+        kept = self._as_it_came(folder, meta)
         return {
             **meta, "summary": summary, "folder": str(folder), "files": files, "images": images,
-            "links": self.links(doc),
+            "links": self.links(doc), "download": kept[1] if kept is not None else "",
         }  # fmt: skip
+
+    def download(self, doc: str) -> tuple[Path, str]:
+        """Return the file of document `doc` as it came, for a person to keep, and the name to save it under."""
+        meta = self._meta(doc) or {}
+        kept = self._as_it_came(self._folder_of(doc), meta)
+        if kept is None:
+            raise KnowledgeError(f"{doc} keeps no file as it came, such as an arXiv paper, kept as its TeX source.")
+        return kept
+
+    def _as_it_came(self, folder: Path, meta: dict[str, Any]) -> tuple[Path, str] | None:
+        """Return the file of the document of `folder` and `meta` as it came, and the name to save it under: its PDF,
+        its other document, such as a DOCX, or its web page, or the text of a note added as text; None for none.
+        """
+        names = set(meta.get("files") or [])
+        others = sorted(name for name in names if name.startswith("document."))
+        file = next((name for name in ["paper.pdf", *others, "page.html"] if name in names), "")
+        if not file and meta.get("kind") == "file":
+            file = "text.md"  # a note added as text: its text is it
+        if not file or not (folder / file).is_file():
+            return None
+        return folder / file, download_name(meta, file)
 
     def raw(self, doc: str, path: str) -> tuple[bytes, str]:
         """Return image `path` of document `doc`, a figure or a page, and its media type: for a browser."""
@@ -2161,9 +2201,19 @@ class Knowledge:
         """Return file `path` of document `doc` from character `offset` on, READ_CHARS of it: by default its
         summary, or its text when it has none.
         """
-        folder = self._folder_of(doc)
         if not path:
-            path = "summary.md" if (folder / "summary.md").is_file() else "text.md"
+            path = "summary.md" if (self._folder_of(doc) / "summary.md").is_file() else "text.md"
+        text = self._text_file(doc, path).read_text(errors="replace")
+        if offset > 0 and offset >= len(text):
+            raise KnowledgeError(f"{path} has {len(text)} characters: offset {offset} is past its end.")
+        piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
+        rest = len(text) - max(0, offset) - len(piece)
+        more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
+        return piece + more
+
+    def _text_file(self, doc: str, path: str) -> Path:
+        """Return text file `path` of document `doc`, raising for one outside its folder, missing, or no text."""
+        folder = self._folder_of(doc)
         target = (folder / path).resolve()
         if not target.is_relative_to(folder.resolve()) or not target.is_file():
             raise KnowledgeError(f"{doc} has no file {path}: knowledge_read without a file lists them.")
@@ -2173,11 +2223,43 @@ class Knowledge:
             raise KnowledgeError(f"{path} is an image: a Claude agent reads it with Read, in the document's folder.")
         if target.name.startswith("document."):
             raise KnowledgeError(f"{path} is the document as it came: read text.md, its text.")
-        text = target.read_text(errors="replace")
-        piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
-        rest = len(text) - max(0, offset) - len(piece)
-        more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
-        return piece + more
+        return target
+
+    def find_in(self, doc: str, path: str, query: str, k: int = FIND) -> list[dict[str, Any]]:
+        """Return the `k` lines of text file `path` of document `doc` with the most of the words of `query`, in any
+        case, the best first, then in the file's order: each with the lines around it, where they start in the file,
+        to read on from there, and its line's number as its section.
+        """
+        target = self._text_file(doc, path)
+        words = set(query.lower().split())
+        if not words:
+            raise KnowledgeError("Say what to find in it: words.")
+        lines = target.read_text(errors="replace").split("\n")
+        starts = []
+        at = 0
+        for line in lines:
+            starts.append(at)
+            at += len(line) + 1
+        matching = []
+        for number, line in enumerate(lines):
+            lower = line.lower()
+            count = 0
+            for word in words:
+                if word in lower:
+                    count += 1
+            if count:
+                matching.append((-count, number))
+        found = []
+        for count, number in sorted(matching)[: max(1, k)]:
+            first = max(0, number - AROUND_LINES)
+            text = "\n".join(lines[first : number + AROUND_LINES + 1])
+            found.append(
+                {
+                    "section": f"line {number + 1}", "snippet": " ".join(lines[number].split())[:320], "text": text,
+                    "offset": starts[first], "score": round(-count / len(words), 4), "path": str(target),
+                }
+            )  # fmt: skip
+        return found
 
     def documents(
         self, sort: str = "added", order: str = "", topic: str = "", page: int = 1, per: int = 0
@@ -2255,6 +2337,8 @@ class Knowledge:
             if old == kept:
                 raise KnowledgeError(f"{old} and {kept} are one topic already.")
             moved = self._of_topic(old)
+            if not moved:
+                raise KnowledgeError(f"No document has topic {old}: knowledge_topics lists them.")
             short = []
             for doc in moved:
                 if len(self.tag(doc, [kept], who, forum, drop=[old])) < FEWEST_TOPICS:
@@ -2705,6 +2789,8 @@ class Knowledge:
         words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
         near: list[int] = []  # of the whole base, by meaning
+        # Many passages of one document would leave too few documents, and the vector index gives NEAREST at most.
+        hits = min(max(HITS, PASSAGES_PER_DOC * k), NEAREST)
         with self._lock:
             docs = self._of_topic(topic) if topic.strip() else None
             if since or until or kind:
@@ -2712,15 +2798,15 @@ class Knowledge:
             if not query.strip() and vector is None:
                 return self._listed(docs, k, sort)
             if words:
-                lists.append(self._by_words(words, docs, HITS))
+                lists.append(self._by_words(words, docs, hits))
             whole = vector is not None and self._has_vectors() and (docs is None or len(docs) > EXACT_DOCS)
             if vector is not None and not whole:
-                lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, HITS)])
+                lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, hits)])
         if whole and vector is not None:  # seconds: out of the lock, beside the other searches and the writes
-            near = self._nearest(vector, HITS if docs is None else NEAREST)
+            near = self._nearest(vector, hits if docs is None else NEAREST)
         with self._lock:
             if whole:
-                lists.append([(chunk, "") for chunk in self._of_docs(near, docs, HITS)])
+                lists.append([(chunk, "") for chunk in self._of_docs(near, docs, hits)])
             ids = {chunk for found in lists for chunk, _ in found}
             if not ids:
                 return []

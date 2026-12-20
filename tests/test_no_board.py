@@ -6,7 +6,9 @@ import contextlib
 import dataclasses
 import io
 import json
+import logging
 import os
+import socket
 import stat
 import subprocess
 import threading
@@ -35,6 +37,7 @@ from f9_ai.cli import main as cli
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import GpuInfo, HostState, ServerState, SlotState
 from f9_ai.config import load_config
+from f9_ai.log import logger
 from f9_ai.swarm import copies, member, translate
 from f9_ai.swarm import endpoint as endpoint_module
 from f9_ai.swarm import pool as pool_module
@@ -295,7 +298,7 @@ def test_the_endpoint_serves_local_and_cern_models_to_your_key_alone(config, ups
     monkeypatch.setattr(
         endpoint_module.Places,
         "place",
-        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
+        lambda places, model, found, key, tools, host="", gone=None: contextlib.nullcontext(upstream),
     )  # a server that is up
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
@@ -372,7 +375,7 @@ def test_the_endpoint_answers_claude_codes_effort_at_the_nearest_a_model_takes(
     monkeypatch.setattr(
         endpoint_module.Places,
         "place",
-        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
+        lambda places, model, found, key, tools, host="", gone=None: contextlib.nullcontext(upstream),
     )
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
@@ -411,7 +414,7 @@ def test_the_endpoint_asks_for_the_slot_that_caches_a_conversation_while_it_is_i
     server = config.make_hosts()[0].servers["m"]
     monkeypatch.setattr(hosts.Server, "root", property(lambda self: upstream.root))
     monkeypatch.setattr(hosts.Server, "ensure", lambda self, state=None, abort=None, start=True: None)
-    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, join=False: server)
+    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, abort, join=False: server)
     upstream.slots = [  # slot 0 holds the 1000 tokens of its answer read and all but the last of the 100 written
         {"id": 0, "n_ctx": 8192, "is_processing": False, "id_task": 3, "n_prompt_tokens": 1099},
         {"id": 1, "n_ctx": 8192, "is_processing": False, "id_task": 2, "n_prompt_tokens": 50},
@@ -440,7 +443,7 @@ def test_the_endpoint_holds_a_conversations_place_after_an_answer_that_calls_too
     server = config.make_hosts()[0].servers["m"]
     monkeypatch.setattr(hosts.Server, "root", property(lambda self: upstream.root))
     monkeypatch.setattr(hosts.Server, "ensure", lambda self, state=None, abort=None, start=True: None)
-    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, join=False: server)
+    monkeypatch.setattr(endpoint_module, "choose_server", lambda hosts, model, run, store, abort, join=False: server)
     endpoint = Endpoint(config, "secret", 0)
     threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{endpoint.server_address[1]}/v1"
@@ -1128,7 +1131,7 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
     monkeypatch.setattr(
         endpoint_module.Places,
         "place",
-        lambda places, model, found, key, tools, host="": contextlib.nullcontext(upstream),
+        lambda places, model, found, key, tools, host="", gone=None: contextlib.nullcontext(upstream),
     )
     monkeypatch.setattr(endpoint_module.time, "sleep", lambda seconds: None)
     asked: list[str] = []
@@ -1187,6 +1190,76 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
             "route glm",
             "relay r1 glm /v1/messages for Claude Code",
         ]  # its turn came
+    finally:
+        endpoint.shutdown()
+
+
+def hang_up(port: int, request: dict[str, Any], hung_up: threading.Event) -> None:
+    """Send `request` to the endpoint on `port` as a client would, then hang up once `hung_up` is set, unanswered."""
+    body = json.dumps(request).encode()
+    head = f"POST /v1/messages HTTP/1.1\r\nHost: x\r\nx-api-key: secret\r\nContent-Length: {len(body)}\r\n\r\n"
+    with socket.create_connection(("127.0.0.1", port)) as client:
+        client.sendall(head.encode() + body)
+        hung_up.wait(10)
+
+
+def test_the_endpoint_stops_waiting_and_gives_its_lease_back_when_its_client_hangs_up(config, monkeypatch, caplog):
+    monkeypatch.setattr(logger, "propagate", True)  # its log, for caplog
+    caplog.set_level(logging.INFO, logger="f9_ai")
+    asked: list[str] = []
+    seen: list[bool] = []  # what the endpoint found each time it looked whether the client was still there
+    real = endpoint_module.EndpointHandler.gone
+
+    def gone(handler: Any) -> bool:
+        seen.append(real(handler))
+        return seen[-1]
+
+    monkeypatch.setattr(endpoint_module.EndpointHandler, "gone", gone)
+    turn = {"comes": False}
+
+    class Runner:  # your runner, which asks the daemon's pool
+        def lease(self, model: str) -> dict[str, Any]:
+            asked.append("lease")
+            return {"lease": "l1"} if turn["comes"] else {"wait": 0.01}
+
+        def release(self, key: str) -> None:
+            asked.append(f"release {key}")
+
+        def out(self) -> dict[str, Any]:
+            return {}
+
+    def choose(pcs: list[Any], model: Any, run: Any, store: Any, abort: Any, join: bool = False) -> Any:
+        while not abort():  # the model loads meanwhile, for minutes
+            time.sleep(0.01)
+        raise hosts.Aborted("Stopped waiting: the run no longer needs it.")
+
+    monkeypatch.setattr(endpoint_module, "choose_server", choose)
+    endpoint = Endpoint(config, "secret", 0, Runner())
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
+    port = endpoint.server_address[1]
+    request = {"model": "m", "max_tokens": 5, "messages": RESULTS, "tools": [{"name": "Read", "input_schema": {}}]}
+    try:
+        hung_up = threading.Event()
+        client = threading.Thread(target=hang_up, args=(port, request, hung_up))
+        client.start()
+        wait_for(lambda: seen)
+        assert not any(seen) and "release l1" not in asked  # it waits for its turn while its client waits
+        hung_up.set()
+        client.join()
+        wait_for(lambda: any(seen))
+        before = len(asked)
+        time.sleep(0.2)
+        assert len(asked) == before and set(asked) == {"lease"}  # it stopped asking for a turn, holding none
+        turn["comes"], seen[:] = True, []
+        hung_up = threading.Event()
+        client = threading.Thread(target=hang_up, args=(port, request, hung_up))
+        client.start()
+        wait_for(lambda: seen)
+        hung_up.set()  # the client gives up while the model loads
+        client.join()
+        wait_for(lambda: "release l1" in asked)  # its lease went back
+        assert not list(endpoint.places.store.directory.glob("*.json"))  # and its place
+        assert "The endpoint's request to m stopped: Stopped waiting" in caplog.text  # as a stop, not a failure
     finally:
         endpoint.shutdown()
 
@@ -1376,6 +1449,7 @@ def test_chat_runs_claude_codes_terminal_on_a_model_of_the_swarm(config, tmp_pat
     )  # fmt: skip
     assert "ANTHROPIC_API_KEY" not in env  # your own Claude's key would win over the endpoint
     assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "8192"  # it compacts in time: the window of the model is its own
+    assert env["API_TIMEOUT_MS"] == "3600000"  # it waits for a model to load, rather than ask again meanwhile
     picked = json.loads(argv[argv.index("--settings") + 1])["modelPicker"]  # its /model: F9 AI's models alone,
     assert picked["replaceBuiltInOptions"] is True and [row["model"] for row in picked["options"]] == [
         "m",
@@ -1583,7 +1657,11 @@ def test_the_endpoint_command_adds_the_models_and_tools_to_opencode_2_alone(conf
     assert data["$schema"] == "https://opencode.ai/config.json"
     provider = data["providers"]["f9"]
     assert provider["package"] == "@opencode/ai/providers/openai-compatible"
-    assert provider["settings"] == {"baseURL": "http://127.0.0.1:18095/v1", "apiKey": "f9"}  # any key: it knows you
+    assert provider["settings"] == {  # any key: it knows you
+        "baseURL": "http://127.0.0.1:18095/v1",
+        "apiKey": "f9",
+        "headerTimeout": 3_600_000,  # past a model's load, after which opencode would ask again
+    }
     assert provider["compatibility"] == {"reasoningField": "reasoning_content", "maxTokensField": "max_tokens"}
     assert list(provider["models"]) == ["m", "small", "glm"]  # its local and CERN models, never Claude
     m = provider["models"]["m"]
@@ -2133,9 +2211,9 @@ def test_the_endpoint_starts_no_server_on_a_pc_out_of_its_model_and_one_a_run_na
 ):
     chosen: list[list[str]] = []
 
-    def choose(hosts: list[Any], model: Any, run: Any, store: Any, join: bool = False) -> Any:
+    def choose(hosts: list[Any], model: Any, run: Any, store: Any, abort: Any, join: bool = False) -> Any:
         chosen.append([host.name for host in hosts])
-        return SimpleNamespace(host=hosts[0], ensure=lambda: None, root=upstream.root)
+        return SimpleNamespace(host=hosts[0], ensure=lambda abort=None: None, root=upstream.root)
 
     monkeypatch.setattr(endpoint_module, "choose_server", choose)
     places = endpoint_module.Places(config)
@@ -2239,7 +2317,7 @@ def test_a_run_on_a_pc_you_name_goes_through_your_runner_too(config_file, tmp_pa
     monkeypatch.setattr(cli, "user_client", lambda config: object())  # logged in
     named: list[str] = []
 
-    def place(places: Any, model: Any, found: Any, key: str, tools: bool, host: str = "") -> Any:
+    def place(places: Any, model: Any, found: Any, key: str, tools: bool, host: str = "", gone: Any = None) -> Any:
         named.append(host)
         raise ValueError(f"seen on {host}")  # the run ends here: where it asked is all this test needs
 

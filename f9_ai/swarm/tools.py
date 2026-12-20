@@ -21,6 +21,7 @@ from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.knowledge import (
     FEW_DOCUMENTS,
     FEWEST_TOPICS,
+    ID,
     SEARCH_KINDS,
     SEARCH_SORTS,
     TOPICS,
@@ -161,7 +162,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_read": (
         "Read a knowledge-base document: without file, its summary, abstract, files and links; with file, such as "
         "text.md or source/main.tex, that file page by page with offset; with find, its passages that answer it, the "
-        "best first.",
+        "best first, or with file too, that file's lines with find's words.",
         {
             "document": {"type": "string", "description": "Its id, such as arxiv-2401.01234"},
             "file": {"type": "string"},
@@ -353,6 +354,15 @@ CODE_GUIDE = (
     "another, at the commit they name; code_read and code_grep read any branch, which code_branches lists. Never "
     "change a repository: they are shared."
 )
+
+
+def document_path(document: str) -> str:
+    """Return the daemon's path of knowledge-base document `document`, raising for what is no document's id, such as
+    a path, which the address would take elsewhere.
+    """
+    if not ID.match(document):
+        raise ToolError(f"No document {document}: give its id, such as arxiv-2401.00001, as knowledge_search names it.")
+    return f"/api/knowledge/documents/{document}"
 
 
 def files_line(entries: list[dict[str, Any]]) -> str:
@@ -573,7 +583,7 @@ class SourceTools(CodeTools):
         if not topics and not drop:
             raise ToolError("Give the topics to file it under, or those to drop.")
         data = {"topics": topics or [], "drop": drop or [], "replace": bool(replace)}
-        found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
+        found = self.client.post(f"{document_path(document)}/topics", data)
         return f"{document} has topics {', '.join(found['topics']) or 'none'}."
 
     def _knowledge_edit(
@@ -588,35 +598,38 @@ class SourceTools(CodeTools):
         data = {key: value for key, value in given.items() if value is not None}
         if not data:
             raise ToolError("Give the title, the authors or the date that you correct.")
-        found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
+        found = self.client.post(f"{document_path(document)}/edit", {**data, "reason": reason})
         names = list(found.get("authors") or [])
         by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
         when = found.get("date") or found.get("year")
         return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
 
     def _knowledge_remove(self, document: str, reason: str) -> str:
-        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
+        return str(self.client.post(f"{document_path(document)}/remove", {"reason": reason}))
 
     def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
         if find.strip():
-            passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
+            name = file or "text.md"
+            where = f"{file} of {document}" if file else document
+            asked = {"q": find, "file": file} if file else {"q": find}
+            passages = self.client.get(f"{document_path(document)}/find", **asked)
             if not passages:
-                return f"Nothing in {document} matches {find}."
-            lines = [f"The passages of {document} that match, the best first:"]
+                return f"Nothing in {where} matches {find}."
+            lines = [f"The passages of {where} that match, the best first:"]
             for number, found in enumerate(passages, 1):
-                at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
+                at = f", at offset {found['offset']} of {name}" if found.get("offset") is not None else ""
                 lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
             path = passages[0].get("path") if self.paths else ""
             lines.append(
                 f"\nRead on from a passage in {path}, where grep finds its words, or with knowledge_read, file "
-                "text.md and its offset."
+                f"{name} and its offset."
                 if path
-                else "\nRead on from a passage with knowledge_read, file text.md and its offset."
+                else f"\nRead on from a passage with knowledge_read, file {name} and its offset."
             )
             return "\n".join(lines)
         if file:
-            return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
-        found = self.client.get(f"/api/knowledge/documents/{document}")
+            return str(self.client.get(f"{document_path(document)}/file", file=file, offset=int(offset)))
+        found = self.client.get(document_path(document))
         lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
         for key in ("authors", "year", "date", "journal", "url", "source", "topics"):
             value = found.get(key)
@@ -790,7 +803,7 @@ class SwarmTools(SourceTools, Tools):
         self, document: str, summary: str, conclusions: str, topics: list[str] | None = None
     ) -> str:
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
-        found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
+        found = self.client.post(f"{document_path(document)}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
 
     def _knowledge_list(self, topic: str = "", page: int = 1) -> str:

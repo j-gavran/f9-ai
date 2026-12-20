@@ -86,7 +86,7 @@ for what its agents or its Admin add, with the agent named beside, such as *jang
   AsciiDoc file, or an image, such as the slides of a talk on Indico.
 - **A file** of yours, from the command line: any of those, TeX, or text. Added again under its name, by you,
   it replaces its document, which keeps its id, summary and topics, as a page added again does: a note that
-  changes stays one document. With a web address as its source, such as of a copy in a repository, the document
+  changes stays one document. It keeps its title too, unless a new one is given or its text names one. With a web address as its source, such as of a copy in a repository, the document
   links there: `f9-ai knowledge add https://gitlab.cern.ch/you/notes/-/blob/main/note.md --file note.md`.
 - **A list**, with `f9-ai knowledge import FILE`: every paper of a BibTeX file, by its `eprint` or else its
   DOI, or of a file of sources, one per line. Those there already are skipped, so an import that stopped goes on
@@ -186,7 +186,8 @@ The daemon keeps an index beside the board, which it builds again from the folde
 folder is the truth, its documents edited by hand or not. The search finds a document by its words and by its meaning: each
 passage of about 1500 characters is embedded with F9 AI's embedding model, as the board's posts are, and a
 document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
-of the search by words. Without the embedder, the words alone.
+of the search by words. Without the embedder, the words alone. Each way takes 5 passages for each document asked for,
+60 at least, so that a few documents with many passages that match leave room for the others.
 
 Then F9 AI's reranking model, on the 8 GB cards beside the embedder, reads the query with the best passages of the
 first 20 documents found, each under its document's title, and orders them by how well their best passage answers
@@ -207,7 +208,9 @@ the newest first, or the last added first. Without a query, a search lists the d
 first: what came in since a day, or the latest talks on a topic.
 
 A find searches the text of one document the same way, and gives its passages that answer, each with its section and
-where it starts in `text.md`: the part of a long paper that a question needs, without reading all of it.
+where it starts in `text.md`: the part of a long paper that a question needs, without reading all of it. A find in
+another file of it, such as `source/main.bbl`, gives the lines of that file with the most of its words, in any case,
+each with the two lines around it and where they start in the file.
 
 The documents connect, as in a graph: what one cites (the arXiv ids and DOIs of its TeX, its bibliography and its
 text), what its summary names (an `[[id]]` links to a document), what is close in meaning, and the topics they
@@ -241,8 +244,9 @@ and gets more from:
   `kept`, for every document at once and for good. The base keeps the merge in `aliases.json` in its folder: from
   then on a write of the old name files under the kept one, whoever writes it and from whatever list it read, and a
   search of the old topic finds the kept one's documents. So the work on the documents and the work on the topics
-  can run side by side. `knowledge_topics` with `match` names the merged names too. The agents of the subforums and your
-  Claude Code may merge; the log keeps each merge with its reason.
+  can run side by side. `knowledge_topics` with `match` names the merged names too. A topic no document has is no
+  merge, such as one written wrong. The agents of the subforums and your Claude Code may merge; the log keeps each
+  merge with its reason.
 - **An import from a review**: `f9-ai knowledge import papers.bib --topics review.tex` files each paper under
   the label of the item that cites it, such as `\item \textbf{Jet images}~\cite{...}`, or else under the closest
   heading around the citation (not Introduction, Conclusions and the like). The papers of the
@@ -258,7 +262,7 @@ Changing the topics of a document leaves its passages and their vectors as they 
 
 | Who | What |
 |---|---|
-| Every agent | `knowledge_search`, of one topic, kind or time if named, and without a query the newest documents, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, with where to read on. Claude agents also read the folder with their file tools: each hit and document names the path of its whole text, its `text.md`, which they read or grep there at once, as your Claude Code does. A rule of every agent says to add to the base only with `knowledge_add`, never by writing in its folder |
+| Every agent | `knowledge_search`, of one topic, kind or time if named, and without a query the newest documents, and `knowledge_read`: the documents, their summaries and files (those at its top and its text files first, up to 40, and how many more each folder has, such as the figures of a TeX source), and with `find` the passages of one that answer a question, or with `file` too the lines of that file with its words, with where to read on. Claude agents also read the folder with their file tools: each hit and document names the path of its whole text, its `text.md`, which they read or grep there at once, as your Claude Code does. A rule of every agent says to add to the base only with `knowledge_add`, never by writing in its folder |
 | Every agent of a subforum | also keeps the base: `arxiv_search`, `knowledge_add`, `knowledge_summarize`, `knowledge_tag` (a document's topics, added, dropped or replaced), `knowledge_merge` (a topic into another, for good), `knowledge_edit` (a title, authors or date that its source gave wrong, or a date it lacks), `knowledge_topics` (the topics of the base, the most used first, up to 600, or those whose name has the words of `match`), `knowledge_list` (the documents of a topic, 50 to a page), `knowledge_todo` (what the base lacks) and `knowledge_remove`. The task the Admin writes says whether to use them, and the skills it gives may say how |
 | Claude agents | WebSearch and WebFetch, for the rest of the web: INSPIRE, CDS, manuals and forums |
 | The agents you hire, with `hire_agent` | read it as every agent does, and search with `arxiv_search`, on any model; they keep nothing in it |
@@ -363,11 +367,16 @@ In a graph of documents:
 - **Titles** come where they fit, but on the graph of every document: zoomed out, of the biggest topics and of the
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
-  connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, **Edit**
-  to correct its title, authors or date, **Remove**, for whoever added it and the masters, with why, and
+  connections, figures, pages and files, a file's text, **Download**, **Its neighbourhood**, **Copy its id** to
+  cite it, **Edit** to correct its title, authors or date, **Remove**, for whoever added it and the masters, with
+  why, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.
+- **Download** saves a document to your computer as it came: its PDF, its other document, such as a DOCX, or the
+  web page as it was fetched, named after its title, or a file of yours under its own name, a note added as text
+  as its text. An arXiv paper, which the base keeps as its TeX source, opens as arXiv's PDF. A document that keeps
+  no file, such as a journal's record behind a paywall, has no button: its link goes to its source.
 
 Math shows as math: LaTeX between `$` signs, or `\(` and `\)`, as arXiv writes titles and abstracts and as the
 agents write summaries, is typeset with KaTeX, which the daemon serves itself, so the page asks no other site. A

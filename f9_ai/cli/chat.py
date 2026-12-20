@@ -25,6 +25,7 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.copies import give_back
 from f9_ai.swarm.endpoint import (
     AGENT,
+    ANSWER_WAIT_MS,
     chat_models,
     default_model,
     efforts_of,
@@ -443,7 +444,12 @@ def opencode_provider(config: Config, found: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": "F9 AI",
         "package": "@opencode/ai/providers/openai-compatible",
-        "settings": {"baseURL": f"http://127.0.0.1:{found['port']}/v1", "apiKey": ANY_KEY},
+        # opencode gives up after 5 minutes without the answer's start, and asks again, while a model loads.
+        "settings": {
+            "baseURL": f"http://127.0.0.1:{found['port']}/v1",
+            "apiKey": ANY_KEY,
+            "headerTimeout": ANSWER_WAIT_MS,
+        },
         # As F9 AI's own agents send them: a turn's reasoning goes back with it, and max_tokens, which every
         # server reads and the endpoint caps for a CERN model.
         "compatibility": {"reasoningField": "reasoning_content", "maxTokensField": "max_tokens"},

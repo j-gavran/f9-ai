@@ -223,6 +223,10 @@ as one for a session's title, holds none, and starts no server while one of the 
 a session's first request and its title's start one server between them. When your other conversations fill a
 conversation's server, it looks every minute for a free slot on another pc and moves there, as a run does.
 
+A model that is not up loads first, which takes up to 20 minutes for the largest. Claude Code, through `f9-ai
+chat`, and opencode, through `f9-ai endpoint --opencode`, wait for the answer up to an hour; other assistants may
+give up sooner and ask again. A request whose assistant gives up, or that you stop, gives its slot back.
+
 ## opencode
 
 [opencode](https://opencode.ai), an open-source coding agent in the terminal, runs on F9 AI's models too, with F9

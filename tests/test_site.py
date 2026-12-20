@@ -807,6 +807,22 @@ def test_the_edit_of_a_document_sends_its_date_when_it_changed(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_document_downloads_from_the_daemon_and_an_arxiv_paper_from_arxiv(tmp_path):
+    page = FRONT.read_text()
+    button = page[page.index("function kbDownload(") : page.index("async function kbOpen(")]
+    code = """[
+      kbDownload("pdf-1 x", {download: "Slides <1>.pdf", url: "https://indico.cern.ch/x.pdf"}),
+      kbDownload("arxiv-2401.00001", {download: "", url: "https://arxiv.org/abs/2401.00001"}),
+      kbDownload("doi-1", {download: "", url: "https://doi.org/10.1/x"}),
+    ]"""
+    saved, arxiv, none = run_front(tmp_path, code, prelude=f'const token = "t0";\n{button}')
+    assert saved.startswith('<a class="kb-button" href="/api/knowledge/documents/pdf-1%20x/download?token=t0"')
+    assert 'download="Slides &lt;1&gt;.pdf"' in saved
+    assert 'href="https://arxiv.org/pdf/2401.00001" target="_blank" rel="noopener noreferrer"' in arxiv
+    assert none == ""  # a record alone: its source link is there already
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
 def test_the_removal_of_a_document_sends_why_and_leaves_it(tmp_path):
     page = FRONT.read_text()
     remove = page[page.index("async function kbRemove(") : page.index("// Copy the id of a document")]
@@ -1709,7 +1725,9 @@ def test_the_empty_bar_of_a_pc_no_runner_reaches_is_as_thin_as_the_others_and_it
     gpus = FRONT.read_text()[FRONT.read_text().index("function homeGpus(hosts) {") :]
     gpus = gpus[: gpus.index("function homeHistory(")]
     assert ".slice(" not in gpus  # cut by the row's width, with an ellipsis, not after 60 characters, mid-escape
-    assert '<span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus  # whole, on hover
+    assert (
+        '<span class="gpu-models clip-name"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus
+    )  # whole, on hover
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

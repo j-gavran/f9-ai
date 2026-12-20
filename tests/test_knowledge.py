@@ -552,6 +552,9 @@ def test_a_topic_merged_into_another_stays_merged_whatever_a_writer_read_before(
         kb.merge_topic("diboson", "zz-production", "curator-1", "", "A circle.")
     with pytest.raises(KnowledgeError, match="Say why"):
         kb.merge_topic("lhc", "collider", "curator-1", "", " ")
+    with pytest.raises(KnowledgeError, match="No document has topic lhcb"):  # such as a name written wrong
+        kb.merge_topic("lhcb", "lhc", "curator-1", "", "The same.")
+    assert "lhcb" not in kb.aliases()
     assert kb.merge_topic("higgs", "lhc", "curator-1", "", "Too few documents of its own.")["short"] == []
     assert kb.get(paper)["topics"] == ["lhc", "jets", "diboson"]  # it had both: 3 left
     assert kb.merge_topic("jets", "lhc", "curator-1", "", "Too broad apart.")["short"] == [paper]  # 2 left
@@ -821,6 +824,8 @@ def test_a_document_is_read_page_by_page_and_only_inside_its_folder(kb, monkeypa
         first.startswith("# Charm at the LHC") and "[" in first and "more characters: read on with offset 40]" in first
     )
     assert kb.read(paper, "source/main.tex").startswith("\\documentclass{article}")
+    with pytest.raises(KnowledgeError, match="past its end"):
+        kb.read(paper, "source/main.tex", 10**8)
     with pytest.raises(KnowledgeError, match="has no file"):
         kb.read(paper, "../../INDEX.md")  # there, but outside the document's folder
     with pytest.raises(KnowledgeError, match="no document"):
@@ -828,6 +833,54 @@ def test_a_document_is_read_page_by_page_and_only_inside_its_folder(kb, monkeypa
     pdf = kb.add("2402.00003", "researcher-1")["id"]
     with pytest.raises(KnowledgeError, match="is a PDF"):
         kb.read(pdf, "paper.pdf")
+
+
+def test_a_find_in_a_file_gives_its_lines_with_the_words_and_where_to_read_on(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    source = kb.documents_dir / paper / "source" / "refs.bib"
+    source.write_text("@article{one,\n  title={Charm},\n}\n@misc{kuchaiev2019nemo,\n  title={NeMo: a toolkit},\n}\n")
+    [found] = kb.find_in(paper, "source/refs.bib", "Kuchaiev2019NeMo")  # in any case
+    assert found["section"] == "line 4" and found["snippet"] == "@misc{kuchaiev2019nemo,"
+    assert found["text"] == "  title={Charm},\n}\n@misc{kuchaiev2019nemo,\n  title={NeMo: a toolkit},\n}"  # and around
+    assert kb.read(paper, "source/refs.bib", found["offset"]).startswith("  title={Charm},")  # read on from there
+    best = kb.find_in(paper, "source/refs.bib", "nemo toolkit")
+    assert [item["section"] for item in best] == ["line 5", "line 4"]  # both words first
+    assert kb.find_in(paper, "source/refs.bib", "bottom") == []
+    with pytest.raises(KnowledgeError, match="has no file"):
+        kb.find_in(paper, "../../INDEX.md", "charm")  # outside its folder
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    with pytest.raises(KnowledgeError, match="is a PDF"):
+        kb.find_in(pdf, "paper.pdf", "charm")
+
+
+def test_a_search_for_many_documents_finds_them_however_many_passages_the_first_have(kb, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "HITS", 4)
+    long = "\n\n".join(f"## Part {n}\n\nThe charm quark, again and again, part {n}." for n in range(12))
+    many = kb.add("", "jang", title="Charm, at length", content=typed(long), filename="long.md")["id"]
+    others = [
+        kb.add("", "jang", title=f"Note {n}", content=typed(f"A note on charm, number {n}."), filename=f"n{n}.md")["id"]
+        for n in range(5)
+    ]
+    assert {found["id"] for found in kb.search("charm", k=6)} == {many, *others}  # not the long one's passages alone
+    kb.store_vectors([(chunk, vector(1.0, 0.0, 0.0)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert len(kb.search("", k=5000, vector=vector(1.0, 0.0, 0.0))) == 6  # by meaning, within the index's limit
+
+
+def test_a_document_downloads_as_it_came_under_a_name_a_laptop_keeps(kb):
+    pdf = kb.add("2402.00003", "researcher-1")["id"]  # an arXiv paper without a TeX source: its PDF
+    path, name = kb.download(pdf)
+    assert path == kb.documents_dir / pdf / "paper.pdf" and name.endswith(".pdf") and kb.get(pdf)["download"] == name
+    kb.edit(pdf, {"title": 'Charm: a/b "test"?'}, "A title with a slash.", "researcher-1")
+    assert kb.download(pdf)[1] == "Charm a b test.pdf"  # what no file name holds, left out
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]  # kept as its TeX source: arXiv has its PDF
+    assert kb.get(paper)["download"] == ""
+    with pytest.raises(KnowledgeError, match="keeps no file as it came"):
+        kb.download(paper)
+    note = kb.add("", "jang", title="Fit notes", content=typed("# Fit\n\nOne fit."), filename="fit-notes.md")["id"]
+    assert kb.download(note) == (kb.documents_dir / note / "text.md", "fit-notes.md")  # its text, under its name
+    html = __import__("base64").b64encode(b"<html><title>Slides</title><p>The talk.</p></html>").decode()
+    slides = kb.add("", "jang", content=html, filename="talk.html")["id"]
+    assert kb.download(slides)[1] == "talk.html"
 
 
 def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
@@ -978,6 +1031,12 @@ def test_a_file_added_again_under_its_name_replaces_its_document_in_place(kb):
     linked = kb.add(copy, "miham", content=note("The third version."), filename="kb-note.html")
     assert linked["id"] == first["id"] and linked["url"] == copy and linked["source"] == "kb-note.html"
     assert "url" not in other
+    titled = kb.add("", "miham", title="Fit notes", content=typed("# Fit\n\nOne fit."), filename="fit.md")
+    assert kb.add("", "miham", content=typed("# Fit\n\nTwo fits."), filename="fit.md")["title"] == "Fit notes"
+    renamed = kb.add("", "miham", title="Fits", content=typed("# Fit\n\nTwo fits."), filename="fit.md")
+    assert (renamed["id"], renamed["title"]) == (titled["id"], "Fits")  # a title given again replaces it
+    retitled = kb.add("", "miham", content=note("The third version."), filename="kb-note.html")
+    assert retitled["title"] == "Averaging"  # its text's own title, as before
 
 
 def test_a_site_that_cannot_be_reached_says_why_as_a_knowledge_error(monkeypatch):
