@@ -26,6 +26,7 @@ LONG = 30000  # and at a long one, at most half the context of a slot
 TASK_TOKENS = 800  # what a task may write, its thinking included
 ANSWER_TOKENS = 4000  # what a turn of the tool check, or the answer of the full-context check, may write
 FULL = 0.9  # the share of a slot's context that the full-context check fills
+ANSWER_CHARS = 300  # of an answer of the full-context check that missed a code, what the table shows
 CHARS_PER_TOKEN = 4.0  # of the source files, a first guess until the server counts samples of them
 SAMPLES = 400  # pieces of a text whose tokens the server counts, spread over it, before it reads the text
 SAMPLE_CHARS = 1000  # of each piece: a quarter of the text at most in all
@@ -78,6 +79,7 @@ class Result:
     reread: int | None = None  # the most tokens a later turn of a conversation read again
     tools: str = ""  # "ok", or what went wrong with a tool call
     full: str = ""  # the full-context check: the codes found, at what depth, and the speeds there
+    answer: str = ""  # what the model answered the full-context check, when it missed a code
     error: str = ""
 
 
@@ -283,6 +285,8 @@ class Bench:
         for _, code in HIDDEN:
             if code in answer.content:
                 found += 1
+        if found < len(HIDDEN):
+            self.result.answer = missed(answer)
         messages.append(answered(answer))
         messages.append({"role": "user", "content": TASKS[1]})
         task = self.ask(messages)
@@ -306,6 +310,18 @@ class Bench:
         return len(sample) / reply.prompt_tokens if reply.prompt_tokens else self.chars_per_token
 
 
+def missed(reply: Reply) -> str:
+    """Return what `reply` answered, on one line and at most ANSWER_CHARS long, or why it answered nothing."""
+    content = " ".join(reply.content.split())
+    if not content:
+        if reply.finish_reason == "length":
+            return f"nothing: it was still thinking when its {ANSWER_TOKENS} tokens ran out"
+        return "nothing"
+    if len(content) > ANSWER_CHARS:
+        content = content[: ANSWER_CHARS - 3] + "..."
+    return repr(content)
+
+
 def number(value: float | None) -> str:
     """Return `value` rounded to a whole number, "-" when it is None."""
     return "-" if value is None else f"{value:.0f}"
@@ -323,7 +339,9 @@ def cells(result: Result) -> list[str]:
 
 
 def table(results: list[Result]) -> str:
-    """Return `results` as a table, a row per model, with the errors below it."""
+    """Return `results` as a table, a row per model, with the answers of full-context checks that missed a code and
+    the errors below it.
+    """
     rows = [list(COLUMNS)]
     for result in results:
         rows.append(cells(result))
@@ -337,6 +355,8 @@ def table(results: list[Result]) -> str:
             padded.append(cell.ljust(width))
         lines.append("  ".join(padded).rstrip())
     for result in results:
+        if result.answer:
+            lines.append(f"{result.model}: answered the full-context check with {result.answer}")
         if result.error:
             lines.append(f"{result.model}: {result.error}")
     return "\n".join(lines) + "\n"

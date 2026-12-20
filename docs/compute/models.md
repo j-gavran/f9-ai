@@ -33,8 +33,6 @@ a pc that loads one model is not started on for another. The context of each is 
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Unsloth UD-Q4_K_XL, 53.4 GB: the experts of 23 of its 28 MoE layers in RAM, 38.4 GB, [the most used of them cached on the GPU](#experts-in-ram) | 24 GB, and 44 GB of RAM | for crews that pick it: two agents at once, 128k each |
 | `NemoChonk-Nano-95B-A7B-256k` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 256k |
-| `NemoChonk-Nano-95B-A7B-512k` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 512k, writing and reading slower |
-| `NemoChonk-Nano-95B-A7B-1M` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 1M, slower still |
 | `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
@@ -66,14 +64,13 @@ License for NemoChonk, an MIT license that asks a separate license only of a bus
 service or earns more than a billion dollars a year: commercial use allowed for all.
 
 The name of an entry says the context of an agent on it, and ends in `-2-slots` when its server serves two agents at
-once on a GPU, each in a slot of its own with half of the context the GPU holds: `Qwen4-35B-A3B-96k-2-slots` serves
-two agents with 96k each, `Qwen4-35B-A3B-192k` one agent with 192k. Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling and
-both builds of Muse Glimmer each come both ways, as two entries of the same model, and NemoChonk four ways: two agents
-with 128k each, or one agent with 256k, 512k or 1M, each longer context slower, so that a crew picks what its tasks
-need. On a GPU with less free memory a server gets a smaller context, of its `fallbacks`. Agents spend a third to half
-of their time in tools, while their GPU waits: in two slots the other agent uses it meanwhile, so two agents together
-do more on one GPU than one does. An agent hands its work off when its slot is nearly full, so a task whose transcript
-grows long, such as one that reads many files, gets more done on an entry of one slot.
+once on a GPU, each in a slot of its own with half of the context the GPU holds: `Qwen4-35B-A3B-96k-2-slots` serves two
+agents with 96k each, `Qwen4-35B-A3B-192k` one agent with 192k. Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling, both
+builds of Muse Glimmer and NemoChonk each come both ways, as two entries of the same model, so that a crew picks what
+its tasks need. On a GPU with less free memory a server gets a smaller context, of its `fallbacks`. Agents spend a third
+to half of their time in tools, while their GPU waits: in two slots the other agent uses it meanwhile, so two agents
+together do more on one GPU than one does. An agent hands its work off when its slot is nearly full, so a task whose
+transcript grows long, such as one that reads many files, gets more done on an entry of one slot.
 
 The Gemma builds are quantization-aware trained (QAT), so they are made for 4-bit use, and they are smaller
 than the plain Q4_K_M builds. Nanbeige's IQ4_XS build is made with an importance matrix, close to Q4_K_M in
@@ -111,8 +108,6 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | 256k in two slots of 128k; K and V cache q8_0; experts of 23 layers in RAM, 42 GB | 23.2 GB | 64 tok/s alone, 62 with a 30k-token transcript; two at once 72 in all; prompts read at 1,800 tok/s, on llama.cpp master 80d05b1e |
 | `NemoChonk-Nano-95B-A7B-256k` | 256k, one slot; the same | 23.2 GB | 67 tok/s, 64 with a 30k-token transcript, 53 at 235k; prompts read at 1,300 tok/s, one of 235k at 1,100 |
-| `NemoChonk-Nano-95B-A7B-512k` | 512k, one slot; the same | 23.1 GB | 57 tok/s, 56 with a 30k-token transcript, 42 at 474k; prompts read at 800 tok/s, one of 474k at 660 |
-| `NemoChonk-Nano-95B-A7B-1M` | 1M, one slot; the same | 23.1 GB | 47 tok/s, 45 with a 30k-token transcript; prompts read at 470 tok/s |
 | `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
@@ -128,8 +123,9 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   235k, read at 1,900 tok/s, and `inkling-2-mini-192k` at 177k, read at 1,400 tok/s. Nanbeige4.3-33B recalled a fact
   from the first line of 48k, read in 27 s, and on b13502 `Muse-Glimmer-1.5-30B-Q4-1M`, filled to 943k, found the three
   codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. On master 80d05b1e,
-  `NemoChonk-Nano-95B-A7B-256k` found them at 235k, read in 3.6 minutes, but `NemoChonk-Nano-95B-A7B-512k`, filled to
-  474k, found none of them, read in 12 minutes: past about 256k it may miss what it read.
+  `NemoChonk-Nano-95B-A7B-256k` found them at 235k, read in 3.6 minutes. NemoChonk's model card gives it 1M, but past
+  about 300k it loses the task: in a slot of 512k, asked for the codes at 310k to 475k, it gave wrong ones, or stopped
+  thinking and answered nonsense, with a cache of 16 bits as of 8. So it has no entry of more than 256k.
 - **One slot** on the servers of every entry whose name does not end in `-2-slots`: an agent gets the whole context,
   and a second agent's request waits for the first's.
 - **Two slots** on the servers of every `-2-slots` entry, each with the context its name says (`--parallel 2`). Two
@@ -252,13 +248,13 @@ The rest did not pay:
   But by Unsloth's measure its next token agrees with the 8-bit model's 91% of the time, against 98% for UD-Q4_K_XL.
 
 A longer context takes GPU memory from the cache, 5.4 KiB a token: only 8 of its 40 layers attend, with one key-value
-head of 256 dimensions, and the others are recurrent, with a state of fixed size. Its scratch grows with the batch
-times the context, so the fit picks smaller batches too. With 256k it writes 65 tok/s and reads 1,300, in batches of
-2048; with 512k 60 and 800, in batches of 1024; with 1M 47 and 470, in batches of 512, with a cache of 0.5 GB beside
-the scratch. Its attention layers pick the 2,048 entries of the context each token attends to (an indexer), but
-llama.cpp still attends to all of them with a mask: an open change (llama.cpp's PR #35176) would let it attend to
-those 2,048 alone, and read long prompts faster. It is left out until llama.cpp merges it: with it, the 256k entry
-missed the three codes of its fill, which it found without it.
+head of 256 dimensions, and the others are recurrent, with a state of fixed size. Its scratch grows with the batch times
+the context, so the fit picks smaller batches too. With 256k it writes 65 tok/s and reads 1,300, in batches of 2048; in
+tests with 512k it wrote 60 tok/s and read 800, in batches of 1024, and with 1M 47 and 470, in batches of 512, with a
+cache of 0.5 GB beside the scratch. Its attention layers pick the 2,048 entries of the context each token attends to (an
+indexer), but llama.cpp still attends to all of them with a mask: an open change (llama.cpp's PR #35176) would let it
+attend to those 2,048 alone, and read long prompts faster. It is left out until llama.cpp merges it: with it, the 256k
+entry missed the three codes of its fill, which it found without it.
 
 ## Adding a model
 

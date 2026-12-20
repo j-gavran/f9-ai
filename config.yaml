@@ -465,8 +465,8 @@ models:
     ram_mib: 43500             # measured 42.0 GB with part of its 2 GiB of --cache-ram: its experts in RAM, 38.4 GB
     # Mistral's NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview, 2026-12), Unsloth's UD-Q4_K_XL, 53.4 GB: a
     # mixture of 512 experts, 10 used for each token, 95B parameters of which 6.7B work on a token, Mistral's MXFP4
-    # experts as they are and the rest in Q8_0. Two slots of 128k, for two agents at once; its -256k, -512k and -1M
-    # entries serve one agent with a longer context. Text alone here (no --mmproj).
+    # experts as they are and the rest in Q8_0. Two slots of 128k, for two agents at once; its -256k entry serves one
+    # agent with a longer context. Text alone here (no --mmproj).
     # The experts of 23 of its 28 MoE layers stay in RAM, pinned (-ncmoe 31, -lm dio), and llama.cpp's MoE cache keeps
     # those used most on the GPU (--moe-cache-fit picks its size and the batch, from the memory the GPU has free): 64
     # tok/s alone, 62 with 30k of transcript, 72 with two at once, prompts read at 1,800 tok/s, on one CPU core. With
@@ -492,46 +492,11 @@ models:
     ram_mib: 43500             # as NemoChonk-Nano-95B-A7B-128k-2-slots'
     # NemoChonk-Nano-95B-A7B for one agent with 256k: 65 tok/s, 63 with 30k of transcript, prompts read at 1,300
     # tok/s, in batches of 2048. Filled to 235k, read at 1,100 tok/s, it found the three codes hidden at 10%, 50% and
-    # 90% of it. Otherwise as NemoChonk-Nano-95B-A7B-128k-2-slots.
+    # 90% of it. Its model card gives it 1M, but past about 300k it loses the task, with a cache of 16 bits as of 8:
+    # asked for the codes at 310k to 475k, it gave wrong ones, or stopped thinking and answered nonsense. So it has no
+    # entry of more than 256k. Otherwise as NemoChonk-Nano-95B-A7B-128k-2-slots.
     args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
            --jinja, -ngl, "99", -c, "262144", --parallel, "1", --cache-ram, "2048", --fit, "off",
-           -ncmoe, "31", --moe-cache-fit, --load-mode, dio,
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.005"]
-    template_kwargs: {reasoning_effort: "{effort}"}
-    efforts: [low, high, max]
-    effort: high
-  NemoChonk-Nano-95B-A7B-512k:
-    family: mistral
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf
-    port: 8104
-    hosts: [pc18, pc14, pc13, pc04, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-128k-2-slots', another first
-    vram_mib: 21600            # the least it needs: its cache of 512k takes 1.4 GB more
-    ram_mib: 43500             # as NemoChonk-Nano-95B-A7B-128k-2-slots'
-    # NemoChonk-Nano-95B-A7B for one agent with 512k: 60 tok/s, 58 with 30k of transcript, prompts read at 800 tok/s,
-    # in batches of 1024, as the scratch grows with the batch times the context. Filled to 474k, read at 660 tok/s, it
-    # found none of the three codes hidden in it: past about 256k it may miss what it read. Otherwise as
-    # NemoChonk-Nano-95B-A7B-128k-2-slots.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
-           --jinja, -ngl, "99", -c, "524288", --parallel, "1", --cache-ram, "2048", --fit, "off",
-           -ncmoe, "31", --moe-cache-fit, --load-mode, dio,
-           --cache-type-k, q8_0, --cache-type-v, q8_0,
-           --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.005"]
-    template_kwargs: {reasoning_effort: "{effort}"}
-    efforts: [low, high, max]
-    effort: high
-  NemoChonk-Nano-95B-A7B-1M:
-    family: mistral
-    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf
-    port: 8105
-    hosts: [pc14, pc13, pc04, pc18, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-128k-2-slots', another first
-    vram_mib: 23600            # measured 23.1 GB: its cache of 1M and its scratch leave the experts 0.5 GB of their own
-    ram_mib: 43500             # as NemoChonk-Nano-95B-A7B-128k-2-slots'
-    # NemoChonk-Nano-95B-A7B for one agent with its whole context, 1M: 47 tok/s, 45 with 30k of transcript, prompts
-    # read at 470 tok/s, in batches of 512. Not filled: past about 256k it may miss what it read (see
-    # NemoChonk-Nano-95B-A7B-512k). Otherwise as NemoChonk-Nano-95B-A7B-128k-2-slots.
-    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
-           --jinja, -ngl, "99", -c, "1048576", --parallel, "1", --cache-ram, "2048", --fit, "off",
            -ncmoe, "31", --moe-cache-fit, --load-mode, dio,
            --cache-type-k, q8_0, --cache-type-v, q8_0,
            --temp, "1.0", --top-p, "1.0", --top-k, "0", --min-p, "0.005"]

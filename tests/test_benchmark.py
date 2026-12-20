@@ -15,10 +15,13 @@ from f9_ai.cli import benchmark as cli
 from f9_ai.cli.main import main as f9_main
 from f9_ai.compute import hosts
 from f9_ai.compute.benchmark import (
+    ANSWER_CHARS,
+    ANSWER_TOKENS,
     HIDDEN,
     QUESTION,
     Bench,
     Result,
+    missed,
     source_text,
     table,
     writing,
@@ -174,6 +177,23 @@ def test_the_full_context_check_counts_the_codes_the_model_found_near_the_end_of
     assert 0.85 * 40000 < len(asked) // 3 < 0.95 * 40000  # the fill takes about 90 % of the slot
     assert all(code in asked for _, code in HIDDEN)
     assert server.limits[0] == 1  # the server counted the tokens of samples of the files first
+    assert run.result.answer == repr(f"{HIDDEN[0][1]} {HIDDEN[2][1]}")  # what it answered instead, kept
+
+
+def test_a_full_context_check_that_found_every_code_keeps_no_answer():
+    run, _ = bench(Server(codes=tuple(code for _, code in HIDDEN)), n_ctx=40000)
+    assert run.full_context().startswith("3/3 codes at ")
+    assert run.result.answer == ""
+
+
+def test_a_missed_answer_is_kept_on_one_line_and_short_or_says_why_there_was_none():
+    assert missed(Reply(content="WORD-1,\n  WORD-2")) == repr("WORD-1, WORD-2")
+    long = missed(Reply(content="x" * 1000))
+    assert len(long) == ANSWER_CHARS + 2 and long.endswith("...'")
+    assert missed(Reply(content="", finish_reason="length")) == (
+        f"nothing: it was still thinking when its {ANSWER_TOKENS} tokens ran out"
+    )
+    assert missed(Reply(content=" ", finish_reason="stop")) == "nothing"
 
 
 def test_a_step_that_fails_leaves_what_the_steps_before_it_measured():
@@ -213,6 +233,12 @@ def test_the_table_has_a_row_a_model_with_dashes_where_nothing_was_measured_and_
     assert lines[3] == "small: small stopped on pc16: out of memory"
     assert lines[0].index("GPU MiB") == lines[1].index("21392")
     assert lines[0].index("RAM MiB") == lines[1].index("35840")
+
+
+def test_the_table_shows_below_it_what_a_model_answered_when_it_missed_a_code():
+    lost = Result("long", full="0/3 codes at 474029 tokens", answer=repr("OK."), error="long stopped")
+    lines = table([lost]).splitlines()
+    assert lines[2:] == ["long: answered the full-context check with 'OK.'", "long: long stopped"]
 
 
 # The command: models, pcs, reservations.

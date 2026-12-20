@@ -38,8 +38,6 @@ def test_repo_config_loads():
         "Muse-Glimmer-1.5-30B-Q5-256k",
         "NemoChonk-Nano-95B-A7B-128k-2-slots",
         "NemoChonk-Nano-95B-A7B-256k",
-        "NemoChonk-Nano-95B-A7B-512k",
-        "NemoChonk-Nano-95B-A7B-1M",
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
@@ -50,9 +48,9 @@ def test_repo_config_loads():
         tokens = int(model.args[model.args.index("-c") + 1]) // slots // 1024
         context = f"{tokens // 1024}M" if tokens % 1024 == 0 else f"{tokens}k"
         assert name.endswith(f"-{context}-2-slots" if slots == 2 else f"-{context}") and slots in (1, 2), name
-    # NemoChonk: two agents at once, or one with one of three contexts
+    # NemoChonk: two agents at once, or one with 256k: past about 300k it loses the task
     chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
-    assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1", "1", "1"]
+    assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1"]
     assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
     small = ["granite-docling-258m", "qwen3-embedding-0.6b", "qwen3-reranker-0.6b"]
     assert served == {
