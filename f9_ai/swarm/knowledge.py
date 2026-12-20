@@ -2359,24 +2359,37 @@ class Knowledge:
         return how many changed: the folder is the truth, its documents edited by hand or not. One that the knowledge
         base did not add, written in its folder by hand, such as a summary an agent wrote, goes to the trash.
         """
-        changed = 0
         with self._lock:
             known = {row["id"]: row["stamp"] for row in self._db.execute("SELECT id, stamp FROM documents")}
-            here = set()
-            for folder in sorted(self.documents_dir.iterdir()):
-                if folder.name.startswith(".") or not (folder / "meta.json").is_file():
-                    continue
-                if not added_here(folder.name, self._meta(folder.name)):
-                    os.replace(folder, self._trash_of(folder.name))
-                    self._log("remove", folder.name, "knowledge base", "", HAND_WRITTEN)
-                    continue
+        # The walk reads every folder, minutes on ceph when its cache is cold: outside the lock, which every search
+        # and read waits for. What it finds is looked at again under the lock, as an addition may change it meanwhile.
+        here, hand, stale = set(), [], []
+        for folder in sorted(self.documents_dir.iterdir()):
+            if folder.name.startswith(".") or not (folder / "meta.json").is_file():
+                continue
+            if not added_here(folder.name, self._meta(folder.name)):
+                hand.append(folder.name)
+            else:
                 here.add(folder.name)
                 if known.get(folder.name) != _stamp(folder):
-                    self._index(folder.name)
+                    stale.append(folder.name)
+        changed = 0
+        with self._lock:
+            indexed = {row["id"]: row["stamp"] for row in self._db.execute("SELECT id, stamp FROM documents")}
+            for doc in hand:
+                folder = self.documents_dir / doc
+                if (folder / "meta.json").is_file() and not added_here(doc, self._meta(doc)):
+                    os.replace(folder, self._trash_of(doc))
+                    self._log("remove", doc, "knowledge base", "", HAND_WRITTEN)
+            for doc in stale:
+                folder = self.documents_dir / doc
+                if (folder / "meta.json").is_file() and indexed.get(doc) != _stamp(folder):
+                    self._index(doc)
                     changed += 1
-            for doc in set(known) - here:
-                self._drop(doc)
-                changed += 1
+            for doc in set(known) - here:  # gone, unless added again meanwhile
+                if doc in indexed and not added_here(doc, self._meta(doc)):
+                    self._drop(doc)
+                    changed += 1
             if changed:
                 self._index_changed()
         return changed

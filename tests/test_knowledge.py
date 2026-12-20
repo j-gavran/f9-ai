@@ -1926,3 +1926,39 @@ def test_a_document_named_by_hundreds_reads_with_its_connections_counted_not_lis
     assert "named by (300): file-n0 Note 0;" in text and f"; and {300 - LINKS_SHOWN} more" in text
     assert "cite" not in text and len(text) < 5000  # citations stay out: many, often wrong
     assert connections_text(links[:669]) == ""  # citations alone: nothing to say
+
+
+def test_a_sync_walks_the_folder_outside_the_lock_and_keeps_what_was_added_or_removed_meanwhile(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    other = kb.add("2301.00002", "researcher-1")["id"]
+    back = kb.add("2402.00003", "researcher-1")["id"]
+    (kb.documents_dir / other / "summary.md").write_text("# Summary\n\nBy hand.\n")  # changed by hand
+    (kb.documents_dir / back / "meta.json").write_text('{"title": "Notes"}')  # its folder written over by hand
+    (kb.documents_dir / "notes").mkdir()
+    (kb.documents_dir / "notes" / "meta.json").write_text('{"title": "More notes"}')  # its last folder
+    walking, go = threading.Event(), threading.Event()
+    ours = knowledge_module.added_here
+
+    def slow(doc, meta):  # ceph with its cache cold: the walk of a big folder takes minutes
+        if threading.current_thread().name == "sync" and doc == "notes":
+            walking.set()
+            go.wait(5)
+        return ours(doc, meta)
+
+    monkeypatch.setattr(knowledge_module, "added_here", slow)
+    synced = []
+    thread = threading.Thread(target=lambda: synced.append(kb.sync()), name="sync")
+    thread.start()
+    assert walking.wait(5)
+    started = time.monotonic()
+    assert kb.search("charm")[0]["id"] == paper  # no search waits for the walk
+    assert kb.add("2402.00003", "researcher-1")["id"] == back  # added again, after the walk found it by hand
+    kb.remove(other, "A duplicate.", "researcher-1")  # removed, after the walk found it changed
+    __import__("shutil").rmtree(kb.documents_dir / "notes")  # and a folder by hand it found, deleted
+    assert time.monotonic() - started < 2
+    go.set()
+    thread.join(10)
+    assert synced == [0]  # none indexed again, dropped or trashed
+    assert sorted(found["id"] for found in kb.documents()["documents"]) == sorted([paper, back])
+    assert (kb.documents_dir / back / "meta.json").is_file() and not list(kb.trash.glob(f"{back}-*"))
+    assert not (kb.documents_dir / other).exists() and kb.sync() == 0
