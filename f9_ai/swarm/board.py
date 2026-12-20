@@ -365,6 +365,7 @@ class Board:
         wal: bool = False,
     ) -> None:
         self.path = path
+        self.wal = wal
         self.forum = forum
         self.title_chars = title_chars
         self.body_chars = body_chars
@@ -661,13 +662,22 @@ class Board:
 
     def backup(self, path: Path) -> None:
         """Copy the whole database to `path`, consistently, while it is in use, readable by its owner alone: it
-        holds every token.
+        holds every token. A board in WAL mode is read through a connection of its own while it writes on, so no
+        request waits for the copy; any other under its lock.
         """
         path.unlink(missing_ok=True)
+        path.touch(mode=0o600)  # private from its first byte: others may pass through its folder
         target = sqlite3.connect(path)
         try:
-            with self._lock:
-                self._db.backup(target)
+            if self.wal:
+                source = sqlite3.connect(self.path)
+                try:
+                    source.backup(target)
+                finally:
+                    source.close()
+            else:
+                with self._lock:
+                    self._db.backup(target)
         finally:
             target.close()
         path.chmod(0o600)

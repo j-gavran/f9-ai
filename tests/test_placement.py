@@ -18,6 +18,7 @@ from f9_ai.compute.hosts import (
     STARTABLE,
     STARTING,
     TURNS,
+    Aborted,
     GpuInfo,
     Host,
     HostState,
@@ -483,3 +484,55 @@ def test_an_endpoints_conversation_frees_its_place_at_once_after_an_answer_that_
     assert sorted(found.host for found in places.store.recent(10)) == ["a", "a", "b"]  # one's place is gone
     assert turn("four", None) == "a"  # a request that brings no answer, such as one that failed, changes nothing
     assert turn("one", True) == "b"  # four holds on beside three: a is full
+
+
+def test_an_endpoints_conversation_whose_client_hung_up_while_its_server_loads_waits_there_when_it_asks_again(
+    placement, monkeypatch
+):
+    config = placement[0]
+    stopped = HostState(servers={"m": ServerState()}, gpus=[GpuInfo(0, "RTX", 100, 24564, 0)])
+    states = {"a": stopped, "b": stopped}
+    started: list[str] = []
+
+    def ensure(server: Server, state: HostState | None = None, abort=None, start: bool = True) -> None:
+        if states[server.host.name] is stopped:
+            started.append(server.host.name)
+            states[server.host.name] = host_state(m=ServerState(supervised=True))  # it loads, for minutes
+        if abort is not None and abort():
+            raise Aborted(f"Stopped waiting for m on {server.host.name}.")
+
+    probed: list[str] = []
+
+    def probe(host: Host, with_log: bool = False) -> HostState:
+        probed.append(host.name)
+        return states[host.name]
+
+    monkeypatch.setattr(hosts.Host, "probe", probe)
+    monkeypatch.setattr(hosts.Server, "ensure", ensure)
+    now = [1000.0]
+    monkeypatch.setattr(endpoint, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    places, model = endpoint.Places(config), config.models["m"]
+
+    def held() -> list[str]:
+        return sorted(found.host for found in places.store.recent(10))
+
+    with pytest.raises(Aborted), places.place(model, {}, "main", True, gone=lambda: True):
+        pass  # its client gave up waiting, such as opencode after 5 minutes
+    assert started == ["a"] and held() == ["a"]  # a loads on, its place kept for the client's next try
+    with pytest.raises(Aborted), places.place(model, {}, "title", False, gone=lambda: True):
+        pass
+    assert held() == ["a"] and not places.conversations["title"].held  # one without tools holds none, given up or not
+    with places.place(model, {}, "other", True) as server:  # another conversation meanwhile
+        assert server.host.name == "b"
+    now[0] += endpoint.QUIET_SECONDS - 1
+    probed.clear()
+    with places.place(model, {}, "main", True) as server:  # the client asks again
+        assert server.host.name == "a" and started == ["a", "b"] and probed == []  # it waits for a: no third server
+        places.served("main", server, {}, False)
+    now[0] += 1
+    with pytest.raises(Aborted), places.place(model, {}, "late", True, gone=lambda: True):
+        pass
+    assert held() == ["a"]  # main's answer freed its place, late's takes it
+    now[0] += endpoint.QUIET_SECONDS + 1
+    with places.place(model, {}, "next", True) as server:  # late's client never asked again: its place freed
+        assert server.host.name == "a" and held() == ["a"] and started == ["a", "b"]

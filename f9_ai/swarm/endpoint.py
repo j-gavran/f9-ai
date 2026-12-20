@@ -427,17 +427,26 @@ class Places:
         says the client hung up, when Aborted comes instead. After an answer that calls tools, as
         `served` keeps it, the conversation holds its place until it has been quiet for QUIET_SECONDS, while its
         client runs them; after any other, such as a subagent's last, it frees it at once. A request that brings
-        no answer, such as one that failed or one that counts tokens, leaves it as it was.
+        no answer, such as one that failed or one that counts tokens, leaves it as it was. One whose client hung
+        up while its server loads holds its place there as long: a client that gave up asks again, and waits for
+        that server rather than start another.
         """
         hosts = self.hosts(model, found, host)
         conversation = self.conversation(model, key)
+        aborted = False
         try:
-            yield self.server(model, hosts, conversation, tools, gone)
+            try:
+                server = self.server(model, hosts, conversation, tools, gone)
+            except Aborted:
+                aborted = True
+                raise
+            yield server
         finally:
             with self.lock:
                 conversation.asking -= 1
                 if not conversation.asking:
-                    conversation.until = time.monotonic() + (QUIET_SECONDS if conversation.calls else 0.0)
+                    waits = conversation.calls or (aborted and conversation.held)
+                    conversation.until = time.monotonic() + (QUIET_SECONDS if waits else 0.0)
 
     def conversation(self, model: LocalModel, key: str) -> Conversation:
         """Return conversation `key` with `model`, a new one the first time, as one more of its requests is answered:
@@ -492,6 +501,14 @@ class Places:
             conversation.server = None
             try:
                 conversation.server = choose_server(hosts, model, conversation.run, self.store, gone, join=not tools)
+            except Aborted:  # its server loads on: the place it was given stays, for the client's next try
+                if tools:
+                    for known in hosts:
+                        if known.name == conversation.run.host:
+                            conversation.server = known.servers[model.name]
+                            conversation.held = True
+                            conversation.looks = time.monotonic() + MOVE_SECONDS
+                raise
             except Exception:
                 self.store.remove(conversation.run)  # placed on a pc whose server then failed
                 raise

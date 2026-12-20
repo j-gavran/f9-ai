@@ -3,6 +3,7 @@
 import datetime as dt
 import getpass
 import json
+import logging
 import os
 import re
 import shutil
@@ -1165,27 +1166,65 @@ def Board_(tmp_path):
     return Board(tmp_path / "board.db")
 
 
-def test_the_board_is_backed_up_once_a_day_and_the_latest_copies_kept(swarm, tmp_path, monkeypatch):
+def test_the_board_is_backed_up_once_a_day_through_the_daemons_disk_while_in_use_and_the_latest_copies_kept(
+    swarm, tmp_path, monkeypatch, caplog
+):
     daemon, _, _ = swarm
-    monkeypatch.setattr(daemon.settings, "backups", str(tmp_path / "backups"))
+    monkeypatch.setattr(daemon, "tick", lambda: None)  # its rounds would back up beside the test's
+    time.sleep(2 * daemon.config.swarm.refresh)  # a round under way ends
+    folder = tmp_path / "backups"
+    monkeypatch.setattr(daemon.settings, "backups", str(folder))
     monkeypatch.setattr(daemon.settings, "keep_backups", 2)
     daemon.board.user_token("bob")
     daemon._backed_up = 0.0
-    first = daemon.back_up()
-    assert first is not None and first.stat().st_mode & 0o777 == 0o600
-    assert (tmp_path / "backups").stat().st_mode & 0o777 == 0o700
-    assert daemon.back_up() is None  # once a day
-    for stamp in ("20200101-000000", "20200102-000000"):
-        (tmp_path / "backups" / f"board-{stamp}.db").write_text("old")
-    daemon._backed_up = 0.0
-    time.sleep(1.1)  # a new name
-    daemon.back_up()
-    assert len(list((tmp_path / "backups").glob("board-*.db"))) == 2
-    import sqlite3
+    made: list[Path | None] = []
+    done = threading.Event()
 
-    copy = sqlite3.connect(next(iter(sorted((tmp_path / "backups").glob("board-*.db"))[-1:])))
+    def back_up() -> None:
+        made.append(daemon.back_up())
+        done.set()
+
+    with daemon.board._lock:  # a request that writes meanwhile: the copy waits for none
+        threading.Thread(target=back_up, daemon=True).start()
+        assert done.wait(10)
+    first = made[0]
+    assert first is not None and daemon._moving is not None
+    daemon._moving.join(10)
+    assert first.stat().st_mode & 0o777 == 0o600 and folder.stat().st_mode & 0o777 == 0o700
+    copy = sqlite3.connect(first)
     assert copy.execute("SELECT name FROM users").fetchall() == [("bob",)]
     copy.close()
+    assert not (daemon.directory / ".board-backup.db").exists() and sorted(folder.iterdir()) == [first]
+    assert daemon.back_up() is None  # once a day
+    daemon._backed_up = 0.0  # the daemon restarted
+    assert daemon.back_up() is None  # the copy of before is less than a day old
+    day_before = time.time() - daemon_module.BACKUP_SECONDS - 60
+    os.utime(first, (day_before, day_before))
+    for stamp in ("20200101-000000", "20200102-000000"):
+        (folder / f"board-{stamp}.db").write_text("old")
+        os.utime(folder / f"board-{stamp}.db", (day_before, day_before))
+    daemon._backed_up = 0.0
+    time.sleep(1.1)  # a new name
+    second = daemon.back_up()
+    assert second is not None and daemon._moving is not None
+    daemon._moving.join(10)
+    assert sorted(folder.glob("board-*.db")) == [first, second]  # the two latest
+    for old in folder.glob("board-*.db"):
+        os.utime(old, (day_before, day_before))
+
+    def broken(source: Path, target: Path) -> None:
+        target.write_text("half")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(daemon_module.shutil, "copyfile", broken)
+    daemon._backed_up = 0.0
+    time.sleep(1.1)
+    with caplog.at_level(logging.WARNING, logger="f9_ai"):
+        assert daemon.back_up() is not None and daemon._moving is not None
+        daemon._moving.join(10)
+    assert "The backup of the board failed: No space left on device" in caplog.text
+    assert sorted(folder.iterdir()) == [first, second]  # no half copy left behind
+    assert not (daemon.directory / ".board-backup.db").exists()
 
 
 def test_a_daemon_that_does_not_run_is_told_quickly(config_file, tmp_path):
