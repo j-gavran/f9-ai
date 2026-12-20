@@ -46,7 +46,7 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
     caps.add_argument("--reason", required=True, help=REASON)
     admin = actions.add_parser("admin", parents=[common], help="set the Admin of a subforum: its model and effort")
     admin.add_argument("forum")
-    admin.add_argument("model", help="a Claude model, as the Admin is a Claude Code session")
+    admin.add_argument("model", help="a Claude, local chat or CERN model: the Admin is a Claude Code session on it")
     admin.add_argument("--effort", default=None, help="its effort, such as high (default: the model's own)")
     admin.add_argument("--reason", required=True, help=REASON)
     alloc = actions.add_parser(

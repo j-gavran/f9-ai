@@ -16,7 +16,7 @@ from typing import Any
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.agents.tools import ToolError, ToolsConfig, truncate
-from f9_ai.config import Config
+from f9_ai.config import Config, Model, can_be_admin
 from f9_ai.log import logger
 from f9_ai.swarm.board import Board, BoardError, task_number, task_ref, tool_counts
 from f9_ai.swarm.branches import integration_tree
@@ -327,14 +327,14 @@ class Desk:
         cap = float(self.board.get("budget_usd", "0"))
         return cap <= 0 or self.board.spend()["usd"] < cap
 
-    def model(self) -> ClaudeModel:
-        """Return the Admin's model, a Claude one, as the crew names it."""
+    def model(self) -> Model:
+        """Return the Admin's model, as the crew names it: Claude, local or CERN, see `can_be_admin`."""
         admin = self.config.crew.admin
         if admin is None:
             raise RuntimeError("The crew names no model for the Admin.")
         model = self.config.models.get(admin.model)
-        if not isinstance(model, ClaudeModel):
-            raise RuntimeError(f"The Admin is a Claude Code session: give it a Claude model, not {admin.model}.")
+        if model is None or not can_be_admin(model):
+            raise RuntimeError(f"The Admin runs on a Claude, local chat or CERN model, not {admin.model}.")
         return model
 
     def tick(self) -> None:
@@ -385,6 +385,8 @@ class Desk:
             try:
                 self.executor.start(WAKE, "f9_ai.swarm.wake", args, env, log, model=model.name, owner=True)
             except RuntimeError as mine:  # such as no Claude Code on the owner's runner: on a pledge of the model
+                if not isinstance(model, ClaudeModel):  # through the owner's endpoint, which serves the owner alone
+                    raise
                 own = False
                 try:
                     self.executor.start(WAKE, "f9_ai.swarm.wake", args, env, log, model=model.name)
@@ -398,15 +400,16 @@ class Desk:
         why = f", as {asked} asked" if asked else ""
         self.board.log("wake", "hub", "swarm", f"The Admin's session starts on {model.name}{why}.")
 
-    def order(self, model: ClaudeModel) -> dict[str, Any]:
+    def order(self, model: Model) -> dict[str, Any]:
         """Return what the session does: its first message, its model and effort, at most what is left of the cap of
-        dollars, none without a cap, and how full its context gets before Claude Code compacts it.
+        dollars, none without a cap or on a model that costs none, and how full its context gets before Claude Code
+        compacts it.
         """
         self._briefed = time.time()  # what came in until now is in the briefing; wait gives what comes after
         admin = self.config.crew.admin
         effort = (admin.effort if admin is not None else None) or model.effort
         cap = float(self.board.get("budget_usd", "0"))
-        budget = max(cap - self.board.spend()["usd"], 0.01) if cap > 0 else 0.0
+        budget = max(cap - self.board.spend()["usd"], 0.01) if cap > 0 and isinstance(model, ClaudeModel) else 0.0
         return {
             "briefing": self.briefing_now(), "model": model.name, "effort": effort, "budget": budget,
             "config": str(self.crew.config_file),

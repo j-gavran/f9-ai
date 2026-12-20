@@ -2,7 +2,8 @@
 and the Admin's tools.
 
 The hub starts it through its executor, on the runner of the swarm's owner, whose Claude login it uses, or else on
-a runner whose pledge gives the model, with the Admin's token in `$F9_AI_TOKEN`:
+a runner whose pledge gives the model; on a local or CERN model, on the owner's runner alone, whose endpoint serves
+it. With the Admin's token in `$F9_AI_TOKEN`:
 
     python -m f9_ai.swarm.wake SWARM_DIR STAMP
 
@@ -26,14 +27,15 @@ from types import FrameType
 from typing import Any
 
 from f9_ai.agents.agent import Directive
-from f9_ai.agents.claude import ClaudeConfig, ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
+from f9_ai.agents.claude import EFFORTS, ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import sandbox_dirs, write_settings
-from f9_ai.config import load_config
+from f9_ai.config import Config, Model, can_be_admin, load_config
 from f9_ai.log import logger
 from f9_ai.swarm.admin import PROMPT, SHARED, TOOLS, order_file, result_file, write_private
 from f9_ai.swarm.board import ADMIN_SERVER
 from f9_ai.swarm.client import HubClient, HubError, api_client, api_env
+from f9_ai.swarm.endpoint import ADMIN_HEADER, NO_ENDPOINT, endpoint_of, on_endpoint, window
 from f9_ai.swarm.forums import SHARED_DIR
 from f9_ai.swarm.lifecycle import files_of
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
@@ -56,8 +58,8 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     order = json.loads(order_file(directory, stamp).read_text())
     config = load_config(Path(order["config"]), files_of(directory))
     model = config.models.get(order["model"])
-    if not isinstance(model, ClaudeModel):
-        raise ValueError(f"The Admin is a Claude Code session, and {order['model']} is no Claude model of F9 AI.")
+    if model is None or not can_be_admin(model):
+        raise ValueError(f"The Admin runs on a Claude, local chat or CERN model of F9 AI, not {order['model']}.")
     # Its own folder of the subforum, where it works, shared with the runners of the others who run it.
     workdir = directory / "admin"
     if not workdir.is_dir():
@@ -69,7 +71,7 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
     run.pid = os.getpid()
     limited = False
     try:
-        session(config.claude, model, order, directory, run, RunStore(directory / "runs"), stamp)
+        session(config, model, order, directory, run, RunStore(directory / "runs"), stamp)
     except UsageLimit as e:  # the login met its usage limit: its runner tells the daemon, and the next round starts
         run.status, run.error, limited = "error", str(e), tell(e) or True  # the Admin on a pledge, if need be
     except Stopped as e:
@@ -84,16 +86,17 @@ def wake(directory: Path, stamp: str) -> dict[str, Any]:
 
 
 def session(
-    claude: ClaudeConfig,
-    model: ClaudeModel,
+    config: Config,
+    model: Model,
     order: dict[str, Any],
     directory: Path,
     run: Run,
     store: RunStore,
     stamp: str,
 ) -> None:
-    """Run the Admin's session on Claude `model`: with a shell and the Admin's tools, in its folder, confined on
-    another user's runner, compacted at the context the order gives, its usage reported to the hub as it goes.
+    """Run the Admin's session on `model`: with a shell and the Admin's tools, in its folder, confined on another
+    user's runner, compacted at the context the order gives, its usage reported to the hub as it goes. On a local or
+    CERN model, Claude Code asks this runner's endpoint for it, at no price.
     """
     token = os.environ["F9_AI_TOKEN"]
     server = {
@@ -109,15 +112,34 @@ def session(
     settings = None
     if writable is not None:
         settings = write_settings(directory / "logs" / "settings-admin.json", Path(run.workdir), writable)
-    os.environ[COMPACT_VARIABLE] = str(int(order["compact_tokens"]))
+    compact, effort, extra, leave = int(order["compact_tokens"]), order["effort"], allowance(), []
+    if isinstance(model, ClaudeModel):
+        named = model
+    else:
+        found = endpoint_of(config)
+        if found is None:
+            raise RuntimeError(f"The Admin on {model.name} asks the endpoint of its owner's runner, which serves none.")
+        tokens = window(model)
+        on_endpoint(os.environ, found, model, model, tokens)
+        os.environ["ANTHROPIC_CUSTOM_HEADERS"] = f"{ADMIN_HEADER}: {directory.name}"  # it meters itself, see reporter
+        compact = min(compact, tokens) if tokens is not None else compact
+        effort = effort if effort in EFFORTS else None  # Claude Code asks on Claude's scale, the endpoint maps it
+        extra, leave = None, list(NO_ENDPOINT)
+        named = ClaudeModel(model.name, "f9-ai", model.name)  # by its name, which the endpoint knows, at no price
+    os.environ[COMPACT_VARIABLE] = str(compact)
     tools = [f"mcp__{ADMIN_SERVER}__{name}" for name in TOOLS]
-    options = SessionOptions(PROMPT, config_file, tools, settings=settings, sandbox=writable, extra_usd=allowance())
-    capped = dataclasses.replace(claude, run_usd=float(order["budget"]))
+    options = SessionOptions(
+        PROMPT, config_file, tools, settings=settings, sandbox=writable, extra_usd=extra, leave=leave
+    )
+    capped = dataclasses.replace(config.claude, run_usd=float(order["budget"]))
     report = reporter(api_client(directory, token), stamp, model.name)
     try:
-        ClaudeSession(capped, model, order["effort"], options, before_turn=report).execute(run, store)
+        ClaudeSession(capped, named, effort, options, before_turn=report).execute(run, store)
     finally:
         config_file.unlink(missing_ok=True)  # it holds the Admin's token, which outlives no session
+        if named is not model:  # Claude Code prices a model it does not know as one of its own: F9 AI's cost none
+            run.cost_usd = run.extra_usd = 0.0
+            store.save(run)
 
 
 def reporter(client: HubClient, stamp: str, model: str) -> Callable[[Run], Directive]:

@@ -171,16 +171,27 @@ def check_effort(effort: str | None, names: list[str], models: dict[str, Model],
             raise ValueError(f"{where}.effort '{effort}' does not suit {name}, which takes {takes}.")
 
 
+def can_be_admin(model: Model) -> bool:
+    """Return whether the Admin's session, Claude Code, runs on `model`: a Claude one, or a local chat model or a CERN
+    one, which it reaches through its runner's endpoint.
+    """
+    if isinstance(model, LocalModel):
+        return model.kind == "chat"
+    return isinstance(model, (ClaudeModel, CernModel))
+
+
 def _admin(entry: Any, where: str, models: dict[str, Model]) -> AdminModel | None:
-    """Build the Admin's model: a Claude one, since the Admin is a Claude Code session, and its effort."""
+    """Build the Admin's model, one Claude Code runs on, see `can_be_admin`, and its effort."""
     if entry is None:
         return None
     admin = _build(AdminModel, _mapping(entry, where), where)
     if admin.model not in models:
         raise ValueError(f"{where}.model names {admin.model}, which is not in models.")
-    if not isinstance(models[admin.model], ClaudeModel):
-        raise ValueError(f"{where}.model names {admin.model}: the Admin is a Claude Code session, on a Claude model.")
+    if not can_be_admin(models[admin.model]):
+        raise ValueError(f"{where}.model names {admin.model}: the Admin runs on a Claude, local chat or CERN model.")
     check_effort(admin.effort, [admin.model], models, where)
+    if admin.effort is not None and admin.effort not in EFFORTS:  # Claude Code asks for it, on Claude's scale
+        raise ValueError(f"{where}.effort '{admin.effort}' is none of Claude Code's efforts, {', '.join(EFFORTS)}.")
     return admin
 
 

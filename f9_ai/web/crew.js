@@ -10,6 +10,7 @@ const CrewEditor = (() => {
 
   const modelOf = (options, name) => options.models.find((item) => item.name === name);
   const price = (item) => (item && item.price ? item.price[0] : 0);
+  const ASKED = ["low", "medium", "high", "xhigh", "max"];  // the efforts Claude Code asks the Admin's model for
 
   // What F9 AI has of model `name`: of a model of the GPU pcs, the agents its pcs run at once, pledged by F9; of
   // a Claude or CERN model, the agents at once the masters' budget gives it, on what its users pledge. Nothing on a
@@ -74,11 +75,13 @@ const CrewEditor = (() => {
     return `<select data-field="model" aria-label="Model"${disabled}>${all}${groups}</select>`;
   }
 
-  function effortSelect(options, name, selected, blank, field, disabled) {
+  // Of the model's efforts, those of `only` alone when given.
+  function effortSelect(options, name, selected, blank, field, disabled, only = null) {
     const found = modelOf(options, name);
-    if (!found || !found.efforts.length) return `<select data-field="${field}" aria-label="Effort" disabled><option value="">no effort levels</option></select>`;
+    const efforts = found ? found.efforts.filter((effort) => !only || only.includes(effort)) : [];
+    if (!efforts.length) return `<select data-field="${field}" aria-label="Effort" disabled><option value="">no effort levels</option></select>`;
     const first = `<option value="">${h(blank)}${found.effort ? `: ${h(found.effort)}` : ""}</option>`;
-    const others = found.efforts.map((effort) => `<option${effort === selected ? " selected" : ""}>${h(effort)}</option>`).join("");
+    const others = efforts.map((effort) => `<option${effort === selected ? " selected" : ""}>${h(effort)}</option>`).join("");
     return `<select data-field="${field}" aria-label="Effort"${disabled}>${first}${others}</select>`;
   }
 
@@ -100,18 +103,23 @@ const CrewEditor = (() => {
     </div>`;
   }
 
-  // The Admin: one Claude Code session for the whole run, on a Claude model.
+  // The Admin: one Claude Code session for the whole run, on any model: a Claude one, or one of the GPU pcs or the CERN
+  // AI Gateway through its owner's runner's endpoint.
   function adminPart(options, admin, disabled) {
-    const models = options.models.filter((item) => item.backend === "claude").sort((a, b) => price(a) - price(b));
-    if (!models.length) return '<div class="section"><h3>Admin</h3><div class="hint error">F9 AI has no Claude model for the Admin.</div></div>';
-    const choices = (admin.model ? "" : '<option value="" selected>Pick its model</option>')
-      + models.map((item) => `<option value="${h(item.name)}"${item.name === admin.model ? " selected" : ""}>${h(item.name)}${item.price ? ` ($${item.price[0]} in, $${item.price[1]} out)` : ""}</option>`).join("");
+    const groups = BACKENDS.map(([backend, title]) => {
+      const items = options.models.filter((item) => item.backend === backend).sort((a, b) => price(a) - price(b))
+        .map((item) => `<option value="${h(item.name)}"${item.name === admin.model ? " selected" : ""}>${h(item.name)}${item.price ? ` ($${item.price[0]} in, $${item.price[1]} out)` : ""}</option>`).join("");
+      return items ? `<optgroup label="${title}">${items}</optgroup>` : "";
+    }).join("");
+    if (!groups) return '<div class="section"><h3>Admin</h3><div class="hint error">F9 AI has no model for the Admin.</div></div>';
+    const choices = (admin.model ? "" : '<option value="" selected>Pick its model</option>') + groups;
     return `<div class="section"><h3>Admin</h3>
-      <div class="hint">One Claude Code session for the whole run, on your Claude account, or on another's pledge when your runner has
-        no Claude: it is told only that it is the Admin and guides the agents to the goal. Prices are dollars per million tokens.</div>
+      <div class="hint">One Claude Code session for the whole run: it is told only that it is the Admin and guides the agents to the goal.
+        On a Claude model it runs on your Claude account, or on another's pledge when your runner has no Claude; on a model of the GPU pcs
+        or the CERN AI Gateway, on your runner, through its endpoint, at no price. Prices are dollars per million tokens.</div>
       <div class="choices">
         <label class="inline">Model <select data-field="admin-model"${disabled}>${choices}</select></label>
-        ${admin.model ? `<label class="inline">at effort ${effortSelect(options, admin.model, admin.effort, "its default", "admin-effort", disabled)}</label>` : ""}
+        ${admin.model ? `<label class="inline">at effort ${effortSelect(options, admin.model, admin.effort, "its default", "admin-effort", disabled, ASKED)}</label>` : ""}
       </div></div>`;
   }
 

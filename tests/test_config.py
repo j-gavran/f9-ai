@@ -141,6 +141,8 @@ def test_the_crew_file_offers_every_local_model_unless_an_entry_names_it(config_
     offers = [(offer.model, offer.effort, offer.agents) for offer in config.crew.models]
     assert offers == [("small", None, None), ("m", None, 2), ("claude", "low", None), ("claude", "high", None)]
     assert config.crew.admin is None
+    local = load_config(config_file(crew={**crew, "admin": {"model": "m", "effort": "high"}})).crew.admin
+    assert local is not None and (local.model, local.effort) == ("m", "high")  # an Admin on a local model too
 
 
 def test_all_in_the_crew_file_offers_every_model_an_agent_runs_on_once(config_file):
@@ -208,7 +210,17 @@ def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itsel
             "names small, an embedding model, which no agent runs on",
         ),
         ({"crew": {"admin": {"model": "nope"}}}, "admin.model names nope, which is not in models"),
-        ({"crew": {"admin": {"model": "m"}}}, "the Admin is a Claude Code session, on a Claude model"),
+        (
+            {"models": models(small={"kind": "embedding"}), "crew": {"admin": {"model": "small"}}},
+            "admin.model names small: the Admin runs on a Claude, local chat or CERN model",
+        ),
+        (
+            {
+                "models": models(m={"efforts": ["none", "low"], "effort": "low"}),
+                "crew": {"admin": {"model": "m", "effort": "none"}},
+            },
+            "admin.effort 'none' is none of Claude Code's efforts",
+        ),
         ({"crew": {"admin": {"models": ["claude"]}}}, r"Unknown key\(s\) models in admin"),
         ({"crew": {"admin": {"model": "claude", "effort": "huge"}}}, "admin.effort 'huge' does not suit claude"),
         ({"skills": "skills.yaml"}, r"Unknown key\(s\) skills at the top of the config"),  # on the website now

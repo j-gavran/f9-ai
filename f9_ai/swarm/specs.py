@@ -17,7 +17,7 @@ RESERVED = ("viewer", "hub", "all", "swarm", "admin")  # the hub's own actors
 
 @dataclass
 class AdminModel:
-    """The Admin's model, a Claude one, as the Admin is a Claude Code session, and its effort: None for the model's
+    """The Admin's model, Claude, local or CERN, as `can_be_admin` takes it, and its effort: None for the model's
     own.
     """
 

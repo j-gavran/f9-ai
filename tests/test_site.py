@@ -218,7 +218,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_admin_is_one_of_the_claude_models_and_no_crew_is_saved_without_one(tmp_path):
+def test_the_admin_runs_on_any_model_at_claude_codes_efforts_and_no_crew_is_saved_without_one(tmp_path):
     script = tmp_path / "crew.js"
     script.write_text(
         (SITE.parent / "crew.js").read_text()
@@ -228,7 +228,8 @@ const root = {innerHTML: "", isConnected: true, addEventListener: (type, handler
 const claude = ["low", "medium", "high", "xhigh", "max"];
 const models = [{name: "fable", backend: "claude", efforts: claude, effort: "high", price: [10, 50]},
   {name: "opus", backend: "claude", efforts: claude, effort: "medium", price: [4, 20]},
-  {name: "glm", backend: "cern", efforts: ["none", "low", "high"], effort: "high"}];
+  {name: "glm", backend: "cern", efforts: ["none", "low", "high"], effort: "high"},
+  {name: "qwen", backend: "local", efforts: ["low", "medium", "high"], effort: "medium"}];
 const saved = [];
 const editor = CrewEditor.mount(root, {models, suggested: {admin: {model: "", effort: null}, models: ["local"]}},
   {settings: null, editable: true, onSave: async (crew) => { saved.push(crew); }});
@@ -237,22 +238,31 @@ const save = () => handlers.click({target: {closest: () => ({dataset: {save: ""}
 (async () => {
   await save();
   const refused = [root.innerHTML.includes("Pick the Admin&#39;s model: every crew has an Admin."), saved.length];
+  handlers.change({target: {dataset: {field: "admin-model"}, value: "glm"}});
+  const efforts = (root.innerHTML.match(/<select data-field="admin-effort"[^]*?<\\/select>/) || [""])[0];
   handlers.change({target: {dataset: {field: "admin-model"}, value: "opus"}});
   await save();
   const bare = {innerHTML: "", addEventListener() {}};
-  CrewEditor.mount(bare, {models: models.slice(2), suggested: {models: []}}, {settings: null, editable: true});
-  process.stdout.write(JSON.stringify({list, refused, saved, note: root.innerHTML.includes("Saved."),
-    none: bare.innerHTML.includes("F9 AI has no Claude model for the Admin.")}));
+  CrewEditor.mount(bare, {models: [], suggested: {models: []}}, {settings: null, editable: true});
+  process.stdout.write(JSON.stringify({list, refused, efforts, saved, note: root.innerHTML.includes("Saved."),
+    none: bare.innerHTML.includes("F9 AI has no model for the Admin.")}));
 })();
 """
     )
     done = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, timeout=60)
     found = json.loads(done.stdout)
-    assert '<option value="" selected>Pick its model</option>' in found["list"] and "glm" not in found["list"]
+    assert '<option value="" selected>Pick its model</option>' in found["list"]
+    groups = ['<optgroup label="GPU pcs">', '<optgroup label="Claude">', '<optgroup label="CERN AI Gateway">']
+    assert [found["list"].index(group) for group in groups] == sorted(found["list"].index(group) for group in groups)
+    assert found["list"].index("qwen") < found["list"].index("opus") < found["list"].index("glm")  # by their kind
     assert found["list"].index("opus ($4 in, $20 out)") < found["list"].index("fable")  # the least expensive first
+    assert (
+        "<option>none</option>" not in found["efforts"]
+        and "<option>low</option><option>high</option>" in found["efforts"]
+    )
     assert found["refused"] == [True, 0]  # the daemon refuses a crew without an Admin too
     assert found["saved"] == [{"admin": {"model": "opus", "effort": None}, "models": ["local"]}] and found["note"]
-    assert found["none"]  # a Claude Code session: no Claude model, no Admin
+    assert found["none"]  # no model at all, no Admin
 
 
 def test_the_allocations_show_to_everyone_and_the_masters_change_them_with_a_reason():

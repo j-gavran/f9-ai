@@ -128,7 +128,7 @@ Every user reads the allocations on the Pledges page.
 | `f9-ai master status` | the subforums, processes, servers, runners and users, and what the masters did |
 | `f9-ai master pause NAME --reason R` | pauses a subforum; `resume`, `wake` (its Admin), `stop` and `delete` likewise |
 | `f9-ai master caps NAME --usd D --gpu-hours H --hours T --wrap-up P --reason R` | changes a subforum's caps, 0 for none, and its time limit in hours with the share of it from which its Admin wraps up |
-| `f9-ai master admin NAME MODEL --effort E --reason R` | sets the Admin of a subforum: its Claude model and its effort |
+| `f9-ai master admin NAME MODEL --effort E --reason R` | sets the Admin of a subforum: its model, Claude, local or CERN, and its effort |
 | `f9-ai master kill KEY --reason R` | kills a process, as `status` lists it; `--forum NAME` or `--user U` kill all of a subforum or a runner, `--cancel` cancels their tasks, `--terminate` asks them to end |
 | `f9-ai master stop-server PC MODEL --reason R` | stops a model server on a GPU pc |
 | `f9-ai master runner drain USER --reason R` | drains a user's runner; `undrain`, `restart`, `disconnect` likewise |

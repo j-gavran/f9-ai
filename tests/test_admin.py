@@ -11,9 +11,11 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
+from conftest import BASE
 from test_crew import Direct, FakeProcess, end_processes, finish, reporting
 from test_site import SITE
 
+from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern.gateway import CernModel
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import HostState
@@ -37,6 +39,7 @@ from f9_ai.swarm.admin import (
 from f9_ai.swarm.board import BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.crew import FAILING_SECONDS
+from f9_ai.swarm.endpoint import ADMIN_HEADER
 from f9_ai.swarm.hub import Hub, HubServer, route
 from f9_ai.swarm.powers import Actor, Forbidden
 from f9_ai.swarm.quota import EXTRA_VARIABLE, LIMIT_EXIT, told
@@ -372,8 +375,10 @@ def test_its_owner_changes_its_models_on_the_crew_page_and_its_admin_hears_no_ad
     crew = {"admin": {"model": "claude"}, "models": ["local"]}
     route(hub, owner, "POST", "/api/crew/settings", {}, crew)
     assert [offer.model for offer in hub.crew.offers()] == ["m", "small"] and items(hub) == []  # the meter shows it
-    with pytest.raises(BoardError, match="give it a Claude model, not m"):
-        route(hub, owner, "POST", "/api/crew/settings", {}, {**crew, "admin": {"model": "m"}})
+    route(hub, owner, "POST", "/api/crew/settings", {}, {**crew, "admin": {"model": "m"}})  # a local one too
+    assert hub.config.crew.admin is not None and hub.config.crew.admin.model == "m"
+    with pytest.raises(BoardError, match="local chat or CERN model, not nope"):
+        route(hub, owner, "POST", "/api/crew/settings", {}, {**crew, "admin": {"model": "nope"}})
 
 
 def test_its_crew_holds_the_admin_to_its_models_so_many_at_once_at_their_efforts_as_its_briefing_and_meter_say(
@@ -909,6 +914,54 @@ def test_a_session_pays_extra_usage_up_to_what_its_pool_gave_and_its_owners_logi
     assert rows[0]["extra_usd"] == 0 and rows[1]["extra_usd"] == pytest.approx((110 * 1.0 + 20 * 5.0) / 1e6)
 
 
+def test_an_admin_on_a_local_model_asks_its_owners_endpoint_at_no_price_and_meters_itself_once(
+    config_file, tmp_path, monkeypatch
+):
+    models = {**BASE["models"], "m": {**BASE["models"]["m"], "args": ["-c", "16384", "--parallel", "2"]}}
+    config = load_config(config_file(models=models))
+    directory = tmp_path / "swarm"
+    (directory / "logs").mkdir(parents=True)
+    started = {**os.environ, "F9_AI_TOKEN": "t", "F9_AI_API": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "key"}
+    monkeypatch.setattr(os, "environ", dict(started))  # each session is a process of its own: what it sets goes
+    seen = {}
+
+    class Session:
+        def __init__(self, claude, model, effort, options, before_turn):
+            seen.update(model=model, effort=effort, extra=options.extra_usd, leave=options.leave, budget=claude.run_usd)
+
+        def execute(self, run, store):
+            seen["env"] = dict(os.environ)
+            run.cost_usd, run.extra_usd = 3.0, 1.0  # Claude Code's price of a model it does not know
+
+    monkeypatch.setattr(wake_module, "ClaudeSession", Session)
+    monkeypatch.setattr(wake_module, "endpoint_of", lambda found: None)
+    order = {"compact_tokens": 150000, "effort": "max", "budget": 0}
+    run = Run.new("brief", "full", tmp_path, "prompt")
+    with pytest.raises(RuntimeError, match="asks the endpoint of its owner's runner, which serves none"):
+        wake_module.session(config, config.models["m"], order, directory, run, RunStore(tmp_path / "runs"), "1")
+    monkeypatch.setattr(wake_module, "endpoint_of", lambda found: {"port": 8095, "key": "endpoint-key", "pid": 1})
+    wake_module.session(config, config.models["m"], order, directory, run, RunStore(tmp_path / "runs"), "1")
+    env = seen["env"]
+    assert (env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"]) == ("http://127.0.0.1:8095", "endpoint-key")
+    assert "ANTHROPIC_API_KEY" not in env and env["ANTHROPIC_MODEL"] == "m"
+    assert env["ANTHROPIC_CUSTOM_HEADERS"] == f"{ADMIN_HEADER}: swarm"  # the endpoint leaves its books to it
+    assert env[wake_module.COMPACT_VARIABLE] == "8192"  # within one request of its server: 16384 in 2 slots
+    assert seen["model"].name == "m" and seen["model"].input_usd == 0 and seen["effort"] == "max"
+    assert seen["extra"] is None and seen["leave"] == ["WebSearch"] and seen["budget"] == 0
+    assert (run.cost_usd, run.extra_usd) == (0.0, 0.0)  # F9 AI's own models cost nothing
+    assert RunStore(tmp_path / "runs").load(run.id).cost_usd == 0.0  # its transcript too
+    monkeypatch.setattr(os, "environ", dict(started))
+    wake_module.session(
+        config, config.models["m"], {**order, "effort": "none"}, directory, run, RunStore(tmp_path), "1"
+    )
+    assert seen["effort"] is None  # the model's own default, which Claude Code takes none of: the endpoint's then
+    seen.clear()
+    monkeypatch.setattr(os, "environ", dict(started))
+    wake_module.session(config, config.models["claude"], order, directory, run, RunStore(tmp_path / "runs"), "1")
+    assert seen["model"] is config.models["claude"] and seen["leave"] == []  # on Claude, as before
+    assert seen["env"]["ANTHROPIC_API_KEY"] == "key" and "ANTHROPIC_BASE_URL" not in seen["env"]
+
+
 def test_a_session_that_met_the_usage_limit_ends_so_for_its_runner(tmp_path, monkeypatch):
     (tmp_path / "logs").mkdir()
     for limited, code in ((True, LIMIT_EXIT), (False, 0)):
@@ -1018,6 +1071,25 @@ def test_a_session_that_cannot_start_says_why_once_and_tries_again_later_not_at_
     hub.desk.tick()
     assert tried == [True, False, True, False] and failed() == said  # said once
     assert float(hub.board.get("wake_retry")) == pytest.approx(time.time() + 2 * WAKE_RETRY, abs=5)
+
+
+def test_an_admin_on_a_local_model_runs_on_its_owners_runner_alone_with_no_dollars_to_spend(hub, monkeypatch):
+    owner = Actor(hub.board.get("owner"), "user")
+    route(hub, owner, "POST", "/api/crew/settings", {}, {"admin": {"model": "m"}, "models": ["local"]})
+    hub.board.set("budget_usd", "5")
+    assert hub.desk.order(hub.config.models["m"])["budget"] == 0  # F9 AI's own model: its session costs none
+    assert hub.desk.order(hub.config.models["claude"])["budget"] == 5  # a Claude one spends the cap
+    tried = []
+
+    def refused(*args, **kwargs):
+        tried.append(kwargs.get("owner", False))
+        raise RuntimeError("No runner can take a process on m for the swarm now.")
+
+    monkeypatch.setattr(hub.crew.executor, "start", refused)
+    hub.desk.tick()
+    assert tried == [True]  # never on a pledge: the endpoint of a runner serves its own user alone
+    said = "The Admin cannot start on m now: No runner can take a process on m for the swarm now."
+    assert [event["reason"] for event in hub.board.events("swarm") if event["kind"] == "wake-failed"] == [said]
 
 
 def test_a_subforum_without_a_time_limit_never_closes_by_itself_and_one_with_closes_past_its_limit(hub, monkeypatch):
@@ -1205,7 +1277,7 @@ const api = async (path) => { if (path !== "/api/timeline") throw new Error(path
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_crew_editor_picks_the_admins_claude_model_and_the_models_of_its_pool(tmp_path):
+def test_the_crew_editor_picks_the_admins_model_and_the_models_of_its_pool(tmp_path):
     script = tmp_path / "crew.js"
     script.write_text(
         (SITE.parent / "crew.js").read_text()
@@ -1262,8 +1334,8 @@ steps.push(none.editor.value());
     assert found["saved"] == [{"admin": {"model": "fable", "effort": None}, "models": ["local"]}]
     html = found["html"]
     admin = html[html.index("<h3>Admin</h3>") :]
-    assert admin.index(">opus") < admin.index(">fable")  # the cheaper first
-    assert "glm" not in admin and "gemma" not in admin and ">local" not in admin  # a Claude model alone
+    assert admin.index(">gemma") < admin.index(">opus") < admin.index(">fable") < admin.index(">glm")  # by kind, price
+    assert ">local" not in admin  # a model, not the pool's group of them
     assert '<div class="crew-row crew-head"><span>Model</span><span>At most</span><span>Effort</span>' in html
     assert 'data-index="0"' in html and "+ Add a model" in html and "data-max" in html
     assert "The Admin starts agents on these models for the tasks it writes, at most as many at once" in html

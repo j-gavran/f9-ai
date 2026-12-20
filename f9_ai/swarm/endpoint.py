@@ -25,7 +25,7 @@ import select
 import socket
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, MutableMapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -80,6 +80,10 @@ COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
 WHOLE_BYTES = 4_000_000  # of an answer that is no stream, the first bytes, where it says what it used
 AGENT = "f9-ai"  # the User-Agent of f9-ai's own requests, such as those of `f9-ai run`
 HOST_HEADER = "X-F9-AI-Host"  # the pc a request asks its local model on, as `f9-ai run --host` does
+ADMIN_HEADER = "X-F9-AI-Admin"  # the subforum of a request of its Admin's session, which meters what it uses itself
+REPLY_TOKENS = 16_384  # the most a reply of a local model takes: Claude Code keeps that much of the window free
+# Claude Code's tools that no model of the endpoint runs: Anthropic's own search, on its servers.
+NO_ENDPOINT = ("WebSearch",)
 QUIET_SECONDS = 300.0  # a conversation holds its slot this long after an answer that calls tools: they run
 FORGET_SECONDS = 3600.0  # a conversation quiet this long is forgotten: should it go on, it is placed as a new one
 ENDED = re.compile(rb'"(?:stop|finish)_reason":\s*"')  # a line of a stream that says why its answer ended
@@ -147,6 +151,34 @@ def endpoint_env(found: dict[str, Any]) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",  # nothing else goes to Anthropic
         "API_TIMEOUT_MS": str(ANSWER_WAIT_MS),  # a model may take minutes to load
     }  # fmt: skip
+
+
+def on_endpoint(
+    env: MutableMapping[str, str], found: dict[str, Any], model: Model, small: Model, tokens: int | None
+) -> None:
+    """Point Claude Code's environment `env` at your runner's endpoint `found`, as `endpoint_of` gives it, in place of
+    your own Claude: on F9 AI's `model`, and `small` for its quick tasks, compacting in time with a window of `tokens`
+    when known.
+    """
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"):  # your own Claude's, which would win
+        env.pop(name, None)
+    env.update(endpoint_env(found))
+    env.update({
+        "ANTHROPIC_MODEL": model.name,
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": model.name,
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": model.name,
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": small.name,
+        "CLAUDE_CODE_SUBAGENT_MODEL": model.name,
+        "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
+        # The claude.ai connectors need your claude.ai login, which the endpoint's key stands in for here: off,
+        # without Claude Code's warning that they are.
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    })  # fmt: skip
+    if tokens is not None:  # Claude Code knows no window of F9 AI's names: it compacts in time with it
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(tokens)
+        if isinstance(model, LocalModel):  # a request holds few tokens: Claude Code keeps less free, needs fewer
+            env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(min(REPLY_TOKENS, tokens // 4))
 
 
 def chat_models(config: Config) -> list[Model]:
@@ -608,7 +640,7 @@ class Leases(Protocol):
     def route(self, model: str) -> dict[str, Any]: ...
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str, metered: bool = False
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]: ...
 
     def used(self, model: str, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None: ...
@@ -678,13 +710,13 @@ class Endpoint(ThreadingHTTPServer):
             time.sleep(float(found.get("wait") or 3.0))
 
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str, metered: bool = False
     ) -> AbstractContextManager[tuple[int, str, Iterator[bytes]]]:
         """Return the answer that a pledger's runner makes on lease `lease`, for `client`, relayed by the daemon,
-        which records what it used.
+        which records what it used, unless the asker is `metered`, such as an Admin's session, which records it itself.
         """
         assert self.leases is not None  # noqa: S101  route gave a lease: there are leases
-        return self.leases.relay(lease, model, path, request, client)
+        return self.leases.relay(lease, model, path, request, client, metered)
 
     def used(self, model: Model, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None:
         """Tell the daemon, by your runner, what a request of `client` used of `model`, made here in `seconds`, and the
@@ -857,6 +889,10 @@ class EndpointHandler(BaseHTTPRequestHandler):
         """Return the name of the client that asks, by its User-Agent: Claude Code, VS Code or f9-ai run."""
         return client_name(self.headers.get("User-Agent") or "")
 
+    def metered(self) -> bool:
+        """Return whether the asker records what it uses itself, as an Admin's session does: F9 AI's books take it once."""
+        return bool(self.headers.get(ADMIN_HEADER))
+
     def local(self, model: LocalModel, path: str, request: dict[str, Any]) -> None:
         """Pass `request` on to a server of local `model`, which speaks both APIs, and its answer back as it comes:
         after a lease of a slot of the GPU pcs, in your fair share, unless it only counts tokens.
@@ -881,7 +917,7 @@ class EndpointHandler(BaseHTTPRequestHandler):
                     places.served(key, server, meter.usage(), meter.stop() == "tool_use")
         finally:
             self.server.give_back(lease)
-        if status == 200 and path != COUNT:
+        if status == 200 and path != COUNT and not self.metered():
             self.server.used(model, self.client(), meter.usage(), time.monotonic() - started, called_tools(request))
 
     def pooled(self, model: Model, path: str, request: dict[str, Any]) -> None:
@@ -894,11 +930,12 @@ class EndpointHandler(BaseHTTPRequestHandler):
             started, meter = time.monotonic(), Metered()
             with answer(self.server.config, model, path, request) as (status, kind, chunks):
                 self.write(status, kind, meter.watch(chunks, kind))
-            if status == 200 and path != COUNT:
+            if status == 200 and path != COUNT and not self.metered():
                 elapsed = time.monotonic() - started
                 self.server.used(model, self.client(), meter.usage(), elapsed, called_tools(request))
             return
-        with self.server.relay(route, model.name, path, request, self.client()) as (status, kind, chunks):
+        relay = self.server.relay(route, model.name, path, request, self.client(), self.metered())
+        with relay as (status, kind, chunks):
             self.write(status, kind, chunks)
 
     def write(self, status: int, kind: str, chunks: Iterable[bytes]) -> None:
