@@ -1797,3 +1797,14 @@ const api = async (path) => {{ if (path !== "/api/skills") throw new Error(path)
     assert "<code>sum</code>" in ana  # its instructions, as Markdown
     assert found["master"].count("data-skill=") == 4 and found["shown"] == 2  # a master's, on every skill
     assert "No skill yet: add the first above." in found["empty"] and found["mounts"] == 3
+
+
+def test_a_name_that_does_not_fit_by_a_fraction_of_a_pixel_scrolls_and_so_do_the_servers_of_a_pc_on_compute():
+    page = FRONT.read_text()
+    scroll = page[page.index("function scrollNames(root) {") : page.index("let resizing = 0;")]
+    assert "box.scrollWidth" not in scroll and "range.getBoundingClientRect().width" in scroll  # it rounds to a pixel
+    assert "if (over <= 0.01) continue;" in scroll  # any overflow would end in an ellipsis
+    compute = page[page.index("async function viewCompute(") : page.index("// How far ahead the Compute page reserves")]
+    assert '<span class="what clip-name">${what}</span>' in compute
+    css = (FRONT.parent / "site.css").read_text()
+    assert ".clip-name.scrolling, details.task .what.scrolling { text-overflow: clip; }" in css  # which outranks it
