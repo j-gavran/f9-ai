@@ -214,7 +214,8 @@ class Swarm:
             {},
         )  # the tools of ATLAS Search, when a runner listed them
         self._turn = 0  # the subforum whose hub goes first in the next round, in turn
-        self._backed_up = 0.0
+        self._backed_up = 0.0  # when the board was last backed up: by the newest copy at the first look
+        self._moving: threading.Thread | None = None  # the copy of the board on its way to the backups folder
         # The knowledge base: its folder for everyone to read, its index on the daemon's disk, beside the board.
         folder = config.swarm.knowledge_dir
         self.knowledge = (
@@ -1330,19 +1331,45 @@ class Swarm:
     # The rounds.
 
     def back_up(self) -> Path | None:
-        """Copy the board to the backups folder once a day, keep the latest copies, and return the new one."""
+        """Copy the board to the backups folder once a day, and return the new copy, which a thread moves there: a
+        copy there less than a day old, such as one made before the daemon restarted, is the day's. The board goes
+        to the daemon's own disk first, in seconds while it is in use, then on to the folder, often a network one,
+        without holding up the rounds.
+        """
         if not self.settings.backups or time.time() - self._backed_up < BACKUP_SECONDS:
+            return None
+        if self._moving is not None and self._moving.is_alive():
             return None
         folder = Path(self.settings.backups)
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         folder.chmod(0o700)
-        path = folder / f"board-{time.strftime('%Y%m%d-%H%M%S')}.db"
-        self.board.backup(path)
+        copies = sorted(folder.glob("board-*.db"))
+        if copies and time.time() - copies[-1].stat().st_mtime < BACKUP_SECONDS:
+            self._backed_up = copies[-1].stat().st_mtime
+            return None
         self._backed_up = time.time()
-        for old in sorted(folder.glob("board-*.db"))[: -self.settings.keep_backups]:
-            old.unlink()
-        logger.info(f"The board is backed up to {path}")
+        local = self.directory / ".board-backup.db"  # one name: a copy a stop cut short goes at the next
+        self.board.backup(local)
+        path = folder / f"board-{time.strftime('%Y%m%d-%H%M%S')}.db"
+        self._moving = threading.Thread(target=self.move_backup, args=(local, path), daemon=True, name="backup")
+        self._moving.start()
         return path
+
+    def move_backup(self, local: Path, path: Path) -> None:
+        """Move copy `local` of the board to `path`, in the backups folder, and keep the latest copies there."""
+        part = path.with_name(".board-backup.part")  # not a copy until it is whole
+        try:
+            shutil.copyfile(local, part)
+            part.chmod(0o600)
+            os.replace(part, path)
+            for old in sorted(path.parent.glob("board-*.db"))[: -self.settings.keep_backups]:
+                old.unlink()
+            logger.info(f"The board is backed up to {path}")
+        except OSError as e:
+            logger.warning(f"The backup of the board failed: {e}")
+            part.unlink(missing_ok=True)
+        finally:
+            local.unlink(missing_ok=True)
 
     def capacity(self, model: LocalModel) -> int:
         """Return how many requests the servers of local `model` take at once, by the runners' latest probe: those

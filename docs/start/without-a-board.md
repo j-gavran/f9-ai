@@ -225,7 +225,9 @@ conversation's server, it looks every minute for a free slot on another pc and m
 
 A model that is not up loads first, which takes up to 20 minutes for the largest. Claude Code, through `f9-ai
 chat`, and opencode, through `f9-ai endpoint --opencode`, wait for the answer up to an hour; other assistants may
-give up sooner and ask again. A request whose assistant gives up, or that you stop, gives its slot back.
+give up sooner and ask again. A request whose assistant gives up, or that you stop, gives its slot back. A
+conversation whose assistant gave up while its server loads keeps its place there for 5 minutes, so that when the
+assistant asks again it waits for that server rather than start another on a second pc.
 
 ## opencode
 

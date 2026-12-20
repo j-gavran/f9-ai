@@ -1,3 +1,4 @@
+import os
 import re
 import sqlite3
 import threading
@@ -439,3 +440,34 @@ def test_the_daemons_board_writes_while_another_reads_it(tmp_path):
         reader.close()
     finally:
         board.close()
+
+
+def test_a_copy_of_the_board_is_private_from_its_first_byte_and_read_while_the_board_writes(tmp_path, monkeypatch):
+    board = Board(tmp_path / "board.db", wal=True)
+    board.user_token("bob")
+    modes: list[int] = []
+    connect = sqlite3.connect
+
+    def watched_connect(path: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
+        if str(path).endswith("copy.db"):
+            modes.append(os.stat(path).st_mode & 0o777)  # it holds every token as soon as sqlite writes
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(board_module.sqlite3, "connect", watched_connect)
+    old = os.umask(0o022)
+    try:
+        done = threading.Event()
+
+        def back_up() -> None:
+            board.backup(tmp_path / "copy.db")
+            done.set()
+
+        with board._lock:  # a write under way
+            threading.Thread(target=back_up, daemon=True).start()
+            assert done.wait(10)
+    finally:
+        os.umask(old)
+    assert modes == [0o600] and (tmp_path / "copy.db").stat().st_mode & 0o777 == 0o600
+    copy = connect(tmp_path / "copy.db")
+    assert copy.execute("SELECT name FROM users").fetchall() == [("bob",)]
+    copy.close()

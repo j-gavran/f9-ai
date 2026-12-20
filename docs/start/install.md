@@ -106,7 +106,9 @@ f9-ai daemon stop          # its owner: the open subforums go on when it starts 
 ```
 
 The board is backed up once a day to `/ceph/grid/home/atlas/jang/local_llm/f9-ai-backups`, readable by the owner
-alone, since it holds everyone's tokens.
+alone, since it holds everyone's tokens. The copy goes to the daemon's own disk first, in seconds while the board is
+in use, then on to that folder, so no request waits for it. A daemon that starts makes none while the newest copy
+there is less than a day old.
 
 ## A development checkout
 
