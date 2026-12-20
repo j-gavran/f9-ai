@@ -1709,7 +1709,9 @@ def test_the_empty_bar_of_a_pc_no_runner_reaches_is_as_thin_as_the_others_and_it
     gpus = FRONT.read_text()[FRONT.read_text().index("function homeGpus(hosts) {") :]
     gpus = gpus[: gpus.index("function homeHistory(")]
     assert ".slice(" not in gpus  # cut by the row's width, with an ellipsis, not after 60 characters, mid-escape
-    assert '<span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus  # whole, on hover
+    assert (
+        '<span class="gpu-models clip-name"${host.error ? ` title="${esc(host.error)}"` : ""}>' in gpus
+    )  # whole, on hover
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

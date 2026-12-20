@@ -464,7 +464,7 @@ function homeModels(now) {
     const unit = model.tier === "local" ? "slots" : "agents at once";
     const tip = tipOf(model.model, [[`tier-${model.tier}`, `on ${TIER_NAMES[model.tier]}`, ""], ["", "in use", `${model.running}`],
       ["", model.tier === "local" ? "slots up or free to start" : "agents at once its pledges give now", `${model.capacity}`], ["", "shares waiting", `${model.waiting}`]]);
-    return `<div class="meter-row" ${tip}><span class="meter-name"><i class="swatch tier-${model.tier}"></i>${esc(model.model)}</span>
+    return `<div class="meter-row" ${tip}><span class="meter-name"><i class="swatch tier-${model.tier}"></i><span class="clip-name">${esc(model.model)}</span></span>
       <span class="meter"><i class="tier-${model.tier}" style="width:${(share * 100).toFixed(1)}%"></i></span>
       <span class="meter-fig">${model.running} of ${model.capacity} ${unit}${model.waiting ? ` &middot; <b class="waits">${model.waiting} waiting</b>` : ""}</span></div>`;
   }).join("");
@@ -491,7 +491,7 @@ function homeGpus(hosts) {
     const state = host.error ? `<span class="meta">${esc(host.error)}</span>` : models || '<span class="meta">no server of F9 AI</span>';
     return `<div class="gpu-row"><b>${esc(host.name)}</b>${bar}
       <span class="meta gpu-fig">${total ? `${gb(used)} of ${gb(total)} GB` : "no GPU seen"}${util != null ? ` &middot; ${util}% busy` : ""}</span>
-      <span class="gpu-models"${host.error ? ` title="${esc(host.error)}"` : ""}>${state}</span></div>`;
+      <span class="gpu-models clip-name"${host.error ? ` title="${esc(host.error)}"` : ""}>${state}</span></div>`;
   }).join("");
   return `<div class="card home"><div class="label">Now</div><h3 class="home-sub">The GPU pcs</h3>
     ${legend([["p-swarm", "F9 AI's servers"], ["p-others", "others' work"], ["p-free", "free"]])}<div class="gpus">${rows}</div>
@@ -585,6 +585,18 @@ function timeX(bounds, seconds) {
 function timeSvg(height, label, body) {
   return `<svg class="chart zoom" data-zoom viewBox="0 0 ${TIME.width} ${height}" role="img" aria-label="${esc(label)}">${body}
     <rect class="brush" x="${TIME.left}" y="0" width="0" height="${height}"/></svg>`;
+}
+
+// The name of a lane of a chart of time, whole, right-aligned left of the plot at height `y`; scrollNames makes a long
+// one scroll.
+function laneName(name, y) {
+  return `<text class="lane-name clip-name" x="${TIME.left - 10}" y="${y}" text-anchor="end" data-room="${TIME.left - 10}">${esc(name)}</text>`;
+}
+
+// The names of a chart's lanes, cut at the plot's edge, `kind` naming the chart in the page.
+function laneNames(kind, height, names) {
+  return `<clipPath id="names-${kind}"><rect x="0" y="0" width="${TIME.left - 10}" height="${height}"/></clipPath>
+    <g clip-path="url(#names-${kind})">${names}</g>`;
 }
 
 // A column of the history's steps: its band, which the pointer and the keyboard reach, to read it or zoom into it.
@@ -718,9 +730,9 @@ function heatChart(rows, history, cellOf, label, what, kind) {
   homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
   const rowH = 28, top = 4, axisH = 22;
   const height = top + rows.length * rowH + axisH;
+  const names = rows.map((row, index) => laneName(row.name, top + index * rowH + rowH / 2 + 4)).join("");
   const body = rows.map((row, index) => {
     const yy = top + index * rowH;
-    const name = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name;
     const marks = buckets.map((bucket, step) => {
       const cell = row.cells[step];
       if (!cell) return "";
@@ -730,8 +742,8 @@ function heatChart(rows, history, cellOf, label, what, kind) {
       const wait = found.waiting ? `<rect class="wait" x="${x.toFixed(2)}" y="${yy + 1}" width="${width.toFixed(2)}" height="2.5"/>` : "";
       return `<rect class="${row.color} heat-${level}" data-bucket="${step}" data-heat="${kind} ${index} ${step}" x="${x.toFixed(2)}" y="${yy + 4}" width="${width.toFixed(2)}" height="${rowH - 8}" rx="2"/>${wait}`;
     }).join("");
-    return `<text class="lane-name" x="${TIME.left - 10}" y="${yy + rowH / 2 + 4}" text-anchor="end">${esc(name)}</text>${marks}`;
-  }).join("");
+    return marks;
+  }).join("") + laneNames(kind, height, names);
   const ramp = kind === "pc" ? "tier-local" : "ramp-neutral";  // a model's in the color of where it runs, above
   const scale = Array.from({length: HEAT}, (_, level) => `<i class="heat-swatch ${ramp} heat-${level}"></i>`).join("");
   const waits = rows.some((row) => row.cells.some((cell) => cell && cellOf(cell).waiting));
@@ -755,9 +767,9 @@ function laneChart(rows, history, sources, label, unit, kind) {
   homeHeat[kind] = {rows, buckets, step: bounds.step, cellOf};
   const top = 6, axisH = 22;
   const height = top + rows.length * LANE.pitch + axisH;
+  const names = rows.map((row, index) => laneName(row.name, top + index * LANE.pitch + LANE.height / 2 + 4)).join("");
   const body = rows.map((row, index) => {
     const floor = top + index * LANE.pitch + LANE.height;
-    const name = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name;
     const columns = buckets.map((bucket, step) => {
       const cell = row.cells[step];
       const total = sumOf(cell);
@@ -778,9 +790,8 @@ function laneChart(rows, history, sources, label, unit, kind) {
       }).join("");
       return `<g class="lane-step" data-bucket="${step}" data-heat="${kind} ${index} ${step}"><rect class="hit" x="${x0.toFixed(2)}" y="${floor - LANE.height}" width="${Math.max(band, 1).toFixed(2)}" height="${LANE.height}"/>${parts}</g>`;
     }).join("");
-    return `<text class="lane-name" x="${TIME.left - 10}" y="${floor - LANE.height / 2 + 4}" text-anchor="end">${esc(name)}</text>
-      <line class="lane-floor" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${floor}" y2="${floor}"/>${columns}`;
-  }).join("");
+    return `<line class="lane-floor" x1="${TIME.left}" x2="${TIME.width - TIME.right}" y1="${floor}" y2="${floor}"/>${columns}`;
+  }).join("") + laneNames(kind, height, names);
   return timeSvg(height, `${label}, ${rangeName(bounds)}`, `${body}${timeAxis(bounds, buckets, height - 6)}`);
 }
 
@@ -852,7 +863,7 @@ function splitBars(rows, name, parts, figure, tip) {
   const total = (row) => parts(row).reduce((sum, [, , value]) => sum + value, 0);
   const max = Math.max(...rows.map(total), 1);
   return `<div class="ranked">${rows.map((row) => `<div class="ranked-row" ${tip(row)}>
-    <span class="ranked-name">${name(row)}</span>
+    <span class="ranked-name clip-name">${name(row)}</span>
     <span class="ranked-track"><span class="split" style="width:${Math.max((total(row) / max) * 100, 0.5).toFixed(2)}%">${parts(row).filter(([, , value]) => value)
       .map(([css, , value]) => `<i class="${css}" style="flex-grow:${value}"></i>`).join("")}</span></span>
     <span class="ranked-fig">${esc(figure(row))}</span></div>`).join("")}</div>`;
@@ -3704,6 +3715,50 @@ async function route() {
   return viewHome();
 }
 
+// Each name longer than its room, such as a model's, scrolls to its end and back, pausing at both, and stops under the
+// pointer. Its phase comes from the page's clock, so a redraw goes on where the last one was. None for a reader who
+// asked for less motion: they keep the cut name.
+const NAME_SPEED = 30;  // px a second
+const NAME_TRIP = 4;  // seconds one way at least, so that a name a little too long does not twitch
+function scrollNames(root) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const box of root.querySelectorAll(".clip-name")) {
+    const svg = box instanceof SVGTextElement;
+    if (svg) {
+      box.classList.remove("scroll-inner");
+      box.setAttribute("text-anchor", "end");
+      box.setAttribute("x", box.dataset.room);
+    } else if (box.classList.contains("scrolling")) {
+      const inner = box.querySelector(".scroll-inner");
+      box.append(...inner.childNodes);
+      inner.remove();
+      box.classList.remove("scrolling");
+    }
+    const over = svg ? box.getComputedTextLength() - Number(box.dataset.room) : box.scrollWidth - box.clientWidth;
+    if (over <= 1) continue;
+    let inner = box;
+    if (svg) {
+      box.setAttribute("text-anchor", "start");
+      box.setAttribute("x", "0");
+    } else {
+      inner = document.createElement("span");
+      inner.append(...box.childNodes);
+      box.append(inner);
+      box.classList.add("scrolling");
+    }
+    inner.classList.add("scroll-inner");
+    const time = Math.max(over / NAME_SPEED / 0.7, NAME_TRIP);  // one way: it moves for 70% of it, and pauses at each end
+    inner.style.setProperty("--shift", `${-over.toFixed(1)}px`);
+    inner.style.animationDuration = `${time.toFixed(2)}s`;
+    inner.style.animationDelay = `${(-(performance.now() / 1000) % (2 * time)).toFixed(2)}s`;
+  }
+}
+let resizing = 0;
+window.addEventListener("resize", () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => scrollNames(document.getElementById("view")), 200);
+});
+
 // One refresh at a time, so a slow daemon gets no pile of requests from a page. One asked for meanwhile, as a click
 // asks, runs as soon as the one under way ends, which then draws nothing: its view is old.
 let refreshing = null;
@@ -3744,6 +3799,7 @@ async function redraw(force) {
     document.getElementById("view").innerHTML = html;
     for (const mount of mounts) mount();
     TableSort.apply(document.getElementById("view"));
+    scrollNames(document.getElementById("view"));
     renderSide();
   } catch (error) {
     if (queued) return;
