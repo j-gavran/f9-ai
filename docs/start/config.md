@@ -18,7 +18,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 | `binary` | required | the llama.cpp server, as seen from the pcs |
 | `env` | `{}` | extra environment variables for the servers |
 | `idle_timeout` | `600` | seconds without a connected client before a server stops; a run placed on it keeps it up while it waits on a long tool call |
-| `startup_timeout` | `300` | seconds to wait for a model to load (the shipped config sets 600, a cold read from ceph on a busy pc is slow) |
+| `startup_timeout` | `300` | seconds to wait for a model to load (the shipped config sets 1200: a pc reads ceph over a 1 Gb/s link, so a cold read of the largest model, 57 GB, takes 8 minutes at best, more when the link is busy) |
 | `poll_interval` | `10` | seconds between the supervisor's checks |
 | `yield_to_others` | `true` | stop an idle server as soon as the jobs of others take more than `others_max_mib` of the GPU |
 | `max_gpu_used_mib` | `1000` | memory a GPU may have in use, by the desktop for example, and still count as free for a model with `vram_mib: 0` |
@@ -26,7 +26,7 @@ How model servers run on the GPU pcs, shared by every local model. A host can ov
 | `python` | `python3` | runs the supervisor on the pc, standard library only |
 | `remote_dir` | `/tmp/f9-ai-{user}` | the supervisor script, state and server logs on each pc |
 | `cache_ram_mib` | none | the RAM, in MiB, of each llama.cpp server's prompt caches, instead of the `--cache-ram` of the models' args; 0 turns them off, such as on a pc whose owner needs its RAM: set it for that pc under [`hosts`](#hosts). None keeps the models' own |
-| `min_ram_available_mib` | `0` | the RAM, in MiB, a pc keeps for its owner: a server of a model with a `ram_mib` stops when the pc has less available, its agents connected or not, and they go on on another pc; it starts there again once the pc has the model's `ram_mib`. The shipped config keeps 8192. `0` for no check |
+| `min_ram_available_mib` | `0` | the RAM, in MiB, a pc keeps for its owner: a server of a model with a `ram_mib` stops when the pc has less available, its agents connected or not, and they go on on another pc; it starts only on a pc with the model's `ram_mib` and this much more available. The shipped config keeps 8192. `0` for no check |
 
 ## `ssh`
 
@@ -58,7 +58,7 @@ A local model runs in llama.cpp on the pcs it lists, or in a server of its own k
 | `efforts` | `[low, medium, high]` | the efforts its chat template takes, lowest first, by the names it takes them by, such as `[off, low, high, xhigh]` for Qwen4; the Admin, `f9-ai run --effort` and `hire_agent` take one of them. A request without thinking, such as for the handoff notes, goes at the first, with `enable_thinking` false |
 | `binary` | the server section's | the program that starts its server, instead of the server section's, such as another build of llama.cpp or the launcher of another engine; `args` follow it |
 | `gpu_process` | none | the program its server runs on the GPU, when `binary` starts another one, so that F9 AI takes that process for one of its servers |
-| `ram_mib` | `0` | the RAM a pc must have available for its server to start there, for a server that keeps much of the model or many prompt caches in RAM; such a server also stops when the pc has less than `server.min_ram_available_mib` left. `0` for no check |
+| `ram_mib` | `0` | the RAM its server takes, for a server that keeps much of the model or many prompt caches in RAM, as [`f9-ai benchmark`](commands.md#f9-ai-benchmark) measures it: it starts only on a pc that has this much available and `server.min_ram_available_mib` more, and stops when the pc has less than `server.min_ram_available_mib` left. `0` for no check |
 | `agents_per_slot` | `1` | the agents that share each slot of its server, taking turns on it: while one runs a tool, another thinks, and the transcript of the one that waits stays in RAM (`--cache-ram`). The pool runs as many agents of the model as its servers' slots times this; a run takes turns on a slot only when no free GPU can start another server |
 | `idle_timeout` | the server section's | seconds without a client before its server stops; `0` for never, for a server every user needs at once, such as the board's embedder, which still gives the GPU up to the jobs of others |
 

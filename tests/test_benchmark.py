@@ -3,6 +3,7 @@ pc for each model.
 """
 
 import argparse
+import itertools
 import os
 import threading
 from typing import Any
@@ -94,8 +95,9 @@ def bench(answer: Any, slots: int = 1, n_ctx: int = 100000) -> tuple[Bench, list
         clients.append(FakeChat(answer, n_ctx))
         return clients[-1]
 
-    memory = iter(range(1000, 100000, 1000))
-    return Bench(Result("m", slots=slots), connect, lambda: next(memory)), clients
+    gpu = iter(range(1000, 100000, 1000))
+    ram = itertools.chain([1500, None, 900], itertools.repeat(800))  # the pc could not tell once, then less was taken
+    return Bench(Result("m", slots=slots), connect, lambda: (next(gpu), next(ram))), clients
 
 
 def test_the_tool_check_passes_when_the_model_calls_the_tool_and_answers_from_what_it_returned():
@@ -137,6 +139,7 @@ def test_speeds_come_from_the_timings_of_the_server_and_each_step_keeps_the_most
     assert 0 < result.reread < 100  # each later turn reads only its own task again
     assert result.accepted == 0.25
     assert result.gpu_mib == 3000  # three steps measured: the start, the short and the long context
+    assert result.ram_mib == 1500  # the most RAM seen, at the start
     assert result.two is None and len(clients) == 1  # one slot: no two requests at once
 
 
@@ -198,17 +201,18 @@ def test_the_source_files_are_the_same_each_time_and_hide_the_codes_in_order():
 
 
 def test_the_table_has_a_row_a_model_with_dashes_where_nothing_was_measured_and_the_errors_below():
-    done = Result("big", pc="pc18", slots=2, context=262144, load_s=12.4, gpu_mib=21392, read=3370.2, short=103.0,
-                  long=98.2, accepted=0.5, two=199.5, reread=45, tools="ok")  # fmt: skip
+    done = Result("big", pc="pc18", slots=2, context=262144, load_s=12.4, gpu_mib=21392, ram_mib=35840, read=3370.2,
+                  short=103.0, long=98.2, accepted=0.5, two=199.5, reread=45, tools="ok")  # fmt: skip
     failed = Result("small", pc="pc16", error="small stopped on pc16: out of memory")
     lines = table([done, failed]).splitlines()
     assert lines[0].split("  ")[0].strip() == "model"
     assert lines[1].split() == [
-        "big", "pc18", "2", "x", "262144", "12", "21392", "3370", "103", "98", "50%", "200", "45", "ok", "-",
+        "big", "pc18", "2", "x", "262144", "12", "21392", "35840", "3370", "103", "98", "50%", "200", "45", "ok", "-",
     ]  # fmt: skip
     assert lines[2].split()[:4] == ["small", "pc16", "-", "-"]
     assert lines[3] == "small: small stopped on pc16: out of memory"
     assert lines[0].index("GPU MiB") == lines[1].index("21392")
+    assert lines[0].index("RAM MiB") == lines[1].index("35840")
 
 
 # The command: models, pcs, reservations.
@@ -276,6 +280,20 @@ def test_a_named_pc_is_waited_for_until_its_gpu_is_free_and_an_unreachable_one_f
     monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="ssh failed"))
     with pytest.raises(HostUnavailable, match="unreachable: ssh failed"):
         cli.free_gpu(host, model)
+
+
+def test_the_server_takes_the_gpu_memory_used_since_it_started_and_the_ram_no_longer_available(config, monkeypatch):
+    host = config.make_hosts()[0]
+    before = free()
+    before.ram_available_mib = 50000
+    now = free(used=21000)
+    now.ram_available_mib = 14000
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: now)
+    assert cli.used_since(host, before) == (20900, 36000)
+    now.ram_available_mib = None  # the pc cannot tell
+    assert cli.used_since(host, before) == (20900, None)
+    monkeypatch.setattr(hosts.Host, "probe", lambda host, with_log=False: HostState(error="ssh failed"))
+    assert cli.used_since(host, before) == (None, None)
 
 
 @pytest.fixture

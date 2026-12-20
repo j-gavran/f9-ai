@@ -1,6 +1,6 @@
 """Measure a chat model on its server: how fast it reads and writes at a short and a long context, alone and with two
-requests at once, the GPU memory it takes, whether its tool calls work and, on request, whether it finds what a nearly
-full context holds.
+requests at once, the GPU memory and the RAM it takes, whether its tool calls work and, on request, whether it finds
+what a nearly full context holds.
 
 `f9-ai benchmark` starts the server; `Bench` sends it the same requests for every model and keeps what it measured in
 a `Result`. Speeds come from llama.cpp's timings when the server gives them, else from the clock. Every request thinks
@@ -54,8 +54,8 @@ READ_FILE = {
     },
 }
 COLUMNS = (
-    "model", "pc", "slots x context", "load s", "GPU MiB", "read/s", "write/s", "write/s long", "drafts kept",
-    "two at once/s", "re-read", "tools", "full context",
+    "model", "pc", "slots x context", "load s", "GPU MiB", "RAM MiB", "read/s", "write/s", "write/s long",
+    "drafts kept", "two at once/s", "re-read", "tools", "full context",
 )  # fmt: skip
 
 
@@ -69,6 +69,7 @@ class Result:
     context: int | None = None  # tokens of one slot
     load_s: float | None = None  # from the start of its server until it answered
     gpu_mib: int | None = None  # the most GPU memory its server took, as seen after each step
+    ram_mib: int | None = None  # the most RAM it took from the pc's available RAM, as seen after each step
     read: float | None = None  # tokens per second it read the long context at
     short: float | None = None  # tokens per second it wrote the tasks at, after the short context
     long: float | None = None  # and after the long one
@@ -142,10 +143,15 @@ def writing(timed: list[tuple[Reply, float]]) -> float | None:
 
 class Bench:
     """The requests of the benchmark of one model to its server, for `result`: `connect` returns a new client of the
-    server, `memory` the GPU memory the server takes now, None when it cannot tell.
+    server, `memory` the GPU memory and the RAM the server takes now, each None when it cannot tell.
     """
 
-    def __init__(self, result: Result, connect: Callable[[], ChatModel], memory: Callable[[], int | None]) -> None:
+    def __init__(
+        self,
+        result: Result,
+        connect: Callable[[], ChatModel],
+        memory: Callable[[], tuple[int | None, int | None]],
+    ) -> None:
         self.result = result
         self.connect = connect
         self.memory = memory
@@ -179,10 +185,12 @@ class Bench:
             logger.info(f"{result.model}: full context: {result.full}")
 
     def measured(self) -> None:
-        """Keep the GPU memory the server takes now, when it is the most seen yet."""
-        mib = self.memory()
-        if mib is not None:
-            self.result.gpu_mib = max(self.result.gpu_mib or 0, mib)
+        """Keep the GPU memory and the RAM the server takes now, each when it is the most seen yet."""
+        gpu, ram = self.memory()
+        if gpu is not None:
+            self.result.gpu_mib = max(self.result.gpu_mib or 0, gpu)
+        if ram is not None:
+            self.result.ram_mib = max(self.result.ram_mib or 0, ram)
 
     def counted(self, timed: tuple[Reply, float]) -> tuple[Reply, float]:
         """Count the drafted tokens of the reply of `timed` and those kept, and return `timed`."""
@@ -308,9 +316,9 @@ def cells(result: Result) -> list[str]:
     context = f"{result.slots or 1} x {result.context}" if result.context else "-"
     accepted = "-" if result.accepted is None else f"{result.accepted:.0%}"
     return [
-        result.model, result.pc or "-", context, number(result.load_s), number(result.gpu_mib), number(result.read),
-        number(result.short), number(result.long), accepted, number(result.two), number(result.reread),
-        result.tools or "-", result.full or "-",
+        result.model, result.pc or "-", context, number(result.load_s), number(result.gpu_mib), number(result.ram_mib),
+        number(result.read), number(result.short), number(result.long), accepted, number(result.two),
+        number(result.reread), result.tools or "-", result.full or "-",
     ]  # fmt: skip
 
 

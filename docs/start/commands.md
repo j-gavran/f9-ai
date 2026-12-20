@@ -89,7 +89,7 @@ Starts or stops the model servers of one pc.
 
 ```bash
 f9-ai server start PC                         # every model of PC, by its name in hosts
-f9-ai server start PC --model Qwen3.8-27B     # only one
+f9-ai server start PC --model Qwen4-35B-A3B-96k-2-slots     # only one
 f9-ai server stop PC
 ```
 
@@ -103,9 +103,9 @@ it to try a new model: put its file on ceph, add its entry to `config.yaml`, the
 know.
 
 ```bash
-f9-ai benchmark NEW NEW-long-context Qwen4-35B-A3B     # each on the first of its pcs whose GPU is free
-f9-ai benchmark NEW --pc pc18                          # on pc18, once its GPU is free
-f9-ai benchmark NEW-long-context --full-context        # also fill its whole context: slow
+f9-ai benchmark NEW-128k-2-slots NEW-256k Qwen4-35B-A3B-96k-2-slots   # each on the first of its pcs whose GPU is free
+f9-ai benchmark NEW-128k-2-slots --pc pc18                             # on pc18, once its GPU is free
+f9-ai benchmark NEW-256k --full-context                                # also fill its whole context: slow
 ```
 
 `f9-ai benchmark --help` lists the models it measures: the chat models of the GPU pcs in the config. For each model it
@@ -120,6 +120,7 @@ each model the same requests, then stops the server.
 | slots x context | the server's slots, and the tokens of each |
 | load s | seconds from the start of the server until it answered: minutes when it reads the file cold from ceph |
 | GPU MiB | the most GPU memory the server took, for the model's `vram_mib` |
+| RAM MiB | the most the pc's available RAM fell after the server started, for the model's `ram_mib`: what it holds in RAM, such as experts kept out of the GPU and its prompt cache |
 | read/s | tokens per second it read 30,000 tokens of source files at |
 | write/s, write/s long | tokens per second it wrote three coding tasks at, the turns of one conversation, after 2,000 and after 30,000 tokens of files |
 | drafts kept | the share of drafted tokens kept, for a model with a draft model |
