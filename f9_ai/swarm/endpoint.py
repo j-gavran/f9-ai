@@ -21,10 +21,11 @@ import math
 import os
 import re
 import secrets
+import select
 import socket
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,7 +38,16 @@ import openai
 from f9_ai.agents.model import Reply, stream_reply
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.cern.gateway import CernModel, GatewayError, api_key, proxy_url
-from f9_ai.compute.hosts import MOVE_SECONDS, Host, HostUnavailable, LocalModel, Server, choose_server, free_slot
+from f9_ai.compute.hosts import (
+    MOVE_SECONDS,
+    Aborted,
+    Host,
+    HostUnavailable,
+    LocalModel,
+    Server,
+    choose_server,
+    free_slot,
+)
 from f9_ai.config import Config, Model, nearest_effort
 from f9_ai.log import logger
 from f9_ai.swarm.allocations import hosts_for, taken_out, why_out
@@ -60,6 +70,10 @@ ENDPOINT_FILE = "endpoint.json"  # the port and key of your endpoint, in your pr
 TRIES = 20  # ports tried from the configured one, when another user's runner on the machine has it
 READ_SECONDS = 1800.0  # a long answer of a slow model
 PATIENCE = 900.0  # seconds a request waits for its turn at a local model, in its user's fair share
+# How long a client of the endpoint waits for an answer to begin, in ms: longer than a turn's wait and a model's
+# load together, which the endpoint bounds itself. A client that gives up sooner asks again while its first
+# request still waits, and each holds a slot of the model.
+ANSWER_WAIT_MS = 3_600_000
 ANTHROPIC = ("/v1/messages", "/v1/messages/count_tokens")
 OPENAI = ("/v1/chat/completions", "/v1/completions")
 COUNT = "/v1/messages/count_tokens"  # an estimate, which no model makes
@@ -131,6 +145,7 @@ def endpoint_env(found: dict[str, Any]) -> dict[str, str]:
     return {
         "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{found['port']}", "ANTHROPIC_AUTH_TOKEN": str(found["key"]),
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",  # nothing else goes to Anthropic
+        "API_TIMEOUT_MS": str(ANSWER_WAIT_MS),  # a model may take minutes to load
     }  # fmt: skip
 
 
@@ -399,10 +414,17 @@ class Places:
 
     @contextmanager
     def place(
-        self, model: LocalModel, found: dict[str, Any], key: str, tools: bool, host: str = ""
+        self,
+        model: LocalModel,
+        found: dict[str, Any],
+        key: str,
+        tools: bool,
+        host: str = "",
+        gone: Callable[[], bool] | None = None,
     ) -> Iterator[Server]:
         """Yield the server of conversation `key` with `model` that answers its request, which offers `tools` or none:
-        on a pc not out of the model by `found`, or on pc `host` alone if asked. After an answer that calls tools, as
+        on a pc not out of the model by `found`, or on pc `host` alone if asked, waiting while it loads unless `gone`
+        says the client hung up, when Aborted comes instead. After an answer that calls tools, as
         `served` keeps it, the conversation holds its place until it has been quiet for QUIET_SECONDS, while its
         client runs them; after any other, such as a subagent's last, it frees it at once. A request that brings
         no answer, such as one that failed or one that counts tokens, leaves it as it was.
@@ -410,7 +432,7 @@ class Places:
         hosts = self.hosts(model, found, host)
         conversation = self.conversation(model, key)
         try:
-            yield self.server(model, hosts, conversation, tools)
+            yield self.server(model, hosts, conversation, tools, gone)
         finally:
             with self.lock:
                 conversation.asking -= 1
@@ -441,18 +463,26 @@ class Places:
             found.asking += 1
             return found
 
-    def server(self, model: LocalModel, hosts: list[Host], conversation: Conversation, tools: bool) -> Server:
+    def server(
+        self,
+        model: LocalModel,
+        hosts: list[Host],
+        conversation: Conversation,
+        tools: bool,
+        gone: Callable[[], bool] | None = None,
+    ) -> Server:
         """Return the server `conversation` goes on with `model`, on a pc of `hosts`, for a request with `tools` or
         without: its own while it holds its place and the server answers there, or one with a free slot on another
         pc when others crowd it; else one chosen as a run chooses, its pc of before first, whose server may still
         cache its transcript. A request without tools holds no place, and starts no server while one answers or
         loads for you: a session's first request and the one for its title, at once, start one server between them.
+        Aborted when `gone` says the client hung up while a server loads.
         """
         with conversation.lock:  # no other thread touches it meanwhile: it is asking, the sweep leaves it alone
             server = conversation.server
             if conversation.held and server is not None and server.host.name in {known.name for known in hosts}:
                 try:
-                    server.ensure()
+                    server.ensure(abort=gone)
                     return self.move(model, hosts, conversation, server)
                 except HostUnavailable as e:
                     logger.info(f"The endpoint's {model.name} on {server.host.name} is gone, another is chosen: {e}")
@@ -461,7 +491,7 @@ class Places:
                 conversation.held = False
             conversation.server = None
             try:
-                conversation.server = choose_server(hosts, model, conversation.run, self.store, join=not tools)
+                conversation.server = choose_server(hosts, model, conversation.run, self.store, gone, join=not tools)
             except Exception:
                 self.store.remove(conversation.run)  # placed on a pc whose server then failed
                 raise
@@ -583,9 +613,10 @@ class Endpoint(ThreadingHTTPServer):
         self.places = Places(config)
         self.leases = leases
 
-    def take(self, model: str) -> str | None:
+    def take(self, model: str, gone: Callable[[], bool]) -> str | None:
         """Return a lease of a slot of local `model` from the daemon's pool, waiting for your turn in your fair share;
-        None without leases. HostUnavailable when your turn does not come in PATIENCE seconds.
+        None without leases. HostUnavailable when your turn does not come in PATIENCE seconds, Aborted when `gone`
+        says the client hung up meanwhile.
         """
         if self.leases is None:
             return None
@@ -600,6 +631,8 @@ class Endpoint(ThreadingHTTPServer):
                 return str(answer["lease"])
             if time.monotonic() >= deadline:
                 raise HostUnavailable(f"your turn at {model} did not come in {PATIENCE / 60:.0f} minutes: it is busy")
+            if gone():
+                raise Aborted(f"Stopped waiting for a turn at {model}: the client hung up.")
             time.sleep(float(answer.get("wait") or 3.0))
 
     def out(self) -> dict[str, Any]:
@@ -779,6 +812,8 @@ class EndpointHandler(BaseHTTPRequestHandler):
                 self.local(model, path, request)
             else:
                 self.pooled(model, path, request)
+        except Aborted as e:  # no one to answer: its lease went back
+            logger.info(f"The endpoint's request to {model.name} stopped: {e}")
         except (HostUnavailable, GatewayError) as e:  # such as no CERN key of yours
             self.error(503, f"{model.name} cannot answer now: {e}")
         except ValueError as e:
@@ -791,6 +826,16 @@ class EndpointHandler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
 
+    def gone(self) -> bool:
+        """Return whether the client hung up, such as one that stopped waiting for a model to load: it sent its whole
+        request, so its connection has nothing more to read until it closes.
+        """
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def client(self) -> str:
         """Return the name of the client that asks, by its User-Agent: Claude Code, VS Code or f9-ai run."""
         return client_name(self.headers.get("User-Agent") or "")
@@ -802,12 +847,12 @@ class EndpointHandler(BaseHTTPRequestHandler):
         found, host = self.server.out(), self.headers.get(HOST_HEADER) or ""
         places = self.server.places
         places.hosts(model, found, host)  # a pc out of the model now, before a turn is waited for
-        lease = None if path == COUNT else self.server.take(model.name)
+        lease = None if path == COUNT else self.server.take(model.name, self.gone)
         started, meter, status = time.monotonic(), Metered(), 0
         key, tools = conversation_key(model, request), bool(request.get("tools"))
         kept = tools and path != COUNT  # a conversation's turn, on the slot that caches its transcript
         try:
-            with places.place(model, found, key, tools, host) as server:
+            with places.place(model, found, key, tools, host, self.gone) as server:
                 slot = places.slot(key, server) if kept else None
                 with answer(self.server.config, model, path, request, server.root, slot) as (status, kind, chunks):
                     if status == 400 and path in ANTHROPIC:  # such as a request longer than the server's slot
