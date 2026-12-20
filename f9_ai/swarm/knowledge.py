@@ -69,6 +69,8 @@ FETCH_SECONDS = 60.0
 REDIRECTS = 5
 MAX_BYTES = 150_000_000  # of a document: a download, a file that a person adds, and a TeX source unpacked
 TEXT_CHARS = 2_000_000  # of a document's text that the index reads
+UNSAFE_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')  # what a file name of a laptop may not hold
+NAME_CHARS = 120  # of a title, as the name of a file downloaded
 KINDS = ("arxiv", "web", "doi", "pdf", "file")  # of the documents the base adds, by their sources
 # The index's summarized of a document whose summary is of an earlier version of it, which came again with another
 # text: 0 for none, 1 for one of now.
@@ -691,6 +693,18 @@ def original_of(files: Iterable[str]) -> str:
         return ""
     others = sorted(name for name in names if name.startswith("document."))
     return next((name for name in ["paper.pdf", *others, "page.html"] if name in names), "")
+
+
+def download_name(meta: dict[str, Any], file: str) -> str:
+    """Return the name to save file `file` of document `meta` under: a file's own name, else its title."""
+    own = Path(str(meta.get("source") or ""))
+    suffix = ".md" if file == "text.md" else Path(file).suffix
+    if meta.get("kind") == "file" and own.stem and (file == "text.md" or own.suffix.lower() == suffix.lower()):
+        name = own.stem
+    else:
+        name = str(meta.get("title") or "")
+    name = " ".join(UNSAFE_NAME.sub(" ", name).split())[:NAME_CHARS].rstrip(" .")
+    return f"{name or meta.get('id') or 'document'}{suffix}"
 
 
 def pdf_text(path: Path) -> str:
@@ -2147,10 +2161,32 @@ class Knowledge:
             if path.is_file() and not path.name.startswith(".") and not _is_image(name):
                 files.append({"path": name, "bytes": path.stat().st_size})
         images = images_of(folder)
+        kept = self._as_it_came(folder, meta)
         return {
             **meta, "summary": summary, "folder": str(folder), "files": files, "images": images,
-            "links": self.links(doc),
+            "links": self.links(doc), "download": kept[1] if kept is not None else "",
         }  # fmt: skip
+
+    def download(self, doc: str) -> tuple[Path, str]:
+        """Return the file of document `doc` as it came, for a person to keep, and the name to save it under."""
+        meta = self._meta(doc) or {}
+        kept = self._as_it_came(self._folder_of(doc), meta)
+        if kept is None:
+            raise KnowledgeError(f"{doc} keeps no file as it came, such as an arXiv paper, kept as its TeX source.")
+        return kept
+
+    def _as_it_came(self, folder: Path, meta: dict[str, Any]) -> tuple[Path, str] | None:
+        """Return the file of the document of `folder` and `meta` as it came, and the name to save it under: its PDF,
+        its other document, such as a DOCX, or its web page, or the text of a note added as text; None for none.
+        """
+        names = set(meta.get("files") or [])
+        others = sorted(name for name in names if name.startswith("document."))
+        file = next((name for name in ["paper.pdf", *others, "page.html"] if name in names), "")
+        if not file and meta.get("kind") == "file":
+            file = "text.md"  # a note added as text: its text is it
+        if not file or not (folder / file).is_file():
+            return None
+        return folder / file, download_name(meta, file)
 
     def raw(self, doc: str, path: str) -> tuple[bytes, str]:
         """Return image `path` of document `doc`, a figure or a page, and its media type: for a browser."""

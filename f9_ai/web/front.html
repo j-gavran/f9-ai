@@ -3474,6 +3474,19 @@ function kbShowHits() {
   kbSide(`<div data-kb-hits><h3>${hits.length} found for “${esc(query)}”${where}</h3>${items || '<div class="meta">Nothing matches.</div>'}</div>`);
 }
 
+// The button that saves document `id` as it came to your computer, from the daemon; an arXiv paper, kept as its TeX
+// source, as arXiv's PDF; none for a document that keeps no file, such as a journal's record.
+function kbDownload(id, doc) {
+  if (doc.download) {
+    const url = `/api/knowledge/documents/${encodeURIComponent(id)}/download?${new URLSearchParams({token})}`;
+    return `<a class="kb-button" href="${esc(url)}" download="${esc(doc.download)}" title="${esc(doc.download)}, as it came, to your computer">Download</a>`;
+  }
+  if (/^https?:\/\/arxiv\.org\/abs\//.test(doc.url || "")) {
+    return `<a class="kb-button" href="${esc(doc.url.replace("/abs/", "/pdf/"))}" target="_blank" rel="noopener noreferrer" title="Its PDF, from arXiv">Download</a>`;
+  }
+  return "";
+}
+
 async function kbOpen(id, push) {
   KB.selected = id;
   if (push) history.replaceState(null, "", kbHashOf(KB.scope.trail, id));
@@ -3497,7 +3510,7 @@ async function kbOpen(id, push) {
     const near = KB.scope.kind === "near" && KB.scope.id === id ? ""
       : `<a class="kb-button" href="${kbHashOf([...KB.scope.trail, `near:${id}`])}" title="It and the documents it connects to">Its neighbourhood</a>`;
     const removable = doc.user === front.user || front.master;  // whoever added it, or a master: as the daemon checks
-    const actions = `<div class="kb-actions">${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button>
+    const actions = `<div class="kb-actions">${kbDownload(id, doc)}${near}<button type="button" class="kb-button" data-kb-copy="${esc(id)}" title="To cite it, in a post or a task">Copy its id</button>
       <button type="button" class="kb-button" id="kb-edit-open" title="Correct its title, authors or date, such as a title its source gave wrong">Edit</button>
       ${removable ? '<button type="button" class="kb-button" id="kb-remove-open" title="Move it to the trash of the knowledge base, with why">Remove</button>' : ""}</div>
       ${removable ? `<form class="kb-edit" id="kb-remove" hidden>

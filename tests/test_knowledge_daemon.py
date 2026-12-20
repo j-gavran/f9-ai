@@ -110,6 +110,21 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert (image.status_code, image.headers["content-type"], image.content) == (200, "image/png", b"\x89PNG fit")
     bad = httpx.get(f"{url}/api/knowledge/documents/{found['id']}/raw", params={"token": token, "file": "text.md"})
     assert bad.status_code == 400
+    kept = httpx.get(f"{url}/api/knowledge/documents/{page['id']}/download", params={"token": token})
+    assert (
+        kept.status_code == 200
+        and kept.content == (daemon.knowledge.documents_dir / page["id"] / "page.html").read_bytes()
+    )
+    assert kept.headers["content-disposition"].startswith('attachment; filename="TTree Draw is slow - ROOT Forum.html"')
+    assert kept.headers["x-content-type-options"] == "nosniff"  # a page to save, never to run as the site
+    daemon.knowledge.edit(page["id"], {"title": "Gr\u00f6\u00dfe der B\u00e4ume"}, "Its own words.", ME)
+    named = httpx.get(f"{url}/api/knowledge/documents/{page['id']}/download", params={"token": token})
+    assert named.headers["content-disposition"] == (  # a name in ASCII for any browser, and the whole one in UTF-8
+        "attachment; filename=\"Gr__e der B_ume.html\"; filename*=UTF-8''Gr%C3%B6%C3%9Fe%20der%20B%C3%A4ume.html"
+    )
+    tex = httpx.get(f"{url}/api/knowledge/documents/{found['id']}/download", params={"token": token})
+    assert tex.status_code == 400 and "keeps no file as it came" in tex.json()["error"]
+    assert httpx.get(f"{url}/api/knowledge/documents/{page['id']}/download", params={"token": "no"}).status_code == 403
     status, papers = call(url, token, "GET", "/api/knowledge/arxiv", q="ti:charm")
     assert status == 200 and [paper["in_base"] for paper in papers] == [True, False]
     status, error = call(url, token, "GET", "/api/knowledge/documents/arxiv-9999.99999")

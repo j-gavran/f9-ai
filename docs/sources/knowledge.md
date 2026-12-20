@@ -367,11 +367,16 @@ In a graph of documents:
 - **Titles** come where they fit, but on the graph of every document: zoomed out, of the biggest topics and of the
   documents cited most; closer, of more.
 - **A click opens a document beside the graph**, in a panel the graph makes room for: its summary, abstract,
-  connections, figures, pages and files, a file's text, **Its neighbourhood**, **Copy its id** to cite it, **Edit**
-  to correct its title, authors or date, **Remove**, for whoever added it and the masters, with why, and
+  connections, figures, pages and files, a file's text, **Download**, **Its neighbourhood**, **Copy its id** to
+  cite it, **Edit** to correct its title, authors or date, **Remove**, for whoever added it and the masters, with
+  why, and
   **Find in it**, the passages of its text that answer words or a question, a click on one reading its text from
   there. A double-click goes to the document's neighbourhood. Drag the graph to move it and a document to move it
   alone, and wheel to zoom.
+- **Download** saves a document to your computer as it came: its PDF, its other document, such as a DOCX, or the
+  web page as it was fetched, named after its title, or a file of yours under its own name, a note added as text
+  as its text. An arXiv paper, which the base keeps as its TeX source, opens as arXiv's PDF. A document that keeps
+  no file, such as a journal's record behind a paywall, has no button: its link goes to its source.
 
 Math shows as math: LaTeX between `$` signs, or `\(` and `\)`, as arXiv writes titles and abstracts and as the
 agents write summaries, is typeset with KaTeX, which the daemon serves itself, so the page asks no other site. A

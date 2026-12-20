@@ -866,6 +866,23 @@ def test_a_search_for_many_documents_finds_them_however_many_passages_the_first_
     assert len(kb.search("", k=5000, vector=vector(1.0, 0.0, 0.0))) == 6  # by meaning, within the index's limit
 
 
+def test_a_document_downloads_as_it_came_under_a_name_a_laptop_keeps(kb):
+    pdf = kb.add("2402.00003", "researcher-1")["id"]  # an arXiv paper without a TeX source: its PDF
+    path, name = kb.download(pdf)
+    assert path == kb.documents_dir / pdf / "paper.pdf" and name.endswith(".pdf") and kb.get(pdf)["download"] == name
+    kb.edit(pdf, {"title": 'Charm: a/b "test"?'}, "A title with a slash.", "researcher-1")
+    assert kb.download(pdf)[1] == "Charm a b test.pdf"  # what no file name holds, left out
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]  # kept as its TeX source: arXiv has its PDF
+    assert kb.get(paper)["download"] == ""
+    with pytest.raises(KnowledgeError, match="keeps no file as it came"):
+        kb.download(paper)
+    note = kb.add("", "jang", title="Fit notes", content=typed("# Fit\n\nOne fit."), filename="fit-notes.md")["id"]
+    assert kb.download(note) == (kb.documents_dir / note / "text.md", "fit-notes.md")  # its text, under its name
+    html = __import__("base64").b64encode(b"<html><title>Slides</title><p>The talk.</p></html>").decode()
+    slides = kb.add("", "jang", content=html, filename="talk.html")["id"]
+    assert kb.download(slides)[1] == "talk.html"
+
+
 def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
     query = f"{API}?search_query=ti%3Acharm&start=0&max_results=5&sortBy=relevance"
     web.pages[query] = feed(("2401.00001v2", "Charm at the LHC", "x"), ("2501.00009v1", "More charm", "y"))
