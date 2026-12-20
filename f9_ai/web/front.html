@@ -1692,7 +1692,7 @@ async function viewCompute() {
     }
     return `<details class="task" data-host="${esc(host.name)}"${openHosts.has(host.name) ? " open" : ""}>
       <summary><span class="tid">${esc(host.name)}</span><span class="pill small ${host.error ? "bad" : host.usable && !held.length ? "ok" : "warn"}">${state}</span>
-        ${bar}<span class="what">${what}</span><span class="side">${memory}</span></summary>
+        ${bar}<span class="what clip-name">${what}</span><span class="side">${memory}</span></summary>
       <div class="task-body">${hostDetails(host)}</div></details>`;
   }).join("");
   return `<div class="card goal"><div class="label">Compute</div><h2>The GPU pcs</h2>
@@ -3747,8 +3747,15 @@ function scrollNames(root) {
       inner.remove();
       box.classList.remove("scrolling");
     }
-    const over = svg ? box.getComputedTextLength() - Number(box.dataset.room) : box.scrollWidth - box.clientWidth;
-    if (over <= 1) continue;
+    let over = 0;
+    if (svg) {
+      over = box.getComputedTextLength() - Number(box.dataset.room);
+    } else {  // to a fraction of a pixel: scrollWidth rounds, and a name a pixel too long would end in an ellipsis
+      const range = document.createRange();
+      range.selectNodeContents(box);
+      over = range.getBoundingClientRect().width - box.getBoundingClientRect().width;
+    }
+    if (over <= 0.01) continue;
     let inner = box;
     if (svg) {
       box.setAttribute("text-anchor", "start");
@@ -3761,7 +3768,7 @@ function scrollNames(root) {
     }
     inner.classList.add("scroll-inner");
     const time = Math.max(over / NAME_SPEED / 0.7, NAME_TRIP);  // one way: it moves for 70% of it, and pauses at each end
-    inner.style.setProperty("--shift", `${-over.toFixed(1)}px`);
+    inner.style.setProperty("--shift", `${-Math.ceil(over)}px`);
     inner.style.animationDuration = `${time.toFixed(2)}s`;
     inner.style.animationDelay = `${(-(performance.now() / 1000) % (2 * time)).toFixed(2)}s`;
   }

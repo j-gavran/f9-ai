@@ -810,6 +810,8 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         runner_module, "rerank", lambda config, query, texts, out=None: [float(len(text)) for text in texts]
     )
     monkeypatch.setattr(runner_module, "readiness", lambda config: {RERANK: None})  # it reaches the GPU pcs, reranks
+    looked = []  # it looks for the servers of searches at its first poll, which says which pcs are out
+    monkeypatch.setattr(runner_module, "find_servers", lambda config, out: looked.append(out))
     token = sign_in(daemon)
     running = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), token)
     thread = threading.Thread(target=running.run, daemon=True)
@@ -825,6 +827,7 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         assert vectors == [fake_meaning("the loss is NaN"), fake_meaning("the loader")]
         assert len(taken) == 1  # sent back at once, not with the runner's next poll
         assert daemon.pool.rerank("the loss", ["a", "bbb"]) == [1.0, 3.0] and len(taken) == 2  # its scores, at once
+        assert looked == [{}]  # once, for all the polls that brought these
         board = daemon.board.scope("x")
         post = board.post("worker-1", "finding", "The loss is NaN")
         task = board.add_task("Fix the loader", "", "worker-1")

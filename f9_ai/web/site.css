@@ -443,7 +443,7 @@ svg.chart .tl-cross { stroke: var(--muted); stroke-width: 1; pointer-events: non
 .kb-image { display: block; max-width: 100%; height: auto; margin: 6px 0; border: 1px solid var(--line, #d0d7de); }
 /* A name longer than its room, such as a model's: cut, until scrollNames makes it scroll to its end and back. */
 .clip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.clip-name.scrolling { text-overflow: clip; }
+.clip-name.scrolling, details.task .what.scrolling { text-overflow: clip; }  /* the pc's servers on Compute too */
 .scroll-inner { animation: name-scroll 4s ease-in-out infinite alternate; }
 span.scroll-inner { display: inline-block; }
 .scroll-inner:hover { animation-play-state: paused; }
