@@ -2,7 +2,7 @@
 
 F9 AI runs locally served LLMs as tool-using agents, gives the group's
 models, knowledge base and code base to everyone's own tools, and runs swarms of agents that work toward one goal
-under a Claude Admin: the design of a swarm is in `docs/swarm/design.md`, the cost plan in
+under an Admin, a Claude Code session: the design of a swarm is in `docs/swarm/design.md`, the cost plan in
 `docs/swarm/cost-plan.md`. `f9-ai` picks a GPU pc for a model from `config.yaml`, starts its server there on
 demand, reaches it through an ssh tunnel, runs the tools the model calls on the local machine and returns
 the model's final report. A Claude model runs instead as a headless Claude Code session. A server stops by

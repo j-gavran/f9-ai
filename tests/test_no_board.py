@@ -46,8 +46,9 @@ from f9_ai.swarm import resources as resources_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.board import Board, BoardError, client_name
 from f9_ai.swarm.client import HubError
-from f9_ai.swarm.endpoint import Endpoint, endpoint_of, open_endpoint
+from f9_ai.swarm.endpoint import ADMIN_HEADER, Endpoint, endpoint_of, open_endpoint
 from f9_ai.swarm.hub import NotFound
+from f9_ai.swarm.link import DaemonLink
 from f9_ai.swarm.mcp import PROTOCOL, BoardServer, Session, spoken
 from f9_ai.swarm.pool import LOCAL, ROUTE_WAIT, Pool
 from f9_ai.swarm.powers import Forbidden
@@ -62,6 +63,7 @@ from f9_ai.swarm.resources import (
     ResourceTools,
     user_client,
 )  # fmt: skip
+from f9_ai.swarm.runner import Runner
 from f9_ai.swarm.subagents import KEEP_SECONDS, LIMITS_VARIABLE, Subagents
 from f9_ai.swarm.tools import ARXIV_GUIDE, CODE_GUIDE, KNOWLEDGE_GUIDE, arxiv_query
 from f9_ai.swarm.translate import called_tools
@@ -949,6 +951,12 @@ def test_the_daemon_relays_an_answer_and_puts_what_it_used_on_the_pledge(pool):
         {"forum": "~carol", "tool": "read_file", "calls": 2, "via": "session", "client": "VS Code"},
         {"forum": "~carol", "tool": "get_issue", "calls": 1, "via": "session", "client": "VS Code"},
     ]  # fmt: skip  # the tools whose results the answered request brought back, once
+    rows = pool.board._all("SELECT id FROM usage")
+    lease = found.route(carol.token, "glm")["lease"]
+    data = {"lease": lease, "path": "/v1/messages", "body": body, "client": "Claude Code", "metered": True}
+    relays.close(relays.open(carol.token, data), {"input_tokens": 50, "output_tokens": 5})
+    assert f"~carol/{lease}" not in found.processes and pool.board._all("SELECT id FROM usage") == rows
+    # an Admin's session on carol's endpoint: it records what it used itself, and the books take it once
 
 
 def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
@@ -1151,9 +1159,9 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
 
         @contextmanager
         def relay(
-            self, lease: str, model: str, path: str, request: dict[str, Any], client: str
+            self, lease: str, model: str, path: str, request: dict[str, Any], client: str, metered: bool = False
         ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
-            asked.append(f"relay {lease} {model} {path} for {client}")
+            asked.append(f"relay {lease} {model} {path} for {client}{', metered' if metered else ''}")
             yield 200, "text/event-stream", iter([b"event: message_start\n\n", b"event: message_stop\n\n"])
 
         def used(self, model: str, client: str, usage: dict[str, int], seconds: float, tools: dict[str, int]) -> None:
@@ -1190,6 +1198,16 @@ def test_the_endpoint_waits_for_its_lease_and_gives_it_back(config, upstream, mo
             "route glm",
             "relay r1 glm /v1/messages for Claude Code",
         ]  # its turn came
+        admin = {**key, ADMIN_HEADER: "a-subforum"}  # an Admin's session, which records what it used itself
+        asked.clear()
+        told.clear()
+        httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": RESULTS}, headers=admin)
+        httpx.post(f"{url}/v1/messages", json={"model": "glm", "max_tokens": 5, "messages": RESULTS}, headers=admin)
+        httpx.post(f"{url}/v1/messages", json={"model": "glm", "messages": []}, headers=admin)
+        assert asked[-1] == "relay r1 glm /v1/messages for Claude Code, metered"  # nor the daemon, of a pledge's
+        httpx.post(f"{url}/v1/messages", json={"model": "m", "messages": RESULTS}, headers=key)
+        wait_for(lambda: told)
+        assert [found[0] for found in told] == ["m"]  # the last alone, which was no Admin's
     finally:
         endpoint.shutdown()
 
@@ -1942,6 +1960,19 @@ def test_a_session_without_a_cern_key_is_answered_on_a_pledge(swarm, runner, ups
     assert not any(process.lease for process in daemon.pool.processes.values())  # the lease is over
     again = httpx.post(f"{url}/runner/relay", json=request, headers=theirs)
     assert again.status_code == 400 and "ask for a route again" in again.text
+    hers = Runner(config, DaemonLink(config.daemon, [], config.state_dir, base=url), "")  # carol's runner
+    hers.runner = carol.token
+    # An Admin's session on carol's endpoint, which records what it used itself, then her VS Code, which does not.
+    for client, metered in (("Claude Code", True), ("VS Code", False)):
+        lease = httpx.post(f"{url}/runner/route", json={"model": "glm"}, headers=theirs).json()["lease"]
+        with hers.relay(lease, "glm", "/v1/messages", body, client, metered) as (status, _kind, chunks):
+            assert status == 200 and b"event: message_stop" in b"".join(chunks)
+
+    def clients() -> list[str]:
+        return [row["client"] for row in daemon.board._all("SELECT client FROM usage")]
+
+    wait_for(lambda: "VS Code" in clients())
+    assert "Claude Code" not in clients()  # the books take the Admin's once, from its session
 
 
 def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp_path, monkeypatch):

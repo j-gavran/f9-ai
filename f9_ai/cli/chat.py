@@ -26,11 +26,13 @@ from f9_ai.swarm.copies import give_back
 from f9_ai.swarm.endpoint import (
     AGENT,
     ANSWER_WAIT_MS,
+    NO_ENDPOINT,
+    REPLY_TOKENS,
     chat_models,
     default_model,
     efforts_of,
-    endpoint_env,
     endpoint_of,
+    on_endpoint,
     window,
 )
 from f9_ai.swarm.resources import fetch_patch, start_subagent, user_client
@@ -53,15 +55,12 @@ NO_CLAUDE = (
     "agents on Claude do come from the pledges, as a board's do: hire them with hire_agent."
 )
 POLL_SECONDS = 5.0  # how often a run on a pledge looks at its agent
-# Claude Code's tools that no model of the endpoint runs: Anthropic's own search, on its servers.
-NO_ENDPOINT = ("WebSearch",)
-# And those of its own background work, cron, worktrees and teams, some 10,000 tokens in every request: on a local
-# model, whose request holds few, the chat leaves them out.
+# Claude Code's tools of its own background work, cron, worktrees and teams, some 10,000 tokens in every request: on
+# a local model, whose request holds few, the chat leaves them out, as it does those of NO_ENDPOINT on any.
 NOT_LOCAL = (
     "Monitor", "SendMessage", "Workflow", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "EnterWorktree",
     "ExitWorktree", "ReportFindings", "ListAgents", "TaskStop", "NotebookEdit",
 )  # fmt: skip
-REPLY_TOKENS = 16_384  # the most a reply of a local model takes: Claude Code keeps that much of the window free
 VSCODE = "F9 AI"  # the provider of F9 AI's models in VS Code's chatLanguageModels.json
 ANY_KEY = "f9"  # the key VS Code asks for: any word, as the endpoint knows you by your user on this machine
 VSCODE_FILE = "chatLanguageModels.json"
@@ -276,29 +275,10 @@ def chat_command(
             )
         if small not in chat_models(config):
             raise ValueError(f"{small.name} is not a local or CERN model: the quick tasks run on the endpoint too.")
-        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS"):  # your own Claude's, which would win
-            env.pop(name, None)
-        env.update(endpoint_env(endpoint))
-        env.update({
-            "ANTHROPIC_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": model.name,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": small.name,
-            "CLAUDE_CODE_SUBAGENT_MODEL": model.name,
-            "ENABLE_TOOL_SEARCH": "false",  # every tool at once: only Anthropic's API loads a tool later
-            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",  # nor the fields of its betas, which the models lack
-            # The claude.ai connectors need your claude.ai login, which the endpoint's key stands in for here: off,
-            # without Claude Code's warning that they are.
-            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
-        })  # fmt: skip
-        tokens = tokens or window(model)
-        if tokens is not None:  # Claude Code knows no window of F9 AI's names: it compacts in time with it
-            env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = str(tokens)
+        on_endpoint(env, endpoint, model, small, tokens or window(model))
         leave = list(NO_ENDPOINT)
-        if isinstance(model, LocalModel):  # a request holds few tokens: Claude Code keeps less free, needs fewer
+        if isinstance(model, LocalModel):
             leave += NOT_LOCAL
-            if tokens is not None:
-                env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(min(REPLY_TOKENS, tokens // 4))
         argv[1:1] = ["--disallowedTools", *leave]  # before an option, which ends its list
         argv += ["--settings", picker(chat_models(config) if listed is None else listed)]
     return [*argv, *[arg for arg in extra if arg != "--"]], env

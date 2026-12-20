@@ -35,6 +35,7 @@ class Relay:
     runner: str  # the token of the pledger's runner
     pledger: str  # its user, whose pledge pays
     client: str = ""  # what asked, such as VS Code or Claude Code
+    metered: bool = False  # the asker records what it uses itself, such as an Admin's session
     tools: dict[str, int] = field(default_factory=dict)  # the tool calls whose results the request brought back
     batches: "queue.Queue[dict[str, Any]]" = field(default_factory=queue.Queue)
     started: float = field(default_factory=time.time)
@@ -66,7 +67,7 @@ class Relays:
             raise BoardError(f"No lease {lease} of yours runs: ask for a route again.")
         relay = Relay(
             secrets.token_hex(8), asker.user, lease, process.model, pledger.token, pledger.user,
-            client=str(data.get("client") or "")[:CLIENT_CHARS],
+            client=str(data.get("client") or "")[:CLIENT_CHARS], metered=bool(data.get("metered")),
             tools=tool_counts(called_tools(dict(data.get("body") or {}))),
         )  # fmt: skip
         with self._lock:
@@ -96,7 +97,7 @@ class Relays:
         with self._lock:
             self.items.pop(relay.id, None)
         self.pool.end_lease(relay.user, relay.lease)
-        if not usage:
+        if not usage or relay.metered:
             return
         board = self.board.scope(f"{YOURS}{relay.user}")
         board.record_usage(

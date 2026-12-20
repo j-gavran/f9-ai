@@ -26,7 +26,7 @@ from f9_ai.agents.runs import RunStore
 from f9_ai.agents.transcript import RUN_ID, run_events
 from f9_ai.compute.embed import embed, embedding_model
 from f9_ai.compute.hosts import Host, HostState, HostUnavailable, LocalModel, host_report, model_power
-from f9_ai.config import CREW_KEYS, Config, parse_crew
+from f9_ai.config import CREW_KEYS, Config, can_be_admin, parse_crew
 from f9_ai.log import logger
 from f9_ai.swarm.admin import Desk
 from f9_ai.swarm.board import (
@@ -91,8 +91,8 @@ def crew_options(config: Config, supply: dict[str, dict[str, Any]] | None) -> di
 
 
 def check_crew(data: dict[str, Any], config: Config) -> tuple[dict[str, Any], CrewFile]:
-    """Return the crew settings `data`, checked, and the crew they make: the Admin's model, a Claude one, as the Admin
-    is a Claude Code session, and the models of the pool it starts agents on.
+    """Return the crew settings `data`, checked, and the crew they make: the Admin's model, Claude, local or CERN, and
+    the models of the pool it starts agents on.
     """
     if not isinstance(data, dict):
         raise BoardError("A crew is an object with the Admin's model and the models of its pool.")
@@ -101,9 +101,10 @@ def check_crew(data: dict[str, Any], config: Config) -> tuple[dict[str, Any], Cr
         raise BoardError(f"A crew has admin and models, not {', '.join(unknown)}.")
     admin = data.get("admin") or None
     if not isinstance(admin, dict) or not admin.get("model"):
-        raise BoardError("Pick the Admin's model: every crew has an Admin, a Claude Code session.")
-    if not isinstance(config.models.get(str(admin["model"])), ClaudeModel):
-        raise BoardError(f"The Admin is a Claude Code session: give it a Claude model, not {admin['model']}.")
+        raise BoardError("Pick the Admin's model: every crew has an Admin.")
+    found = config.models.get(str(admin["model"]))
+    if found is None or not can_be_admin(found):
+        raise BoardError(f"The Admin runs on a Claude, local chat or CERN model, not {admin['model']}.")
     settings = {
         "admin": {"model": str(admin["model"]), "effort": str(admin.get("effort") or "") or None},
         "models": data.get("models") or [],

@@ -41,7 +41,7 @@ tasks, judges each result and merges what it accepts. Its website shows what run
 <div><strong>1</strong><span>shared install for the group, always on</span></div>
 <div><strong>8</strong><span>GPU pcs of the group</span></div>
 <div><strong>$0</strong><span>per local token</span></div>
-<div><strong>1</strong><span>Claude Admin per goal</span></div>
+<div><strong>1</strong><span>Admin per goal</span></div>
 
 </div>
 

@@ -127,6 +127,7 @@ class SessionOptions:
     # The dollars it may pay on top of its login's subscription: of extra usage once the subscription is spent, or on a
     # key of Anthropic's API, where every token is paid; it stops itself there. None for no cap: its user's own.
     extra_usd: float | None = None
+    leave: list[str] = field(default_factory=list)  # Claude Code's tools of its mode it goes without, such as WebSearch
 
 
 def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
@@ -150,7 +151,10 @@ def session_command(
     the folders its options give it to write in; for a task of another user's subforum, anywhere its sandbox shows.
     """
     options = options or SessionOptions()
-    names = list(CLAUDE_TOOLS[mode])
+    names = []
+    for name in CLAUDE_TOOLS[mode]:
+        if name not in options.leave:
+            names.append(name)
     if not config.web_domains and "WebFetch" in names:
         names.remove("WebFetch")
     # Edits by their folder: one elsewhere would need a prompt, which is refused. An Edit rule covers Write too.

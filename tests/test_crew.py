@@ -748,7 +748,7 @@ def test_its_owner_sets_the_crew_and_the_admin_starts_agents_within_it(config_fi
     for data, why in (
         ({"models": ["local"]}, "Pick the Admin's model"),
         ({"admin": {"model": ""}, "models": ["local"]}, "Pick the Admin's model"),
-        ({"admin": {"model": "m"}, "models": ["local"]}, "give it a Claude model, not m"),
+        ({"admin": {"model": "nope"}, "models": ["local"]}, "local chat or CERN model, not nope"),
         ({"admin": {"model": "claude", "effort": "huge"}, "models": ["local"]}, "'huge' does not suit claude"),
         ({"admin": {"model": "claude"}, "models": []}, "at least one model"),
         ({"admin": {"model": "claude"}, "models": ["nope"]}, "nope, which is not in models"),

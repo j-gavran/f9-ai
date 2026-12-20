@@ -323,12 +323,12 @@ class Runner:
 
     @contextmanager
     def relay(
-        self, lease: str, model: str, path: str, request: dict[str, Any], client: str
+        self, lease: str, model: str, path: str, request: dict[str, Any], client: str, metered: bool = False
     ) -> Iterator[tuple[int, str, Iterator[bytes]]]:
         """Yield the answer that a pledger's runner makes on `lease` for your request of `client`, as the daemon
-        relays it.
+        relays it: it records what the request used, unless the asker is `metered` and records it itself.
         """
-        data = {"lease": lease, "model": model, "path": path, "body": request, "client": client}
+        data = {"lease": lease, "model": model, "path": path, "body": request, "client": client, "metered": metered}
         with self.link.stream("/runner/relay", self.runner, data) as found:
             yield found.status_code, found.headers.get("Content-Type", "application/json"), found.iter_bytes()
 

@@ -1361,7 +1361,7 @@ def test_a_subforum_has_no_crew_until_its_owner_picks_one_on_its_website(swarm, 
     with pytest.raises(HubError, match="Only the owner of the subforum sets its crew"):
         admin.post("/api/crew/settings", CREW)  # the Admin starts agents on the crew's models, and never sets them
     for wrong, why in (
-        ({"admin": None}, "Pick the Admin's model"), ({"admin": {"model": "m"}}, "give it a Claude model, not m"),
+        ({"admin": None}, "Pick the Admin's model"), ({"admin": {"model": "nope"}}, "local chat or CERN model, not nope"),
         ({"models": []}, "Pick at least one model"), ({"models": ["gpt"]}, "names gpt, which is not in models"),
         ({"mode": "explicit", "agents": [{"role": "worker", "model": "m"}]}, "has admin and models, not agents, mode"),
     ):  # fmt: skip  # the last, a crew of the roles that are gone

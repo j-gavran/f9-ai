@@ -50,6 +50,9 @@ def test_the_session_is_confined_to_the_tools_of_its_mode():
     assert {"Bash(git show *)", "Bash(git diff *)", "Bash(git status)"} <= set(allowed)
     assert not any("push" in name or "branch" in name or "commit" in name for name in allowed)
     assert read[read.index("--model") + 1] == "claude-test"
+    bare = session_command(config, MODEL, "read", "medium", SessionOptions(leave=["WebSearch"]))
+    assert bare[bare.index("--tools") + 1] == "Read,Glob,Grep,WebFetch,Bash"  # such as on a model of F9 AI's own
+    assert "WebSearch" not in bare[bare.index("--allowedTools") + 1].split(",")
     assert read[read.index("--effort") + 1] == "medium"
     assert "--max-budget-usd" not in read  # claude.run_usd 0: no cap of its own
     capped = session_command(ClaudeConfig(run_usd=2.5), MODEL, "read", None)
