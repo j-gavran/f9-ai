@@ -161,7 +161,7 @@ SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "knowledge_read": (
         "Read a knowledge-base document: without file, its summary, abstract, files and links; with file, such as "
         "text.md or source/main.tex, that file page by page with offset; with find, its passages that answer it, the "
-        "best first.",
+        "best first, or with file too, that file's lines with find's words.",
         {
             "document": {"type": "string", "description": "Its id, such as arxiv-2401.01234"},
             "file": {"type": "string"},
@@ -599,19 +599,22 @@ class SourceTools(CodeTools):
 
     def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
         if find.strip():
-            passages = self.client.get(f"/api/knowledge/documents/{document}/find", q=find)
+            name = file or "text.md"
+            where = f"{file} of {document}" if file else document
+            asked = {"q": find, "file": file} if file else {"q": find}
+            passages = self.client.get(f"/api/knowledge/documents/{document}/find", **asked)
             if not passages:
-                return f"Nothing in {document} matches {find}."
-            lines = [f"The passages of {document} that match, the best first:"]
+                return f"Nothing in {where} matches {find}."
+            lines = [f"The passages of {where} that match, the best first:"]
             for number, found in enumerate(passages, 1):
-                at = f", at offset {found['offset']} of text.md" if found.get("offset") is not None else ""
+                at = f", at offset {found['offset']} of {name}" if found.get("offset") is not None else ""
                 lines.append(f"\n[{number}] {found['section'] or 'start'}{at}:\n{found['text']}")
             path = passages[0].get("path") if self.paths else ""
             lines.append(
                 f"\nRead on from a passage in {path}, where grep finds its words, or with knowledge_read, file "
-                "text.md and its offset."
+                f"{name} and its offset."
                 if path
-                else "\nRead on from a passage with knowledge_read, file text.md and its offset."
+                else f"\nRead on from a passage with knowledge_read, file {name} and its offset."
             )
             return "\n".join(lines)
         if file:

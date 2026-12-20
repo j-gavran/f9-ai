@@ -99,6 +99,7 @@ RENDERERS = 4  # pdftoppm at once, each rendering a part of the pages of one PDF
 CHUNK_CHARS = 1500  # a passage of the index, about 400 tokens
 CHUNKS = 600  # at most, of a document
 HITS = 60  # passages each way, by words and by meaning, before they are put together
+PASSAGES_PER_DOC = 5  # passages each way for each document a search asks for, as some documents have many
 FUSION = 60  # the constant of reciprocal rank fusion
 NEAREST = 4096  # passages the vector index gives at most: the nearest of the whole base, of which a topic keeps its own
 EXACT_DOCS = 30  # a topic of at most this many documents has each of its passages measured against the query
@@ -110,6 +111,7 @@ SEARCH_SORTS = ("relevance", "newest", "added")  # how a search orders the docum
 INDICO_URL = re.compile(r"^https?://indico\.")  # indico.cern.ch, indico.global and the others
 ARXIV_MONTH = re.compile(r"^arxiv-(?:[A-Za-z.-]+_)?(\d{2})(\d{2})")  # of 2403.07053, or hep-ph/0503172 before 2007
 READ_CHARS = 20_000  # of a file, per read
+AROUND_LINES = 2  # lines a find in a file shows on each side of a line that matches
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
 TOP_CITES = 3  # citations of each document that the graph keeps: of the documents of the base cited most
@@ -2161,9 +2163,17 @@ class Knowledge:
         """Return file `path` of document `doc` from character `offset` on, READ_CHARS of it: by default its
         summary, or its text when it has none.
         """
-        folder = self._folder_of(doc)
         if not path:
-            path = "summary.md" if (folder / "summary.md").is_file() else "text.md"
+            path = "summary.md" if (self._folder_of(doc) / "summary.md").is_file() else "text.md"
+        text = self._text_file(doc, path).read_text(errors="replace")
+        piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
+        rest = len(text) - max(0, offset) - len(piece)
+        more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
+        return piece + more
+
+    def _text_file(self, doc: str, path: str) -> Path:
+        """Return text file `path` of document `doc`, raising for one outside its folder, missing, or no text."""
+        folder = self._folder_of(doc)
         target = (folder / path).resolve()
         if not target.is_relative_to(folder.resolve()) or not target.is_file():
             raise KnowledgeError(f"{doc} has no file {path}: knowledge_read without a file lists them.")
@@ -2173,11 +2183,43 @@ class Knowledge:
             raise KnowledgeError(f"{path} is an image: a Claude agent reads it with Read, in the document's folder.")
         if target.name.startswith("document."):
             raise KnowledgeError(f"{path} is the document as it came: read text.md, its text.")
-        text = target.read_text(errors="replace")
-        piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
-        rest = len(text) - max(0, offset) - len(piece)
-        more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
-        return piece + more
+        return target
+
+    def find_in(self, doc: str, path: str, query: str, k: int = FIND) -> list[dict[str, Any]]:
+        """Return the `k` lines of text file `path` of document `doc` with the most of the words of `query`, in any
+        case, the best first, then in the file's order: each with the lines around it, where they start in the file,
+        to read on from there, and its line's number as its section.
+        """
+        target = self._text_file(doc, path)
+        words = set(query.lower().split())
+        if not words:
+            raise KnowledgeError("Say what to find in it: words.")
+        lines = target.read_text(errors="replace").split("\n")
+        starts = []
+        at = 0
+        for line in lines:
+            starts.append(at)
+            at += len(line) + 1
+        matching = []
+        for number, line in enumerate(lines):
+            lower = line.lower()
+            count = 0
+            for word in words:
+                if word in lower:
+                    count += 1
+            if count:
+                matching.append((-count, number))
+        found = []
+        for count, number in sorted(matching)[: max(1, k)]:
+            first = max(0, number - AROUND_LINES)
+            text = "\n".join(lines[first : number + AROUND_LINES + 1])
+            found.append(
+                {
+                    "section": f"line {number + 1}", "snippet": " ".join(lines[number].split())[:320], "text": text,
+                    "offset": starts[first], "score": round(-count / len(words), 4), "path": str(target),
+                }
+            )  # fmt: skip
+        return found
 
     def documents(
         self, sort: str = "added", order: str = "", topic: str = "", page: int = 1, per: int = 0
@@ -2705,6 +2747,7 @@ class Knowledge:
         words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
         near: list[int] = []  # of the whole base, by meaning
+        hits = max(HITS, PASSAGES_PER_DOC * k)  # many passages of one document would leave too few documents
         with self._lock:
             docs = self._of_topic(topic) if topic.strip() else None
             if since or until or kind:
@@ -2712,15 +2755,15 @@ class Knowledge:
             if not query.strip() and vector is None:
                 return self._listed(docs, k, sort)
             if words:
-                lists.append(self._by_words(words, docs, HITS))
+                lists.append(self._by_words(words, docs, hits))
             whole = vector is not None and self._has_vectors() and (docs is None or len(docs) > EXACT_DOCS)
             if vector is not None and not whole:
-                lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, HITS)])
+                lists.append([(chunk, "") for chunk in self._by_meaning(vector, docs, hits)])
         if whole and vector is not None:  # seconds: out of the lock, beside the other searches and the writes
-            near = self._nearest(vector, HITS if docs is None else NEAREST)
+            near = self._nearest(vector, hits if docs is None else NEAREST)
         with self._lock:
             if whole:
-                lists.append([(chunk, "") for chunk in self._of_docs(near, docs, HITS)])
+                lists.append([(chunk, "") for chunk in self._of_docs(near, docs, hits)])
             ids = {chunk for found in lists for chunk, _ in found}
             if not ids:
                 return []

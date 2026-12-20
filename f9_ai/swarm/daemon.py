@@ -1677,6 +1677,9 @@ class Swarm:
                 text = query.get("q", "")
                 if not text.strip():
                     raise KnowledgeError("Say what to find in it: words, or a question.")
+                file = query.get("file", "")
+                if file and file != "text.md":  # its words in that file, such as a TeX source's
+                    return base.find_in(parts[1], file, text, int(query.get("k", FIND)))
                 vectors = self.pool.embed([text], query=True)
                 return base.find(parts[1], text, int(query.get("k", FIND)), vectors[0] if vectors else None)
             if len(parts) == 3 and parts[0] == "documents" and parts[2] == "file":

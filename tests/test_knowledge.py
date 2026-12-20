@@ -830,6 +830,35 @@ def test_a_document_is_read_page_by_page_and_only_inside_its_folder(kb, monkeypa
         kb.read(pdf, "paper.pdf")
 
 
+def test_a_find_in_a_file_gives_its_lines_with_the_words_and_where_to_read_on(kb, monkeypatch):
+    paper = kb.add("2401.00001v2", "researcher-1")["id"]
+    source = kb.documents_dir / paper / "source" / "refs.bib"
+    source.write_text("@article{one,\n  title={Charm},\n}\n@misc{kuchaiev2019nemo,\n  title={NeMo: a toolkit},\n}\n")
+    [found] = kb.find_in(paper, "source/refs.bib", "Kuchaiev2019NeMo")  # in any case
+    assert found["section"] == "line 4" and found["snippet"] == "@misc{kuchaiev2019nemo,"
+    assert found["text"] == "  title={Charm},\n}\n@misc{kuchaiev2019nemo,\n  title={NeMo: a toolkit},\n}"  # and around
+    assert kb.read(paper, "source/refs.bib", found["offset"]).startswith("  title={Charm},")  # read on from there
+    best = kb.find_in(paper, "source/refs.bib", "nemo toolkit")
+    assert [item["section"] for item in best] == ["line 5", "line 4"]  # both words first
+    assert kb.find_in(paper, "source/refs.bib", "bottom") == []
+    with pytest.raises(KnowledgeError, match="has no file"):
+        kb.find_in(paper, "../../INDEX.md", "charm")  # outside its folder
+    pdf = kb.add("2402.00003", "researcher-1")["id"]
+    with pytest.raises(KnowledgeError, match="is a PDF"):
+        kb.find_in(pdf, "paper.pdf", "charm")
+
+
+def test_a_search_for_many_documents_finds_them_however_many_passages_the_first_have(kb, monkeypatch):
+    monkeypatch.setattr(knowledge_module, "HITS", 4)
+    long = "\n\n".join(f"## Part {n}\n\nThe charm quark, again and again, part {n}." for n in range(12))
+    many = kb.add("", "jang", title="Charm, at length", content=typed(long), filename="long.md")["id"]
+    others = [
+        kb.add("", "jang", title=f"Note {n}", content=typed(f"A note on charm, number {n}."), filename=f"n{n}.md")["id"]
+        for n in range(5)
+    ]
+    assert {found["id"] for found in kb.search("charm", k=6)} == {many, *others}  # not the long one's passages alone
+
+
 def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
     query = f"{API}?search_query=ti%3Acharm&start=0&max_results=5&sortBy=relevance"
     web.pages[query] = feed(("2401.00001v2", "Charm at the LHC", "x"), ("2501.00009v1", "More charm", "y"))
