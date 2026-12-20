@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import logging
 import os
 import socket
 import stat
@@ -36,6 +37,7 @@ from f9_ai.cli import main as cli
 from f9_ai.compute import hosts
 from f9_ai.compute.hosts import GpuInfo, HostState, ServerState, SlotState
 from f9_ai.config import load_config
+from f9_ai.log import logger
 from f9_ai.swarm import copies, member, translate
 from f9_ai.swarm import endpoint as endpoint_module
 from f9_ai.swarm import pool as pool_module
@@ -1201,7 +1203,9 @@ def hang_up(port: int, request: dict[str, Any], hung_up: threading.Event) -> Non
         hung_up.wait(10)
 
 
-def test_the_endpoint_stops_waiting_and_gives_its_lease_back_when_its_client_hangs_up(config, monkeypatch):
+def test_the_endpoint_stops_waiting_and_gives_its_lease_back_when_its_client_hangs_up(config, monkeypatch, caplog):
+    monkeypatch.setattr(logger, "propagate", True)  # its log, for caplog
+    caplog.set_level(logging.INFO, logger="f9_ai")
     asked: list[str] = []
     seen: list[bool] = []  # what the endpoint found each time it looked whether the client was still there
     real = endpoint_module.EndpointHandler.gone
@@ -1224,7 +1228,7 @@ def test_the_endpoint_stops_waiting_and_gives_its_lease_back_when_its_client_han
         def out(self) -> dict[str, Any]:
             return {}
 
-    def choose(hosts: list[Any], model: Any, run: Any, store: Any, abort: Any, join: bool = False) -> Any:
+    def choose(pcs: list[Any], model: Any, run: Any, store: Any, abort: Any, join: bool = False) -> Any:
         while not abort():  # the model loads meanwhile, for minutes
             time.sleep(0.01)
         raise hosts.Aborted("Stopped waiting: the run no longer needs it.")
@@ -1255,6 +1259,7 @@ def test_the_endpoint_stops_waiting_and_gives_its_lease_back_when_its_client_han
         client.join()
         wait_for(lambda: "release l1" in asked)  # its lease went back
         assert not list(endpoint.places.store.directory.glob("*.json"))  # and its place
+        assert "The endpoint's request to m stopped: Stopped waiting" in caplog.text  # as a stop, not a failure
     finally:
         endpoint.shutdown()
 
