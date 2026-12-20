@@ -21,30 +21,39 @@ def test_repo_config_loads():
     for host in config.make_hosts():
         served[host.name] = list(host.servers)
     big = [
-        "Qwen3.8-27B",
-        "Qwen3.8-27B-long-context",
-        "Qwen4-35B-A3B",
-        "Qwen4-35B-A3B-long-context",
-        "gemma-4-31b",
-        "gemma-4-26b-a4b",
-        "glm-4.7-flash",
-        "nemotron-3.5-bolt-74b-a9b",
-        "nemotron-3.5-bolt-74b-a9b-long-context",
-        "inkling-2-mini",
-        "inkling-2-mini-long-context",
-        "Muse-Glimmer-1.5-30B",
-        "Muse-Glimmer-1.5-30B-long-context",
-        "Muse-Glimmer-1.5-30B-Q5",
-        "Muse-Glimmer-1.5-30B-Q5-long-context",
+        "Qwen3.8-27B-72k-2-slots",
+        "Qwen3.8-27B-144k",
+        "Qwen4-35B-A3B-96k-2-slots",
+        "Qwen4-35B-A3B-192k",
+        "gemma-4-31b-64k",
+        "gemma-4-26b-a4b-256k",
+        "glm-4.7-flash-99k-2-slots",
+        "nemotron-3.5-bolt-74b-a9b-128k-2-slots",
+        "nemotron-3.5-bolt-74b-a9b-256k",
+        "inkling-2-mini-64k-2-slots",
+        "inkling-2-mini-192k",
+        "Muse-Glimmer-1.5-30B-Q4-256k-2-slots",
+        "Muse-Glimmer-1.5-30B-Q4-1M",
+        "Muse-Glimmer-1.5-30B-Q5-96k-2-slots",
+        "Muse-Glimmer-1.5-30B-Q5-256k",
+        "NemoChonk-Nano-95B-A7B-128k-2-slots",
+        "NemoChonk-Nano-95B-A7B-256k",
+        "NemoChonk-Nano-95B-A7B-512k",
+        "NemoChonk-Nano-95B-A7B-1M",
     ]  # one at a time
-    assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B
+    assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
-    for name in big:  # two options of a model: two agents at once, or one with the longest context
-        if name.endswith("-long-context"):
-            plain, long = config.models[name.removesuffix("-long-context")], config.models[name]
-            assert isinstance(plain, LocalModel) and isinstance(long, LocalModel) and plain.file == long.file
-            parallel = [model.args[model.args.index("--parallel") + 1] for model in (plain, long)]
-            assert parallel == ["2", "1"] and plain.agents_per_slot == long.agents_per_slot == 1, name
+    for name in big:  # a name says the context of an agent, and -2-slots for two agents at once
+        model = config.models[name]
+        assert isinstance(model, LocalModel) and model.agents_per_slot == 1, name
+        slots = int(model.args[model.args.index("--parallel") + 1])
+        tokens = int(model.args[model.args.index("-c") + 1]) // slots // 1024
+        context = f"{tokens // 1024}M" if tokens % 1024 == 0 else f"{tokens}k"
+        assert name.endswith(f"-{context}-2-slots" if slots == 2 else f"-{context}") and slots in (1, 2), name
+    # NemoChonk: two agents at once, or one with one of three contexts
+    chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
+    assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1", "1", "1"]
+    assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
     small = ["granite-docling-258m", "qwen3-embedding-0.6b", "qwen3-reranker-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
@@ -53,7 +62,7 @@ def test_repo_config_loads():
     assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():
-        qwen = host.servers.get("Qwen3.8-27B")
+        qwen = host.servers.get("Qwen3.8-27B-72k-2-slots")
         command = qwen.settings()["command"] if qwen is not None else []
         if "--cache-ram" in command:
             caches[host.name] = command[command.index("--cache-ram") + 1]
@@ -71,7 +80,7 @@ def test_repo_config_loads():
     assert "skills" not in yaml.safe_load(DEFAULT_PATH.read_text())  # the library of skills is on the website
     assert config.crew == CrewFile(None, [])  # each subforum's owner picks its crew on the website
     assert "crew" not in config.files and "pledge" not in yaml.safe_load(DEFAULT_PATH.read_text())
-    model = config.model("Qwen3.8-27B")  # on the hosts' own llama.cpp, with JSON in its arguments
+    model = config.model("Qwen3.8-27B-72k-2-slots")  # on the hosts' own llama.cpp, with JSON in its arguments
     assert isinstance(model, LocalModel)
     command = model.command(config.hosts[0].server.binary)
     assert command[:3] == [config.hosts[0].server.binary, "--model", model.file]
@@ -82,12 +91,12 @@ def test_repo_config_loads():
     assert config.state_dir == Path("~/.local/state/f9-ai").expanduser()
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
-    qwen_model = config.models["Qwen3.8-27B"]
+    qwen_model = config.models["Qwen3.8-27B-72k-2-slots"]
     assert (qwen_model.effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
-    assert config.agent.models == ["Qwen4-35B-A3B"] and config.agent.compact_at == 0.9
+    assert config.agent.models == ["Qwen4-35B-A3B-96k-2-slots"] and config.agent.compact_at == 0.9
     embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
-    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["Qwen3.8-27B"]
+    qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["Qwen3.8-27B-72k-2-slots"]
     assert qwen.settings()["contexts"] == [[147456, 24300], (131072, 23700), (114688, 23150), (98304, 22600)]
     assert qwen_model.args[qwen_model.args.index("--parallel") + 1] == "2"  # two agents at once, MTP drafting for each
 

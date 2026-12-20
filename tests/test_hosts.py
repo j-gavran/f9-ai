@@ -195,6 +195,12 @@ def test_a_server_of_its_own_kind_starts_its_program_and_needs_the_pcs_ram():
         state(servers={"engine": ServerState()}).rank(engine, 1000) is None
     )  # a probe that cannot tell starts nothing
     assert state(ram_available_mib=10).rank(MODEL, 1000) == STARTABLE  # a model that sets no ram_mib takes no look
+    kept = state(servers={"engine": ServerState()}, ram_available_mib=56000, min_ram_available_mib=8192)
+    assert kept.rank(engine, 1000) is None  # it would leave the pc's owner less than they keep, and stop at once
+    assert kept.why_not(engine, 1000) == "56 GB of RAM available, engine needs 56 GB"
+    kept.ram_available_mib = 56192
+    assert kept.rank(engine, 1000) == STARTABLE
+    assert state(ram_available_mib=10, min_ram_available_mib=8192).rank(MODEL, 1000) == STARTABLE
     found = remote.parse_processes("4242, 23000, /ceph/engine/build/engine\n", [BINARY, "/ceph/engine/build/engine"])
     assert found[0]["swarm"] is True  # its engine on the GPU is a server of the swarm, not someone else's job
     with pytest.raises(ValueError, match="ram_mib must not be negative"):
@@ -740,11 +746,14 @@ def test_tools_the_model_may_not_call_stay_in_the_request_with_tool_choice_none(
 
 
 def test_the_limit_on_the_jobs_of_others_reaches_the_probe_and_the_supervisor(config_file, monkeypatch):
-    config = load_config(config_file(server={"binary": "/opt/llama-server", "others_max_mib": 300}))
+    config = load_config(
+        config_file(server={"binary": "/opt/llama-server", "others_max_mib": 300, "min_ram_available_mib": 8192})
+    )
     host = config.make_hosts()[0]
     probed = {"servers": {}, "gpus": [], "processes": [], "logged_in": [], "gpu_error": None, "ram_available_mib": 0}
     monkeypatch.setattr(Host, "remote", lambda self, command, servers: json.dumps(probed))
     assert host.probe().others_max_mib == 300  # what the start of a server goes by
+    assert host.probe().min_ram_available_mib == 8192  # and the RAM the pc keeps for its owner
     assert host.servers["m"].settings()["others_max_mib"] == 300  # what its supervisor goes by
 
 

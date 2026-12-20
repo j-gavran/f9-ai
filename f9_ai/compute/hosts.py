@@ -406,11 +406,13 @@ class HostState:
     error: str | None = None  # the probe itself failed
     others_max_mib: int = 0  # GPU memory the jobs of others may take, all together, and a server still start
     ram_available_mib: int | None = None  # RAM available for new programs, None when the probe could not tell
+    min_ram_available_mib: int = 0  # RAM the pc keeps for its owner, next to a server that holds much of it
 
     @classmethod
-    def from_probe(cls, data: dict[str, Any], others_max_mib: int = 0) -> Self:
+    def from_probe(cls, data: dict[str, Any], others_max_mib: int = 0, min_ram_available_mib: int = 0) -> Self:
         """Build the state from the JSON printed by `remote.py probe`, for a host whose servers start next to
-        the jobs of others that take at most `others_max_mib` of GPU memory together.
+        the jobs of others that take at most `others_max_mib` of GPU memory together, and that keeps
+        `min_ram_available_mib` of RAM for its owner.
         """
         servers = {}
         for name, server in data["servers"].items():
@@ -429,6 +431,7 @@ class HostState:
             gpu_error=data["gpu_error"],
             others_max_mib=others_max_mib,
             ram_available_mib=data["ram_available_mib"],
+            min_ram_available_mib=min_ram_available_mib,
         )
 
     @property
@@ -471,8 +474,8 @@ class HostState:
         """Return whether the GPU has room for a server of `model`, and the jobs of others leave it to us."""
         if self.gpu_error is not None or self.crowded:
             return False
-        if model.ram_mib and (self.ram_available_mib or 0) < model.ram_mib:
-            return False  # a server that holds the pc's RAM too leaves a pc others use alone
+        if model.ram_mib and (self.ram_available_mib or 0) < model.ram_mib + self.min_ram_available_mib:
+            return False  # it would stop at once, leaving the pc's owner too little: it starts where they leave more
         if model.vram_mib == 0:
             return self.gpu_used_mib <= max_used_mib
         return self.gpu_total_mib - self.gpu_used_mib >= model.least_vram_mib  # at a smaller context, if need be
@@ -521,8 +524,9 @@ class HostState:
         loading = self.loading(model, coming)
         if loading:
             return f"{loading} loads there"
-        if model.ram_mib and self.error is None and (self.ram_available_mib or 0) < model.ram_mib:
-            return f"{(self.ram_available_mib or 0) / 1000:.0f} GB of RAM available, {model.name} needs {model.ram_mib / 1000:.0f} GB"
+        needed = model.ram_mib + self.min_ram_available_mib
+        if model.ram_mib and self.error is None and (self.ram_available_mib or 0) < needed:
+            return f"{(self.ram_available_mib or 0) / 1000:.0f} GB of RAM available, {model.name} needs {needed / 1000:.0f} GB"
         return self.describe(max_used_mib)
 
     def _memory(self) -> str:
@@ -667,7 +671,9 @@ class Host:
         """Return the state of the host, with the end of your server logs there if `with_log`."""
         try:
             output = self.remote("inspect" if with_log else "probe", list(self.servers.values()))
-            return HostState.from_probe(json.loads(output), self.settings.others_max_mib)
+            return HostState.from_probe(
+                json.loads(output), self.settings.others_max_mib, self.settings.min_ram_available_mib
+            )
         except (HostUnavailable, json.JSONDecodeError) as e:
             return HostState(error=str(e))
 

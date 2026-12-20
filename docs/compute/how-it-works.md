@@ -64,7 +64,7 @@ tools run here, on local files               binary and models read from /ceph
   No server starts on a GPU where a server of another model of yours still loads, or where a run of yours is
   about to start one: the memory it will take is not all in use yet.
 - **Servers of their own kind.** A model may start another program than the configured llama-server (`binary`):
-  another build of llama.cpp, as `inkling-2-mini` runs on Unsloth's, or a launcher of another engine, with the
+  another build of llama.cpp, or a launcher of another engine, with the
   program its server then runs on the GPU (`gpu_process`), which F9 AI takes for one of its servers. It may
   need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
@@ -73,10 +73,10 @@ tools run here, on local files               binary and models read from /ceph
   every minute it touches a file of the server, `server-PORT.keep` in your folder on the pc, and the supervisor
   counts one touched in the last 3 minutes as a client. Such a server still gives the GPU up to the jobs of others. A server of a model with
   a `ram_mib` also stops when the pc has less RAM available than `min_ram_available_mib`, its agents connected or
-  not, since the pc's owner needs it: they go on on another pc, and it starts there again only once the pc has the
-  model's `ram_mib`. Any process of
-  a configured server binary is one of F9 AI's servers, whoever started it, so the servers on
-  one GPU do not push each other off.
+  not, since the pc's owner needs it: they go on on another pc. It starts only on a pc that has the model's
+  `ram_mib` available and `min_ram_available_mib` more, so that it does not stop as soon as it has loaded. Any
+  process of a configured server binary is one of F9 AI's servers, whoever started it, so the servers on one GPU do
+  not push each other off.
 - **Reserved pcs.** A user who needs the GPU of a pc reserves it: on the Compute page of the website, from now or
   from a day and hour of its calendar up to 30 days ahead, until another, such as from 23:00 today until 08:00
   tomorrow for a night, up to a week; with `f9-ai complain --pc 12`, for 30 minutes from now; or with the

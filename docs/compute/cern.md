@@ -91,7 +91,7 @@ The shipped config has these:
 | Name | Model of the gateway | Context | Efforts, default first | Notes |
 |---|---|---|---|---|
 | `cern-glm-5.3-flash` | `glm-5.3-flash-int4` | 262144 of 917504 | high; none, low, max | the largest context |
-| `cern-qwen3.8-27b` | `qwen3.8-27b-fp16` | 98304 | medium; low, xhigh | the model of `Qwen3.8-27B`, at full precision |
+| `cern-qwen3.8-27b` | `qwen3.8-27b-fp16` | 98304 | medium; low, xhigh | the model of `Qwen3.8-27B-72k-2-slots` and `Qwen3.8-27B-144k`, at full precision |
 | `cern-qwen3.8-flash-next` | `qwen3.8-flash-next-int4` | 229376 | medium; none, low, xhigh | |
 | `cern-gemma-4-12b` | `gemma-4-12b-it-qat-w4a16-ct` | 98304 | none: it thinks or not | |
 

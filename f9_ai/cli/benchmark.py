@@ -206,14 +206,17 @@ def free_gpu(host: Host, model: LocalModel) -> HostState:
         time.sleep(PROBE_EVERY)
 
 
-def used_since(host: Host, before: HostState) -> int | None:
-    """Return the GPU memory used on `host` now more than at `before`: what the benchmark's server takes. None when
-    the pc does not answer.
+def used_since(host: Host, before: HostState) -> tuple[int | None, int | None]:
+    """Return the GPU memory used on `host` now more than at `before`, and the RAM available now less than then: what
+    the benchmark's server takes. Each is None when the pc does not answer or cannot tell.
     """
     state = host.probe()
     if state.error is not None:
-        return None
-    return state.gpu_used_mib - before.gpu_used_mib
+        return None, None
+    ram = None
+    if before.ram_available_mib is not None and state.ram_available_mib is not None:
+        ram = before.ram_available_mib - state.ram_available_mib
+    return state.gpu_used_mib - before.gpu_used_mib, ram
 
 
 def stopped(server: Server) -> Server:

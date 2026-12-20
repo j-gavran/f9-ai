@@ -105,7 +105,7 @@ sequenceDiagram
     participant R as A user's runner
     participant A as Agent process
     participant M as Model
-    D->>R: start task 12 as nan-hunter on Qwen4-35B-A3B
+    D->>R: start task 12 as nan-hunter on Qwen4-35B-A3B-96k-2-slots
     R->>A: starts it, as the runner's user
     A->>M: asks the model (a GPU pc, Claude or CERN)
     M-->>A: the reply, with tool calls

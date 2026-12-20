@@ -677,7 +677,7 @@ def endpoint(args: argparse.Namespace, config: Config) -> int:
         "     API type: Chat Completions. In the chatLanguageModels.json it then opens, put in place of its new entry\n"
         "     what this prints:\n"
         "         f9-ai endpoint --json\n"
-        "     They then show in the chat's model picker, such as Qwen3.8-27B (F9, local).\n\n"
+        "     They then show in the chat's model picker, such as Qwen4-35B-A3B-96k-2-slots (F9, local).\n\n"
         "  2. F9 AI's tools: its knowledge base, arXiv, ATLAS Search and agents. Run here:\n"
         "         f9-ai endpoint --tools\n"
         f"     It adds their server to {COPILOT_MCP}, which VS Code's chat connected to this machine\n"

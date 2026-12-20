@@ -18,30 +18,32 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-Every model runs on one build, llama.cpp release **b13512** (December 2026). A new model can need a newer llama.cpp:
-Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, NVIDIA's 24 GB build of Nemotron 3.5 Bolt keeps a
-number of experts for each layer, which b10455 could not read
-(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), and Muse Glimmer 1.5's one slot
-of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there.
+Every model runs on one build of llama.cpp's `master`, at commit **80d05b1e** (build 13546, 20 December 2026), not
+on a release: F9 AI follows master, and moves to its newest commit when its maintainers decide to. A new model can
+need a newer llama.cpp: Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, NVIDIA's 24 GB build of Nemotron
+3.5 Bolt keeps a number of experts for each layer, which b10455 could not read
+(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), Muse Glimmer 1.5's one slot
+of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there, and NemoChonk-Nano-95B-A7B's
+architecture, `nemochonk`, came on 17 December 2026 (build 13444).
 
-Build a release from a worktree of the checkout on ceph, `/ceph/grid/home/atlas/jang/local_llm/llama.cpp`, at its
-tag, on a pc with the CUDA toolkit in `/opt/cuda` (`ls /opt/cuda/bin/nvcc` tells), on local disk, with the
+Build a commit of master from a worktree of the checkout on ceph, `/ceph/grid/home/atlas/jang/local_llm/llama.cpp`,
+on a pc with the CUDA toolkit in `/opt/cuda` (`ls /opt/cuda/bin/nvcc` tells), on local disk, with the
 architectures of the pcs' GPUs:
 
 ```bash
 src=/ceph/grid/home/atlas/jang/local_llm/llama.cpp
-tag=b13512      # the release to build
+git -C $src fetch origin master
+rev=$(git -C $src rev-parse --short=8 FETCH_HEAD)   # master's newest commit, the one to build
 archs="75;89"   # the CUDA architectures of the pcs' GPUs, by compute capability: 7.5 is 75, 8.9 is 89
-git -C $src fetch --tags origin
-git -C $src worktree add --detach /data0/$USER/llama-src-$tag $tag
-cmake -S /data0/$USER/llama-src-$tag -B /data0/$USER/llama-build-$tag -G Ninja -DCMAKE_BUILD_TYPE=Release \
+git -C $src worktree add --detach /data0/$USER/llama-src-$rev $rev
+cmake -S /data0/$USER/llama-src-$rev -B /data0/$USER/llama-build-$rev -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_CUDA_COMPILER=/opt/cuda/bin/nvcc -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF \
   -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_AVX512=OFF \
   -DCMAKE_CUDA_ARCHITECTURES="$archs" -DBUILD_SHARED_LIBS=OFF \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
   -DGGML_CUDA_FA_QUANTS="q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3;q8_0-q4_0" \
-  -DLLAMA_BUILD_NUMBER=${tag#b} -DLLAMA_USE_PREBUILT_UI=OFF
-ninja -C /data0/$USER/llama-build-$tag -j 30 llama-server
+  -DLLAMA_BUILD_NUMBER=$(git -C $src rev-list --count $rev) -DLLAMA_USE_PREBUILT_UI=OFF
+ninja -C /data0/$USER/llama-build-$rev -j 30 llama-server
 ```
 
 `GGML_CUDA_FA_QUANTS` names the pairs of key and value cache types whose FlashAttention kernels for generating
@@ -49,16 +51,17 @@ are compiled: llama.cpp's five, and q8_0-q4_0, the caches of Qwen3.8-27B, Qwen4-
 its kernel, a server converts its whole cache to f16 at every token it generates, and says so once in its log: `no
 FlashAttention vector kernel compiled for K/V types q8_0-q4_0, converting K and V to f16 instead (slow)`. A model
 with other cache types needs its pair added here. `LLAMA_BUILD_NUMBER` is the number `llama-server --version` shows,
-and `LLAMA_USE_PREBUILT_UI=OFF` takes the server's web page from the source instead of downloading it.
+the count of master's commits up to the one built, as llama.cpp numbers its releases, and
+`LLAMA_USE_PREBUILT_UI=OFF` takes the server's web page from the source instead of downloading it.
 
 It takes about 5 minutes on 32 threads. The binary is static, apart from the CUDA runtime that every pc has in
 `/opt/cuda`. Check that it holds every architecture:
 
 ```bash
-/opt/cuda/bin/cuobjdump --list-elf /data0/$USER/llama-build-$tag/bin/llama-server | grep -o "sm_[0-9]*" | sort | uniq -c
+/opt/cuda/bin/cuobjdump --list-elf /data0/$USER/llama-build-$rev/bin/llama-server | grep -o "sm_[0-9]*" | sort | uniq -c
 ```
 
-Once it is installed, remove the worktree: `git -C $src worktree remove /data0/$USER/llama-src-$tag`.
+Once it is installed, remove the worktree: `git -C $src worktree remove /data0/$USER/llama-src-$rev`.
 
 ## Install
 
@@ -67,7 +70,7 @@ GPU, by the pc's ssh name in `hosts`:
 
 ```bash
 new=/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable-new
-mkdir -p $new && cp /data0/$USER/llama-build-$tag/bin/llama-server $new/
+mkdir -p $new && cp /data0/$USER/llama-build-$rev/bin/llama-server $new/
 ssh PC $new/llama-server --list-devices
 ```
 
@@ -80,7 +83,7 @@ runs next to the one it measures. The models that no agent runs on, such as the 
 answers on a good build: compare a few of theirs with the build in use's.
 
 Then put it in place with a rename: `cp` onto the binary of a running server fails with "Text file busy", and a
-rename leaves that server its binary. The build before is not kept: to go back, build its release again.
+rename leaves that server its binary. The build before is not kept: to go back, build its commit again.
 
 ```bash
 dir=/ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable
@@ -96,16 +99,16 @@ cp $new/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llam
 
 ## Upgrade
 
-Build the newest release, `git ls-remote --tags --refs https://github.com/ggml-org/llama.cpp 'b*'` lists them, and
-install it as above. One build serves every model: a model that needs a newer llama.cpp moves them all to it, so
-that only one build is ever kept.
+When F9 AI's maintainers decide to move, build master's newest commit, which
+`git ls-remote https://github.com/ggml-org/llama.cpp refs/heads/master` names, and install it as above. One build
+serves every model: a model that needs a newer llama.cpp moves them all to it, so that only one build is ever kept.
 
 ## Inkling 2 Mini's files
 
 Unsloth's repository of Inkling 2 Mini keeps two layouts of the same weights. Its files of November 23, at its top
-level, are in upstream llama.cpp's layout, and these are the ones the model runs with. Its files of November 21, now
-in `Old_Support/` and as `dspark-Inkling-2-Mini-Q8_0_Old.gguf`, are in the layout of Unsloth's own release of
-llama.cpp, b12651-mix-c7059d6, which alone reads them: upstream llama.cpp stops at
+level, are in upstream llama.cpp's layout, and these are the ones the model runs with. Its files of November 21, in
+`Old_Support/` and as `dspark-Inkling-2-Mini-Q8_0_Old.gguf`, deleted from ceph on 19 December, are in the layout of
+Unsloth's own release of llama.cpp, b12651-mix-c7059d6, which alone reads them: upstream llama.cpp stops at
 `check_tensor_dims: tensor 'blk.24.attn_q.weight' not found`. On b13512, the files of November 23 take 0.6 to 2.3 GB
 less of the GPU than those of November 21 took on Unsloth's build, and write 1.2 to 1.35 times as fast.
 
