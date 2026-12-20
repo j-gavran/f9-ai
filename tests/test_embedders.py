@@ -167,6 +167,39 @@ def test_a_search_waits_for_no_reranking_server_to_start_which_its_pcs_start_bes
     assert embed_module._servers["ranked"] == [servers["b"]]
 
 
+def test_a_runner_that_starts_finds_the_servers_of_searches_beside_the_work_none_on_a_pc_out(config_file, monkeypatch):
+    config = load_config(config_file())
+    monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
+    for name, kind in (("embedder", "embedding"), ("ranked", "rerank")):
+        config.models[name] = SimpleNamespace(kind=kind, name=name)
+    looks = threading.Event()  # the pcs answer slowly
+
+    class Fake:
+        def __init__(self, pc):
+            self.host, self.checked = SimpleNamespace(name=pc), 0
+
+        def ensure(self):
+            looks.wait(5)
+            self.checked += 1
+
+    hosts = [SimpleNamespace(name=pc, servers={"embedder": Fake(pc), "ranked": Fake(pc)}) for pc in ("a", "b")]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    for name in ("embedder", "ranked"):
+        monkeypatch.setitem(embed_module._servers, name, [])  # a runner just started knows none
+        monkeypatch.setitem(embed_module._looked, name, 0.0)
+        monkeypatch.setitem(embed_module._reasons, name, "")
+    started = time.monotonic()
+    embed_module.find_servers(config, {"a": ["ranked"]})  # a master took pc a out of the reranking model
+    embed_module.find_servers(config, {"a": ["ranked"]})  # a second while they look: no second look
+    assert time.monotonic() - started < 1 and embed_module._looking >= {"embedder", "ranked"}
+    looks.set()
+    assert until(lambda: not embed_module._looking & {"embedder", "ranked"})
+    assert embed_module._servers["embedder"] == [hosts[0].servers["embedder"], hosts[1].servers["embedder"]]
+    assert embed_module._servers["ranked"] == [hosts[1].servers["ranked"]]
+    assert [host.servers["embedder"].checked for host in hosts] == [1, 1]
+    assert [host.servers["ranked"].checked for host in hosts] == [0, 1]
+
+
 def probe(servers, error=None):
     """Return a probe of a pc, as a runner sends it, with `servers` up by name."""
     found = {name: ServerState(healthy=True, model=name) for name in servers}

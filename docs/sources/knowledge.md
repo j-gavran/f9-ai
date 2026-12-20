@@ -194,7 +194,9 @@ first 20 documents found, each under its document's title, and orders them by ho
 it: it reads the query and the passage together, as the two lists cannot. Each hit shows that passage. A runner
 that reaches the GPU pcs reranks for the daemon, as it embeds; while none can, the order of the two lists stays.
 A search waits for no reranking server to start, and for the scores 20 seconds at most: when no server answers, it
-keeps that order, and the runner starts the servers beside it, which stay up as the embedder's do.
+keeps that order, and the runner starts the servers beside it, which stay up as the embedder's do. A runner looks
+for the servers of the embedder and the reranking model as soon as it starts, so that the first search after a
+restart, such as an update of F9 AI, finds them ready.
 
 A search may keep to one topic. Its words search the topic's documents alone; its meaning, those of a topic of up to
 30 documents passage by passage, and of a bigger topic those among the 4096 passages of the whole base nearest the

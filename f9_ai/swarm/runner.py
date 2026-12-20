@@ -48,7 +48,7 @@ from f9_ai.cds import renew as renew_ticket
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_ai.compute.docling import markdown
-from f9_ai.compute.embed import embed, rerank, reranking_model
+from f9_ai.compute.embed import embed, find_servers, rerank, reranking_model
 from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
@@ -260,6 +260,7 @@ class Runner:
         self.proxy: Proxy | None = None
         self.endpoint: Endpoint | None = None  # F9 AI's models behind OpenAI's and Anthropic's APIs, for you
         self.pcs_out: dict[str, Any] = {}  # the pcs out of models now, as the daemon's last answer says
+        self.found_servers = False  # whether it looked for the servers of searches, once the pcs out are known
         self.restarting = False  # a master asked it to restart: it starts again once stopped
         self.quota = QuotaReader()  # what your Claude login used of its quota
         self.read_quota = False  # whether the daemon asks for it: while you pledge Claude
@@ -476,6 +477,9 @@ class Runner:
             return
         answer = response.json()
         self.pcs_out = answer.get("out") or self.pcs_out
+        if not self.found_servers:  # the first search after a start would wait for the look, longer than its caller
+            self.found_servers = True
+            find_servers(self.config, self.pcs_out.get("out") or {})
         self.read_quota = bool(answer.get("quota"))
         with self._lock:
             for key in report["exits"]:

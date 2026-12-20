@@ -245,6 +245,21 @@ def _servers_of(config: "Config", model: LocalModel, wait: bool = True) -> list[
     return up
 
 
+def find_servers(config: "Config", out: dict[str, list[str]]) -> None:
+    """Look over the pcs of the embedding and the reranking model for their servers beside the work, none on the
+    pcs `out` of them now: a runner that just started knows none, and a search would wait for the look.
+    """
+    for model in (embedding_model(config.models), reranking_model(config.models)):
+        if model is None:
+            continue
+        with _lock:
+            if model.name in _looking:
+                continue
+            _looking.add(model.name)
+        args = (leaving_out(config, model.name, out), model)
+        threading.Thread(target=_look, args=args, daemon=True, name=f"servers-{model.name}").start()
+
+
 def _ensure(model: LocalModel, server: Server) -> None:
     """Make `server` answer through its tunnel, as `Server.ensure` does: one check of a server at a time."""
     with _lock:
