@@ -1672,8 +1672,10 @@ class Knowledge:
             old = self._meta(doc) or (self._meta(twin) if twin is not None else None)
             written = {"title": meta.get("title") or title, "authors": meta.get("authors")}  # its text's head
             if not meta.get("title"):
-                meta["title"] = title or Path(str(meta.get("source") or doc)).name
-                if not title:
+                # Added again, with a text that names none: the title it was given stays.
+                given = str(old.get("title") or "") if old is not None and not old.get("untitled") else ""
+                meta["title"] = title or given or Path(str(meta.get("source") or doc)).name
+                if not title and not given:
                     meta["untitled"] = True  # named by its address, until its text names it, see keep_reading
             edited = [key for key in (old or {}).get("edited") or [] if key in EDITABLE]
             for key in edited:  # what a person or an agent corrected stays, whatever its source says now
@@ -2166,6 +2168,8 @@ class Knowledge:
         if not path:
             path = "summary.md" if (self._folder_of(doc) / "summary.md").is_file() else "text.md"
         text = self._text_file(doc, path).read_text(errors="replace")
+        if offset > 0 and offset >= len(text):
+            raise KnowledgeError(f"{path} has {len(text)} characters: offset {offset} is past its end.")
         piece = text[max(0, offset) : max(0, offset) + READ_CHARS]
         rest = len(text) - max(0, offset) - len(piece)
         more = f"\n\n[{rest} more characters: read on with offset {max(0, offset) + len(piece)}]" if rest > 0 else ""
@@ -2297,6 +2301,8 @@ class Knowledge:
             if old == kept:
                 raise KnowledgeError(f"{old} and {kept} are one topic already.")
             moved = self._of_topic(old)
+            if not moved:
+                raise KnowledgeError(f"No document has topic {old}: knowledge_topics lists them.")
             short = []
             for doc in moved:
                 if len(self.tag(doc, [kept], who, forum, drop=[old])) < FEWEST_TOPICS:
@@ -2747,7 +2753,8 @@ class Knowledge:
         words = _match(query)
         lists: list[list[tuple[int, str]]] = []  # each: (passage, snippet), the best first
         near: list[int] = []  # of the whole base, by meaning
-        hits = max(HITS, PASSAGES_PER_DOC * k)  # many passages of one document would leave too few documents
+        # Many passages of one document would leave too few documents, and the vector index gives NEAREST at most.
+        hits = min(max(HITS, PASSAGES_PER_DOC * k), NEAREST)
         with self._lock:
             docs = self._of_topic(topic) if topic.strip() else None
             if since or until or kind:

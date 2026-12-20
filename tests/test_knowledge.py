@@ -552,6 +552,9 @@ def test_a_topic_merged_into_another_stays_merged_whatever_a_writer_read_before(
         kb.merge_topic("diboson", "zz-production", "curator-1", "", "A circle.")
     with pytest.raises(KnowledgeError, match="Say why"):
         kb.merge_topic("lhc", "collider", "curator-1", "", " ")
+    with pytest.raises(KnowledgeError, match="No document has topic lhcb"):  # such as a name written wrong
+        kb.merge_topic("lhcb", "lhc", "curator-1", "", "The same.")
+    assert "lhcb" not in kb.aliases()
     assert kb.merge_topic("higgs", "lhc", "curator-1", "", "Too few documents of its own.")["short"] == []
     assert kb.get(paper)["topics"] == ["lhc", "jets", "diboson"]  # it had both: 3 left
     assert kb.merge_topic("jets", "lhc", "curator-1", "", "Too broad apart.")["short"] == [paper]  # 2 left
@@ -821,6 +824,8 @@ def test_a_document_is_read_page_by_page_and_only_inside_its_folder(kb, monkeypa
         first.startswith("# Charm at the LHC") and "[" in first and "more characters: read on with offset 40]" in first
     )
     assert kb.read(paper, "source/main.tex").startswith("\\documentclass{article}")
+    with pytest.raises(KnowledgeError, match="past its end"):
+        kb.read(paper, "source/main.tex", 10**8)
     with pytest.raises(KnowledgeError, match="has no file"):
         kb.read(paper, "../../INDEX.md")  # there, but outside the document's folder
     with pytest.raises(KnowledgeError, match="no document"):
@@ -857,6 +862,8 @@ def test_a_search_for_many_documents_finds_them_however_many_passages_the_first_
         for n in range(5)
     ]
     assert {found["id"] for found in kb.search("charm", k=6)} == {many, *others}  # not the long one's passages alone
+    kb.store_vectors([(chunk, vector(1.0, 0.0, 0.0)) for chunk, _ in kb.unembedded(1000)], "embedder")
+    assert len(kb.search("", k=5000, vector=vector(1.0, 0.0, 0.0))) == 6  # by meaning, within the index's limit
 
 
 def test_an_arxiv_search_marks_the_papers_the_base_has(kb, web):
@@ -1007,6 +1014,12 @@ def test_a_file_added_again_under_its_name_replaces_its_document_in_place(kb):
     linked = kb.add(copy, "miham", content=note("The third version."), filename="kb-note.html")
     assert linked["id"] == first["id"] and linked["url"] == copy and linked["source"] == "kb-note.html"
     assert "url" not in other
+    titled = kb.add("", "miham", title="Fit notes", content=typed("# Fit\n\nOne fit."), filename="fit.md")
+    assert kb.add("", "miham", content=typed("# Fit\n\nTwo fits."), filename="fit.md")["title"] == "Fit notes"
+    renamed = kb.add("", "miham", title="Fits", content=typed("# Fit\n\nTwo fits."), filename="fit.md")
+    assert (renamed["id"], renamed["title"]) == (titled["id"], "Fits")  # a title given again replaces it
+    retitled = kb.add("", "miham", content=note("The third version."), filename="kb-note.html")
+    assert retitled["title"] == "Averaging"  # its text's own title, as before
 
 
 def test_a_site_that_cannot_be_reached_says_why_as_a_knowledge_error(monkeypatch):

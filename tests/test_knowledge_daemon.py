@@ -95,6 +95,12 @@ def test_a_user_keeps_and_reads_the_knowledge_base_through_the_daemon(base):
     assert call(url, token, "POST", "/api/knowledge/places", part) == (200, {"places": {}})  # no map of meaning yet
     status, text = call(url, token, "GET", f"/api/knowledge/documents/{found['id']}/file", file="source/main.tex")
     assert status == 200 and text.startswith("\\documentclass{article}")
+    finding = f"/api/knowledge/documents/{found['id']}/find"
+    status, lines = call(url, token, "GET", finding, q="DocumentClass", file="source/main.tex")  # that file's lines
+    assert status == 200 and lines[0]["section"] == "line 1" and lines[0]["offset"] == 0
+    assert call(url, token, "GET", finding, q="charm", file="text.md")[1][0]["section"] != "line 1"  # its passages
+    status, error = call(url, token, "GET", finding, q="charm", file="../../INDEX.md")
+    assert status == 400 and "has no file" in error["error"]
     figure = daemon.knowledge.documents_dir / found["id"] / "figures"
     figure.mkdir()
     (figure / "fit.png").write_bytes(b"\x89PNG fit")
@@ -262,7 +268,8 @@ def test_a_search_keeps_to_its_filters_and_a_reranking_model_of_the_config_order
     call(url, token, "GET", "/api/knowledge/search", q="charm TTree")
     assert scored == []  # no reranking model in the config
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
-    monkeypatch.setitem(daemon.config.models, "reranker", SimpleNamespace(kind="rerank", name="reranker"))
+    reranker = SimpleNamespace(kind="rerank", name="reranker", backend="local")  # as the pool lists it, too
+    monkeypatch.setitem(daemon.config.models, "reranker", reranker)
     hits = call(url, token, "GET", "/api/knowledge/search", q="charm TTree")[1]
     assert [hit["id"] for hit in hits] == [page, paper] and scored == ["charm TTree"]
 
@@ -427,7 +434,9 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
         asked.append((path, params))
         return passages if path.endswith("/find") else hits
 
-    tools = SwarmTools(None, "none", ToolsConfig(), SimpleNamespace(get=get), {})
+    tools = SwarmTools(
+        None, "none", ToolsConfig(), SimpleNamespace(get=get, post=lambda *posted: asked.append(posted)), {}
+    )
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
         "arxiv-1 2024-03 [arxiv] Jets #graphs #jet-images #gnn (Results): «jets» are tagged"
     )
@@ -441,6 +450,20 @@ def test_an_agent_searches_a_topic_and_finds_the_part_of_a_document_it_needs():
         "Read on from a passage with knowledge_read, file text.md and its offset."
     )
     assert asked[-1] == ("/api/knowledge/documents/arxiv-1/find", {"q": "tagging"})
+    assert tools.call("knowledge_read", '{"document": "arxiv-1", "file": "source/refs.bib", "find": "nemo"}') == (
+        "The passages of source/refs.bib of arxiv-1 that match, the best first:\n\n"
+        "[1] Results, at offset 120 of source/refs.bib:\nThe jets are tagged.\n\n[2] summary:\nIn short.\n\n"
+        "Read on from a passage with knowledge_read, file source/refs.bib and its offset."
+    )
+    assert asked[-1] == ("/api/knowledge/documents/arxiv-1/find", {"q": "nemo", "file": "source/refs.bib"})
+    path = "/base/documents/arxiv-1/text.md"
+    for name, given in (("knowledge_read", {}), ("knowledge_tag", {"topics": ["x"]}),
+                        ("knowledge_edit", {"title": "x", "reason": "x"}), ("knowledge_remove", {"reason": "x"})):  # fmt: skip
+        assert tools.call(name, json.dumps({"document": path, **given})) == (  # a path: the address goes elsewhere
+            "Error: No document /base/documents/arxiv-1/text.md: give its id, such as arxiv-2401.00001, as "
+            "knowledge_search names it."
+        )
+    assert asked[-1][1] == {"q": "nemo", "file": "source/refs.bib"}  # none of them asked the daemon
     hits.clear()
     assert tools.call("knowledge_search", '{"query": "jets", "topic": "graphs"}') == (
         "Nothing in the knowledge base of topic graphs matches."

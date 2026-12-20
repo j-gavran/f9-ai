@@ -21,6 +21,7 @@ from f9_ai.swarm.indico import IndicoError
 from f9_ai.swarm.knowledge import (
     FEW_DOCUMENTS,
     FEWEST_TOPICS,
+    ID,
     SEARCH_KINDS,
     SEARCH_SORTS,
     TOPICS,
@@ -355,6 +356,15 @@ CODE_GUIDE = (
 )
 
 
+def document_path(document: str) -> str:
+    """Return the daemon's path of knowledge-base document `document`, raising for what is no document's id, such as
+    a path, which the address would take elsewhere.
+    """
+    if not ID.match(document):
+        raise ToolError(f"No document {document}: give its id, such as arxiv-2401.00001, as knowledge_search names it.")
+    return f"/api/knowledge/documents/{document}"
+
+
 def files_line(entries: list[dict[str, Any]]) -> str:
     """Return what knowledge_read says of the files of a document, `entries` with the path and the bytes of each:
     those at its top and its text files first, up to FILES_SHOWN, and how many more each folder has, such as the
@@ -573,7 +583,7 @@ class SourceTools(CodeTools):
         if not topics and not drop:
             raise ToolError("Give the topics to file it under, or those to drop.")
         data = {"topics": topics or [], "drop": drop or [], "replace": bool(replace)}
-        found = self.client.post(f"/api/knowledge/documents/{document}/topics", data)
+        found = self.client.post(f"{document_path(document)}/topics", data)
         return f"{document} has topics {', '.join(found['topics']) or 'none'}."
 
     def _knowledge_edit(
@@ -588,21 +598,21 @@ class SourceTools(CodeTools):
         data = {key: value for key, value in given.items() if value is not None}
         if not data:
             raise ToolError("Give the title, the authors or the date that you correct.")
-        found = self.client.post(f"/api/knowledge/documents/{document}/edit", {**data, "reason": reason})
+        found = self.client.post(f"{document_path(document)}/edit", {**data, "reason": reason})
         names = list(found.get("authors") or [])
         by = f", by {', '.join(names[:3])}{' et al.' if len(names) > 3 else ''}" if names else ""
         when = found.get("date") or found.get("year")
         return f"{found['id']} is now: {found.get('title', '')}{by}{', ' + when if when else ''}."
 
     def _knowledge_remove(self, document: str, reason: str) -> str:
-        return str(self.client.post(f"/api/knowledge/documents/{document}/remove", {"reason": reason}))
+        return str(self.client.post(f"{document_path(document)}/remove", {"reason": reason}))
 
     def _knowledge_read(self, document: str, file: str = "", offset: int = 0, find: str = "") -> str:
         if find.strip():
             name = file or "text.md"
             where = f"{file} of {document}" if file else document
             asked = {"q": find, "file": file} if file else {"q": find}
-            passages = self.client.get(f"/api/knowledge/documents/{document}/find", **asked)
+            passages = self.client.get(f"{document_path(document)}/find", **asked)
             if not passages:
                 return f"Nothing in {where} matches {find}."
             lines = [f"The passages of {where} that match, the best first:"]
@@ -618,8 +628,8 @@ class SourceTools(CodeTools):
             )
             return "\n".join(lines)
         if file:
-            return str(self.client.get(f"/api/knowledge/documents/{document}/file", file=file, offset=int(offset)))
-        found = self.client.get(f"/api/knowledge/documents/{document}")
+            return str(self.client.get(f"{document_path(document)}/file", file=file, offset=int(offset)))
+        found = self.client.get(document_path(document))
         lines = [f"{found['id']} [{found.get('kind', '')}] {found.get('title', '')}"]
         for key in ("authors", "year", "date", "journal", "url", "source", "topics"):
             value = found.get(key)
@@ -793,7 +803,7 @@ class SwarmTools(SourceTools, Tools):
         self, document: str, summary: str, conclusions: str, topics: list[str] | None = None
     ) -> str:
         data = {"summary": summary, "conclusions": conclusions, "topics": topics or []}
-        found = self.client.post(f"/api/knowledge/documents/{document}/summary", data)
+        found = self.client.post(f"{document_path(document)}/summary", data)
         return f"Kept the summary of {found['id']}, with topics {', '.join(found.get('topics') or []) or 'none'}."
 
     def _knowledge_list(self, topic: str = "", page: int = 1) -> str:
