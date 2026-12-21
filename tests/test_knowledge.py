@@ -647,6 +647,29 @@ def test_search_finds_by_words_and_by_meaning_and_close_documents_connect(kb):
     assert len(kb.unembedded(1000)) == len(rows) - len(owners) + sum(1 for doc in owners.values() if doc != other)
 
 
+def test_a_search_finds_a_phrase_first_then_all_its_words_then_any(kb):
+    noisy = "The background, the background fit and the background model. " * 6
+
+    def add(title, body):
+        return kb.add("", "jang", title=title, content=typed(f"{body}\n"), filename=f"{title}.md")["id"]
+
+    common = [add(f"Backgrounds {index}", noisy) for index in range(3)]
+    both = add("Both words", "A zero bias stream, apart from the background estimate.")
+    phrase = add("The phrase", "We work at zero background, where one event is a discovery.")
+    zero = add("Zero alone", "The zero bias trigger and the zero crossing.")
+    found = [hit["id"] for hit in kb.search("zero background", k=6)]
+    assert found[:2] == [phrase, both]  # the phrase, then both of its words, before the passages of one word alone
+    assert set(found[2:]) == {*common, zero}
+    [hit] = [hit for hit in kb.search("zero background") if hit["id"] == phrase]
+    assert "«zero background»" in hit["passage"]  # marked as one
+    assert knowledge_module._match("the zero  background") == [
+        '"the zero background"*',
+        '"zero"* AND "background"*',
+        '"zero"* OR "background"*',
+    ]
+    assert knowledge_module._match("zero") == ['"zero"*'] and knowledge_module._match("  ") == []
+
+
 def test_a_search_keeps_to_a_topic_and_a_find_to_the_passages_of_one_document(kb, monkeypatch):
     paper = kb.add("2401.00001v2", "researcher-1", topics=["Charm"])["id"]
     other = kb.add("2301.00002", "researcher-1", topics=["bottom"])["id"]
