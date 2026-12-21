@@ -8,6 +8,8 @@ answer, each its part at once, and a search goes to the least busy, so that it w
 A server that fails gives its part to another.
 """
 
+import dataclasses
+import math
 import struct
 import threading
 import time
@@ -16,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from f9_ai.compute.hosts import HostUnavailable, LocalModel, Server
+from f9_ai.compute.hosts import Host, HostUnavailable, LocalModel, Server
 from f9_ai.swarm.allocations import leaving_out
 
 if TYPE_CHECKING:
@@ -30,6 +32,8 @@ REQUEST_SECONDS = 300.0  # an embedding of a few texts takes a second; its serve
 FIT_SHARE = 0.9  # a text too long for the context is cut to this share of what the context holds
 FIT_TRIES = 3  # times a text is cut, each to what its server says, before the last try
 SERVERS_SECONDS = 60.0  # how often the pcs of the model whose servers do not answer are looked over again
+PART_TEXTS = 16  # texts a server embeds at once of a batch shared among several, each part as one is free
+BULK_IDLE = 300.0  # seconds after its last batch that a server on a bulk pc of the model stops, giving its GPU back
 RERANK_CHARS = 1800  # of a search and of a passage the reranking model reads: a pair fits its slot of 2048 tokens
 
 _servers: dict[str, list[Server]] = {}  # the servers of each model that answered, the first pcs first
@@ -91,12 +95,17 @@ def pack(vector: list[float]) -> bytes:
 
 
 def embed(
-    config: "Config", texts: list[str], query: bool = False, out: dict[str, list[str]] | None = None
+    config: "Config",
+    texts: list[str],
+    query: bool = False,
+    out: dict[str, list[str]] | None = None,
+    bulk: bool = False,
 ) -> list[bytes]:
     """Return the vectors of `texts`, in their order, from the servers of the embedding model; of searches if
-    `query`. A batch is shared among the servers that answer, each its part at once; a single text goes to the least
-    busy; none on the pcs `out` of it now, as the daemon says. Raises RuntimeError without an embedding model,
-    HostUnavailable without a pc to serve it.
+    `query`. A batch is shared among the servers that answer, in parts of PART_TEXTS at most that each takes as it
+    is free, so that a fast one takes more; a single text goes to the least busy; none on the pcs `out` of it now,
+    as the daemon says. A `bulk` batch, such as the knowledge base embedded anew, is shared with the servers of the
+    model's bulk pcs too. Raises RuntimeError without an embedding model, HostUnavailable without a pc to serve it.
     """
     model = embedding_model(config.models)
     if model is None:
@@ -104,25 +113,57 @@ def embed(
     config = leaving_out(config, model.name, out or {})
     inputs = [((QUERY + text) if query else text)[:TEXT_CHARS] for text in texts]
     servers = _servers_of(config, model)
+    if bulk and model.bulk_hosts:
+        servers = [*servers, *_bulk_servers(config, model)]
     parts = _parts(inputs, len(servers))
     if len(parts) == 1:
         return _part(config, model, None, inputs)
-    with ThreadPoolExecutor(len(parts)) as pool:
-        found = [pool.submit(_part, config, model, server, part) for server, part in zip(servers, parts, strict=False)]
-        return [vector for future in found for vector in future.result()]
+    found: list[list[bytes]] = [[] for _ in parts]
+    waiting = list(range(len(parts)))
+
+    def work(server: Server) -> None:
+        while True:
+            with _lock:
+                if not waiting:
+                    return
+                index = waiting.pop(0)
+            found[index] = _part(config, model, server, parts[index])
+
+    with ThreadPoolExecutor(len(servers)) as pool:
+        for future in [pool.submit(work, server) for server in servers]:
+            future.result()
+    return [vector for part in found for vector in part]
 
 
 def _parts(inputs: list[str], count: int) -> list[list[str]]:
-    """Return `inputs` in at most `count` parts, in their order, as even as can be."""
-    count = max(1, min(count, len(inputs)))
-    size, extra = divmod(len(inputs), count)
-    parts = []
-    start = 0
-    for index in range(count):
-        end = start + size + (1 if index < extra else 0)
-        parts.append(inputs[start:end])
-        start = end
-    return parts
+    """Return `inputs` in parts, in their order: `count` at least, as many as `inputs` allow, each of PART_TEXTS at
+    most and as large as can be.
+    """
+    if not inputs:
+        return [[]]
+    size = min(PART_TEXTS, -(-len(inputs) // max(1, count)))
+    return [inputs[start : start + size] for start in range(0, len(inputs), size)]
+
+
+def _bulk_servers(config: "Config", model: LocalModel) -> list[Server]:
+    """Return the servers of `model` on its bulk pcs that answered, and look them over beside the work every
+    SERVERS_SECONDS: each started where its GPU has room, to stop BULK_IDLE seconds after the last batch.
+    """
+    key = bulk_key(model)
+    with _lock:
+        found = list(_servers.get(key, []))
+        due = time.monotonic() - _looked.get(key, 0.0) > SERVERS_SECONDS and key not in _looking
+        if due:
+            _looking.add(key)
+    if due:
+        bulk = dataclasses.replace(model, hosts=model.bulk_hosts, bulk_hosts=[], idle_timeout=BULK_IDLE)
+        threading.Thread(target=_look, args=(config, bulk, key), daemon=True, name=f"servers-{key}").start()
+    return found
+
+
+def bulk_key(model: LocalModel) -> str:
+    """Return the key of the servers of `model` on its bulk pcs, among those known."""
+    return f"{model.name} in bulk"
 
 
 def _part(config: "Config", model: LocalModel, server: Server | None, inputs: list[str]) -> list[bytes]:
@@ -183,7 +224,18 @@ def _vectors(config: "Config", model: LocalModel, inputs: list[str], server: Ser
             with _lock:
                 _busy[chosen.root] -= 1
     data = sorted(response.json()["data"], key=lambda item: int(item["index"]))
-    return [pack([float(value) for value in item["embedding"]]) for item in data]
+    return [pack(cut([float(value) for value in item["embedding"]], model.dims)) for item in data]
+
+
+def cut(vector: list[float], dims: int) -> list[float]:
+    """Return the first `dims` numbers of `vector`, of length 1 again, or `vector` itself for 0: a model trained so
+    keeps most of what it means in them.
+    """
+    if not dims or len(vector) <= dims:
+        return vector
+    kept = vector[:dims]
+    length = math.sqrt(sum(value * value for value in kept)) or 1.0
+    return [value / length for value in kept]
 
 
 def _error(response: httpx.Response) -> dict[str, Any]:
@@ -202,9 +254,13 @@ def _least_busy(servers: list[Server]) -> Server:
 
 
 def _forget(model: LocalModel, server: Server) -> None:
-    """Drop `server` from the servers of `model` that answer: the pcs are looked over again when none is left."""
+    """Drop `server` from the servers of `model` that answer, on its pcs or its bulk pcs: the pcs are looked over
+    again when none is left.
+    """
     with _lock:
-        _servers[model.name] = [known for known in _servers.get(model.name, []) if known is not server]
+        for key in (model.name, bulk_key(model)):
+            if key in _servers:
+                _servers[key] = [known for known in _servers[key] if known is not server]
 
 
 def _servers_of(config: "Config", model: LocalModel, wait: bool = True) -> list[Server]:
@@ -268,19 +324,18 @@ def _ensure(model: LocalModel, server: Server) -> None:
         server.ensure()
 
 
-def _look(config: "Config", model: LocalModel) -> None:
+def _look(config: "Config", model: LocalModel, key: str = "") -> None:
     """Look over the pcs of `model` for servers that answer, or start where their GPU has room, and keep them with
-    those known, the first pcs of the model first.
+    those known, under `key`, the model's name without one, the first pcs of the model first.
     """
+    key = key or model.name
     try:
         with _lock:
-            known = {server.host.name: server for server in _servers.get(model.name, [])}
-            _looked[model.name] = time.monotonic()
+            known = {server.host.name: server for server in _servers.get(key, [])}
+            _looked[key] = time.monotonic()
         found = []
         reasons = []
-        for host in config.make_hosts():
-            if model.name not in host.servers or host.name in config.swarm.skip_hosts:
-                continue
+        for host in _hosts_of(config, model, key != model.name):
             server = known.get(host.name) or host.servers[model.name]
             try:
                 _ensure(model, server)
@@ -289,8 +344,27 @@ def _look(config: "Config", model: LocalModel) -> None:
                 continue
             found.append(server)
         with _lock:
-            _servers[model.name] = found
-            _reasons[model.name] = "; ".join(reasons)
+            _servers[key] = found
+            _reasons[key] = "; ".join(reasons)
     finally:
         with _lock:
-            _looking.discard(model.name)
+            _looking.discard(key)
+
+
+def _hosts_of(config: "Config", model: LocalModel, bulk: bool) -> list[Host]:
+    """Return the hosts of the config that serve `model`, but those it skips. Of the model on its `bulk` pcs, which
+    the config does not give it, a host of each with the models it serves besides, so that their servers count as
+    F9 AI's own on its GPU and no one else's job.
+    """
+    if not bulk:
+        hosts = []
+        for host in config.make_hosts():
+            if model.name in host.servers and host.name not in config.swarm.skip_hosts:
+                hosts.append(host)
+        return hosts
+    hosts = []
+    for settings in config.hosts:
+        if settings.name in model.hosts and settings.name not in config.swarm.skip_hosts:
+            served = [other for other in config.local_models() if settings.name in other.hosts]
+            hosts.append(Host(settings, [*served, model], config.ssh_options, config.state_dir))
+    return hosts

@@ -153,10 +153,15 @@ class LocalModel:
     # Seconds without a client before its server stops, instead of the server section's; 0 for never, for a server
     # that every user needs at once, such as the board's embedder. It still gives the GPU up to others' jobs.
     idle_timeout: float | None = None
+    # Of an embedding model: pcs that serve it too for a long batch, such as the whole knowledge base embedded anew,
+    # each where its GPU has room, its server stopping soon when idle; and how many of its numbers to keep of each
+    # vector, the first, for a model trained to be cut so (0 for all of them).
+    bulk_hosts: list[str] = field(default_factory=list)
+    dims: int = 0
 
     def __post_init__(self) -> None:
-        if not isinstance(self.args, list) or not isinstance(self.hosts, list):
-            raise ValueError(f"models.{self.name}.args and hosts must be lists.")
+        if not isinstance(self.args, list) or not isinstance(self.hosts, list) or not isinstance(self.bulk_hosts, list):
+            raise ValueError(f"models.{self.name}.args, hosts and bulk_hosts must be lists.")
         if not isinstance(self.fallbacks, list):
             raise ValueError(f"models.{self.name}.fallbacks must be a list of contexts with their vram_mib.")
         if not isinstance(self.template_kwargs, dict):
@@ -166,6 +171,8 @@ class LocalModel:
         self.file = str(self.file)
         self.port = int(self.port)
         self.hosts = [str(host) for host in self.hosts]
+        self.bulk_hosts = [str(host) for host in self.bulk_hosts]
+        self.dims = int(self.dims)
         self.args = [str(arg) for arg in self.args]
         self.kind = str(self.kind)
         self.vram_mib = int(self.vram_mib)
@@ -188,6 +195,12 @@ class LocalModel:
             raise ValueError(f"models.{self.name}.kind '{self.kind}' is not one of {', '.join(KINDS)}.")
         if self.vram_mib < 0:
             raise ValueError(f"models.{self.name}.vram_mib must not be negative.")
+        if (self.bulk_hosts or self.dims) and self.kind != "embedding":
+            raise ValueError(f"models.{self.name} is no embedding model, which alone takes bulk_hosts and dims.")
+        if self.dims < 0:
+            raise ValueError(f"models.{self.name}.dims must not be negative.")
+        if set(self.bulk_hosts) & set(self.hosts):
+            raise ValueError(f"models.{self.name}.bulk_hosts must leave out its hosts.")
         if not isinstance(self.efforts, list) or not self.efforts:
             raise ValueError(f"models.{self.name}.efforts must be a list of the efforts its chat template takes.")
         if not all(isinstance(effort, str) for effort in self.efforts):

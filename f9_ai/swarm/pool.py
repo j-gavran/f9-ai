@@ -1249,13 +1249,16 @@ class Pool:
         with self._lock:
             return any(runner.user == owner for runner in self.runners.values())
 
-    def embed(self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS) -> list[bytes] | None:
+    def embed(
+        self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS, bulk: bool = False
+    ) -> list[bytes] | None:
         """Return the vectors of `texts` from F9 AI's embedding model, of searches if `query`, as a runner that
-        reaches the GPU pcs makes them (see `on_gpus`). None without one, or when they all fail.
+        reaches the GPU pcs makes them (see `on_gpus`), on the model's bulk pcs too for a `bulk` batch. None without
+        one, or when they all fail.
         """
         if not texts:
             return None
-        output = self.on_gpus({"kind": "embed", "texts": texts, "query": query}, timeout)
+        output = self.on_gpus({"kind": "embed", "texts": texts, "query": query, "bulk": bulk}, timeout)
         if output is None:
             return None
         vectors = [base64.b64decode(vector) for vector in json.loads(output)]

@@ -759,7 +759,7 @@ class Runner:
         """
         try:
             texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
-            vectors = embed(self.config, texts, bool(job.get("query")), out)
+            vectors = embed(self.config, texts, bool(job.get("query")), out, bool(job.get("bulk")))
             result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
         except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
             result = ["fail", None, f"{type(e).__name__}: {e}"]

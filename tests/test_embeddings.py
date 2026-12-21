@@ -176,7 +176,9 @@ def test_the_embedding_model_embeds_texts_in_their_order_and_searches_as_questio
     config = load_config(config_file())
     with pytest.raises(RuntimeError, match="no embedding model"):
         embed_module.embed(config, ["a"])
-    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
+    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(
+        kind="embedding", name="qwen3-embedding-0.6b", dims=0, bulk_hosts=[]
+    )
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: [SimpleNamespace(root="http://127.0.0.1:1")])
     sent = []
@@ -194,7 +196,9 @@ def test_the_embedding_model_embeds_texts_in_their_order_and_searches_as_questio
 
 def test_a_text_too_long_for_the_embedders_context_is_cut_to_fit_and_the_others_keep_theirs(config_file, monkeypatch):
     config = load_config(config_file())
-    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(kind="embedding", name="qwen3-embedding-0.6b")
+    config.models["qwen3-embedding-0.6b"] = SimpleNamespace(
+        kind="embedding", name="qwen3-embedding-0.6b", dims=0, bulk_hosts=[]
+    )
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     monkeypatch.setattr(embed_module, "_servers_of", lambda config, model: [SimpleNamespace(root="http://127.0.0.1:1")])
     sent = []

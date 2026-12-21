@@ -123,18 +123,22 @@ retired agent, and tells the sender of each message that waited for its answer t
 ## The board by meaning
 
 The board keeps a vector of every post and task: what its text means, as 1024 numbers from an embedding model,
-Qwen3-Embedding-0.6B (`qwen3-embedding-0.6b`), which one server of 2.2 GB on an 8 GB GPU serves, always up. The
+Qwen3-Embedding-4B (`qwen3-embedding-4b`), which one server of 4.1 GB on an 8 GB GPU serves, always up. The
 vectors live in the board's own SQLite file, in tables of [sqlite-vec](https://github.com/asg017/sqlite-vec), next
 to the posts: no database of their own. A runner that reaches the GPU pcs embeds the new posts and tasks within
 seconds, the newest first, and sends the vectors back at once, starting the model's server when none answers.
 Without the model, or a runner, the board works on by words alone. Another embedding model in the config, or the
 same one by another name, has the board embed everything anew: no search compares the vectors of two models.
+Such a backlog, 2048 posts, tasks or passages waiting or more, goes to the model's `bulk_hosts` too, the 4090s, each
+where its GPU has room: they share the batch with the 8 GB cards, each part to the server that is free, and stop 5
+minutes after the last batch.
 
 - **Search.** `board_search` finds the posts closest in meaning to what it is asked, a question as well as words,
   and those with its words, which count for more when they are also close: a post that says "NaN from log(0) in
   the focal term" answers "why does training blow up".
 - **News and digests.** The posts and tasks of others that an agent hears of are those closest in meaning to its
-  task, from `swarm.news_similarity` (0.65), by words until the task has its vector.
+  task, from `swarm.news_similarity` (0.70), by words until the task has its vector. How close two texts come
+  depends on the embedding model: a new one needs this measured anew.
 
 ## Writing in parallel
 

@@ -52,12 +52,12 @@ def test_repo_config_loads():
     chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
     assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1"]
     assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
-    small = ["granite-docling-258m", "qwen3-embedding-0.6b", "qwen3-reranker-0.6b"]
+    small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip  # the 8 GB cards embed, rerank and read PDFs alone
-    assert config.models["qwen3-embedding-0.6b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
+    assert config.models["qwen3-embedding-4b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}
     for host in config.make_hosts():
         qwen = host.servers.get("Qwen3.8-27B-72k-2-slots")
@@ -90,9 +90,9 @@ def test_repo_config_loads():
     raw = yaml.safe_load(DEFAULT_PATH.read_text())
     assert [name for name, entry in raw["models"].items() if "effort" not in entry] == []  # set for each model
     qwen_model = config.models["Qwen3.8-27B-72k-2-slots"]
-    assert (qwen_model.effort, config.models["qwen3-embedding-0.6b"].effort) == ("medium", None)
+    assert (qwen_model.effort, config.models["qwen3-embedding-4b"].effort) == ("medium", None)
     assert config.agent.models == ["Qwen4-35B-A3B-96k-2-slots"] and config.agent.compact_at == 0.9
-    embedder = config.models["qwen3-embedding-0.6b"]  # the board's posts and tasks by meaning, on the small cards alone
+    embedder = config.models["qwen3-embedding-4b"]  # the board's posts and tasks by meaning, on the small cards alone
     assert isinstance(embedder, LocalModel) and embedder.kind == "embedding" and "--embedding" in embedder.args
     qwen = next(host for host in config.make_hosts() if host.name == "pc13").servers["Qwen3.8-27B-72k-2-slots"]
     assert qwen.settings()["contexts"] == [[147456, 24300], (131072, 23700), (114688, 23150), (98304, 22600)]
@@ -240,8 +240,12 @@ def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itsel
         ({"ssh": {"option": []}}, "in ssh"),
         ({"server": {"binary": "b", "idle_timeout": 0}}, "idle_timeout must be positive"),
         ({"models": {}}, "at least one model"),
-        ({"models": models(m={"args": "--jinja"})}, "args and hosts must be lists"),
+        ({"models": models(m={"args": "--jinja"})}, "args, hosts and bulk_hosts must be lists"),
         ({"models": models(m={"hosts": ["a", "z"]})}, "names z, which is not in hosts"),
+        ({"models": models(small={"kind": "embedding", "bulk_hosts": ["z"]})}, "names z, which is not in hosts"),
+        ({"models": models(small={"kind": "embedding", "bulk_hosts": ["b"]})}, "bulk_hosts must leave out its hosts"),
+        ({"models": models(m={"bulk_hosts": ["b"]})}, "no embedding model, which alone takes bulk_hosts and dims"),
+        ({"models": models(small={"kind": "embedding", "dims": -1})}, "dims must not be negative"),
         ({"models": models(small={"port": 8080})}, "both use port 8080 on b"),
         ({"daemon": {"endpoint_port": 8081}}, "models.small uses port 8081, daemon.endpoint_port"),
         ({"models": models(m={"family": ""})}, "models.m.family must be set"),

@@ -137,11 +137,11 @@ def test_the_embedder_stays_up_and_a_model_may_keep_its_server_as_long_as_it_lik
     from f9_ai.config import load_config
 
     shipped = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    embedder = shipped.models["qwen3-embedding-0.6b"]
+    embedder = shipped.models["qwen3-embedding-4b"]
     assert embedder.idle_timeout == 0 and "--parallel" in embedder.args
     assert embedder.args[embedder.args.index("--parallel") + 1] == "1" and "-fa" in embedder.args
     pc11 = next(host for host in shipped.make_hosts() if host.name == "pc11")
-    assert pc11.servers["qwen3-embedding-0.6b"].settings()["idle_timeout"] is None  # never stops for that
+    assert pc11.servers["qwen3-embedding-4b"].settings()["idle_timeout"] is None  # never stops for that
     pc10 = next(host for host in shipped.make_hosts() if host.name == "pc10")
     assert pc10.servers["granite-docling-258m"].settings()["idle_timeout"] == shipped.hosts[0].server.idle_timeout
     with pytest.raises(ValueError, match="idle_timeout must not be negative"):

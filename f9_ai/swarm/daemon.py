@@ -79,7 +79,7 @@ from f9_ai.swarm.mail import report_mail, send
 from f9_ai.swarm.master import Master
 from f9_ai.swarm.mattermost import Mattermost, kb_images, linked, report_text
 from f9_ai.swarm.merges import WAITING as MERGING
-from f9_ai.swarm.pool import SERVICES, YOURS, Pool, PoolExecutor, pledge_text
+from f9_ai.swarm.pool import EMBED_SECONDS, SERVICES, YOURS, Pool, PoolExecutor, pledge_text
 from f9_ai.swarm.powers import Actor, Forbidden
 from f9_ai.swarm.recurring import Schedules, check_address
 from f9_ai.swarm.relays import FIRST_SECONDS, IDLE_SECONDS, Relays
@@ -165,6 +165,8 @@ EMBED_BATCH = 16  # posts or tasks a runner embeds at once
 KNOWLEDGE_BATCH = (
     256  # passages of the knowledge base a runner embeds at once, shared among the embedders: a big import
 )
+BULK_BATCH = 2048  # posts, tasks or passages waiting that make a backlog, embedded at once on the bulk pcs too
+BULK_SECONDS = 600.0  # how long the board waits for a batch of them, the start of servers on the bulk pcs included
 EMBED_BACKOFF = 60.0  # seconds it waits when no runner reaches the GPU pcs, or no pc serves the model
 READ_EVERY = 30.0  # seconds between looks for a PDF of the knowledge base that waits for Docling
 MAP_EVERY = 300.0  # seconds between looks whether the heads of the knowledge base changed, to draw its map anew
@@ -1619,34 +1621,43 @@ class Swarm:
     def embed_round(self, model: str) -> float:
         """Embed a batch of the posts and one of the tasks without a vector of embedding model `model`, then one of
         the passages of the knowledge base, and return how long to wait for the next round: at once while posts from
-        before wait, longer when no runner reaches the GPU pcs or no pc serves the model.
+        before wait, longer when no runner reaches the GPU pcs or no pc serves the model. A backlog, BULK_BATCH waiting
+        or more, as when everything is embedded anew with another model, goes to the model's bulk pcs too.
         """
         wait = EMBED_EVERY
         self.board.keep_vectors_of(model)
         for kind in VECTOR_KINDS:
-            rows = self.board.unembedded(kind, EMBED_BATCH)
+            rows = self.board.unembedded(kind, BULK_BATCH)
+            bulk = len(rows) == BULK_BATCH  # a backlog: everything embedded anew with another model, say
+            rows = rows if bulk else rows[:EMBED_BATCH]
             if not rows:
                 continue
-            vectors = self.pool.embed([str(row["text"]) for row in rows])
+            vectors = self.pool.embed(
+                [str(row["text"]) for row in rows], timeout=BULK_SECONDS if bulk else EMBED_SECONDS, bulk=bulk
+            )
             if vectors is None:
                 return EMBED_BACKOFF
             pairs = zip(rows, vectors, strict=True)
             self.board.store_vectors(
                 kind, [(int(row["ref"]), str(row["forum"]), vector) for row, vector in pairs], model
             )
-            if len(rows) == EMBED_BATCH:
+            if len(rows) >= EMBED_BATCH:
                 wait = 0.1
         if self.knowledge is not None and wait == EMBED_EVERY:  # after the board's: its posts are news for agents
             self.knowledge.keep_vectors_of(model)
-            passages = self.knowledge.unembedded(KNOWLEDGE_BATCH)
+            passages = self.knowledge.unembedded(BULK_BATCH)
+            bulk = len(passages) == BULK_BATCH
+            passages = passages if bulk else passages[:KNOWLEDGE_BATCH]
             if passages:
-                vectors = self.pool.embed([text for _, text in passages])
+                vectors = self.pool.embed(
+                    [text for _, text in passages], timeout=BULK_SECONDS if bulk else EMBED_SECONDS, bulk=bulk
+                )
                 if vectors is None:
                     return EMBED_BACKOFF
                 self.knowledge.store_vectors(
                     [(chunk, vector) for (chunk, _), vector in zip(passages, vectors, strict=True)], model
                 )
-                if len(passages) == KNOWLEDGE_BATCH:
+                if len(passages) >= KNOWLEDGE_BATCH:
                     wait = 0.1
             if len(passages) < KNOWLEDGE_BATCH:  # every passage has its vector: and the documents close in meaning?
                 looked = self.knowledge.renear()

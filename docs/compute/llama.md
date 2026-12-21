@@ -119,8 +119,8 @@ clear from its path. All current models are public:
 
 ```bash
 cd /ceph/grid/home/atlas/jang/local_llm
-repo=Qwen/Qwen3-Embedding-0.6B-GGUF
-file=Qwen3-Embedding-0.6B-Q8_0.gguf
+repo=Qwen/Qwen3-Embedding-4B-GGUF
+file=Qwen3-Embedding-4B-Q5_K_M.gguf
 mkdir -p $repo
 curl -L -C - -o $repo/$file.part "https://huggingface.co/$repo/resolve/main/$file" && mv $repo/$file.part $repo/$file
 ```
