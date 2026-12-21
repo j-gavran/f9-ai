@@ -779,12 +779,22 @@ def when_of(row: sqlite3.Row | dict[str, Any]) -> str:
     return str(row["year"])
 
 
-def _match(query: str) -> str:
-    """Return the FTS5 query of the words of `query` that tell documents apart, each a prefix, any of them: all of its
-    words when none does.
+def _match(query: str) -> list[str]:
+    """Return the FTS5 queries of the words of `query`, the closest match first: the whole of it as a phrase, then
+    every word of it that tells documents apart, then any of them, each word a prefix; all of its words when none
+    tells them apart. A search takes the passages of each in turn, so a phrase is not lost among passages with one
+    of its common words.
     """
     terms = [word for word in ("".join(c for c in part if c.isalnum()) for part in query.split()) if word]
-    return " OR ".join(f'"{word}"*' for word in [term for term in terms if term.lower() not in STOPWORDS] or terms)
+    telling = [term for term in terms if term.lower() not in STOPWORDS] or terms
+    queries = []
+    if len(terms) > 1:
+        queries.append('"' + " ".join(terms) + '"*')
+    if len(telling) > 1:
+        queries.append(" AND ".join(f'"{word}"*' for word in telling))
+    if telling:
+        queries.append(" OR ".join(f'"{word}"*' for word in telling))
+    return queries
 
 
 def passages(text: str, tex: bool) -> list[tuple[str, str]]:
@@ -2992,19 +3002,28 @@ class Knowledge:
         rows = self._db.execute("SELECT d.id FROM documents d, json_each(d.topics) t WHERE t.value = ?", (names[0],))
         return [str(row["id"]) for row in rows]
 
-    def _by_words(self, match: str, docs: list[str] | None, limit: int) -> list[tuple[int, str]]:
-        """Return the `limit` passages that `match` finds, an FTS5 query, the best first, each with its words that
-        match marked: of documents `docs` alone if given.
+    def _by_words(self, matches: list[str], docs: list[str] | None, limit: int) -> list[tuple[int, str]]:
+        """Return the `limit` passages that `matches` find, FTS5 queries, those of the first first, each the best
+        first, each with its words that match marked: of documents `docs` alone if given.
         """
         if docs is not None and not docs:
             return []
         among = f" AND doc IN ({','.join('?' * len(docs))})" if docs is not None else ""
-        rows = self._db.execute(
-            f"SELECT rowid, snippet(chunks, 3, '«', '»', '…', 24) AS snippet FROM chunks WHERE chunks MATCH ?{among} "  # noqa: S608  marks only
-            "ORDER BY bm25(chunks) LIMIT ?",
-            (match, *(docs or []), limit),
-        ).fetchall()
-        return [(int(row["rowid"]), str(row["snippet"])) for row in rows]
+        found: list[tuple[int, str]] = []
+        seen: set[int] = set()
+        for match in matches:
+            rows = self._db.execute(
+                f"SELECT rowid, snippet(chunks, 3, '«', '»', '…', 24) AS snippet FROM chunks WHERE chunks MATCH ?{among} "  # noqa: S608  marks only
+                "ORDER BY bm25(chunks) LIMIT ?",
+                (match, *(docs or []), limit),
+            ).fetchall()
+            for row in rows:
+                if int(row["rowid"]) not in seen and len(found) < limit:
+                    seen.add(int(row["rowid"]))
+                    found.append((int(row["rowid"]), str(row["snippet"])))
+            if len(found) >= limit:
+                break
+        return found
 
     def _by_meaning(self, vector: bytes, docs: list[str] | None, limit: int) -> list[int]:
         """Return the `limit` passages nearest in meaning to `vector`, the nearest first, of documents `docs` alone if

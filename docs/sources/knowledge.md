@@ -185,8 +185,10 @@ Your own Claude Code reads any PDF or image of yours the same way, with `ocr_pdf
 The daemon keeps an index beside the board, which it builds again from the folder whenever they differ, so the
 folder is the truth, its documents edited by hand or not. The search finds a document by its words and by its meaning: each
 passage of about 1500 characters is embedded with F9 AI's embedding model, as the board's posts are, and a
-document ranks by its best passage. Words too common to tell documents apart, such as *the* or *how*, are left out
-of the search by words. Without the embedder, the words alone. Each way takes 5 passages for each document asked for,
+document ranks by its best passage. The search by words takes first the passages with the whole query as a phrase,
+such as *zero background*, then those with all its words, then those with any of them, so a phrase is not lost among
+the many passages with one of its common words. Words too common to tell documents apart, such as *the* or *how*,
+are left out of the last two. Without the embedder, the words alone. Each way takes 5 passages for each document asked for,
 60 at least, so that a few documents with many passages that match leave room for the others.
 
 Then F9 AI's reranking model, on the 8 GB cards beside the embedder, reads the query with the best passages of the
