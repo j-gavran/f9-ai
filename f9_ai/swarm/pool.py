@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_ai.cern.gateway import CernModel
+from f9_ai.compute.embed import embedding_model
 from f9_ai.compute.hosts import GpuInfo, GpuProcess, Host, HostState, LocalModel, ServerState, SlotState
 from f9_ai.compute.speeds import Speeds
 from f9_ai.log import logger
@@ -57,6 +58,7 @@ SWARM_USE = "claude_swarm_use"  # on a user's own board: what F9 AI used of thei
 # since then; one back later was off, and the rise since is mostly its user's own.
 RAN_KEPT = 2 * QUOTA_SECONDS
 DOCLING = "docling"  # the readiness of Docling, for a runner: of a version that reads PDFs, with Docling installed
+EMBED = "embed"  # with a model's name, the readiness to embed with it, for a runner: see `embeds`
 RERANK = "rerank"  # the readiness of reranking, for a runner: of a version that reranks, with a reranking model
 TUNNEL = "cern-tunnel"  # the readiness of the way to CERN, for a runner: its tunnel runs, or it is at CERN
 PART_BYTES = 2_000_000  # of a file a runner sends back in parts, such as a PDF of CDS: each fits a request's limit
@@ -113,6 +115,11 @@ def check_pledge(quota_pct: Any, cern: Any) -> tuple[float, bool]:
     if not isinstance(cern, bool):
         raise ValueError(f"Whether you pledge your CERN models is true or false, not {cern!r}.")
     return share, cern
+
+
+def embeds(model: str) -> str:
+    """Return the name of the readiness to embed with embedding model `model`, for a runner."""
+    return f"{EMBED}:{model}"
 
 
 def pledge_text(pledge: dict[str, Any]) -> str:
@@ -1253,12 +1260,15 @@ class Pool:
         self, texts: list[str], query: bool = False, timeout: float = EMBED_SECONDS, bulk: bool = False
     ) -> list[bytes] | None:
         """Return the vectors of `texts` from F9 AI's embedding model, of searches if `query`, as a runner that
-        reaches the GPU pcs makes them (see `on_gpus`), on the model's bulk pcs too for a `bulk` batch. None without
-        one, or when they all fail.
+        reaches the GPU pcs makes them (see `on_gpus`), on the model's bulk pcs too for a `bulk` batch: one whose
+        config has the same embedding model, as the vectors of two models do not compare. None without one, or when
+        they all fail.
         """
         if not texts:
             return None
-        output = self.on_gpus({"kind": "embed", "texts": texts, "query": query, "bulk": bulk}, timeout)
+        model = embedding_model(self.models)
+        needs = embeds(model.name) if model is not None else None
+        output = self.on_gpus({"kind": "embed", "texts": texts, "query": query, "bulk": bulk}, timeout, needs)
         if output is None:
             return None
         vectors = [base64.b64decode(vector) for vector in json.loads(output)]

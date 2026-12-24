@@ -129,7 +129,7 @@ to the posts: no database of their own. A runner that reaches the GPU pcs embeds
 seconds, the newest first, and sends the vectors back at once, starting the model's server when none answers.
 Without the model, or a runner, the board works on by words alone. Another embedding model in the config, or the
 same one by another name, has the board embed everything anew: no search compares the vectors of two models.
-Such a backlog, 2048 posts, tasks or passages waiting or more, goes to the model's `bulk_hosts` too, the 4090s, each
+Such a backlog, 2048 posts, tasks or passages waiting or more, goes to the model's `bulk_hosts` too, the 4090s but those of pc17 and pc18, each
 where its GPU has room: they share the batch with the 8 GB cards, each part to the server that is free, and stop 5
 minutes after the last batch.
 

@@ -87,7 +87,7 @@ pcs join or leave; `f9-ai hosts` shows it as it is now. By the size of their GPU
 | GPU | Model | For |
 |---|---|---|
 | 24 GB | the agents' models, such as Qwen4-35B-A3B and Qwen3.8-27B (4-bit) | the agents |
-| 8 GB, each | Qwen3-Embedding-4B (5-bit) | the board and the knowledge base by meaning, each a share, the 4090s too for a backlog: no agent |
+| 8 GB, each | Qwen3-Embedding-4B (5-bit) | the board and the knowledge base by meaning, each a share, the 4090s but those of pc17 and pc18 too for a backlog: no agent |
 | 8 GB, each | Qwen3-Reranker-0.6B (8-bit) | the order of what a search of the knowledge base finds: no agent |
 | 8 GB, each | Granite-Docling-258M | the knowledge base's PDFs: no agent |
 

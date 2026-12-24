@@ -114,6 +114,8 @@ INDICO_URL = re.compile(r"^https?://indico\.")  # indico.cern.ch, indico.global 
 ARXIV_MONTH = re.compile(r"^arxiv-(?:[A-Za-z.-]+_)?(\d{2})(\d{2})")  # of 2403.07053, or hep-ph/0503172 before 2007
 READ_CHARS = 20_000  # of a file, per read
 AROUND_LINES = 2  # lines a find in a file shows on each side of a line that matches
+STORE_ROWS = 64  # vectors stored in one transaction, in one hold of the lock: a search goes between two of them
+STORE_PAUSE = 0.002  # seconds the lock is free between two, so that whoever waits for it gets it
 SIMILAR = 0.5  # documents this close in meaning are connected in the graph: almost every document's five nearest
 NEIGHBOURS = 5  # at most, for each document: the graph lays the documents out by them, as a map of meaning
 TOP_CITES = 3  # citations of each document that the graph keeps: of the documents of the base cited most
@@ -2640,10 +2642,25 @@ class Knowledge:
 
     def store_vectors(self, rows: list[tuple[int, bytes]], model: str) -> None:
         """Keep the vectors of passages, given as (id, float32 bytes), that embedding model `model` made: those of
-        another model, or of another size, go first, and every passage is embedded anew.
+        another model, or of another size, go first, and every passage is embedded anew. STORE_ROWS at a time, each
+        in a transaction and a hold of the lock of its own: thousands at once would keep every search waiting.
         """
-        if not rows or not self.vectors:
+        if not self.vectors:
             return
+        for start in range(0, len(rows), STORE_ROWS):
+            if start:
+                time.sleep(STORE_PAUSE)
+            with self._lock:
+                self._db.execute("BEGIN")
+                try:
+                    self._store_portion(rows[start : start + STORE_ROWS], model)
+                    self._db.execute("COMMIT")
+                except BaseException:
+                    self._db.execute("ROLLBACK")
+                    raise
+
+    def _store_portion(self, rows: list[tuple[int, bytes]], model: str) -> None:
+        """Write the vectors of `rows`, see `store_vectors`, in the transaction that is open."""
         dims = len(rows[0][1]) // 4
         with self._lock:
             found = dict(self._db.execute("SELECT key, value FROM meta").fetchall())

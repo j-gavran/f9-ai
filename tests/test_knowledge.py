@@ -1261,6 +1261,36 @@ def test_the_user_who_added_a_document_is_kept_and_named_for_the_documents_from_
     base.close()
 
 
+def test_many_vectors_are_stored_a_few_at_a_time_and_a_search_goes_between(kb, monkeypatch):
+    kb.add("2401.00001v2", "researcher-1")
+    kb.add("2301.00002", "researcher-1")
+    monkeypatch.setattr(knowledge_module, "STORE_ROWS", 2)
+    rows = [(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)]
+    assert len(rows) > 4
+    left = []
+
+    def pause(seconds):
+        other = threading.Thread(target=lambda: left.append(len(kb.unembedded(1000))), daemon=True)  # takes the lock
+        other.start()
+        other.join(5)
+
+    monkeypatch.setattr(knowledge_module.time, "sleep", pause)
+    kb.store_vectors(rows, "embedder")
+    assert left == list(range(len(rows) - 2, 0, -2)) and kb.unembedded(10) == []
+    kb.store_vectors([], "another")  # nothing to store: the vectors stay
+    assert kb.unembedded(10) == []
+
+
+def test_a_portion_of_vectors_that_fails_leaves_none_of_it_and_the_index_open(kb, monkeypatch):
+    kb.add("2401.00001v2", "researcher-1")
+    rows = [(chunk, vector(1.0, 0.1)) for chunk, _ in kb.unembedded(1000)]
+    with pytest.raises(sqlite3.Error):
+        kb.store_vectors([*rows[:-1], (rows[-1][0], b"no vector")], "embedder")
+    assert len(kb.unembedded(1000)) == len(rows)  # all wait still
+    kb.store_vectors(rows, "embedder")
+    assert kb.unembedded(10) == []
+
+
 def test_the_documents_close_in_meaning_are_found_again_once_when_their_rule_changes(kb):
     paper = kb.add("2401.00001v2", "researcher-1")["id"]
     other = kb.add("2301.00002", "researcher-1")["id"]

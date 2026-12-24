@@ -325,27 +325,38 @@ def _ensure(model: LocalModel, server: Server) -> None:
 
 
 def _look(config: "Config", model: LocalModel, key: str = "") -> None:
-    """Look over the pcs of `model` for servers that answer, or start where their GPU has room, and keep them with
-    those known, under `key`, the model's name without one, the first pcs of the model first.
+    """Look over the pcs of `model`, all at once, for servers that answer, or start where their GPU has room, and keep
+    each as it answers, so that none waits for the slowest pc: under `key`, the model's name without one, the first
+    pcs of the model first.
     """
     key = key or model.name
     try:
         with _lock:
             known = {server.host.name: server for server in _servers.get(key, [])}
             _looked[key] = time.monotonic()
-        found = []
-        reasons = []
-        for host in _hosts_of(config, model, key != model.name):
+        hosts = _hosts_of(config, model, key != model.name)
+        places = {host.name: place for place, host in enumerate(hosts)}
+        reasons: dict[str, str] = {}
+
+        def look(host: Host) -> None:
             server = known.get(host.name) or host.servers[model.name]
+            up = [server]
             try:
                 _ensure(model, server)
             except HostUnavailable as e:
-                reasons.append(str(e))
-                continue
-            found.append(server)
+                reasons[host.name] = str(e)
+                up = []
+            with _lock:
+                others = [other for other in _servers.get(key, []) if other.host.name != host.name]
+                others = [other for other in others if other.host.name in places]  # not on a pc out of the model now
+                _servers[key] = sorted([*others, *up], key=lambda found: places[found.host.name])
+
+        with ThreadPoolExecutor(max(1, len(hosts))) as pool:
+            for future in [pool.submit(look, host) for host in hosts]:
+                future.result()
         with _lock:
-            _servers[key] = found
-            _reasons[key] = "; ".join(reasons)
+            _servers[key] = [server for server in _servers.get(key, []) if server.host.name in places]
+            _reasons[key] = "; ".join(reasons[name] for name in places if name in reasons)
     finally:
         with _lock:
             _looking.discard(key)

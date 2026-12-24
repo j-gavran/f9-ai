@@ -33,7 +33,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Unsloth UD-Q4_K_XL, 53.4 GB: the experts of 23 of its 28 MoE layers in RAM, 38.4 GB, [the most used of them cached on the GPU](#experts-in-ram) | 24 GB, and 44 GB of RAM | for crews that pick it: two agents at once, 128k each |
 | `NemoChonk-Nano-95B-A7B-256k` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 256k |
-| `qwen3-embedding-4b` | Qwen3-Embedding-4B | Q5_K_M, 2.9 GB; the first 1024 of its 2560 numbers | 8 GB, the 4090s too for a backlog | no agent: the board's posts and tasks and the knowledge base's passages by meaning |
+| `qwen3-embedding-4b` | Qwen3-Embedding-4B | Q5_K_M, 2.9 GB; the first 1024 of its 2560 numbers | 8 GB, the 4090s but those of pc17 and pc18 too for a backlog | no agent: the board's posts and tasks and the knowledge base's passages by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 

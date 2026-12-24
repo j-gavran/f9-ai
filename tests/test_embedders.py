@@ -28,8 +28,10 @@ from f9_ai.swarm.pool import (
     PROBE_WAIT,
     RERANK,
     Pool,
+    embeds,
     state_to_json,
 )
+from f9_ai.swarm.runner import readiness
 
 
 @pytest.fixture
@@ -120,6 +122,34 @@ def test_the_embedders_are_the_servers_of_the_models_pcs_that_answer_the_first_p
         server.up = False
     with pytest.raises(HostUnavailable, match="No pc serves looked now"):
         embed_module._servers_of(config, model)
+
+
+def test_an_embedder_that_answers_takes_work_while_a_slow_pc_still_loads_its_own(config_file, monkeypatch):
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="embedding", name="looked")
+    loaded = threading.Event()
+
+    class Fake:
+        def __init__(self, name):
+            self.root, self.host = f"http://{name}", SimpleNamespace(name=name)
+
+        def ensure(self):
+            if self.host.name == "a":
+                assert loaded.wait(5)
+
+    servers = {name: Fake(name) for name in ("a", "b", "c")}
+    hosts = [SimpleNamespace(name=name, servers={"looked": server}) for name, server in servers.items()]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    gone = Fake("z")  # on a pc out of the model since
+    monkeypatch.setitem(embed_module._servers, "looked", [gone])
+    monkeypatch.setitem(embed_module._looked, "looked", 0.0)
+    monkeypatch.setitem(embed_module._reasons, "looked", "")
+    thread = threading.Thread(target=embed_module._look, args=(config, model), daemon=True)
+    thread.start()
+    assert until(lambda: embed_module._servers["looked"] == [servers["b"], servers["c"]])  # a, the first, still loads
+    loaded.set()
+    thread.join(5)
+    assert embed_module._servers["looked"] == [servers["a"], servers["b"], servers["c"]]  # the first pcs first
 
 
 def until(done):
@@ -291,6 +321,28 @@ def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, 
     board.close()
 
 
+def test_a_runner_embeds_only_with_the_embedding_model_of_the_daemon(tmp_path, config_file, monkeypatch):
+    # The vectors of two models of as many numbers look alike: one that read the config before a change is not asked.
+    models = {**BASE["models"], "small": {**BASE["models"]["small"], "kind": "embedding"}}
+    config = load_config(config_file(models=models))
+    board = Board(tmp_path / "board.db")
+    pool = Pool(config.models, board, 1)
+    asked = []
+
+    def ask(forum, owner, job, timeout, missing, slack=True):
+        asked.append(owner)
+        return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
+
+    monkeypatch.setattr(pool, "ask", ask)
+    older = pool.hello("kristofs", "pc05", {}, None)  # of a version that does not say
+    before = pool.hello("miham", "pc11", {embeds("other"): None}, None)
+    assert pool.embed(["text"]) is None and pool.embed(["text"], query=True) is None and asked == []
+    now = pool.hello("jang", "pc18", {name: why for name, why in readiness(config).items() if name != LOCAL}, None)
+    now.started, older.started, before.started = 1.0, 2.0, 3.0
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang"]
+    board.close()
+
+
 def test_a_runner_that_fails_on_the_gpu_pcs_hands_the_work_on_and_is_asked_last_a_while(tmp_path, monkeypatch):
     board = Board(tmp_path / "board.db")
     pool = Pool({}, board, 1)
@@ -379,7 +431,8 @@ def test_the_8_gb_cards_embed_and_read_pdfs_alone(tmp_path):
     small = [config.models[name] for name in ("granite-docling-258m", "qwen3-reranker-0.6b")]
     assert embedder.vram_mib + sum(model.vram_mib for model in small) + 1100 <= 8192  # pc02's desktop besides
     big = config.models["Qwen3.8-27B-72k-2-slots"].hosts
-    assert sorted(embedder.bulk_hosts) == sorted(big) and embedder.dims == 1024  # the 4090s join for a backlog
+    assert sorted([*embedder.bulk_hosts, "pc17", "pc18"]) == sorted(big)  # the other 4090s join for a backlog
+    assert embedder.dims == 1024
 
 
 def test_the_embedder_and_docling_leave_out_the_pcs_out_of_their_model(config_file, monkeypatch):

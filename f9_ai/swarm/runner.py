@@ -48,7 +48,7 @@ from f9_ai.cds import renew as renew_ticket
 from f9_ai.cern import vpn
 from f9_ai.cern.gateway import CernModel, GatewayError, proxy_url, ready
 from f9_ai.compute.docling import markdown
-from f9_ai.compute.embed import embed, find_servers, rerank, reranking_model
+from f9_ai.compute.embed import embed, embedding_model, find_servers, rerank, reranking_model
 from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
@@ -73,6 +73,7 @@ from f9_ai.swarm.pool import (
     PART_BYTES,
     RERANK,
     TUNNEL,
+    embeds,
     pledge_text,
     state_to_json,
 )
@@ -161,6 +162,9 @@ def readiness(config: Config) -> dict[str, str | None]:
     found[GITLAB] = None if has else "no GitLab token: `f9-ai login` adds it"
     found[DOCLING] = None if importlib.util.find_spec("docling") else "Docling is not installed: `uv sync` adds it"
     found[RERANK] = None if reranking_model(config.models) else "the config has no reranking model"
+    embedder = embedding_model(config.models)
+    if embedder is not None:  # by its name: one that read the config before a change of the model embeds with another
+        found[embeds(embedder.name)] = None
     code = (
         "no git here"
         if shutil.which("git") is None

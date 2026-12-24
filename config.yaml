@@ -546,9 +546,9 @@ models:
     hosts: [pc11, pc10, pc02]  # the 8 GB cards, which serve it, the reranking model and the model that reads PDFs alone
     vram_mib: 4300             # measured 4.1 GB on pc11's 2060 SUPER: 6.1 GB of 8 with the reranker and granite
     idle_timeout: 0            # stays up: every search and new task of the board embeds at once
-    # The 4090s join for a backlog, such as everything embedded anew with this model: each where its GPU has room,
-    # stopping 5 minutes after the last batch.
-    bulk_hosts: [pc18, pc16, pc14, pc13, pc04, pc17, pc12]
+    # The 4090s but those of pc17 and pc18 join for a backlog, such as everything embedded anew with this model: each
+    # where its GPU has room, stopping 5 minutes after the last batch.
+    bulk_hosts: [pc16, pc14, pc13, pc04, pc12]
     dims: 1024                 # of its 2560 numbers, the first, as it was trained for: the vector index stays as large
     # Qwen3-Embedding-4B, 5 bits: nearly as good as its 8B, which does not fit beside the reranker and granite, and
     # better than its 0.6B. One slot of 4096 tokens, with flash attention, and batches as large: a passage is about
