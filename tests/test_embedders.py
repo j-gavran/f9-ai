@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import BASE
 
 from f9_ai.compute import docling as docling_module
 from f9_ai.compute import embed as embed_module
@@ -27,15 +28,17 @@ from f9_ai.swarm.pool import (
     PROBE_WAIT,
     RERANK,
     Pool,
+    embeds,
     state_to_json,
 )
+from f9_ai.swarm.runner import readiness
 
 
 @pytest.fixture
 def embedders(config_file, monkeypatch):
     """Return the config with an embedding model, and two fake servers of it, a and b, which the client knows."""
     config = load_config(config_file())
-    model = SimpleNamespace(kind="embedding", name="embedder")
+    model = SimpleNamespace(kind="embedding", name="embedder", dims=0, bulk_hosts=[])
     config.models["embedder"] = model
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     servers = [SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")]
@@ -61,6 +64,7 @@ def test_a_batch_is_shared_among_the_embedders_and_a_search_goes_to_the_least_bu
 
     def post(url, json, timeout):
         sent.append((url.split("/")[2], [len(text) for text in json["input"]]))
+        time.sleep(0.05)  # each busy with its part a while
         return answer(url, json["input"])
 
     monkeypatch.setattr(embed_module.httpx, "post", post)
@@ -118,6 +122,34 @@ def test_the_embedders_are_the_servers_of_the_models_pcs_that_answer_the_first_p
         server.up = False
     with pytest.raises(HostUnavailable, match="No pc serves looked now"):
         embed_module._servers_of(config, model)
+
+
+def test_an_embedder_that_answers_takes_work_while_a_slow_pc_still_loads_its_own(config_file, monkeypatch):
+    config = load_config(config_file())
+    model = SimpleNamespace(kind="embedding", name="looked")
+    loaded = threading.Event()
+
+    class Fake:
+        def __init__(self, name):
+            self.root, self.host = f"http://{name}", SimpleNamespace(name=name)
+
+        def ensure(self):
+            if self.host.name == "a":
+                assert loaded.wait(5)
+
+    servers = {name: Fake(name) for name in ("a", "b", "c")}
+    hosts = [SimpleNamespace(name=name, servers={"looked": server}) for name, server in servers.items()]
+    monkeypatch.setattr(type(config), "make_hosts", lambda self: hosts)
+    gone = Fake("z")  # on a pc out of the model since
+    monkeypatch.setitem(embed_module._servers, "looked", [gone])
+    monkeypatch.setitem(embed_module._looked, "looked", 0.0)
+    monkeypatch.setitem(embed_module._reasons, "looked", "")
+    thread = threading.Thread(target=embed_module._look, args=(config, model), daemon=True)
+    thread.start()
+    assert until(lambda: embed_module._servers["looked"] == [servers["b"], servers["c"]])  # a, the first, still loads
+    loaded.set()
+    thread.join(5)
+    assert embed_module._servers["looked"] == [servers["a"], servers["b"], servers["c"]]  # the first pcs first
 
 
 def until(done):
@@ -289,6 +321,28 @@ def test_the_runner_that_signed_in_last_embeds_its_code_is_the_newest(tmp_path, 
     board.close()
 
 
+def test_a_runner_embeds_only_with_the_embedding_model_of_the_daemon(tmp_path, config_file, monkeypatch):
+    # The vectors of two models of as many numbers look alike: one that read the config before a change is not asked.
+    models = {**BASE["models"], "small": {**BASE["models"]["small"], "kind": "embedding"}}
+    config = load_config(config_file(models=models))
+    board = Board(tmp_path / "board.db")
+    pool = Pool(config.models, board, 1)
+    asked = []
+
+    def ask(forum, owner, job, timeout, missing, slack=True):
+        asked.append(owner)
+        return "done", 0, json.dumps([base64.b64encode(b"vect").decode() for _ in job["texts"]])
+
+    monkeypatch.setattr(pool, "ask", ask)
+    older = pool.hello("kristofs", "pc05", {}, None)  # of a version that does not say
+    before = pool.hello("miham", "pc11", {embeds("other"): None}, None)
+    assert pool.embed(["text"]) is None and pool.embed(["text"], query=True) is None and asked == []
+    now = pool.hello("jang", "pc18", {name: why for name, why in readiness(config).items() if name != LOCAL}, None)
+    now.started, older.started, before.started = 1.0, 2.0, 3.0
+    assert pool.embed(["text"]) == [b"vect"] and asked == ["jang"]
+    board.close()
+
+
 def test_a_runner_that_fails_on_the_gpu_pcs_hands_the_work_on_and_is_asked_last_a_while(tmp_path, monkeypatch):
     board = Board(tmp_path / "board.db")
     pool = Pool({}, board, 1)
@@ -371,14 +425,19 @@ def test_the_reranking_model_scores_the_passages_in_their_order_another_server_w
 
 def test_the_8_gb_cards_embed_and_read_pdfs_alone(tmp_path):
     config = load_config(Path(__file__).resolve().parents[1] / "config.yaml")
-    embedder = config.models["qwen3-embedding-0.6b"]
+    embedder = config.models["qwen3-embedding-4b"]
     assert embedder.hosts == ["pc11", "pc10", "pc02"] and "--parallel" in embedder.args
     assert embedder.args[embedder.args.index("--parallel") + 1] == "1"  # more slots bring nothing: more cards do
+    small = [config.models[name] for name in ("granite-docling-258m", "qwen3-reranker-0.6b")]
+    assert embedder.vram_mib + sum(model.vram_mib for model in small) + 1100 <= 8192  # pc02's desktop besides
+    big = config.models["Qwen3.8-27B-72k-2-slots"].hosts
+    assert sorted([*embedder.bulk_hosts, "pc17", "pc18"]) == sorted(big)  # the other 4090s join for a backlog
+    assert embedder.dims == 1024
 
 
 def test_the_embedder_and_docling_leave_out_the_pcs_out_of_their_model(config_file, monkeypatch):
     config = load_config(config_file())
-    model = SimpleNamespace(kind="embedding", name="looked", hosts=["a", "b"])
+    model = SimpleNamespace(kind="embedding", name="looked", hosts=["a", "b"], dims=0, bulk_hosts=[])
     config.models["looked"] = model
     monkeypatch.setattr(embed_module, "LocalModel", SimpleNamespace)
     servers = {name: SimpleNamespace(root=f"http://{name}", host=SimpleNamespace(name=name)) for name in ("a", "b")}
@@ -392,6 +451,7 @@ def test_the_embedder_and_docling_leave_out_the_pcs_out_of_their_model(config_fi
 
     def post(url, json, timeout):
         sent.append(url.split("/")[2])
+        time.sleep(0.05)  # each busy with its part a while
         return answer(url, json["input"])
 
     monkeypatch.setattr(embed_module.httpx, "post", post)
@@ -402,3 +462,78 @@ def test_the_embedder_and_docling_leave_out_the_pcs_out_of_their_model(config_fi
     assert set(sent) == {"a", "b"}  # and back on it, once it is in
     assert docling_module.servers_of(embed_module.leaving_out(config, "looked", out), model, 2) == [servers["b"]]
     embed_module._busy.clear()
+
+
+def test_a_fast_embedder_takes_more_parts_of_a_batch_than_a_slow_one(embedders, monkeypatch):
+    config, (_, b) = embedders
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append(url.split("/")[2])
+        time.sleep(0.2 if url.startswith(b.root) else 0.01)  # b is slow
+        return answer(url, json["input"])
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    texts = ["x" * n for n in range(1, 8 * embed_module.PART_TEXTS + 1)]
+    assert lengths(embed_module.embed(config, texts)) == [float(len(text)) for text in texts]  # in their order
+    assert len(sent) == 8 and sent.count("a") > sent.count("b") >= 1  # each part to the one that is free
+
+
+def test_a_backlog_is_shared_with_the_bulk_pcs_and_a_search_is_not(embedders, monkeypatch):
+    config, _ = embedders
+    model = config.models["embedder"]
+    model.bulk_hosts = ["c"]
+    c = SimpleNamespace(root="http://c", host=SimpleNamespace(name="c"))
+    monkeypatch.setitem(embed_module._servers, embed_module.bulk_key(model), [c])
+    monkeypatch.setitem(embed_module._looked, embed_module.bulk_key(model), time.monotonic())  # looked over just now
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append(url.split("/")[2])
+        time.sleep(0.05)
+        return answer(url, json["input"])
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    texts = ["x"] * (3 * embed_module.PART_TEXTS)
+    embed_module.embed(config, texts)
+    assert set(sent) == {"a", "b"}  # as ever, on the model's own pcs
+    sent.clear()
+    embed_module.embed(config, texts, bulk=True)
+    assert set(sent) == {"a", "b", "c"}  # a backlog, on its bulk pcs too
+    sent.clear()
+    embed_module.embed(config, ["search"], query=True, bulk=True)
+    assert len(sent) == 1 and sent[0] in ("a", "b")  # a single text to the least busy of its own
+
+
+def test_the_servers_of_the_bulk_pcs_stop_soon_when_idle_and_count_as_f9_ais_own(config_file, monkeypatch):
+    models = {**BASE["models"], "small": {**BASE["models"]["small"], "kind": "embedding", "bulk_hosts": ["a"]}}
+    config = load_config(config_file(models=models))
+    model = config.models["small"]
+    looks = []
+    monkeypatch.setattr(embed_module, "_look", lambda config, model, key: looks.append((model, key)))
+    monkeypatch.delitem(embed_module._looked, embed_module.bulk_key(model), raising=False)
+    assert embed_module._bulk_servers(config, model) == []  # none yet: they are looked over beside the work
+    deadline = time.monotonic() + 5
+    while not looks and time.monotonic() < deadline:
+        time.sleep(0.01)
+    [(bulk, key)] = looks
+    assert key == embed_module.bulk_key(model) and bulk.hosts == ["a"]
+    [host] = embed_module._hosts_of(config, bulk, True)
+    assert host.name == "a" and sorted(host.servers) == ["m", "small"]  # beside the models the pc serves
+    assert host.servers["small"].settings()["idle_timeout"] == embed_module.BULK_IDLE
+    assert [host.name for host in embed_module._hosts_of(config, model, False)] == ["b"]  # its own pcs, as ever
+    config.swarm.skip_hosts.append("a")
+    assert embed_module._hosts_of(config, bulk, True) == []
+
+
+def test_a_vector_is_cut_to_the_models_dims_and_made_of_length_one_again(embedders, monkeypatch):
+    config, _ = embedders
+    config.models["embedder"].dims = 2
+
+    def post(url, json, timeout):
+        data = [{"index": 0, "embedding": [3.0, 4.0, 12.0]}]
+        return httpx.Response(200, json={"data": data}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(embed_module.httpx, "post", post)
+    assert embed_module.embed(config, ["x"]) == [struct.pack("2f", 0.6, 0.8)]
+    assert embed_module.cut([1.0, 2.0], 0) == [1.0, 2.0] and embed_module.cut([1.0], 2) == [1.0]

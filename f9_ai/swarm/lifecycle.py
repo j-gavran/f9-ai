@@ -55,8 +55,10 @@ class SwarmConfig:
     max_runs: int = 4  # runs of a task at most: one stopped at its budget goes on in the next, up to the last
     compact_tokens: int = 150000  # of the Admin's session: the context at which Claude Code compacts it
     post_every: int = 5  # turns of a task without a post after which its agent is told to share what it found
-    # Closeness in meaning, from 0 to 1, by the board's vectors: measured on 278 tasks and 328 posts of past swarms.
-    news_similarity: float = 0.65  # a post or task of others this close to an agent's task is news for it
+    # Closeness in meaning, from 0 to 1, by the board's vectors, which depends on the embedding model: for the
+    # config's, the share of the pairs of a task and a post of one subforum that 0.65 kept with the model before,
+    # measured on 9858 pairs of 40 subforums.
+    news_similarity: float = 0.70  # a post or task of others this close to an agent's task is news for it
     # An agent's task, unless its Admin gives it other limits: the tools of its mode, as for `f9-ai run`, and its
     # turns, its tokens, read or written, cache hits excluded, and its minutes, after which it must report.
     agent_mode: str = "full"

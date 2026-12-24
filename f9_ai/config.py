@@ -129,9 +129,9 @@ def _models(data: dict[str, Any], hosts: list[HostConfig]) -> dict[str, Model]:
             raise ValueError(f"models.{name}.backend '{backend}' is not one of {', '.join(BACKENDS)}.")
         model = _build(BACKENDS[backend], {**entry, "name": name}, f"models.{name}")
         if isinstance(model, LocalModel):
-            for host_name in model.hosts:
+            for host_name in [*model.hosts, *model.bulk_hosts]:
                 if host_name not in names:
-                    raise ValueError(f"models.{name}.hosts names {host_name}, which is not in hosts.")
+                    raise ValueError(f"models.{name} names {host_name}, which is not in hosts.")
                 taken = ports.get((host_name, model.port))
                 if taken is not None:
                     raise ValueError(f"models.{name} and models.{taken} both use port {model.port} on {host_name}.")

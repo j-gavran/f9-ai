@@ -295,7 +295,7 @@ def test_the_daemon_embeds_the_passages_after_the_board_and_searches_by_meaning(
     call(url, token, "POST", "/api/knowledge/documents", {"source": "2401.00001"})
     asked = []
 
-    def embed(texts, query=False):
+    def embed(texts, query=False, timeout=0.0, bulk=False):
         asked.append((len(texts), query))
         return [struct.pack("3f", 1.0, 0.0, 0.0) for _ in texts]
 

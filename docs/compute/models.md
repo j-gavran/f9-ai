@@ -33,7 +33,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Unsloth UD-Q4_K_XL, 53.4 GB: the experts of 23 of its 28 MoE layers in RAM, 38.4 GB, [the most used of them cached on the GPU](#experts-in-ram) | 24 GB, and 44 GB of RAM | for crews that pick it: two agents at once, 128k each |
 | `NemoChonk-Nano-95B-A7B-256k` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 256k |
-| `qwen3-embedding-0.6b` | Qwen3-Embedding-0.6B | Q8_0, 0.6 GB | 8 GB | no agent: the board's posts and tasks by meaning |
+| `qwen3-embedding-4b` | Qwen3-Embedding-4B | Q5_K_M, 2.9 GB; the first 1024 of its 2560 numbers | 8 GB, the 4090s but those of pc17 and pc18 too for a backlog | no agent: the board's posts and tasks and the knowledge base's passages by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
 
@@ -108,7 +108,7 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | 256k in two slots of 128k; K and V cache q8_0; experts of 23 layers in RAM, 42 GB | 23.2 GB | 64 tok/s alone, 62 with a 30k-token transcript; two at once 72 in all; prompts read at 1,800 tok/s, on llama.cpp master 80d05b1e |
 | `NemoChonk-Nano-95B-A7B-256k` | 256k, one slot; the same | 23.2 GB | 67 tok/s, 64 with a 30k-token transcript, 53 at 235k; prompts read at 1,300 tok/s, one of 235k at 1,100 |
-| `qwen3-embedding-0.6b` (8 GB) | one slot of 8192, batches as large, flash attention | 2.2 GB (4.9 GB with four slots and no flash attention) | four whole posts of 3,200 tokens and a search in 0.8 s |
+| `qwen3-embedding-4b` (8 GB) | one slot of 4096, batches as large, flash attention | 4.1 GB, 6.1 GB of 8 with the reranker and Granite-Docling (5.4 GB at 8 bits, 6.0 GB for the 8B at 4 bits alone, which leaves the others no room) | 64 passages of 1,900 characters in 10.9 s, the 0.6B before it in 2.0 s; a search in 20 ms |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to another
