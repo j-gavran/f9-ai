@@ -759,13 +759,18 @@ class Runner:
 
     def embed(self, job: dict[str, Any]) -> None:
         """Embed the texts of a job with F9 AI's embedding model on the GPU pcs, and send the vectors back at once:
-        the board waits for them, for a search.
+        the board waits for them, for a search. Those of a backlog go in parts, as they are larger than a request may
+        be.
         """
         try:
             texts, out = [str(text) for text in job["texts"]], self.pcs_out.get("out") or {}
             vectors = embed(self.config, texts, bool(job.get("query")), out, bool(job.get("bulk")))
-            result: list[Any] = ["done", 0, json.dumps([base64.b64encode(vector).decode() for vector in vectors])]
-        except (HostUnavailable, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
+            text = json.dumps([base64.b64encode(vector).decode() for vector in vectors])
+            if len(text) > RESULT_BYTES:
+                self.send_parts(job, text.encode())
+                text = ""
+            result: list[Any] = ["done", 0, text]
+        except (HostUnavailable, HubError, RuntimeError, OSError, ValueError, KeyError, httpx.HTTPError) as e:
             result = ["fail", None, f"{type(e).__name__}: {e}"]
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})

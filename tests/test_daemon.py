@@ -860,6 +860,9 @@ def test_a_runner_embeds_for_the_daemon_which_keeps_the_vectors_of_its_board(swa
         daemon.embed_round("renamed")
         daemon.embed_round("renamed")
         assert sent == [(3, True), (1, False)]  # on the bulk pcs too while a backlog waits, then as ever
+        large = [bytes([number % 256]) * 4096 for number in range(2048)]  # a whole backlog, of 1024 numbers each
+        monkeypatch.setattr(runner_module, "embed", lambda config, texts, query=False, out=None, bulk=False: large)
+        assert daemon.pool.embed(["text"] * 2048, bulk=True) == large  # 11 MB: more than a request may be
         monkeypatch.setattr(daemon.pool, "embed", lambda texts, query=False, **kw: None)
         board.post("worker-1", "finding", "Another")
         assert daemon.embed_round("fake") == 60.0  # no runner embeds now: it waits longer

@@ -1427,7 +1427,10 @@ class Pool:
         if runner is None:
             return "timeout", None, missing
         found = self._ask(forum, runner, job, timeout, slack)
-        return found.result or ("timeout", None, "The runner gave no result in time.")
+        status, code, output = found.result or ("timeout", None, "The runner gave no result in time.")
+        if status == "done" and found.parts:  # an output larger than a request may be, such as a backlog's vectors
+            output = b"".join(found.parts).decode()
+        return status, code, output
 
     def _ask(self, forum: str, runner: Runner, job: dict[str, Any], timeout: float, slack: bool = True) -> Job:
         """Hand `job` of subforum `forum` to `runner`, and return it once it has its result, or after about `timeout`
