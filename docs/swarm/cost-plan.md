@@ -145,13 +145,13 @@ The plan is working when:
 | A late compaction makes each turn expensive | The owner picks the context at which it compacts, 150k tokens by default |
 | Stop rules end a session too early | A stop is a decision for the Admin, never automatic |
 
-## API pricing reference (as of November 2026)
+## API pricing reference (as of December 2026)
 
 | Model | Input / output per million tokens | Cache reads per million tokens |
 |---|---|---|
 | Claude Fable 5.1 | $10 / $50 | $0.25 (2.5%) |
-| Claude Opus 5.5 | $4 / $20 | $0.20 (5%) |
-| Claude Sonnet 5.5 | $2 / $10 | $0.20 (10%) |
+| Claude Opus 5.6 and 5.5 | $4 / $20 | $0.20 (5%) |
+| Claude Sonnet 5.6 and 5.5 | $2 / $10 | $0.10 (5%) |
 | Claude Haiku 5.5 | $0.10 / $0.50, for prompts up to 100K tokens; $0.50 / $2.50 beyond | $0.01 (10%) |
 
 - **Cache writes:** 1.25 times the base input price for the 5-minute cache, 2 times for the 1-hour cache. A read restarts the timer, so a prefix stays cheap only while the calls that share it keep coming within that time.

@@ -581,17 +581,33 @@ models:
     input_usd: 0.10          # for prompts up to 100K tokens, 0.50 beyond
     output_usd: 0.50
     cache_read_usd: 0.01
+  claude-sonnet-5.6:
+    backend: claude
+    family: claude-sonnet    # a model of its own, with the Sonnet before it
+    id: claude-sonnet-5-6
+    effort: medium
+    input_usd: 2.0
+    output_usd: 10.0
+    cache_read_usd: 0.10
   claude-sonnet-5.5:
     backend: claude
-    family: claude-sonnet    # a model of its own
+    family: claude-sonnet
     id: claude-sonnet-5-5
     effort: medium
     input_usd: 2.0
     output_usd: 10.0
+    cache_read_usd: 0.10
+  claude-opus-5.6:
+    backend: claude
+    family: claude-opus      # a model of its own, with the Opus before it
+    id: claude-opus-5-6
+    effort: medium
+    input_usd: 4.0
+    output_usd: 20.0
     cache_read_usd: 0.20
   claude-opus-5.5:
     backend: claude
-    family: claude-opus      # a model of its own
+    family: claude-opus
     id: claude-opus-5-5
     effort: medium
     input_usd: 4.0
