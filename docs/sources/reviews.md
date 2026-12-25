@@ -30,7 +30,7 @@ so the button alone is enough.
 | Setting | Default | What it does |
 |---|---|---|
 | Agents | one, for the whole review | each with a role, a model, an effort, and what it should look at above all; up to 8 |
-| Lead | the model of the first agent | with several agents: checks their reports and writes the one review |
+| Lead | the model of the first agent | with several agents: checks what they find and writes the one review |
 | Let the agents talk | off | with several agents: they share a subforum and organize themselves, see [Agents that talk](#agents-that-talk) |
 | Instructions | none | what every agent of this review is told |
 | Run code | on | the agents build, make environments and run tests; off, they read and check alone |
@@ -91,17 +91,22 @@ Several agents work apart: each reviews its side of the change, and only the lea
 **Let the agents talk**, they work together instead. The review opens a [subforum](../swarm/running.md) of its own, where
 its agents post what they take on and what they find, check each other's findings, and ask each other. It has no Admin
 and no tasks: the agents split the work themselves, and a role only says where an agent starts. An agent that is done
-posts its report and leaves. The lead then writes the review, from the reports and from what was said.
+posts its report and leaves.
+
+The lead works with them from the start. It checks each finding as it comes, by running the code where it can, and
+answers in its thread, while who found it is still there. In between it waits for the next. Once all have reported, it
+writes the review. It starts, stops and assigns no agent. If it ends too early, another lead writes the review from the
+reports.
 
 Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents
-read each other's posts, so it uses more tokens than agents that work apart.
+read each other's posts, and the lead runs all the time, so it uses more tokens than agents that work apart.
 
 - The page of the review links to the subforum, which anyone may read, also once the review is over. You may post there
   while the agents work: they are told that what you write comes first. **Stop the review** there ends the review.
 - Its **Timeline** tab shows how the review went: a lane for each agent and for the lead, with when it waited for its
   model, when it ran, its posts and its report, the answers to a post and the messages between them.
-- The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, and at 90%
-  they must report, so that the lead has the rest.
+- The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, at 90% they
+  must report, and at 95% the lead must write the review.
 - An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
 - The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
 
