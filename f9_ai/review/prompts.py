@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from f9_ai.review.copies import BEFORE, WORK
+from f9_ai.review.copies import BEFORE, DIFF, WORK
 
 COUNTS = ("turns", "tools", "prompt", "cached", "completion", "compactions")  # of what an agent used
 TASK_BYTES = 95_000  # of a task: it goes to the agent in one variable of its environment, which holds 128 KiB
@@ -240,11 +240,15 @@ ROLES = {
 INTRO = """You review merge request !{iid} of {project} on CERN's GitLab, as a senior engineer who knows scientific \
 software. Your working directory is a copy of the repository, made for you alone and deleted after the review, on a \
 branch at the merge request's last commit: every file you read has the change in it already. Branch {before} is the \
-commit it starts from: `git diff {before} HEAD` is the whole change, `git show {before}:PATH` a file before it, and \
-`git log {before}..HEAD` its commits. origin/{target} is the branch it goes into."""
+commit it starts from: `git show {before}:PATH` is a file before the change, and `git log {before}..HEAD` its commits. \
+origin/{target} is the branch it goes into.
+
+The whole diff is in the file {diff} of your working directory. It may be long: `grep -n '^diff --git' {diff}` gives the \
+line where each file starts, and you read it in parts. Only generated files, such as locks, images and notebooks, are not in \
+it: `git diff {before} HEAD -- PATH` shows theirs."""
 
 METHOD = """How to work:
-1. Read the diff and note the functions, types and files it touches.
+1. Read the diff in {diff}, all of what is yours to review, and note the functions, types and files it touches.
 2. Open every file it changes, and read the whole function around each hunk, not the changed lines alone.
 3. Check with your tools what a diff cannot show: every caller of what changed, the full definition of what it uses, \
 error handling around it, and its tests.
@@ -335,7 +339,7 @@ own side, and all of you read and write one forum:
 {crew}
 They organize themselves, and you step in where that is not enough. You do not repeat their review. You check what they \
 find, and write the one review that is posted. So work like this, in place of the steps above:
-1. Read the diff, and as much around it as you need to follow them. Run nothing yet.
+1. Read the diff in its file, and as much around it as you need to follow them. Run nothing yet.
 2. Call wait, with seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
 proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
@@ -387,7 +391,7 @@ def fenced(text: str, language: str = "") -> str:
 
 
 def about(request: dict[str, Any], change: dict[str, Any]) -> list[str]:
-    """Return the sections of a task on merge request `request` and what it changes, `change`, without its diff."""
+    """Return the sections of a task on merge request `request` and the files it changes, `change`."""
     who = request["author_name"] or request["author"]
     state = f"{'draft, ' if request['draft'] else ''}{request['state']}"
     found = [
@@ -403,31 +407,18 @@ def about(request: dict[str, Any], change: dict[str, Any]) -> list[str]:
     return found
 
 
-def fit(parts: list[str], diff: str, omitted: list[str]) -> str:
-    """Return the task of `parts` with `diff` after them, cut so that it fits TASK_BYTES."""
-    left = f"git diff {BEFORE} HEAD -- PATH"
-    more = ""
-    if omitted:
-        named = "\n".join(omitted[:60])
-        more = f"\n\nNot in the diff above, as too large or generated: read them with `{left}`.\n{named}"
-    text = "\n\n".join(parts)
-    room = TASK_BYTES - len(text.encode()) - len(more.encode()) - 300
-    if room < 0:
-        return text.encode()[:TASK_BYTES].decode(errors="ignore")
-    if len(diff.encode()) > room:
-        cut = diff.encode()[:room].decode(errors="ignore")
-        diff = cut[: cut.rfind("\n")] if "\n" in cut else cut
-        more = f"\n\nThe diff is cut here: read the rest with `{left}`.{more}"
-    return f"{text}\n\n## The diff\n\n{fenced(diff, 'diff')}{more}" if diff else f"{text}{more}"
+def fit(parts: list[str]) -> str:
+    """Return the task of `parts`, cut where it does not fit TASK_BYTES."""
+    return "\n\n".join(parts).encode()[:TASK_BYTES].decode(errors="ignore")
 
 
 def rules(project: str, request: dict[str, Any], runs: bool, seconds: int, guidance: list[str]) -> list[str]:
     """Return what every agent of a review of `request` is told, its lead too."""
-    intro = INTRO.format(iid=request["iid"], project=project, before=BEFORE, target=request["target"])
+    intro = INTRO.format(iid=request["iid"], project=project, before=BEFORE, target=request["target"], diff=DIFF)
     running = RUNNING.format(work=WORK, minutes=seconds / 60, container=CONTAINER) if runs else READING
     said = [text.strip() for text in guidance if text.strip()]
     asked = ["What the people of this project ask of a review:\n\n" + "\n\n".join(said)] if said else []
-    return [intro, METHOD.format(url=request["url"]), running, *asked]
+    return [intro, METHOD.format(url=request["url"], diff=DIFF), running, *asked]
 
 
 def form(on_lines: bool) -> list[str]:
@@ -498,7 +489,7 @@ def review_task(
     parts += [*form(on_lines), *about(request, change)]
     if said:
         parts.append(said_part(said, BEFORE_YOU, SAID_BYTES))
-    return fit(parts, change["diff"], change["omitted"])
+    return fit(parts)
 
 
 def share(sizes: list[int], room: int) -> int:
@@ -520,8 +511,8 @@ def lead_task(
 ) -> str:  # fmt: skip
     """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
-    One that works with them from the start has `forum`, what `leading` tells it, and the diff; and `reports` and what
-    was `said` only after a restart.
+    One that works with them from the start has `forum`, what `leading` tells it; and `reports` and what was `said` only
+    after a restart.
     """
     leads = forum or LEAD.format(count=len(reports))
     parts = [*rules(project, request, runs, seconds, guidance), leads, *form(on_lines), *about(request, change)]
@@ -531,15 +522,13 @@ def lead_task(
             why = BEFORE_YOU
         parts.append(said_part(said, why, SAID_BYTES))
     left = TASK_BYTES - len("\n\n".join(parts).encode())
-    if forum:
-        left //= 2  # the other half is the diff's
     room = max(0, share([len(report.encode()) for _, report in reports], left - 200 * len(reports)))
     for title, report in reports:
         cut = report.encode()[:room].decode(errors="ignore")
         if cut != report:
             cut += "\n[the rest is cut]"
         parts.append(f"# The report on: {title}\n\n{fenced(cut, 'markdown')}")
-    return fit(parts, change["diff"], change["omitted"]) if forum else fit(parts, "", [])
+    return fit(parts)
 
 
 def joined(reports: list[tuple[str, str]]) -> str:

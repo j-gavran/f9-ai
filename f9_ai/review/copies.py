@@ -32,9 +32,9 @@ ACTION = "review"  # of a job of the code base: make the copies of a review
 COPYING = 8  # copies made at once: the shared folder takes several as fast as one
 WORK = ".review"  # in a copy, ignored by git: an agent's scripts, environments and builds
 BEFORE = "review-base"  # the branch of a copy at the commit the merge request starts from
-DIFF_CHARS = 60_000  # of the diff that the agents get with their task: the rest they read with git
+DIFF = f"{WORK}/changes.diff"  # in a copy: the diff of the merge request, which its agent reads
 STAT_FILES = 300  # changed files listed with the task
-# Files whose changes nobody reviews line by line: generated, or a lock of versions. Their diff is not in the task.
+# Files whose changes nobody reviews line by line: generated, or a lock of versions. DIFF leaves them out.
 QUIET = (
     "*.lock", "*lock.json", "*lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.bundle.js", "*_pb2.py", "*.pb.go",
     "*.svg", "*.ipynb", "*.root", "*.pdf", "*.png",
@@ -92,8 +92,8 @@ def sha_of(text: Any) -> str:
 
 def checkout(source: Path, folder: Path, remote: str, job: dict[str, Any]) -> dict[str, Any]:
     """Make the copy `folder` of the code base's clone `source` at the merge request of `job`: its last commit on a
-    branch of its own, and BEFORE at the commit it starts from. Return what it changes: the files, and the diff as
-    far as DIFF_CHARS goes.
+    branch of its own, BEFORE at the commit it starts from, and the diff between them in DIFF. Return the files it
+    changes.
     """
     head, base = sha_of(job["head"]), sha_of(job["base"])
     # From this machine's folder, which GUARDS refuses elsewhere: a path of ours, checked above. The clone of the code
@@ -118,8 +118,9 @@ def checkout(source: Path, folder: Path, remote: str, job: dict[str, Any]) -> di
         file.write(f"/{WORK}/\n")
     (folder / WORK).mkdir(mode=SHARED_DIR, exist_ok=True)
     stat = git(folder, ["diff", "--no-color", "--stat=160", f"--stat-count={STAT_FILES}", BEFORE, "HEAD"], GIT_SECONDS)
-    diff, omitted = diff_of(folder)
-    return {"stat": stat.rstrip(), "diff": diff, "omitted": omitted}
+    quiet = [f":(exclude,glob)**/{pattern}" for pattern in QUIET]
+    git(folder, ["diff", "--no-color", f"--output={folder / DIFF}", BEFORE, "HEAD", "--", ".", *quiet], GIT_SECONDS)
+    return {"stat": stat.rstrip()}
 
 
 def has(folder: Path, commit: str) -> bool:
@@ -129,28 +130,6 @@ def has(folder: Path, commit: str) -> bool:
     except CodeError:
         return False
     return True
-
-
-def diff_of(folder: Path) -> tuple[str, list[str]]:
-    """Return the diff of the merge request in copy `folder`, file by file as far as DIFF_CHARS goes, and the changed
-    files it leaves out: too large, or QUIET.
-    """
-    names = [
-        name for name in git(folder, ["diff", "-z", "--name-only", BEFORE, "HEAD"], GIT_SECONDS).split("\0") if name
-    ]
-    quiet = [f":(exclude,glob)**/{pattern}" for pattern in QUIET]
-    shown = git(folder, ["diff", "-z", "--name-only", BEFORE, "HEAD", "--", ".", *quiet], GIT_SECONDS).split("\0")
-    parts, omitted, used = [], [], 0
-    for name in names:
-        diff = ""
-        if name in shown and used < DIFF_CHARS:
-            diff = git(folder, ["diff", "--no-color", BEFORE, "HEAD", "--", f":(literal){name}"], GIT_SECONDS)
-        if not diff or used + len(diff) > DIFF_CHARS:
-            omitted.append(name)
-            continue
-        parts.append(diff.rstrip())
-        used += len(diff)
-    return "\n".join(parts), omitted[:STAT_FILES]
 
 
 def add_submodules(folder: Path, skip: list[str]) -> list[str]:
