@@ -20,9 +20,12 @@ class Role:
     title: str
     about: str  # a line, for the website
     focus: str  # for the agent
+    group: str = "Any code"  # of the website's list
 
 
 GENERAL = "general"
+LEARNING = "Machine learning"
+ANALYSIS = "Physics analysis"
 ROLES = {
     GENERAL: Role(
         "Whole review",
@@ -41,16 +44,17 @@ ROLES = {
         "Selections, weights, units, systematics and statistics",
         "Look at the physics and the statistics: selections and their order, object definitions, overlaps of regions, "
         "event weights and their products, cross sections, luminosities and k-factors, units, the sign and "
-        "correlation of systematic variations, normalizations, negative weights, empty bins, blinding, and the "
-        "training and test data of a model. Check formulas against the paper, note or manual they come from: the "
-        "knowledge base and ATLAS's sources have them.",
+        "correlation of systematic variations, normalizations, negative weights, empty bins and blinding. Check "
+        "formulas against the paper, note or manual they come from: the knowledge base and ATLAS's sources have them.",
+        ANALYSIS,
     ),
     "run": Role(
         "Run the code",
         "Runs the changed code and tries to break it",
         "Run the changed code. Set up its environment, call what changed with ordinary input and with the input most "
-        "likely to break it, compare its results before and after the change where they should agree, and run the "
-        "tests that cover it. Report what failed with the command and its output. Say what you could not run and why.",
+        "likely to break it, and run the tests that cover it. Run the version before the change on the same input too, "
+        "compare what both write, such as cutflows, branches, yields or scores, and explain every difference. Report "
+        "what failed with the command and its output. Say what you could not run and why.",
     ),
     "build": Role(
         "C++ and build",
@@ -64,8 +68,9 @@ ROLES = {
         "Performance",
         "Time, memory and input/output at full size",
         "Look at time, memory and input or output at the size this code meets in production: work repeated in a loop, "
-        "columns read and never used, whole datasets kept in memory, transfers to and from a GPU, quadratic "
-        "searches, and small files on a network disk. Measure before you claim: give the numbers before and after.",
+        "columns read and never used, whole datasets kept in memory, transfers to and from a GPU and waits for it, "
+        "models compiled again for each new shape, quadratic searches, and small files on a network disk. Measure "
+        "before you claim: give the numbers before and after.",
     ),
     "security": Role(
         "Security",
@@ -86,6 +91,147 @@ ROLES = {
         "Docs, comments, configs and examples that no longer match",
         "Compare the documentation, comments, help texts, example configs and changelog with what the code does now: "
         "what the change made wrong, and what a user must know that is written nowhere.",
+    ),
+    "versions": Role(
+        "Configs and versions",
+        "Settings, submodules, packages and releases that moved",
+        "Look at settings and versions. For each submodule, package, release or container that moved, read what "
+        "changed between the old and the new version, with git or the code_ tools, and find the uses here that it "
+        "breaks or whose meaning it changes. For each setting, find the code that reads it: options that nothing "
+        "reads, misspelled or moved ones, defaults that changed, and values that differ between channels, years or "
+        "campaigns for no reason. Load every changed config with the code that uses it.",
+    ),
+    "jobs": Role(
+        "Jobs and submission",
+        "Grid and batch jobs, retries, merging, containers and CI",
+        "Look at how the work is split, submitted and put together again, on the grid, a batch system or in CI: inputs "
+        "that no job or two jobs take, a job that fails and exits with 0, partial output taken for whole, a retry that "
+        "adds the same events twice, merges that miss a file, names that collide; paths, environments and versions "
+        "that differ between the submitting machine and the worker; stale tarballs and images; memory, time and disk "
+        "asked for; and credentials in job files or logs. Run what runs here without submitting: never submit a job.",
+    ),
+    "training": Role(
+        "Models and training",
+        "Losses, weights, folds, leakage, masks and checkpoints",
+        "Look at the machine learning: what the loss and the metrics compute, with event weights, negative ones too, "
+        "their normalization and the balance of the classes; leakage between training, validation and test, such as "
+        "folds that do not follow the event number, or a scaling or a cut derived from all the data; padding and "
+        "masks in attention, pooling and losses; shapes that broadcast by accident; training and evaluation mode, "
+        "gradients cut or kept by mistake, accumulation, mixed precision, and what a compiled or a distributed run "
+        "changes; the schedule, averaged weights, and what a checkpoint keeps for a run that resumes; and settings "
+        "that no code reads. Settle a doubt with a few steps on a small made-up batch, on the CPU: the GPU here "
+        "usually serves a model.",
+        LEARNING,
+    ),
+    "inference": Role(
+        "Models in use",
+        "Exported models, their inputs and their scores in an analysis",
+        "Look at how trained models are exported and used: the order, units, scaling and missing values of the inputs "
+        "against those of the training; object caps, padding and masks; the order of the output classes; that the "
+        "model of a fold scores the events it did not train on; the version of the model against that of its config; "
+        "and what the scores, cuts and bins after it expect. Compare the exported model with the original on the same "
+        "events, and the scores before and after the change. When a model's file is not here, say so, do not guess.",
+        LEARNING,
+    ),
+    "data": Role(
+        "Data pipeline",
+        "Reading, skimming and conversion: what happens to every event",
+        "Follow the events from the files to the output: each of them once, none lost at the end of a chunk, a file or "
+        "a worker, and none read twice by distributed ones; columns that stay aligned after a mask, a sort or a "
+        "shuffle; jagged arrays, missing and padded values, types and their precision; weights and labels that stay "
+        "with their event; sums of weights taken before any cut; trees, files and campaigns put together; and files "
+        "of before that the new code still reads. Run it on a small file, made up if none is here, and compare the "
+        "counts and the sums of weights at each step.",
+        LEARNING,
+    ),
+    "fits": Role(
+        "Fits and systematics",
+        "Regions, nuisance parameters, binning, smoothing and blinding",
+        "Look at the statistical model: regions that overlap, free and constrained normalizations, and the name of "
+        "each nuisance parameter, which correlates it across samples, regions, channels and campaigns; systematics "
+        "that a sample lacks, or has twice, or in one direction alone; their symmetrization, smoothing and pruning; "
+        "variations that may change the shape alone; the statistical uncertainty of the simulation, empty and negative "
+        "bins, the binning, the blinding, and the parameter of interest with its range. Compare the configs of sister "
+        "regions and channels: what differs for no reason is often the mistake. Look up an option of TRExFitter, "
+        "WSMaker or pyhf in its documentation or source, for which the code base has them. Build a small workspace "
+        "where the software and the inputs are here.",
+        ANALYSIS,
+    ),
+    "systematics": Role(
+        "Systematic uncertainties",
+        "Calibration and theory variations, from the ntuple to the fit's inputs",
+        "Follow each systematic variation from the ntuple to the histogram: that it changes everything it should, such "
+        "as scale factors taken at the varied momentum, selections, categories and the score of a model, and nothing "
+        "else; theory weights, each normalized by its own sum of weights, with the right convention for scales, PDF "
+        "sets and the strong coupling; up and down not swapped, variations of one side alone, and relative ones "
+        "applied to another sample; samples, years and simulation types that lack one; data, which has none; negative "
+        "yields after it; and names that must agree between the ntuple, the histograms and the export to the fit.",
+        ANALYSIS,
+    ),
+    "backgrounds": Role(
+        "Background estimates",
+        "Fake factors, charge flips, control regions and closure",
+        "Look at the backgrounds estimated from data: fake factors, charge flips, transfer factors and normalizations "
+        "from control regions. Check that the regions where they are derived, applied and tested do not overlap, and "
+        "are defined alike but for the requirement they invert; the subtraction of prompt events, with its weights and "
+        "negative results; events with several loose objects, and the sign of each term; the binning, and values "
+        "outside its range; which uncertainties follow, and how they correlate; and that a closure test covers the "
+        "change. Work one event or one bin through by hand.",
+        ANALYSIS,
+    ),
+    "objects": Role(
+        "Objects and recommendations",
+        "Working points, calibrations, scale factors, overlaps and truth",
+        "Look at the objects and the production of ntuples: working points, calibrations, scale factors and their "
+        "systematics against the recommendations of ATLAS's combined performance groups, which ATLAS's sources have; "
+        "that a scale factor belongs to the working point that is selected; the overlap removal and its order; truth "
+        "matching and classification, and what they do with a sample that lacks a truth record; data, full and fast "
+        "simulation, and each campaign with its own settings; and branches that later steps read by name. After a new "
+        "release or derivation, look for what changed in it that this code uses.",
+        ANALYSIS,
+    ),
+    "triggers": Role(
+        "Triggers",
+        "Chains by year, matching, prescales, scale factors and luminosity",
+        "Look at the triggers: the chains of each year and period, with their run ranges, and what differs between data "
+        "and simulation; offline thresholds above the online ones; the logic when several fire, and events counted in "
+        "two streams; matching of each leg to its own object, also for symmetric and mixed chains; prescales, and the "
+        "luminosity and good-run list that go with a chain; and scale factors that belong to the chain, the working "
+        "point and the combination that is used, with their systematics. Check chains and thresholds against ATLAS's "
+        "sources, and try each year with a made-up event.",
+        ANALYSIS,
+    ),
+    "samples": Role(
+        "Samples and cross sections",
+        "Lists of datasets, cross sections, k-factors and overlaps",
+        "Look at the lists of samples and their numbers: datasets listed twice, or missing for a campaign; wrong tags; "
+        "full and fast simulation mixed up; samples that overlap, such as an inclusive and a filtered one, and slices "
+        "with a gap; alternative samples set against the wrong nominal one; cross sections, k-factors, filter "
+        "efficiencies and branching ratios, each applied once and in the right unit; and luminosities and good-run "
+        "lists. Compare the lists with a script, never by eye, and the numbers with ATLAS's sources. Name each entry "
+        "that is wrong.",
+        ANALYSIS,
+    ),
+    "plots": Role(
+        "Plots and tables",
+        "What figures and tables show, and whether it is right",
+        "Look at the figures and tables that the code makes: yields and ratios computed from what the legend says, "
+        "normalizations and bin widths, overflow bins, error bars and bands and what they include, the data that "
+        "blinding hides, in every panel and table; zero, negative and missing bins; axis ranges, units, labels, "
+        "luminosity and the experiment's label; rounding; and samples dropped without a word. Make the figure or the "
+        "table before and after the change, from made-up histograms where no input is here, and compare its numbers.",
+        ANALYSIS,
+    ),
+    "note": Role(
+        "Note or paper",
+        "Numbers, tables, figures and references of a text",
+        "Review the text as an editorial board does: numbers in the text against those of its tables, figures and "
+        "abstract; selections and definitions that differ between sections; captions that do not describe their "
+        "figure; yields and uncertainties that do not add up; claims that the results do not show; symbols and "
+        "acronyms never defined; missing or wrong references; and placeholders left in. Compare it with the code and "
+        "configs of the analysis when the code base has them. Build it where LaTeX is, and report the references and "
+        "citations it does not find. Report wording only where it misleads.",
+        ANALYSIS,
     ),
 }
 

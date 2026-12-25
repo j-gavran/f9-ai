@@ -76,7 +76,8 @@ OPTIONS = """
 const options = {
   models: [{name: "m", backend: "local", efforts: [], effort: null}, {name: "c", backend: "cern", efforts: ["low", "high"], effort: "low"},
            {name: "claude", backend: "claude", efforts: ["low", "high", "max"], effort: null}],
-  roles: [{name: "general", title: "Whole review", about: "Everything"}, {name: "physics", title: "Physics", about: "Weights"}],
+  roles: [{name: "general", title: "Whole review", about: "Everything", group: "Any code"},
+          {name: "physics", title: "Physics", about: "Weights", group: "Physics analysis"}],
   defaults: {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
              max_tokens: 8192, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
              confine: false, guidance: ""},
@@ -116,6 +117,10 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
         assert f'data-key="{key}"' in found["html"]
     for key in ("run_code", "submodules", "post", "on_lines", "confine"):
         assert f'type="checkbox" data-key="{key}"' in found["html"]
+    assert (
+        '<optgroup label="Any code"><option value="general" selected>Whole review</option></optgroup>' in found["one"]
+    )
+    assert '<optgroup label="Physics analysis"><option value="physics">Physics</option></optgroup>' in found["one"]
     assert "data-drop" in found["two"] and "<b>Lead</b>" in found["two"] and found["hidden"] is True  # 2 at most
     both = found["both"]
     assert both["agents"] == [
