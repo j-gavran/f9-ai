@@ -40,15 +40,15 @@ from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
 from f9_ai.review import packages
-from f9_ai.review.talk import TALK_SPECS, TalkTools
+from f9_ai.review.talk import TalkTools, tools_here
 from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_ai.swarm.copies import REPO, CopyError, write_changes
 from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
-from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
+from f9_ai.swarm.resources import SOURCE_SPECS
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import FORUM_VARIABLE, LIMITS_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE, LIMITS_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
 
 # For a Claude session in full mode in the sandbox, with its instructions: it would take its own Bash else.
 BASH_GUIDE = (
@@ -65,7 +65,8 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None, bas
     its working directory, in read and write mode, or bash with `bash_seconds`, in full mode in the sandbox; return
     its file.
     """
-    env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE, FORUM_VARIABLE) if name in os.environ}
+    passed = ("F9_AI_TOKEN", API_VARIABLE, FORUM_VARIABLE, LEAD_VARIABLE)
+    env = {name: os.environ[name] for name in passed if name in os.environ}
     if checks is not None:
         env.update(run_env(checks, folder, bash_seconds))
     if bash_seconds and REVIEW_VARIABLE in os.environ:  # Claude Code gives a server little of its own environment
@@ -124,7 +125,7 @@ def work(
     scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     given = json.loads(os.environ.get(LIMITS_VARIABLE) or "{}")  # its hirer's limits
     seconds = int(given.pop("command_seconds", None) or config.tools.max_bash_timeout)
-    talks = FORUM_VARIABLE in os.environ  # with the other agents of its review
+    kind = tools_here()  # with the forum of its review, when its agents talk
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
@@ -134,7 +135,7 @@ def work(
         shell = "bash" if mode == "full" and writable is not None else "run" if "run" in MODE_TOOLS[mode] else ""
         checks = folder if shell else None
         services = [name for found in relayed(client) if found is not None for name in found.specs]  # its user's
-        sources = [*SOURCE_SPECS, *(TALK_SPECS if talks else {})]
+        sources = [*SOURCE_SPECS, *(kind.forum if issubclass(kind, TalkTools) else {})]
         allowed = [f"mcp__f9-ai__{name}" for name in [*sources, *([shell] if shell else []), *services]]
         settings = None
         if writable is not None:
@@ -172,7 +173,6 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     reads, indico, gitlab, cds = relayed(client)  # as its user sees them, on their runner, with their token
-    kind = TalkTools if talks else ResourceTools
     tools = kind(folder, mode, dataclasses.replace(config.tools, max_bash_timeout=seconds), client, reads)
     tools.indico = indico
     tools.gitlab = gitlab

@@ -35,6 +35,7 @@ MODULE = "f9_ai.swarm.subagent"  # the process of a subagent, on the runner the 
 TASK_VARIABLE = "F9_AI_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
 LIMITS_VARIABLE = "F9_AI_SUBAGENT_LIMITS"  # the limits of its run its hirer gave, as JSON: those of the agent section
 FORUM_VARIABLE = "F9_AI_REVIEW_FORUM"  # its name in the subforum of its review, whose tools it then has
+LEAD_VARIABLE = "F9_AI_REVIEW_LEAD"  # set for the lead there, who has the tools to start and stop the others too
 # That a hirer may give a local or CERN agent; and the longest one of its commands may take, for any agent.
 REVIEW_VARIABLE = "F9_AI_REVIEW"  # set for an agent of a review: its user watches it, and its files go as it ends
 LOGS = "/tmp/f9-ai-{user}/subagents"  # noqa: S108  on its runner's machine, as its user
@@ -75,6 +76,7 @@ class Subagent:
     confine: bool = False  # sandboxed on its user's own runner too, as a review of others' code may ask
     forum: str = ""  # the subforum of its review, where its token stands for `actor`: see f9_ai.review.forum
     actor: str = ""
+    leads: bool = False  # the lead there, who starts and stops the others
     review: bool = False  # of a review: it tells what it does, and its copy goes as it ends
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
@@ -135,11 +137,12 @@ class Subagents:
         return None
 
     def start(
-        self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", review: bool = False
-    ) -> dict[str, Any]:
+        self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", leads: bool = False,
+        review: bool = False,
+    ) -> dict[str, Any]:  # fmt: skip
         """Take subagent of `user` that `data` describes: its task, model, mode, folder and effort; start it at once
         when the pool admits it, else at a later round; and return it. An agent of a `review` whose agents talk is
-        `actor` on `forum`: never as `data` says, which a user writes.
+        `actor` on `forum`, and `leads` the others or not: never as `data` says, which a user writes.
         """
         task = str(data.get("task") or "").strip()
         if not task or len(task) > TASK_CHARS:
@@ -201,7 +204,7 @@ class Subagents:
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
             subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], limits=limits,
-            confine=bool(data.get("confine")), forum=forum, actor=actor, review=review,
+            confine=bool(data.get("confine")), forum=forum, actor=actor, leads=leads, review=review,
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -224,6 +227,8 @@ class Subagents:
             env[LIMITS_VARIABLE] = json.dumps(agent.limits)
         if agent.forum:
             env[FORUM_VARIABLE] = agent.actor
+        if agent.leads:
+            env[LEAD_VARIABLE] = "1"
         if agent.review:
             env[REVIEW_VARIABLE] = "1"
         log = Path(f"{LOGS}/{agent.id}.log")

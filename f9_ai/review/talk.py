@@ -1,11 +1,16 @@
-"""The tools with which an agent of a review writes and reads in the subforum of the review, where its agents talk."""
+"""The tools with which an agent of a review writes and reads in the subforum of the review, where its agents talk, and
+those with which its lead starts and stops the others.
+"""
 
+import os
 import time
 from typing import Any
 
 from f9_ai.agents.tools import ToolError
+from f9_ai.review.prompts import ROLES
 from f9_ai.swarm.board import AGENT_TYPES, ref_of
 from f9_ai.swarm.resources import ResourceTools
+from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE
 from f9_ai.swarm.tools import render
 
 WAIT_MOST = 600.0  # seconds that wait waits at most
@@ -51,6 +56,31 @@ TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["seconds"],
     ),
 }
+LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    **TALK_SPECS,
+    "start_agent": (
+        "Start another agent of your review, on a copy of the repository of its own. It gets the change, what was said "
+        "in the forum so far, and your task, which everyone reads there. It has started when it posts: that takes a "
+        "minute or more.",
+        {
+            "role": {
+                "type": "string",
+                "enum": list(ROLES),
+                "description": ", ".join(f"{name}: {role.title}" for name, role in ROLES.items()),
+            },
+            "task": {"type": "string", "description": "What it finds out or checks, and with what: in a few lines"},
+            "model": {"type": "string", "description": "One of this review's; empty for that of its first agent"},
+            "effort": {"type": "string", "description": "One of the model's efforts; empty for its own"},
+        },
+        ["role", "task"],
+    ),
+    "stop_agent": (
+        "Stop an agent of your review for good, without a report: what it did not post is lost. Everyone reads the "
+        "reason.",
+        {"name": {"type": "string"}, "reason": {"type": "string"}},
+        ["name", "reason"],
+    ),
+}
 
 
 def line_of(post: dict[str, Any]) -> str:
@@ -64,16 +94,17 @@ class TalkTools(ResourceTools):
     each of them.
     """
 
+    forum = TALK_SPECS
     upfront = (*ResourceTools.upfront, *TALK_SPECS)
 
     def sources(self) -> dict[str, tuple[str, dict[str, Any], list[str]]]:
         """Return the specs of the shared sources and of the forum."""
-        return {**super().sources(), **TALK_SPECS}
+        return {**super().sources(), **self.forum}
 
     def call(self, name: str, arguments: str) -> str:
         """Run tool `name`, and add to the answer of one of the forum what is new there."""
         answer = super().call(name, arguments)
-        if name not in TALK_SPECS or name == "wait" or answer.startswith("Error: "):
+        if name not in self.forum or name == "wait" or answer.startswith("Error: "):
             return answer
         news = self._news(False)["messages"]
         return "\n\n".join([answer, "New in the forum:", *news]) if news else answer
@@ -87,7 +118,7 @@ class TalkTools(ResourceTools):
 
     def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
         if to in ("admin", "all"):
-            raise ToolError("There is no Admin here. Write to an agent by its name, or post for all of them.")
+            raise ToolError("Write to one agent by its name, such as the lead, or post for all of them.")
         sent = self.client.post("/api/messages", {"to": to, "body": text, "reply_to": reply_to})["id"]
         return f"Sent message #{sent} to {to}."
 
@@ -115,3 +146,28 @@ class TalkTools(ResourceTools):
             if left <= 0:
                 return f"Nothing new in {seconds:.0f} s: {found['working']} other agent(s) work."
             time.sleep(min(WAIT_POLL, left))
+
+
+class LeadTools(TalkTools):
+    """The tools of the lead of a review whose agents talk."""
+
+    forum = LEAD_SPECS
+    upfront = (*ResourceTools.upfront, *LEAD_SPECS)
+
+    def _start_agent(self, role: str, task: str, model: str = "", effort: str = "") -> str:
+        data = {"role": role, "task": task, "model": model, "effort": effort}
+        name = self.client.post("/api/subagents/crew", data)["name"]
+        return f"{name} starts, and posts in the forum once it works."
+
+    def _stop_agent(self, name: str, reason: str) -> str:
+        self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})
+        return f"{name} is stopped."
+
+
+def tools_here() -> type[ResourceTools]:
+    """Return the tools of the agent whose process this is: the lead's or another's of a review whose agents talk, or
+    the shared sources alone.
+    """
+    if LEAD_VARIABLE in os.environ:
+        return LeadTools
+    return TalkTools if FORUM_VARIABLE in os.environ else ResourceTools

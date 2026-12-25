@@ -32,8 +32,8 @@ from f9_ai.log import logger
 from f9_ai.review.copies import ACTION
 from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.lines import left_of, parts_of, place_of, shown
-from f9_ai.review.plan import GUIDANCE_CHARS, Plan, plan_of
-from f9_ai.review.prompts import ROLES, comment, joined, lead_task, review_task, safe, tidy, together
+from f9_ai.review.plan import FOCUS_CHARS, GUIDANCE_CHARS, Plan, member, plan_of
+from f9_ai.review.prompts import ROLES, comment, joined, lead_task, leading, review_task, safe, tidy, together
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.store import OPEN, STATES, ReviewStore
 from f9_ai.review.watch import DRAFT_CHARS
@@ -47,6 +47,7 @@ from f9_ai.swarm.subagents import LASTING, Subagent, Subagents
 
 KIND = "review"  # the kind of the board's events that keep who set up, posted and stopped what
 LEAD = "lead"  # the role of the agent that merges the reports
+OPEN_AGENT = ("waiting", "running")  # the states of an agent that is not over
 CLIENT = "Reviews"  # what started the agents, in the books
 FULL, READ = "full", "read"  # the modes of the agents: with the shell that changes their copy, or reading
 USABLE = ("done", "stopped", "full", "max_turns")  # how the run of an agent ended whose report counts
@@ -72,6 +73,19 @@ def moment(when: float) -> str:
 def title_of(agent: dict[str, Any]) -> str:
     """Return the title of the role of `agent`, of a review."""
     return "Lead" if agent["role"] == LEAD else ROLES[agent["role"]].title
+
+
+def lead_of(found: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the lead of review `found`, None when one agent alone reviews."""
+    for agent in found["agents"]:
+        if agent["role"] == LEAD:
+            return dict(agent)
+    return None
+
+
+def joining(found: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the agents of review `found` that its lead started and that do not run yet."""
+    return [agent for agent in found["agents"] if agent["status"] == "waiting" and agent["role"] != LEAD]
 
 
 def shorter(event: dict[str, Any]) -> dict[str, Any]:
@@ -113,6 +127,7 @@ class Reviews:
         self.clean_seconds = CLEAN_SECONDS  # which tests shorten
         self._lock = threading.Lock()
         self._busy: set[str] = set()  # the reviews that a thread prepares or posts now
+        self._crew = threading.RLock()  # held as the agents of a review change: by its lead, or as they end
         self._refreshing: set[str] = set()  # the projects whose list is brought up to date now
         self._polling = False
         self._looked = 0.0
@@ -285,6 +300,7 @@ class Reviews:
             raise NotFound(f"No review {review}.")
         found.pop("change")
         found["usd"] = sum(agent["usd"] for agent in found["agents"])
+        found["agents"].sort(key=lambda agent: agent["role"] == LEAD)  # last, after those it started
         for agent in found["agents"]:
             agent["title"] = title_of(agent)
             live = self.subagents.agents.get(agent["agent"])
@@ -298,9 +314,11 @@ class Reviews:
     def log(self, review: str, position: int, start: int) -> dict[str, Any]:
         """Return what the agent at `position` of review `review` did, from event `start` on, for the website."""
         found = self.shown(review)
-        if not 0 <= position < len(found["agents"]):
+        for agent in found["agents"]:
+            if agent["position"] == position:
+                break
+        else:
             raise NotFound(f"Review {review} has no agent {position}.")
-        agent = found["agents"][position]
         return {
             "review": {key: found[key] for key in ("id", "project", "iid", "title", "status")},
             "agent": {key: value for key, value in agent.items() if key not in ("report", "steps")},
@@ -341,13 +359,85 @@ class Reviews:
             raise BoardError("This review is over.")
         return self.shown(review)
 
+    # What the lead of a review whose agents talk does with them.
+
+    def _led_by(self, lead: Subagent) -> dict[str, Any]:
+        """Return the review that `lead` leads."""
+        for review in self.store.open_reviews():
+            found = self.store.review(review)
+            if found is not None and found["forum"] == lead.forum and found["status"] in ("reviewing", "merging"):
+                return found
+        raise BoardError("This review is over.")
+
+    def hire(self, lead: Subagent, data: dict[str, Any]) -> dict[str, Any]:
+        """Start another agent for `lead`, in the role and on the task that `data` gives, on a model of the review, and
+        return its name on their forum. Its copy is made at the next round.
+        """
+        role, task, model = (str(data.get(key) or "").strip() for key in ("role", "task", "model"))
+        if role not in ROLES:
+            raise BoardError(f"The role of an agent is one of {', '.join(ROLES)}, not {role or 'none'}.")
+        if not task or len(task) > FOCUS_CHARS:
+            raise BoardError(f"Say what it does, in at most {FOCUS_CHARS} characters.")
+        with self._crew:
+            found = self._led_by(lead)
+            plan = Plan(**found["plan"])
+            if len(found["agents"]) > len(plan.agents) + plan.more_agents:  # its lead is one of them
+                raise BoardError(f"This review lets you start {plan.more_agents} agents, and no more.")
+            if self.forums.closes(lead.forum):
+                raise BoardError("The time of this review runs out: no agent starts any more.")
+            first = plan.agents[0]
+            effort = data.get("effort") or ("" if model else first["effort"])
+            given = {"model": model or first["model"], "effort": effort}
+            chosen = member(given, self.config, True, "this agent")  # its user may take the models of the review
+            if chosen["model"] not in plan.models():
+                raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
+            position = self.store.add_agent(found["id"], {"role": role, "focus": task, **chosen})
+            found = self.store.review(found["id"]) or found
+            name = names_of(found)[position]
+            self.forums.enter(lead.forum, name, found["agents"][position])
+            self.forums.tell(lead.forum, lead.actor, f"{name} joins, on {chosen['model']}", task)
+            # The others may have reported all: with a new one, the lead has somebody to wait for again.
+            self.store.change_review(found["id"], was="merging", status="reviewing")
+        return {"name": name}
+
+    def dismiss(self, lead: Subagent, name: str, reason: str) -> dict[str, Any]:
+        """Stop agent `name` of the review of `lead`, without a report, for `reason`."""
+        if not reason.strip():
+            raise BoardError("Say why it stops: all of them read it.")
+        with self._crew:
+            found = self._led_by(lead)
+            names = names_of(found)
+            others = [agent for agent in found["agents"] if agent["role"] != LEAD]
+            for agent in others:
+                if names[agent["position"]] == name:
+                    break
+            else:
+                known = ", ".join(names[agent["position"]] for agent in others)
+                raise BoardError(f"This review has no agent {name}: it has {known}.")
+            live = self.subagents.agents.get(agent["agent"])
+            if agent["status"] not in OPEN_AGENT or (live is not None and live.status not in OPEN_AGENT):
+                raise BoardError(f"{name} has ended already.")
+            why = f"{lead.actor} stopped it: {reason.strip()}"
+            if live is not None:
+                self.subagents.stop(found["user"], live.id)
+                self._take(found, agent, "stopped", "", why, live)
+            else:  # its copy is not made yet
+                self.store.change_agent(found["id"], agent["position"], status="stopped", why=why, ended=time.time())
+                self.forums.leave(lead.forum, name, "", "", why)
+        return {"name": name}
+
     def _end(self, found: dict[str, Any], status: str, why: str) -> bool:
         """End review `found` as `status`, stop its agents that still run and remove its copies; return whether it
         still was where `found` has it.
         """
-        if not self.store.change_review(found["id"], was=found["status"], status=status, why=why, ended=time.time()):
-            return False
-        self._halt(found)
+        with self._crew:  # its lead starts none meanwhile
+            going = self.store.change_review(
+                found["id"], was=found["status"], status=status, why=why, ended=time.time()
+            )
+            if not going:
+                return False
+            found = self.store.review(found["id"]) or found
+            self._halt(found)
         self.forums.close(found["forum"])
         self._clean(found["user"], [agent["copy"] for agent in found["agents"]])
         return True
@@ -355,10 +445,10 @@ class Reviews:
     def _halt(self, found: dict[str, Any]) -> None:
         """Stop the agents of review `found` that still wait or run."""
         for agent in found["agents"]:
-            if agent["status"] not in ("waiting", "running"):
+            if agent["status"] not in OPEN_AGENT:
                 continue
             live = self.subagents.agents.get(agent["agent"])
-            if live is not None and live.status in ("waiting", "running"):
+            if live is not None and live.status in OPEN_AGENT:
                 self.subagents.stop(found["user"], live.id)
             self.store.change_agent(found["id"], agent["position"], status="stopped", ended=time.time())
 
@@ -434,7 +524,13 @@ class Reviews:
         elif status == "posting":
             self._in_thread(found["id"], self._post)
         else:
-            self._collect(found)
+            with self._crew:  # its lead starts or stops none meanwhile
+                now = self.store.review(found["id"])
+                if now is not None and now["status"] == status:
+                    self._collect(now)
+                    now = self.store.review(found["id"])
+            if now is not None and now["status"] == "reviewing" and joining(now):
+                self._in_thread(found["id"], self._join)
 
     def _in_thread(self, review: str, work: Callable[[dict[str, Any]], None]) -> None:
         """Do `work` on review `review` in a thread, one at a time."""
@@ -483,22 +579,13 @@ class Reviews:
                 why="GitLab still prepares its diff.",
             )  # fmt: skip
             return
-        pending = [agent for agent in found["agents"] if agent["status"] in ("waiting", "running")]
+        pending = [agent for agent in found["agents"] if agent["status"] in OPEN_AGENT]
         self._clean(user, [agent["copy"] for agent in pending])  # of a start that a restart of the daemon cut
         for agent in pending:
             agent["copy"] = secrets.token_hex(6)
             self.store.change_agent(review, agent["position"], copy=agent["copy"], status="waiting", agent="", why="")
         copies = [agent["copy"] for agent in pending]
-        repo = self.projects()[project]
-        running = [str(runner["user"]) for runner in self.pool.listing()]
-        worker = user if user in running else self.code.runner_for(self.code.repos[repo["name"]])
-        job = {
-            "kind": "code", "action": ACTION, "dir": str(self.code.folder / folder_of(repo["name"])),
-            "remote": repo["remote"], "user": user, "copies": copies, "iid": found["iid"],
-            "head": details["head"], "base": details["base"], "target": details["target"],
-            "submodules": plan.submodules, "skip": self.settings.skip_submodules,
-        }  # fmt: skip
-        status, _, output = self.pool.git(worker or user, job, GIT_SECONDS)
+        status, output = self._copy({**found, "request": details}, copies)
         if status != "done":
             self._end({**found, "status": "preparing"}, "failed", f"The copy of the repository failed: {output}")
             return
@@ -513,6 +600,44 @@ class Reviews:
         now = self.store.review(review)
         if now is not None:
             self._launch(now, [agent for agent in now["agents"] if plan.discuss or (agent["role"] == LEAD) == merging])
+
+    def _copy(self, found: dict[str, Any], copies: list[str]) -> tuple[str, str]:
+        """Have a runner make the `copies` of the repository for agents of review `found`; return how that ended, and
+        what it says.
+        """
+        user, details = found["user"], found["request"]
+        repo = self.projects()[found["project"]]
+        running = [str(runner["user"]) for runner in self.pool.listing()]
+        worker = user if user in running else self.code.runner_for(self.code.repos[repo["name"]])
+        job = {
+            "kind": "code", "action": ACTION, "dir": str(self.code.folder / folder_of(repo["name"])),
+            "remote": repo["remote"], "user": user, "copies": copies, "iid": found["iid"],
+            "head": details["head"], "base": details["base"], "target": details["target"],
+            "submodules": found["plan"]["submodules"], "skip": self.settings.skip_submodules,
+        }  # fmt: skip
+        status, _, output = self.pool.git(worker or user, job, GIT_SECONDS)
+        return status, output
+
+    def _join(self, found: dict[str, Any]) -> None:
+        """Make the copies of the agents that the lead of review `found` started since, and start them."""
+        copies = {agent["position"]: secrets.token_hex(6) for agent in joining(found)}
+        for position, copy in copies.items():
+            self.store.change_agent(found["id"], position, copy=copy)
+        status, output = self._copy(found, list(copies.values()))
+        with self._crew:  # its lead stops none meanwhile
+            now = self.store.review(found["id"])
+            if now is None or now["status"] not in OPEN:  # stopped meanwhile
+                self._clean(found["user"], list(copies.values()))
+                return
+            agents = [now["agents"][position] for position in copies]
+            if status == "done":
+                self._launch(now, agents)
+                return
+            why = f"The copy of the repository failed: {output}"
+            for agent in agents:
+                if agent["status"] == "waiting":
+                    self.store.change_agent(now["id"], agent["position"], status="failed", why=why, ended=time.time())
+                    self.forums.leave(now["forum"], names_of(now)[agent["position"]], "", "", why)
 
     def _launch(self, found: dict[str, Any], agents: list[dict[str, Any]]) -> None:
         """Start those of `agents`, of review `found`, that are to run, each on its copy."""
@@ -530,12 +655,18 @@ class Reviews:
                 found["forum"] = forum
             said = self.forums.said(forum)  # before a restart, or for a lead that starts last
             for agent in agents:  # all of them before the first starts, which may write to any
-                self.forums.enter(forum, names[agent["position"]], agent, agent["role"] == LEAD)
+                self.forums.enter(forum, names[agent["position"]], agent)
         crew = [(names[agent["position"]], agent) for agent in found["agents"]]
         for agent in agents:
             name, leads, told = names[agent["position"]], agent["role"] == LEAD, ""
             if joins:
-                told = together(name, crew, found["user"], self.forums.due(forum, name), leads)
+                due = self.forums.due(forum, leads)
+                more = len(plan.agents) + 1 + plan.more_agents - len(found["agents"])
+                told = (
+                    leading(name, crew, found["user"], due, more, plan.models())
+                    if leads
+                    else together(name, crew, found["user"], due)
+                )
             if leads:
                 task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said)
             else:
@@ -551,10 +682,10 @@ class Reviews:
             }  # fmt: skip
             try:
                 room, actor = (forum, name) if joins else ("", "")
-                started = self.subagents.start(found["user"], asked, room, actor, review=True)
+                started = self.subagents.start(found["user"], asked, room, actor, joins and leads, review=True)
             except BoardError as e:
                 self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
-                self.forums.leave(forum, name, "", "")
+                self.forums.leave(forum, name, "", "", str(e))
                 continue
             self.store.change_agent(found["id"], agent["position"], status="running", agent=started["id"])
         now = self.store.review(found["id"])
@@ -588,7 +719,7 @@ class Reviews:
                 lost = True
                 continue
             self.forums.begin(found["forum"], names_of(found)[agent["position"]], live)
-            if live.status in ("waiting", "running"):
+            if live.status in OPEN_AGENT:
                 if late:
                     self.subagents.stop(found["user"], live.id)
                     self._take(found, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
@@ -608,34 +739,34 @@ class Reviews:
             self._clean(found["user"], [agent["copy"] for agent in ours])
             self.store.change_review(review, was=found["status"], status="waiting", tries=tries, why="F9 AI restarted.")
             return
-        if any(agent["status"] in ("waiting", "running") for agent in ours if merging or agent["role"] != LEAD):
+        if any(agent["status"] in OPEN_AGENT for agent in ours if merging or agent["role"] != LEAD):
             return
-        reports, last = self._reports(found), found["agents"][-1]  # the lead, if there is one
-        written = last["report"] if last["role"] == LEAD else ""
-        if merging or written:
-            why = "" if written else f"Its lead gave no review ({last['why'][:300]}): these are its agents' reports."
-            self._finish(found, written or joined(reports), why)
-        elif not reports:
+        reports, lead = self._reports(found), lead_of(found)
+        written = lead["report"] if lead is not None else ""
+        if not (written or reports) and (lead is None or lead["status"] != "running"):
             whys = " ".join(dict.fromkeys(agent["why"] for agent in ours if agent["why"]))
             self._end(found, "failed", f"No agent gave a report. {whys}"[:3000])
-        elif plan.lead is None or late:
+        elif lead is not None and (merging or written):
+            why = "" if written else f"Its lead gave no review ({lead['why'][:300]}): these are its agents' reports."
+            self._finish(found, written or joined(reports), why)
+        elif lead is None or late:
             only = reports[0][1] if len(found["agents"]) == 1 else joined(reports)
             self._finish(found, only, "Its time was over: it has no lead's review." if late and plan.lead else "")
-        elif last["status"] == "failed":  # it ended too early, and its copy went with it
-            self.store.change_agent(review, last["position"], status="waiting")
+        elif lead["status"] == "failed":  # it ended too early, and its copy went with it
+            self.store.change_agent(review, lead["position"], status="waiting")
             self.store.change_review(review, was="reviewing", status="waiting")
         elif self.store.change_review(review, was="reviewing", status="merging") and not plan.discuss:
-            self._launch(found, [last])
+            self._launch(found, [lead])
 
     def _wrote_in_time(self, found: dict[str, Any]) -> bool:
         """Return whether the lead of review `found` ended once its time to write was over, while others still run: what
         it wrote is the review.
         """
-        last = found["agents"][-1]
-        live = self.subagents.agents.get(last["agent"])
-        if last["role"] != LEAD or last["status"] != "running" or live is None or not live.forum:
+        lead = lead_of(found)
+        live = self.subagents.agents.get(lead["agent"]) if lead is not None else None
+        if lead is None or lead["status"] != "running" or live is None or not live.leads:
             return False
-        return live.status not in ("waiting", "running") and self.forums.is_over(live)
+        return live.status not in OPEN_AGENT and self.forums.is_over(live)
 
     def _take(
         self, found: dict[str, Any], agent: dict[str, Any], status: str, report: str, why: str, live: Subagent
@@ -648,7 +779,7 @@ class Reviews:
         agent.update(values)
         self.store.change_agent(found["id"], agent["position"], **values)
         title = "The review" if agent["role"] == LEAD else f"Report: {title_of(agent)}"
-        self.forums.leave(found["forum"], names_of(found)[agent["position"]], title, report)
+        self.forums.leave(found["forum"], names_of(found)[agent["position"]], title, report, why)
 
     def _finish(self, found: dict[str, Any], final: str, why: str) -> None:
         """Keep `final`, the review of `found`, and post it when its user wants that and there is a service account."""
@@ -678,6 +809,7 @@ class Reviews:
     def _post(self, found: dict[str, Any]) -> None:
         """Post review `found` as the service account."""
         agents = [{**agent, "title": title_of(agent)} for agent in found["agents"]]
+        agents.sort(key=lambda agent: agent["role"] == LEAD)
         try:
             final = self._on_lines(found) if found["plan"]["on_lines"] else found["final"]
             body = comment(final, agents, found["ended"] - found["started"])
@@ -696,7 +828,8 @@ class Reviews:
         GitLab shows no line for stays in the rest, as does all of a review that no one agent wrote.
         """
         project, iid, final = found["project"], found["iid"], found["final"]
-        if found["agents"][-1]["report"] != final:  # the reports of several agents, whose lead gave none
+        writer = lead_of(found) or found["agents"][0]
+        if writer["report"] != final:  # the reports of several agents, whose lead gave none
             return str(final)
         parts, posted = parts_of(final), {int(index): note for index, note in found["threads"].items()}
         version = self.account.version(project, iid, found["request"]["head"])

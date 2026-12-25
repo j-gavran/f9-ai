@@ -1458,6 +1458,15 @@ class Swarm:
             raise Forbidden("Only the agents of a review that talk have news.")
         return self.reviews.forums.look(agent, waiting)
 
+    def review_crew(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Start an agent for the lead of a review, the subagent of `token`, or stop the one that `data` names."""
+        agent = self.subagents.of_token(token)
+        if agent is None or not agent.leads or self.reviews is None:
+            raise Forbidden("Only the lead of a review whose agents talk starts and stops them.")
+        if data.get("stop"):
+            return self.reviews.dismiss(agent, str(data["stop"]), str(data.get("reason") or ""))
+        return self.reviews.hire(agent, data)
+
     def mcp(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take what the MCP session of a client of `user`, such as VS Code's, tells: that it opened, that it is still
         open with the tool calls since it last told, or that it ended.
@@ -2162,6 +2171,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "subagents", "news"] and method == "POST":
                 self._json(200, swarm.review_news(token, bool(data.get("waiting"))))
+                return
+            if parts == ["api", "subagents", "crew"] and method == "POST":
+                self._json(200, swarm.review_crew(token, data))
                 return
             if parts == ["api", "mcp"] and method == "POST":
                 self._json(200, swarm.mcp(swarm.user(token), data))

@@ -161,6 +161,7 @@ const ReviewForm = (() => {
     ["max_turns", "Model turns of an agent", "1", "1"], ["time_minutes", "Minutes in all, 0 for no end", "0", "1"],
     ["command_minutes", "Minutes a command may take", "1", "1"], ["compact_at", "Compact at this part of the context", "0.1", "0.05"],
     ["max_compactions", "Handoff notes of an agent", "0", "1"], ["max_tokens", "Tokens of a reply", "1024", "1024"],
+    ["more_agents", "Agents the lead may add when they talk", "0", "1"],
   ];
   const CHOICES = [
     ["run_code", "Run code: build it, make environments and run its tests"],
@@ -210,7 +211,7 @@ const ReviewForm = (() => {
       if (several && !now.lead) now.lead = {model: now.agents[0].model, effort: now.agents[0].effort};
       root.querySelector("[data-part=agents]").innerHTML = now.agents.map((agent, index) => agentRow(options, agent, index, several)).join("")
         + (several ? `<div class="review-row" data-index="lead"><b>Lead</b>${modelSelect(options, now.lead.model)}${effortSelect(options, now.lead.model, now.lead.effort)}<span></span>
-          <div class="hint">Checks what the others report, and writes the one review.</div></div>
+          <div class="hint">Checks what the others find, and writes the one review. When they talk, it is their Admin: it gives them tasks, stops them, and may start a few more, on the models chosen here. Limits sets how many.</div></div>
           <label class="choice"><input type="checkbox" data-key="discuss"${now.discuss ? " checked" : ""}> Let the agents talk: they share a subforum as they work, split the work themselves and check each other's findings</label>` : "");
       root.querySelector("[data-add]").hidden = now.agents.length >= options.max_agents;
     };
