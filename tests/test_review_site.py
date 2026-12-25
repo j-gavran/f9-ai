@@ -248,6 +248,8 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       const waiting = await show({status: "waiting"});
       const steps = (count) => ({events: count, steps: events.slice(0, count).map((event) => ({...event, calls: event.calls?.map((call) => ({...call, arguments: ""}))}))});
       const running = await show({...steps(2), now: {line: "-> bash(command='pytest')", draft: "", since: now}});
+      const listens = (name, preview) => show({events: 1, steps: [{...events[1], calls: [{name, preview, arguments: ""}]}], now: {line: "-> wait()", draft: "", since: now}});
+      const news = [await listens("wait", "seconds=240.0"), await listens("mcp__f9-ai__wait", "")];
       const thinking = await show({...steps(3), now: {line: "", draft: "So the <weight>", since: now}});
       const ended = await show({status: "done", steps: undefined, now: undefined, events: 3});
       const asked = [];
@@ -259,7 +261,7 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       serve([{...events[0], text: "Again."}], "a2");  // a restart gave its place to another
       const other = await viewReviewPages(["r1", "log", "0"]);
       answers = {};
-      done({loading, waiting, running, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
+      done({loading, waiting, running, news, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
     """,
     )
     assert "What it does now" in found["loading"] and "Waiting for m to load on pc16" in found["loading"]
@@ -268,6 +270,10 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
     assert "Runs 1 tool call" in running and "bash(command=&#39;pytest&#39;)" in running.replace("'", "&#39;")
     assert "Thought: First &lt;the&gt; tests" in running and "Review it." in running and "<details" not in running
     assert '<a href="#/reviews/r1/log/0">Its log</a>' in running and "The whole log" in running
+    assert "Waits for news from the other agents, 240 s at most <span" in found["news"][0]
+    assert "Waits for news from the other agents <span" in found["news"][1] and "Runs 1 tool" not in "".join(
+        found["news"]
+    )
     assert "Thinks and writes" in found["thinking"] and "So the &lt;weight&gt;</pre>" in found["thinking"]
     assert (
         "bash gave 38 characters: [exit code 1] 1 failed<" in found["thinking"]

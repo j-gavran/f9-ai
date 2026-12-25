@@ -54,7 +54,7 @@ your pledge under **Your pledge**, or take a local or a CERN model.
 
 The page of a review shows each agent as it works, with its turns, tool calls, tokens and cost, then the review and what
 each agent reported. Under **What it does now** are its latest steps and what it does at this moment: the model that
-loads, the command that runs, or what the model writes. **Its log** has every step from its task on, with the thinking,
+loads, the command that runs, what the model writes, or that it waits for news from the other agents. **Its log** has every step from its task on, with the thinking,
 the arguments of each tool call and what it gave back. Click a line to open it. Everyone who uses F9 AI can read it, as
 they read the review, for 30 days.
 
