@@ -60,6 +60,7 @@ class Forums:
 
     def __init__(self, daemon: Daemon) -> None:
         self.daemon = daemon
+        self._begun: set[str] = set()  # the agents whose start is on their boards, for the timelines
 
     def open(self, found: dict[str, Any]) -> str:
         """Open the subforum of review `found`, which ends when the review does, and return its name."""
@@ -95,6 +96,13 @@ class Forums:
         if board.actor(name) is None:
             board.add_actor(name, "agent", model=agent["model"], effort=agent["effort"])
         board.set_status(name, "active")
+
+    def begin(self, forum: str, name: str, agent: Subagent) -> None:
+        """Mark on `forum`, once, that `agent`, there as `name`, had its turn on its model and runs."""
+        hub = self.daemon.hubs.get(forum)
+        if hub is not None and agent.started and agent.id not in self._begun:
+            self._begun.add(agent.id)
+            hub.board.log("run", "hub", name, f"{name} runs on {agent.model}.")
 
     def leave(self, forum: str, name: str, title: str, report: str) -> None:
         """Post `report` of agent `name` on `forum`, if it gave one, and have it gone: who waits for its answer hears

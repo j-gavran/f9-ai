@@ -145,6 +145,9 @@ of the run. A window shows only the agents that waited or worked in it, and it f
 ▶ move it back and forth; once it reaches the end again, it follows the run again. A window no shorter than the run
 shows all of it, so its button is off.
 
+The subforum of a [review whose agents talk](../sources/reviews.md#agents-that-talk) has the tab too, without the
+Admin's lane and the dollars.
+
 ## The session
 
 The session runs on your runner, on your Claude login, as your own agents do. When your runner cannot run it, it

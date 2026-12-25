@@ -583,6 +583,7 @@ class Reviews:
             if live is None:
                 lost = True
                 continue
+            self.forums.begin(found["forum"], names_of(found)[agent["position"]], live)
             if live.status in ("waiting", "running"):
                 if late:
                     self.subagents.stop(found["user"], live.id)

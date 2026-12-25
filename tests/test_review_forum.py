@@ -25,12 +25,13 @@ from f9_ai.review.store import ReviewStore
 from f9_ai.review.talk import TALK_SPECS, TalkTools
 from f9_ai.swarm import mcp as mcp_module
 from f9_ai.swarm import subagent as subagent_module
-from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.codebase import CodeBase, Repo
 from f9_ai.swarm.link import FORUM_HEADER
 from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.subagents import FORUM_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.timeline import timeline
 
 TALK = {
     "agents": [{"role": "physics", "model": "claude"}, {"role": "correctness", "model": "claude"}],
@@ -91,6 +92,12 @@ def talking(swarm, runner, repo, tmp_path, monkeypatch):  # noqa: F811  the fixt
     daemon.reviews = None
 
 
+def lanes_of(talking: SimpleNamespace) -> dict[str, dict[str, Any]]:
+    """Return the lanes of the timeline of the review of `talking`, by agent."""
+    drawn = timeline(talking.daemon.board.scope(talking.forum), talking.config, False)
+    return {lane["agent"]: lane for lane in drawn["lanes"]}
+
+
 def use(tools: TalkTools, name: str, **arguments: Any) -> str:
     """Return the answer of tool `name` of `tools`."""
     return tools.call(name, json.dumps(arguments))
@@ -147,6 +154,17 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     assert board.get("status") == "stopped"
     last = board.latest_posts(limit=1)[0]
     assert (last["author"], last["type"], last["body"]) == ("lead", "conclusion", "**Verdict:** Wrong.")
+    drawn = timeline(board, talking.config, False)
+    lanes = {lane["agent"]: lane for lane in drawn["lanes"]}
+    assert list(lanes) == ["physics", "correctness", "lead"] and drawn["review"] is True and drawn["sessions"] == []
+    for lane in lanes.values():
+        [run] = lane["runs"]
+        assert lane["created"] <= run["start"] <= run["end"] == lane["end"] <= drawn["closed"]
+        assert (lane["outcome"], lane["tier"], lane["task"]) == ("done", "claude", None)
+    assert lanes["lead"]["report"] == last["id"] and lanes["lead"]["created"] >= lanes["physics"]["end"]
+    answer = next(post["id"] for post in drawn["posts"] if post["title"].startswith("I see it too"))
+    assert drawn["links"] == [{"from": number, "post": answer}]
+    assert [(sent["from"], sent["to"]) for sent in drawn["messages"]] == [("physics", "correctness")]
     again = httpx.post(
         f"{talking.url}/api/posts", json={"type": "comment", "title": "And now?", "reply_to": last["id"]},
         headers={"Authorization": f"Bearer {talking.user}", FORUM_HEADER: forum},
@@ -201,6 +219,7 @@ def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
 
 def test_closing_the_subforum_stops_the_review_and_the_other_way_round(talking):
     daemon = talking.daemon
+    wait_for(lambda: all(lane["runs"] for lane in lanes_of(talking).values()))
     with pytest.raises(BoardError, match="organize themselves"):
         daemon.hubs[talking.forum].set_crew(Actor(ME, "user"), {})
     stopped = httpx.post(
@@ -210,6 +229,10 @@ def test_closing_the_subforum_stops_the_review_and_the_other_way_round(talking):
     assert stopped.status_code == 200, stopped.text
     wait_for(lambda: talking.state()["status"] == "stopped")
     assert "was closed" in talking.state()["why"]
+    wait_for(lambda: talking.forum not in daemon.hubs)
+    drawn = timeline(daemon.board.scope(talking.forum), talking.config, False)
+    assert {(lane["outcome"], lane["report"]) for lane in drawn["lanes"]} == {("stopped", None)}
+    assert all(lane["runs"][-1]["end"] == lane["end"] == drawn["closed"] for lane in drawn["lanes"])
     wait_for(lambda: daemon.subagents.active() == [])
     second = daemon.reviews.start(ME, PROJECT, 7, TALK)["id"]
     wait_for(lambda: daemon.reviews.shown(second)["forum"] in daemon.hubs)
@@ -231,6 +254,25 @@ def test_a_restart_goes_on_in_the_same_subforum(talking):
     assert "A restart cut this review" in again.task and "#" in again.task and "whose report is in" in again.task
     assert "finding by physics: The weight is squared" in again.task
     assert daemon.hubs[talking.forum].board.actor("physics")["status"] == "retired"
+    wait_for(lambda: len(lanes_of(talking)["correctness"]["runs"]) == 2)  # the one that was cut, and this
+    lanes = lanes_of(talking)
+    assert lanes["correctness"]["runs"][0]["end"] == lanes["correctness"]["runs"][1]["start"]
+    assert (lanes["correctness"]["runs"][1]["end"], lanes["correctness"]["outcome"]) == (None, "")
+    assert len(lanes["physics"]["runs"]) == 1 and lanes["physics"]["outcome"] == "done"
+    talking.daemon.subagents.report(again.token, {"status": "failed", "final": ""})
+    wait_for(lambda: lanes_of(talking)["correctness"]["outcome"] == "failed")
+    assert lanes_of(talking)["correctness"]["runs"][1]["end"] is not None
+
+
+def test_the_timeline_shows_who_waits_for_its_model_and_the_boards_of_before(tmp_path, config_file):
+    board = Board(tmp_path / "board.db")
+    board.set("review", "r1")
+    board.add_actor("physics", "agent", model="claude")
+    assert timeline(board, load_config(config_file()), False)["lanes"][0]["runs"] == []  # it waits for its turn
+    board.post("physics", "conclusion", "Report: Physics", "Fine.")
+    board.set_status("physics", "retired")
+    [lane] = timeline(board, load_config(config_file()), False)["lanes"]  # its start was not kept: it ran since it came
+    assert lane["runs"] == [{"start": lane["created"], "end": lane["end"]}] and lane["outcome"] == "done"
 
 
 def test_the_subforum_of_a_review_that_is_over_closes(talking):

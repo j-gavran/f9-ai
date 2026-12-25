@@ -1,6 +1,6 @@
 """The timeline of a subforum, for its Timeline tab: its Admin's sessions, each agent's task from the start
 the Admin gave it to its report, with its runs and posts, the posts that others built on, the messages between them,
-and the dollars spent over time.
+and the dollars spent over time. The subforum of a review has no Admin and no tasks: there it is a lane per agent.
 """
 
 import re
@@ -28,9 +28,11 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
     """Return the timeline of the subforum of `board`, whose Admin's session runs now if `awake`: its start,
     end and caps; the sessions; a lane per agent's task, with its runs, its report and how it ended; the posts of the
     Admin and the agents; the links from a post to a post or task that cites it; the messages between them; and the
-    dollars spent so far at each point in time.
+    dollars spent so far at each point in time. In the subforum of a review, a lane is an agent's, and a link also joins
+    a post to its answer.
     """
     now = time.time()
+    review = bool(board.get("review"))
     start = float(board.get("started") or board.get("created") or now)
     closed = float(board.get("closed") or 0) or None
     sessions: list[dict[str, Any]] = []
@@ -63,11 +65,16 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
         })  # fmt: skip
         if task["assignee"]:
             agents[str(task["assignee"])] = task["id"]
+    if review:
+        lanes = review_lanes(board, config, closed)
+    writers = {"admin", *agents, *(lane["agent"] for lane in lanes)}
     posts: list[dict[str, Any]] = []
     for post in sorted(board.latest_posts(limit=POSTS), key=lambda post: post["id"]):
-        if post["author"] != "admin" and post["author"] not in agents:
+        if post["author"] not in writers:
             continue
         refs = [ref for ref in post["refs"] or [] if isinstance(ref, int)]
+        if review and post["parent"]:
+            refs.append(int(post["parent"]))
         posts.append({
             "id": post["id"], "author": post["author"], "task": post["task"], "type": post["type"],
             "title": post["title"], "created": post["created"], "refs": refs, "verdict": post["verdict"],
@@ -92,19 +99,44 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
         for ref in sorted({int(found) for found in REF.findall(task["detail"] or "")}):
             if ref in by_id:
                 links.append({"from": ref, "task": task["id"]})
-    names = {*agents, "admin"}
     messages: list[dict[str, Any]] = []
     for message in sorted(board.messages(None, MESSAGES), key=lambda message: message["id"]):
-        if message["sender"] in names and (message["recipient"] in names or message["recipient"] == "all"):
+        if message["sender"] in writers and (message["recipient"] in writers or message["recipient"] == "all"):
             messages.append({
                 "from": message["sender"], "to": message["recipient"], "created": message["created"],
                 "text": message["body"][:MESSAGE_CHARS],
             })  # fmt: skip
     return {
-        "start": start, "now": now, "closed": closed, "limit": float(board.get("time_limit_minutes") or 0),
+        "review": review, "start": start, "now": now, "closed": closed, "limit": float(board.get("time_limit_minutes") or 0),
         "usd_cap": float(board.get("budget_usd") or 0), "sessions": sessions, "lanes": lanes, "posts": posts,
         "links": links, "messages": messages, "spend": spend(board, start, closed or now),
     }  # fmt: skip
+
+
+def review_lanes(board: Board, config: Config, closed: float | None) -> list[dict[str, Any]]:
+    """Return a lane per agent of the review of `board`, its lead's too, in the order they came: from when it came to
+    its report, else to when it left without one, else to when the board `closed`.
+    """
+    runs: dict[str, list[float]] = {}
+    left: dict[str, float] = {}
+    for event in sorted(board.events_of(("run", "retire"), EVENTS), key=lambda event: event["id"]):
+        if event["kind"] == "run":
+            runs.setdefault(event["subject"], []).append(event["created"])
+        else:
+            left[event["subject"]] = event["created"]
+    lanes: list[dict[str, Any]] = []
+    for actor in board.agents():
+        name, gone = str(actor["name"]), actor["status"] == "retired"
+        reports = [post["id"] for post in board.posts_by(name) if post["type"] == "conclusion"] if gone else []
+        status = "done" if reports else "failed" if gone else "cancelled" if closed else "working"
+        started = runs.get(name) or ([actor["created"]] if reports else [])  # a board of before has no runs
+        lanes.append({
+            "task": None, "title": name, "agent": name, "model": actor["model"], "effort": actor["effort"] or "",
+            "tier": tier(config, actor["model"]), "created": actor["created"], "runs": started,
+            "end": left.get(name) if gone else closed, "status": status, "report": reports[0] if reports else None,
+            "outcome": "",
+        })  # fmt: skip
+    return lanes
 
 
 def runs_of(starts: list[float], end: float | None, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
