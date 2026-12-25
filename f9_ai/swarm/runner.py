@@ -81,7 +81,7 @@ from f9_ai.swarm.pool import (
     state_to_json,
 )
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
-from f9_ai.swarm.subagents import GPU_VARIABLE, KEEP_SECONDS, REVIEW_VARIABLE
+from f9_ai.swarm.subagents import GPU_VARIABLE, KEEP_SECONDS, KEEP_VARIABLE, REVIEW_VARIABLE
 from f9_ai.swarm.translate import usage_of
 
 RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
@@ -260,6 +260,7 @@ class Runner:
         self.executor = LocalExecutor()
         self.scratch = Path(SCRATCH.format(user=self.user))
         self.copies: dict[str, Path] = {}  # those of the agents of reviews that run, by key
+        self.lasting: set[str] = set()  # of them, those that stay after their agent's end, until the daemon drops them
         self.forums = Path(config.daemon.forums)
         self.exits: dict[str, int] = {}
         self.results: dict[str, list[Any]] = {}
@@ -545,6 +546,10 @@ class Runner:
             threading.Thread(target=self.rerank, args=(job,), daemon=True, name=f"rerank-{job['id']}").start()
         elif kind == "convert":
             threading.Thread(target=self.convert, args=(job,), daemon=True, name=f"convert-{job['id']}").start()
+        elif kind == "drop":
+            for key, copy in list(self.copies.items()):
+                if copy.name in job["copies"]:
+                    self.drop(key)
         elif kind == "stop_server":
             threading.Thread(target=self.stop_server, args=(job,), daemon=True, name="stop-server").start()
         elif kind == "code":
@@ -761,6 +766,8 @@ class Runner:
         copy = Path(str(job.get("sandbox") or ""))
         if REVIEW_VARIABLE in env and copies.is_copy(Path(self.config.daemon.subagents), str(job.get("owner")), copy):
             self.copies[key] = copy
+            if KEEP_VARIABLE in env:
+                self.lasting.add(key)
         logger.info(f"Started {key} on {job.get('model') or 'its model'}")
 
     def collect(self) -> None:
@@ -773,8 +780,10 @@ class Runner:
             scratch = self.scratch_of(key)
             limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
             copies.discard(scratch)
-            if key in self.copies:
-                threading.Thread(target=self.clear, args=(self.copies.pop(key),), daemon=True, name="clear").start()
+            if key in self.lasting:  # its agent may go on there: at once, so that nothing of that ends with it
+                copies.end_work(self.copies[key])
+            elif key in self.copies:
+                self.drop(key)
             with self._lock:
                 self.exits[key] = code
                 if code == LIMIT_EXIT:
@@ -784,6 +793,13 @@ class Runner:
                 logger.info(f"{key} met the usage limit of your Claude login")
             else:
                 logger.info(f"{key} ended with code {code}")
+
+    def drop(self, key: str) -> None:
+        """Delete the copy of the agent of a review whose process was `key`, in the background."""
+        self.lasting.discard(key)
+        copy = self.copies.pop(key, None)
+        if copy is not None:
+            threading.Thread(target=self.clear, args=(copy,), daemon=True, name="clear").start()
 
     def clear(self, copy: Path) -> None:
         """Delete `copy`, which an agent of a review worked on, and its environments, and end what it left running
@@ -797,6 +813,10 @@ class Runner:
         """Delete the environments of the agents of reviews that run here no more, and the caches of the weeks before:
         as an agent ends, and as the runner starts and each hour, for what one that was killed left.
         """
+        for key, copy in list(self.copies.items()):
+            if key in self.lasting and not copy.exists():  # the daemon deleted it, and this runner did not hear so
+                self.lasting.discard(key)
+                self.copies.pop(key, None)
         packages.clean({copy.name for copy in list(self.copies.values())})
 
     def embed(self, job: dict[str, Any]) -> None:

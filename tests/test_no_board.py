@@ -1008,7 +1008,9 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     told = {"prompt_tokens": 100, "cached_tokens": 50, "completion_tokens": 10, "usd": 0.5, "turns": 2,
             "tools": {"mcp__f9-ai__knowledge_search": 2, "Read": 1}, "extra_usd": 0.1}  # fmt: skip
     assert agents.progress(token, told) == {"stop": None}
-    assert agents.progress(token, told) == {"stop": None}  # the same again: nothing more
+    assert agents.agents[research["id"]].cache_told  # as a runner of before, which does not say
+    assert agents.progress(token, {**told, "cache_told": False}) == {"stop": None}  # the same again: nothing more
+    assert not agents.agents[research["id"]].cache_told and "cache_told" not in agents.listing(ME)[0]
     with pytest.raises(Forbidden):
         agents.progress("not-a-token", told)
     final = {
@@ -1060,8 +1062,11 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     with pytest.raises(NotFound):
         agents.stop("bob", waiting["id"])  # not bob's
     found.processes[f"~{ME}/{waiting['id']}"].code = 1  # its process ended, with no report
+    began = agents.agents[waiting["id"]].started
     agents.step()
     assert agents.agents[waiting["id"]].status == "failed"
+    agents.step()  # the pool has forgotten it by now
+    assert agents.agents[waiting["id"]].started == began > 0  # so that a review can say how long it took
     assert agents.listing(ME)[-1]["status"] == "running"  # the one that waited starts in its place
     kept = {
         row["id"]: row for row in pool.board._all("SELECT id, status, runner, client, started, ended FROM subagents")
@@ -2365,7 +2370,7 @@ def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, 
     monkeypatch.setattr(member, "choose_server", choose)  # through the agents' own client
     client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}} if path == "/api/out" else {})
     with pytest.raises(Chosen):
-        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.", RunStore(tmp_path / "runs"))
+        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.", None, RunStore(tmp_path / "runs"))
     assert chosen == [["b"]]  # as the daemon says
 
 

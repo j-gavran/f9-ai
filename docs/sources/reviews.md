@@ -108,6 +108,9 @@ The lead works with them from the start, as their Admin:
   circles. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
   chose for the review, up to the number that run at once on each. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
   on a Claude model.
+- It can ask an agent that has reported to go on, with a question or a task. The agent still knows all it did, and its
+  copy of the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the
+  first. This works for local and CERN models, not for Claude ones.
 - Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
   the reports.
 
@@ -126,10 +129,11 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
 ## On GitLab
 
 The review is one comment on the merge request: a verdict, the findings with their file and line, and what was checked.
-It ends with a table of the agents: the model and effort of each, its time, turns and tool calls, the tokens it read,
-had from the cache and wrote, how many it read and wrote a second, its compactions, and its cost. The speeds of a model
-on the GPU pcs are those its server measured. Those of a Claude or a CERN model are what it wrote over the whole time of
-its requests, waiting included.
+At its end, **Reviewed by F9 AI** opens to how long it took and a table of the agents: the model and effort of each,
+its time, turns and tool calls, the tokens it read, had from the cache and wrote, how many it read and wrote a second,
+its compactions, and its cost. The speeds of a model on the GPU pcs are those its server measured. Those of a Claude or
+a CERN model are what it wrote over the whole time of its requests, waiting included. Some CERN models do not say how
+much of a prompt came from their cache. The table then has "not reported", and the tokens read include that part.
 
 ### Full reviews
 
@@ -164,7 +168,8 @@ so only the first review of a project downloads its packages. Reviews that hide 
 of their own. A cache begins anew every week.
 
 When an agent ends, all of it is deleted: its copy with what is in it, its environments, its temporary files, and what
-it left running. Only the cached packages stay. What an agent left on a pc that was shut down or restarted goes when
+it left running. Only the cached packages stay. When the agents talk, the copy and the environments of an agent stay
+until the review ends, as its lead may have it go on, and are deleted then. What an agent left on a pc that was shut down or restarted goes when
 the runner starts there again.
 What stays is the review with the agents' reports, and their logs. A copy that a restart of F9 AI left behind is deleted
 within the hour.

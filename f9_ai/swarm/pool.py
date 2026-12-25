@@ -759,6 +759,15 @@ class Pool:
             self._changed.notify_all()
         return users
 
+    def drop_copies(self, copies: list[str]) -> None:
+        """Tell every runner that the review whose agents worked on `copies`, by their names, is over: one that kept
+        some for them deletes these, with what is on its own disk.
+        """
+        with self._changed:
+            for runner in self.runners.values():
+                runner.jobs.append({"kind": "drop", "copies": copies})
+            self._changed.notify_all()
+
     # What a subforum may start, and where.
 
     def _takes(self, runner: Runner, model: str) -> int:

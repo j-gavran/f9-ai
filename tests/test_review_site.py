@@ -268,10 +268,11 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
       const finished = await show({final: "**Verdict:** fine <script>x</script>\\n\\n```cpp\\nint a<b>;\\n```\\nIt reads `$HOME` and `$PATH`.\\n<details><summary>Verified</summary>\\n\\n- ran it\\n\\n</details>"});
       const running = await show({status: "reviewing"});
       const posted = await show({note: 99, forum: "review-proj-7-r1"});
+      const hidden = await show({agents: [{...agent, stats: {...agent.stats, cached: 0, cache_told: false}}]});
       front = {user: "carol", master: false};
       const others = await show({}), othersRunning = await show({status: "reviewing"});
       front = {user: "carol", master: true};
-      done({finished, running, posted, others, othersRunning, master: await show({status: "reviewing"}), missing: await viewReview("nope")});
+      done({finished, running, posted, hidden, others, othersRunning, master: await show({status: "reviewing"}), missing: await viewReview("nope")});
     """,
     )
     done = found["finished"]
@@ -279,6 +280,7 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
     assert '<pre class="mono code">int a&lt;b&gt;;</pre>' in done and "<summary>Verified</summary>" in done
     assert "<code>$HOME</code> and <code>$PATH</code>" in done  # a shell's variables, no formula
     assert "49.2K tokens read, 366K from the cache, 8,900 written" in done
+    assert "49.2K tokens read, cache not reported, 8,900 written" in found["hidden"]
     assert "read 2,458, wrote 89 tokens/s &middot; 1 compaction &middot; 2 min" in done
     assert "3 turns, 1 tool call on f9pc18" in done and done.count('<details class="skill">') == 1  # the lead's is it
 

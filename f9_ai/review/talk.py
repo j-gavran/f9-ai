@@ -74,6 +74,16 @@ LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["role", "task"],
     ),
+    "wake_agent": (
+        "Have an agent that has reported go on, with a question or a task: it knows all it did, and its copy of the "
+        "repository is as it left it. It answers in the forum with another report. Not one that ended without a "
+        "report, nor one on a Claude model: start another for those.",
+        {
+            "name": {"type": "string"},
+            "task": {"type": "string", "description": "What you ask of it, or what it checks next: in a few lines"},
+        },
+        ["name", "task"],
+    ),
     "stop_agent": (
         "Stop an agent of your review for good, without a report: what it did not post is lost. Everyone reads the "
         "reason.",
@@ -158,6 +168,10 @@ class LeadTools(TalkTools):
         data = {"role": role, "task": task, "model": model, "effort": effort}
         name = self.client.post("/api/subagents/crew", data)["name"]
         return f"{name} starts, and posts in the forum once it works."
+
+    def _wake_agent(self, name: str, task: str) -> str:
+        self.client.post("/api/subagents/crew", {"wake": name, "task": task})
+        return f"{name} goes on, and answers in the forum."
 
     def _stop_agent(self, name: str, reason: str) -> str:
         self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})

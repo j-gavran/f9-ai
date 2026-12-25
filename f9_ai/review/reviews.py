@@ -33,7 +33,19 @@ from f9_ai.review.copies import ACTION
 from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.lines import left_of, parts_of, place_of, shown
 from f9_ai.review.plan import FOCUS_CHARS, GUIDANCE_CHARS, Plan, member, plan_of
-from f9_ai.review.prompts import ROLES, comment, joined, lead_task, leading, pc_part, review_task, safe, tidy, together
+from f9_ai.review.prompts import (
+    ROLES,
+    again,
+    comment,
+    joined,
+    lead_task,
+    leading,
+    pc_part,
+    review_task,
+    safe,
+    tidy,
+    together,
+)
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.store import OPEN, STATES, ReviewStore
 from f9_ai.review.watch import DRAFT_CHARS
@@ -112,8 +124,8 @@ def stats_of(live: Subagent) -> dict[str, float]:
     prompt, cached, completion, _, turns, _ = live.used
     ended = live.ended or time.time()
     return {
-        "prompt": prompt, "cached": cached, "completion": completion, "turns": turns, "tools": sum(live.tools.values()),
-        "seconds": round(ended - live.started) if live.started else 0,
+        "prompt": prompt, "cached": cached, "cache_told": live.cache_told, "completion": completion, "turns": turns, "tools": sum(live.tools.values()),
+        "seconds": round(live.spent + (ended - live.started if live.started else 0)),
         **{key: live.result.get(key) or 0 for key in ("compactions", "read_s", "write_s")},
     }  # fmt: skip
 
@@ -409,13 +421,7 @@ class Reviews:
             chosen = member(given, self.config, True, "this agent")  # its user may take the models of the review
             if chosen["model"] not in plan.models():
                 raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
-            busy = [a for a in found["agents"] if a["model"] == chosen["model"] and a["status"] in OPEN_AGENT]
-            most = self.pool.supply().get(chosen["model"], {}).get("agents")
-            if most is not None and len(busy) >= most:
-                raise BoardError(
-                    f"F9 AI runs at most {most} agents at once on {chosen['model']}, and this review has {len(busy)}: "
-                    "start it on another of its models, or once one has ended."
-                )
+            self._check_room(found, chosen["model"])
             position = self.store.add_agent(found["id"], {"role": role, "focus": task, **chosen})
             found = self.store.review(found["id"]) or found
             name = names_of(found)[position]
@@ -425,20 +431,57 @@ class Reviews:
             self.store.change_review(found["id"], was="merging", status="reviewing")
         return {"name": name}
 
+    def _check_room(self, found: dict[str, Any], model: str) -> None:
+        """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once."""
+        busy = [agent for agent in found["agents"] if agent["model"] == model and agent["status"] in OPEN_AGENT]
+        most = self.pool.supply().get(model, {}).get("agents")
+        if most is not None and len(busy) >= most:
+            raise BoardError(
+                f"F9 AI runs at most {most} agents at once on {model}, and this review has {len(busy)}: start one on "
+                "another of its models, or wait until one has ended."
+            )
+
+    @staticmethod
+    def _named(found: dict[str, Any], name: str) -> dict[str, Any]:
+        """Return the agent of review `found` that is `name` on its forum, not its lead."""
+        names = names_of(found)
+        others = {names[agent["position"]]: dict(agent) for agent in found["agents"] if agent["role"] != LEAD}
+        if name not in others:
+            raise BoardError(f"This review has no agent {name}: it has {', '.join(others)}.")
+        return others[name]
+
+    def wake(self, lead: Subagent, name: str, task: str) -> dict[str, Any]:
+        """Have agent `name` of the review of `lead`, whose report is in, go on with `task`: it knows all it did."""
+        task = task.strip()
+        if not task or len(task) > FOCUS_CHARS:
+            raise BoardError(f"Say what you ask of it, in at most {FOCUS_CHARS} characters.")
+        with self._crew:
+            found = self._led_by(lead)
+            agent = self._named(found, name)
+            if agent["status"] in OPEN_AGENT:
+                raise BoardError(f"{name} works still: ask it with message.")
+            live = self.subagents.agents.get(agent["agent"])
+            if agent["status"] != "done" or live is None or not self.subagents.lasts(live):
+                why = "F9 AI restarted since" if live is None else f"it runs on {agent['model']}"
+                why = why if agent["status"] == "done" else "it ended without a report"
+                raise BoardError(f"{name} cannot go on, as {why}: start another agent.")
+            if self.forums.closes(lead.forum):
+                raise BoardError("The time of this review runs out: no agent goes on any more.")
+            self._check_room(found, agent["model"])
+            self.forums.enter(lead.forum, name, agent)
+            self.forums.tell(lead.forum, lead.actor, f"{name} goes on", task)
+            self.subagents.wake(live, again(lead.actor, task, self.forums.due(lead.forum, False)))
+            self.store.change_agent(found["id"], agent["position"], status="running", why="", ended=0.0)
+            self.store.change_review(found["id"], was="merging", status="reviewing")  # its lead has it to wait for
+        return {"name": name}
+
     def dismiss(self, lead: Subagent, name: str, reason: str) -> dict[str, Any]:
         """Stop agent `name` of the review of `lead`, without a report, for `reason`."""
         if not reason.strip():
             raise BoardError("Say why it stops: all of them read it.")
         with self._crew:
             found = self._led_by(lead)
-            names = names_of(found)
-            others = [agent for agent in found["agents"] if agent["role"] != LEAD]
-            for agent in others:
-                if names[agent["position"]] == name:
-                    break
-            else:
-                known = ", ".join(names[agent["position"]] for agent in others)
-                raise BoardError(f"This review has no agent {name}: it has {known}.")
+            agent = self._named(found, name)
             live = self.subagents.agents.get(agent["agent"])
             if agent["status"] not in OPEN_AGENT or (live is not None and live.status not in OPEN_AGENT):
                 raise BoardError(f"{name} has ended already.")
@@ -483,6 +526,7 @@ class Reviews:
 
         def remove() -> None:
             time.sleep(self.clean_seconds)
+            self.pool.drop_copies(copies)  # a runner may have files there that are its user's alone
             for copy in copies:
                 if copy and not discard(folder / copy):  # the next sweep tries again
                     logger.warning(f"The copy {folder / copy} of a review that is over is not all deleted")
@@ -741,6 +785,11 @@ class Reviews:
             if agent["status"] != "running":
                 continue
             live = self.subagents.agents.get(agent["agent"])
+            if live is None and agent["report"]:  # a restart cut it as it went on: what it reported before stands
+                self.store.change_agent(review, agent["position"], status="done", ended=now)
+                self.forums.leave(found["forum"], names_of(found)[agent["position"]], "", "", "F9 AI restarted.")
+                agent["status"] = "done"
+                continue
             if live is None:
                 lost = True
                 continue
@@ -798,9 +847,10 @@ class Reviews:
         self, found: dict[str, Any], agent: dict[str, Any], status: str, report: str, why: str, live: Subagent
     ) -> None:
         """Keep how `agent` of review `found` ended, and what `live`, its run, used; the others read its report where
-        they talk.
+        they talk. One that went on after a report has that one too.
         """
-        values = {"status": status, "report": report, "why": why, "usd": live.used[3], "stats": stats_of(live),
+        reports = "\n\n---\n\n".join(text for text in (agent["report"], report) if text)
+        values = {"status": status, "report": reports, "why": why, "usd": live.used[3], "stats": stats_of(live),
                   "ended": time.time()}  # fmt: skip
         agent.update(values)
         self.store.change_agent(found["id"], agent["position"], **values)

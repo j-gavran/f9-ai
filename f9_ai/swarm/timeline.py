@@ -88,7 +88,8 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
         report = by_id.get(lane["report"]) if lane["report"] is not None else None
         if report is not None:  # it ends the lane
             lane["end"] = report["created"]
-        lane["runs"] = runs_of(lane["runs"], lane["end"], own.get(lane["task"], []))
+        cut = [post["created"] for post in own.get(lane["task"], []) if post["title"].startswith(UNFINISHED)]
+        lane["runs"] = runs_of(lane["runs"], lane["end"], lane.pop("left", cut))
         lane["outcome"] = outcome(lane["status"], report["type"] if report is not None else "")
     links: list[dict[str, Any]] = []
     for post in posts:
@@ -118,38 +119,38 @@ def review_lanes(board: Board, config: Config, closed: float | None) -> list[dic
     its report, else to when it left without one, else to when the board `closed`.
     """
     runs: dict[str, list[float]] = {}
-    left: dict[str, float] = {}
+    left: dict[str, list[float]] = {}  # more than once, when its lead had it go on after its report
     for event in sorted(board.events_of(("run", "retire"), EVENTS), key=lambda event: event["id"]):
         if event["kind"] == "run":
             runs.setdefault(event["subject"], []).append(event["created"])
         else:
-            left[event["subject"]] = event["created"]
+            left.setdefault(event["subject"], []).append(event["created"])
     lanes: list[dict[str, Any]] = []
     for actor in board.agents():
         name, gone = str(actor["name"]), actor["status"] == "retired"
+        ends = left.get(name, [])
         reports = [post["id"] for post in board.posts_by(name) if post["type"] == "conclusion"] if gone else []
         status = "done" if reports else "failed" if gone else "cancelled" if closed else "working"
         started = runs.get(name) or ([actor["created"]] if reports else [])  # a board of before has no runs
         lanes.append({
             "task": None, "title": name, "agent": name, "model": actor["model"], "effort": actor["effort"] or "",
             "tier": tier(config, actor["model"]), "created": actor["created"], "runs": started,
-            "end": left.get(name) if gone else closed, "status": status, "report": reports[0] if reports else None,
-            "outcome": "",
+            "end": closed if not gone else ends[-1] if ends else None, "status": status, "report": reports[0] if reports else None,
+            "outcome": "", "left": ends,
         })  # fmt: skip
     return lanes
 
 
-def runs_of(starts: list[float], end: float | None, posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the runs of a task that started at `starts`, each with its start and end: the report of a run that
-    stopped unfinished, among `posts`, its agent's on it; else the next run's start; else `end`, None while it runs.
+def runs_of(starts: list[float], end: float | None, stops: list[float]) -> list[dict[str, Any]]:
+    """Return the runs of a task that started at `starts`, each with its start and end: the first of `stops` after it,
+    when a run ended before the task did; else the next run's start; else `end`, None while it runs.
     """
     runs = []
     for index, start in enumerate(starts):
         until = starts[index + 1] if index + 1 < len(starts) else end
-        for post in posts:
-            stopped = post["title"].startswith(UNFINISHED) and post["created"] >= start
-            if stopped and (until is None or post["created"] <= until):
-                until = post["created"]
+        for stop in sorted(stops):
+            if stop >= start and (until is None or stop <= until):
+                until = stop
                 break
         runs.append({"start": start, "end": until})
     return runs

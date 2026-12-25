@@ -472,6 +472,7 @@ class ClaudeSession:
             completion += int(usage.get("output_tokens") or 0)
             spent += price(self.model, usage)
         run.prompt_tokens, run.cached_tokens, run.completion_tokens = prompt, cached, completion
+        run.cache_told = True
         run.cost_usd = round(dollars + (cost if cost else spent), 6)
 
     def _finish(self, run: Run, result: dict[str, Any]) -> None:

@@ -29,6 +29,7 @@ REPO = "repo"  # the copy itself, in the folder of the copy
 PATCH = "changes.patch"  # what its agent changed, beside it
 ORIGIN = "origin.json"  # where the copy came from: the machine and the folder its changes go back into
 GIVEN = "given.json"  # what became of its changes there: applied, or why not
+TRANSCRIPT = "transcript.json"  # the run of an agent of a review, which its lead may have go on after its report
 BASE = "refs/f9-ai/base"  # the copy as it was made: the patch is against it
 NAME = re.compile(r"[0-9a-f]{12}")
 MAX_BYTES = 500 * 1024 * 1024  # of the files a copy takes from your folder beyond its repository's history

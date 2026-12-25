@@ -40,6 +40,12 @@ class WatchedStore(RunStore):
             self.events = events
             self.now = {**self.now, "draft": "", "since": time.time()}
 
+    def go_on(self, run: Run) -> None:
+        """Take `run`, which goes on: the daemon has its events but for its new task, the last one."""
+        self.events = run_events(run)
+        self._told = len(self.events) - 1
+        self._last = self.events[self._told - 1]
+
     def watch(self) -> None:
         """Tell the daemon what is new from now on, until the process ends."""
         listeners.append(self._writes)

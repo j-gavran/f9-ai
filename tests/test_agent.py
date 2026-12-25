@@ -505,6 +505,17 @@ def test_cached_prompt_tokens_are_counted_apart(tmp_path, store):
     run = new_run(tmp_path)
     Agent(run, FakeModel(replies), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
     assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (1200, 1000, 30)
+    assert not run.cache_told
+
+
+def test_a_run_knows_whether_its_server_ever_said_what_it_had_cached(tmp_path, store):
+    replies = [  # some say it only once there is something to say
+        Reply(tool_calls=[ToolCall("c1", "list_dir", "{}")], prompt_tokens=1000, cache_told=True),
+        Reply(content="Done.", prompt_tokens=1200),
+    ]
+    run = new_run(tmp_path)
+    Agent(run, FakeModel(replies), Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
+    assert run.cache_told
 
 
 def test_the_swarm_can_send_messages_and_stop_a_run(tmp_path, store):
