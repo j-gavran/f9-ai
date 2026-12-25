@@ -272,8 +272,16 @@ def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
     assert "is over" in talking.daemon.progress(agents["correctness"].token, {})["stop"]
     assert talking.daemon.progress(agents["lead"].token, {})["stop"] is None
     assert "write it as soon as all of them have" in use(talking.tools("lead"), "board_read")
+    assert "write now" in use(talking.tools("physics"), "wait", seconds=60)  # at once
     board.set("started", str(time.time() - 96 * 60))
     assert "is over" in talking.daemon.progress(agents["lead"].token, {})["stop"]
+    assert "write now" in use(talking.tools("lead"), "wait", seconds=60)
+    talking.end("physics", "**Verdict:** Squared.")  # the other hangs in a command
+    talking.end("lead", "**Verdict:** Wrong.")
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert (talking.state()["final"], talking.state()["why"]) == ("**Verdict:** Wrong.", "")
+    assert [agent["status"] for agent in talking.state()["agents"]] == ["done", "stopped", "done"]
+    wait_for(lambda: talking.daemon.subagents.active() == [])
 
 
 def test_closing_the_subforum_stops_the_review_and_the_other_way_round(talking):

@@ -23,6 +23,7 @@ from f9_ai.swarm.subagents import Subagent, Subagents
 
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
+OVER = "[time] Your time is over: write now, from what you have."
 GOAL = (
     "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves: there is no "
     "Admin, and nobody hands out work. Each leaves with a report. Their lead reads along, checks what they find, and "
@@ -159,6 +160,11 @@ class Forums:
         minutes = clock["limit"] * percent / 100
         return time.time() + 60 * (minutes - clock["used"]) if minutes else 0.0
 
+    def is_over(self, agent: Subagent) -> bool:
+        """Return whether the time of `agent` to write is over."""
+        due = self.due(agent.forum, agent.actor)
+        return due > 0 and time.time() >= due
+
     # What an agent hears.
 
     def news(self, agent: Subagent) -> list[str]:
@@ -203,6 +209,8 @@ class Forums:
         if agent.actor == board.get("lead"):
             return self._look_of_lead(agent, board, waiting)
         lines, now = self.news(agent), time.time()
+        if self.is_over(agent):  # no wait goes on past it
+            lines.append(OVER)
         working, resting = 0, []
         for other in self.daemon.subagents.active():
             if other.forum != agent.forum or other is agent:
@@ -233,6 +241,8 @@ class Forums:
         lines = self.news(agent)
         if not left:
             lines.append("Every other agent has reported. Settle what is open, and write the review.")
+        elif self.is_over(agent):
+            lines.append(OVER)
         agent.waited = time.time() if waiting and not lines else 0.0
         return {"messages": lines, "idle": "", "working": len(left)}
 
@@ -240,8 +250,7 @@ class Forums:
         """Return `answer`, to what `agent` used so far, with its news, which a Claude session hears from its tools
         alone, and with a stop once its report is due.
         """
-        due = self.due(agent.forum, agent.actor)
-        if due and time.time() >= due and not answer["stop"]:
+        if self.is_over(agent) and not answer["stop"]:
             answer = {**answer, "stop": "The time to write in this review is over."}
         if isinstance(self.daemon.config.models[agent.model], ClaudeModel):
             return answer
