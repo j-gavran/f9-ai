@@ -872,12 +872,18 @@ def test_the_lists_come_up_to_date_by_what_changed(reviews):
     it.refresh(ME, PROJECT)
     wait_for(lambda: not it._refreshing)
     assert "GitLab is down." in it.listing()[0]["error"] and it.listing()[0]["counts"]["merged"] == 1
-    it.store.refreshed(PROJECT, 0.0, "")  # a day later, by itself
     reviews.gitlab.status = "done"
-    count = len(reviews.gitlab.asked)
-    it.step()
-    wait_for(lambda: len(reviews.gitlab.asked) > count and not it._refreshing)
-    assert it.listing()[0]["error"] == ""
+    ago = time.time() - reviews_module.RETRY_SECONDS
+    # By itself: a list that came a day later, and one that did not, such as while no runner ran, half an hour later.
+    for checked, error, asks in (
+        (ago + 60, "No runner.", False), (ago - 60, "", False), (ago - 60, "No runner.", True), (0.0, "", True),
+    ):  # fmt: skip
+        it.store.refreshed(PROJECT, checked, error)
+        count = len(reviews.gitlab.asked)
+        it.step()
+        wait_for(lambda: not it._refreshing)
+        assert (len(reviews.gitlab.asked) > count) == asks
+        assert it.listing()[0]["error"] == ("" if asks else error)
 
 
 def test_nobody_who_reads_gitlab_is_said(reviews):
