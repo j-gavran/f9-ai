@@ -471,3 +471,29 @@ def test_a_copy_of_the_board_is_private_from_its_first_byte_and_read_while_the_b
     copy = connect(tmp_path / "copy.db")
     assert copy.execute("SELECT name FROM users").fetchall() == [("bob",)]
     copy.close()
+
+
+def test_what_comes_while_an_agent_reads_its_news_reaches_it_the_next_time(tmp_path, monkeypatch):
+    board = Board(tmp_path / "board.db")
+    for name in ("a", "b"):
+        board.add_actor(name, "agent", model="m")
+    board.post("b", "finding", "One", "")
+    real = board._posts
+
+    def then_more(*query):
+        """Return the posts read, and have more come right after."""
+        found = real(*query)
+        monkeypatch.setattr(board, "_posts", real)
+        board.post("b", "finding", "Two", "")
+        board.message("b", "a", "Did you see it?")
+        return found
+
+    monkeypatch.setattr(board, "_posts", then_more)
+    messages, posts = board.unseen("a")
+    assert ([post["title"] for post in posts], messages) == (["One"], [])
+    messages, posts = board.unseen("a")
+    assert ([post["title"] for post in posts], [message["body"] for message in messages]) == (
+        ["Two"],
+        ["Did you see it?"],
+    )
+    assert board.unseen("a") == ([], [])
