@@ -794,6 +794,7 @@ review:
   max_compactions: 5         # handoff notes of an agent on a local or CERN model
   command_minutes: 30        # the longest a command of an agent may take, such as a build
   time_minutes: 180          # the agents stop after this long, and what they reported is used, 0: never
+  pc_share: 0.5              # of the memory and cores of a pc, for all the agents of reviews on it together
   skip_submodules: [atlas/athena]   # too large to clone for a review
 
 # CERN's CDS as each user sees it, ATLAS's internal notes too. CDS has no tokens: a user who adds CDS at

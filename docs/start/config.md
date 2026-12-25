@@ -296,6 +296,7 @@ defaults of a review: who starts one may set others.
 | `max_compactions` | `5` | handoff notes of an agent on a local or CERN model |
 | `command_minutes` | `30` | the longest a command of an agent may take, such as a build |
 | `time_minutes` | `180` | the agents of a review stop after this long, and what they reported is used; `0` never |
+| `pc_share` | `0.5` | the part of a pc's memory and cores that all the agents of reviews on it use together at most |
 | `skip_submodules` | `[atlas/athena]` | the projects that are left out of a copy when they are its submodules, as too large |
 
 ## `cds`

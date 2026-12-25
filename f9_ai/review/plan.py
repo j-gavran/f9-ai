@@ -41,6 +41,7 @@ class Plan:
     more_agents: int = 0  # the most that the lead may start then, on the models of the review; 0: any number
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
+    gpu: bool = False  # the agents on their user's own runner may use the GPU of its pc
     guidance: str = ""
 
     def models(self) -> list[str]:
@@ -49,6 +50,13 @@ class Plan:
         if self.lead is not None:
             found.append(self.lead["model"])
         return list(dict.fromkeys(found))
+
+    def at_once(self) -> dict[str, int]:
+        """Return how many of its agents run at once on each model: its lead too when they talk, else it comes last."""
+        counts: dict[str, int] = {}
+        for agent in [*self.agents, *([self.lead] if self.lead is not None and self.discuss else [])]:
+            counts[agent["model"]] = counts.get(agent["model"], 0) + 1
+        return counts
 
     def limits(self) -> dict[str, Any]:
         """Return the limits of each of its agents, as those of a subagent."""
@@ -150,5 +158,6 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         more_agents=int(number(given, "more_agents", 0, 1_000_000)),
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
+        gpu=bool(given["gpu"]),
         guidance=guidance,
     )

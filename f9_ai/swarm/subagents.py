@@ -27,6 +27,7 @@ from f9_ai.config import Config, check_effort
 from f9_ai.log import logger
 from f9_ai.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
 from f9_ai.swarm.copies import NAME, discard, is_copy
+from f9_ai.swarm.executor import NOT_STARTED
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.pool import GONE, NO_BUDGET, YOURS, Pool
 from f9_ai.swarm.powers import Forbidden
@@ -37,6 +38,7 @@ LIMITS_VARIABLE = "F9_AI_SUBAGENT_LIMITS"  # the limits of its run its hirer gav
 FORUM_VARIABLE = "F9_AI_REVIEW_FORUM"  # its name in the subforum of its review, whose tools it then has
 LEAD_VARIABLE = "F9_AI_REVIEW_LEAD"  # set for the lead there, who has the tools to start and stop the others too
 # That a hirer may give a local or CERN agent; and the longest one of its commands may take, for any agent.
+GPU_VARIABLE = "F9_AI_REVIEW_GPU"  # set for one that may use the GPU of its user's own pc
 REVIEW_VARIABLE = "F9_AI_REVIEW"  # set for an agent of a review: its user watches it, and its files go as it ends
 LOGS = "/tmp/f9-ai-{user}/subagents"  # noqa: S108  on its runner's machine, as its user
 LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int}
@@ -78,6 +80,7 @@ class Subagent:
     actor: str = ""
     leads: bool = False  # the lead there, who starts and stops the others
     review: bool = False  # of a review: it tells what it does, and its copy goes as it ends
+    gpu: bool = False  # of a review that may use the GPU of its user's own pc
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
@@ -138,11 +141,12 @@ class Subagents:
 
     def start(
         self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", leads: bool = False,
-        review: bool = False,
+        review: bool = False, gpu: bool = False,
     ) -> dict[str, Any]:  # fmt: skip
         """Take subagent of `user` that `data` describes: its task, model, mode, folder and effort; start it at once
         when the pool admits it, else at a later round; and return it. An agent of a `review` whose agents talk is
-        `actor` on `forum`, and `leads` the others or not: never as `data` says, which a user writes.
+        `actor` on `forum`, and `leads` the others or not, and with `gpu` it may use its user's: never as `data` says,
+        which a user writes.
         """
         task = str(data.get("task") or "").strip()
         if not task or len(task) > TASK_CHARS:
@@ -204,7 +208,7 @@ class Subagents:
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
             subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], limits=limits,
-            confine=bool(data.get("confine")), forum=forum, actor=actor, leads=leads, review=review,
+            confine=bool(data.get("confine")), forum=forum, actor=actor, leads=leads, review=review, gpu=gpu,
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -231,6 +235,8 @@ class Subagents:
             env[LEAD_VARIABLE] = "1"
         if agent.review:
             env[REVIEW_VARIABLE] = "1"
+        if agent.gpu:
+            env[GPU_VARIABLE] = "1"
         log = Path(f"{LOGS}/{agent.id}.log")
         try:
             agent.runner = self.pool.start(
@@ -275,7 +281,10 @@ class Subagents:
             if code is not None:
                 if agent.status == "running":  # its process ended, and sent no report
                     agent.status, agent.ended = "failed", now
-                    agent.result = {"final": f"Its process ended with code {code} and sent no report."}
+                    why = f"Its process ended with code {code} and sent no report."
+                    if code == NOT_STARTED:
+                        why = f"The runner of {agent.runner} could not start it: its log there says why."
+                    agent.result = {"final": why}
                     self.board.keep_subagent(agent.kept())
                 self.pool.forget(f"{YOURS}{agent.user}", agent.id)
                 agent.started = 0.0 if agent.status != "running" else agent.started

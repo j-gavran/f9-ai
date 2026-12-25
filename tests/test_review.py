@@ -432,7 +432,14 @@ def test_claude_reviews_need_a_claude_pledge(config):
 
 
 def test_the_review_settings_are_checked():
-    for wrong in ({"poll_minutes": -1}, {"more_agents": -1}, {"command_minutes": 0}, {"skip_submodules": "x"}):
+    for wrong in (
+        {"poll_minutes": -1},
+        {"more_agents": -1},
+        {"command_minutes": 0},
+        {"skip_submodules": "x"},
+        {"pc_share": 0},
+        {"pc_share": 1.5},
+    ):
         with pytest.raises(ValueError, match="review"):
             ReviewConfig(**wrong)
 
@@ -458,11 +465,12 @@ class FakeAgents:
         actor: str = "",
         leads: bool = False,
         review: bool = False,
+        gpu: bool = False,
     ) -> dict[str, Any]:
         assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
-            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={},
+            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu,
         )  # fmt: skip
         self.agents[agent.id] = agent
         return {"id": agent.id}
@@ -535,7 +543,15 @@ def reviews(config, repo, tmp_path, monkeypatch):
     found.store.keep(PROJECT, [dict(REQUEST)])
     found.store.refreshed(PROJECT, time.time(), "")
     yield SimpleNamespace(
-        it=found, agents=agents, gitlab=gitlab, jobs=jobs, posted=posted, service=service, board=board, repo=repo
+        it=found,
+        agents=agents,
+        gitlab=gitlab,
+        jobs=jobs,
+        posted=posted,
+        service=service,
+        board=board,
+        repo=repo,
+        pool=pool,
     )
     wait_for(lambda: not found._busy and not found._refreshing and not found._polling)
     found.close()
@@ -551,6 +567,28 @@ def go(reviews: Any, review: str, status: str) -> dict[str, Any]:
 
     wait_for(there)
     return dict(reviews.it.shown(review))
+
+
+def test_a_review_has_no_more_agents_of_a_model_than_run_at_once(reviews):
+    reviews.pool.supply = lambda: {"m": {"agents": 2}}
+    three = {"agents": [{"model": "m"}] * 3}
+    with pytest.raises(BoardError, match=r"at most 2 agents at once on m, and this review has 3\.$"):
+        reviews.it.start(ME, PROJECT, 7, three)
+    two = {"agents": [{"model": "m"}] * 2, "lead": {"model": "m"}}
+    with pytest.raises(BoardError, match="has 3, its lead too"):
+        reviews.it.start(ME, PROJECT, 7, {**two, "discuss": True})
+    assert reviews.it.start(ME, PROJECT, 7, two)["status"] == "waiting"  # its lead starts once they have ended
+    reviews.pool.supply = dict  # no number is known, so none is held against it
+    assert len(reviews.it.start(ME, PROJECT, 7, three)["agents"]) == 4
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+def test_only_a_review_with_the_tick_may_use_the_gpu(reviews, gpu):
+    review = reviews.it.start(ME, PROJECT, 7, {"gpu": gpu})["id"]
+    go(reviews, review, "reviewing")
+    wait_for(lambda: reviews.it.step() or reviews.agents.agents)
+    [agent] = reviews.agents.agents.values()
+    assert agent.gpu is gpu and ("You may use its GPU" in agent.asked["task"]) is gpu
 
 
 def copies(reviews: Any) -> list[Path]:

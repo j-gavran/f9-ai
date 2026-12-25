@@ -117,6 +117,15 @@ def packages_away(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_limits_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off your systemd and your GPU: a runner limits the agents of reviews, and kills one that takes
+    the GPU. A test of the limits calls them itself.
+    """
+    monkeypatch.setattr("f9_ai.review.share.within", lambda part, gpu: [])
+    monkeypatch.setattr("f9_ai.review.share.keep_off_gpu", list)
+
+
+@pytest.fixture(autouse=True)
 def no_server_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the runs of a test from keeping their servers up: the thread of each would ssh to its pc a minute on, long
     after the test. A test of the keeping calls it itself.

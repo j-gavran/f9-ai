@@ -121,8 +121,7 @@ ROLES = {
         "masks in attention, pooling and losses; shapes that broadcast by accident; training and evaluation mode, "
         "gradients cut or kept by mistake, accumulation, mixed precision, and what a compiled or a distributed run "
         "changes; the schedule, averaged weights, and what a checkpoint keeps for a run that resumes; and settings "
-        "that no code reads. Settle a doubt with a few steps on a small made-up batch, on the CPU: the GPU here "
-        "usually serves a model.",
+        "that no code reads. Settle a doubt with a few steps on a small made-up batch.",
         LEARNING,
     ),
     "inference": Role(
@@ -284,8 +283,19 @@ fast local disk where packages are cached, so an install takes seconds: set no o
 `apptainer exec -B /cvmfs -B /ceph {container} bash -lc 'export \
 ATLAS_LOCAL_ROOT_BASE=/cvmfs/atlas.cern.ch/repo/ATLASLocalRootBase; source \
 $ATLAS_LOCAL_ROOT_BASE/user/atlasLocalSetup.sh -q; asetup AnalysisBase,25.2.30; cmake -S . -B {work}/build && cmake \
---build {work}/build -j 4'`, with the release the project names.
-- The machine is a colleague's: at most 4 jobs at once, and stop what you started."""
+--build {work}/build -j 4'`, with the release the project names."""
+
+PC = """The pc you work on is a colleague's, who goes on using it. All the agents of reviews there, however many, have \
+{share:.0%} of its memory and of its cores together, and files in /tmp count as memory. What goes over is killed, which \
+you see as exit code 137: take a smaller sample then, and do not run the same again. At most 4 jobs at once, and stop \
+what you started. {gpu}"""
+
+GPU = """You may use its GPU, which others use too: `nvidia-smi` says what is free. Keep it to short runs: a few steps \
+show as much as a training. When programs find none, the pc is another user's: do without."""
+
+NO_GPU = """Its GPU is not for you: programs find none, and one that takes it is killed. Compute on the CPU, and never \
+train a model or load a large one to see what it does: a few steps of a small one, on a small made-up batch, show as \
+much."""
 
 READING = "You read and check: your commands see the copy read-only and write in $TMPDIR alone."
 
@@ -412,13 +422,18 @@ def fit(parts: list[str]) -> str:
     return "\n\n".join(parts).encode()[:TASK_BYTES].decode(errors="ignore")
 
 
-def rules(project: str, request: dict[str, Any], runs: bool, seconds: int, guidance: list[str]) -> list[str]:
-    """Return what every agent of a review of `request` is told, its lead too."""
+def pc_part(share: float, gpu: bool) -> str:
+    """Return what an agent is told of the pc it works on: the `share` of it that the agents have, its GPU if `gpu`."""
+    return PC.format(share=share, gpu=GPU if gpu else NO_GPU)
+
+
+def rules(project: str, request: dict[str, Any], runs: bool, seconds: int, guidance: list[str], pc: str) -> list[str]:
+    """Return what every agent of a review of `request` is told, its lead too, with `pc` on the pc it works on."""
     intro = INTRO.format(iid=request["iid"], project=project, before=BEFORE, target=request["target"], diff=DIFF)
     running = RUNNING.format(work=WORK, minutes=seconds / 60, container=CONTAINER) if runs else READING
     said = [text.strip() for text in guidance if text.strip()]
     asked = ["What the people of this project ask of a review:\n\n" + "\n\n".join(said)] if said else []
-    return [intro, METHOD.format(url=request["url"], diff=DIFF), running, *asked]
+    return [intro, METHOD.format(url=request["url"], diff=DIFF), running, *([pc] if pc else []), *asked]
 
 
 def form(on_lines: bool) -> list[str]:
@@ -472,7 +487,7 @@ def said_part(posts: list[str], why: str, room: int) -> str:
 
 def review_task(
     project: str, request: dict[str, Any], change: dict[str, Any], role: str, focus: str, runs: bool, seconds: int,
-    guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
+    guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None, pc: str = "",
 ) -> str:  # fmt: skip
     """Return the task of the agent of `role` in the review of `request` of `project`, with its user's own `focus`;
     `on_lines` when its report is the review, and goes on the lines of the change; with `forum`, what `together` tells
@@ -481,7 +496,7 @@ def review_task(
     side = ROLES[role].focus
     if role != GENERAL and not forum:
         side += " Others review the rest of this change: stay with your side, and go deep."
-    parts = [*rules(project, request, runs, seconds, guidance), f"Your part: {side}"]
+    parts = [*rules(project, request, runs, seconds, guidance, pc), f"Your part: {side}"]
     if focus.strip():
         parts.append(f"Look at this above all: {focus.strip()}")
     if forum:
@@ -508,6 +523,7 @@ def share(sizes: list[int], room: int) -> int:
 def lead_task(
     project: str, request: dict[str, Any], change: dict[str, Any], reports: list[tuple[str, str]], runs: bool,
     seconds: int, guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
+    pc: str = "",
 ) -> str:  # fmt: skip
     """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
@@ -515,7 +531,7 @@ def lead_task(
     after a restart.
     """
     leads = forum or LEAD.format(count=len(reports))
-    parts = [*rules(project, request, runs, seconds, guidance), leads, *form(on_lines), *about(request, change)]
+    parts = [*rules(project, request, runs, seconds, guidance, pc), leads, *form(on_lines), *about(request, change)]
     if said:
         why = "The agents talked as they worked: what one found, another may have confirmed or refuted here."
         if forum:

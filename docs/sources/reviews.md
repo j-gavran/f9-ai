@@ -50,9 +50,10 @@ The role of an agent is what it looks for, see [The roles](#the-roles). Several 
 the others miss, and the lead merges it. They show with a number, such as **Whole review 2**. Two rows may also have the
 same role on two models.
 
-A review has as many agents as you like. Those that its models have no place for yet wait for their turn, and the time
-of the review goes on. All of them run on the pc of your runner, so many that build or test at once are slow there: take
-fewer, or turn **Run code** off.
+A review has as many agents as you like, on each model up to the number behind its name: how many F9 AI runs at once,
+as the masters allow for a Claude or CERN model, and as the GPU pcs take of a local one. The lead counts when the agents
+talk, as it works beside them. When others use the model, agents wait for their turn, and the time of the review goes
+on.
 
 The models are those the masters' [agent budget](../masters.md#the-agent-budget) lets agents run on. **A Claude model
 needs a pledge:** if you pledge 0% of your Claude subscription, the form offers none and the daemon refuses one. Raise
@@ -105,7 +106,7 @@ The lead works with them from the start, as their Admin:
 - It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
 - It starts more agents, for what the others cannot take on or in place of one that failed, and stops those that go in
   circles. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
-  chose for the review. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
+  chose for the review, up to the number that run at once on each. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
   on a Claude model.
 - Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
   the reports.
@@ -186,7 +187,19 @@ A review runs the code of who wrote the merge request, which may be anyone who c
   home, keys and folders.
 - **Automatic reviews** have that box ticked at first, since nobody looks at the code before it runs.
 
-The sandbox hides files and limits no program: the agents reach the network and the GPU, make environments with uv,
+All the agents of reviews on a pc, however many, have **half of it** together (`review.pc_share`), so that you can go on
+working there:
+
+- **Memory:** half of the RAM and no swap. Files in `/tmp` count, as they are in memory there. What goes over is killed,
+  and the agent that started it reads that its command ended with exit code 137. Nothing outside the reviews is touched.
+- **Cores:** the time of half the cores.
+- **GPU:** none, unless you tick **Let the agents use the GPU of my own runner's pc**: then all of it, with no limit.
+  Without the tick, programs find no GPU, and one that takes it all the same is killed within seconds. On another
+  user's pc they never use it.
+
+A pc whose system cannot hold these limits runs no agent of a review.
+
+The sandbox hides files and limits no program: the agents reach the network, make environments with uv,
 and run containers with cvmfs in it, in either case. They cannot push, and nothing they write goes to GitLab but the
 review itself. In it, `/merge` and other quick actions of GitLab do nothing, and an `@name` calls nobody.
 

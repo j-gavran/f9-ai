@@ -74,4 +74,5 @@ def options(reviews: Reviews, user: str) -> dict[str, Any]:
         ],
         "claude": reviews.pledges_claude(user),
         "account": account(reviews), "poll_minutes": reviews.settings.poll_minutes,
+        "pc_share": reviews.settings.pc_share,
     }  # fmt: skip
