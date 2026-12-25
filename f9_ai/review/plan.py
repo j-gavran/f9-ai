@@ -13,6 +13,7 @@ from f9_ai.review.prompts import GENERAL, ROLES
 from f9_ai.swarm.board import BoardError
 
 FOCUS_CHARS = 2000  # of what a user tells one agent to look at
+MAX_MORE = 20  # agents that a lead may start
 GUIDANCE_CHARS = 10_000  # of what a user tells every agent of a review, or of every review of a repository
 MAX_TURNS = 2000  # of the turns a user may give an agent
 MAX_COMMAND_MINUTES = 240.0
@@ -38,6 +39,7 @@ class Plan:
     submodules: bool = True
     post: bool = True
     discuss: bool = False  # the agents, of several, talk in a subforum of the review and organize themselves
+    more_agents: int = 0  # that the lead may start then, on the models of the review
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     guidance: str = ""
@@ -72,6 +74,7 @@ def defaults(config: Config) -> dict[str, Any]:
         max_tokens=config.agent.max_tokens,
         command_minutes=config.review.command_minutes,
         time_minutes=config.review.time_minutes,
+        more_agents=config.review.more_agents,
     )
     return asdict(plan)
 
@@ -145,6 +148,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         submodules=bool(given["submodules"]),
         post=bool(given["post"]),
         discuss=bool(given["discuss"]) and len(checked) > 1,
+        more_agents=int(number(given, "more_agents", 0, MAX_MORE)),
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
         guidance=guidance,

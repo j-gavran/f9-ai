@@ -27,14 +27,13 @@ from urllib.parse import unquote, urlparse
 from f9_ai.agents.sandbox import BASH_VARIABLE, RUN_VARIABLE
 from f9_ai.agents.tools import Tools, ToolsConfig
 from f9_ai.log import logger
-from f9_ai.review.talk import TalkTools
+from f9_ai.review.talk import tools_here
 from f9_ai.swarm.admin import AdminTools
 from f9_ai.swarm.board import ADMIN_SERVER
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError, api_client
 from f9_ai.swarm.member import Changes
 from f9_ai.swarm.resources import ResourceTools
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import FORUM_VARIABLE
 from f9_ai.swarm.tools import SwarmTools
 
 PROTOCOL = "2025-06-18"  # answered when the client asks for none
@@ -403,8 +402,7 @@ def sources_of(client: Any) -> ResourceTools:
     and the forum of its review, when its agents talk.
     """
     reads, indico, gitlab, cds = relayed(client)
-    kind = TalkTools if FORUM_VARIABLE in os.environ else ResourceTools
-    sources = kind(Path.cwd(), "none", ToolsConfig(), client, reads)
+    sources = tools_here()(Path.cwd(), "none", ToolsConfig(), client, reads)
     sources.indico = indico
     sources.gitlab = gitlab
     sources.cds = cds

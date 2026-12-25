@@ -176,7 +176,7 @@ class ReviewStore:
     # The reviews.
 
     def add(self, review: dict[str, Any], agents: list[dict[str, str]]) -> None:
-        """Keep a new `review` with its `agents`, its lead last."""
+        """Keep a new `review` with its `agents`, its lead last: those that the lead starts come after it."""
         names = ", ".join(review)
         with self._lock:
             self._db.execute("BEGIN")
@@ -188,6 +188,16 @@ class ReviewStore:
                     (review["id"], position, agent["role"], agent["model"], agent["effort"], agent["focus"]),
                 )
             self._db.execute("COMMIT")
+
+    def add_agent(self, review: str, agent: dict[str, str]) -> int:
+        """Keep another `agent` of review `review`, after those it has, and return its position."""
+        with self._lock:
+            position = self._all("SELECT COUNT(*) AS number FROM agents WHERE review = ?", review)[0]["number"]
+            self._do(
+                "INSERT INTO agents (review, position, role, model, effort, focus) VALUES (?, ?, ?, ?, ?, ?)",
+                review, position, agent["role"], agent["model"], agent["effort"], agent["focus"],
+            )  # fmt: skip
+        return int(position)
 
     def review(self, review: str) -> dict[str, Any] | None:
         """Return review `review` with its agents, None when there is none."""

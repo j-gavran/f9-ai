@@ -89,14 +89,19 @@ the two to four roles that what changed asks for:
 
 Several agents work apart: each reviews its side of the change, and only the lead sees what all of them found. With
 **Let the agents talk**, they work together instead. The review opens a [subforum](../swarm/running.md) of its own, where
-its agents post what they take on and what they find, check each other's findings, and ask each other. It has no Admin
-and no tasks: the agents split the work themselves, and a role only says where an agent starts. An agent that is done
-posts its report and leaves.
+its agents post what they take on and what they find, check each other's findings, and ask each other. They split the
+work themselves, and a role only says where an agent starts. An agent that is done posts its report and leaves.
 
-The lead works with them from the start. It checks each finding as it comes, by running the code where it can, and
-answers in its thread, while who found it is still there. In between it waits for the next. Once all have reported, it
-writes the review. It starts, stops and assigns no agent. If it ends too early, another lead writes the review from the
-reports.
+The lead works with them from the start, as their Admin:
+
+- It checks each finding as it comes, by running the code where it can, and answers in its thread, while who found it is
+  still there. In between it waits for the next.
+- It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
+- It starts more agents, for what the others cannot take on or in place of one that failed, and stops those that go in
+  circles. Everyone reads whom it starts or stops, and why. It may start 3, on the models that you chose for the review:
+  **Agents the lead may add when they talk**, under **Limits**, sets how many, and 0 is none.
+- Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
+  the reports.
 
 Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents
 read each other's posts, and the lead runs all the time, so it uses more tokens than agents that work apart.

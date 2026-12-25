@@ -23,7 +23,7 @@ from f9_ai.review.plan import plan_of
 from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, lead_task, review_task, together
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.store import ReviewStore
-from f9_ai.review.talk import TALK_SPECS, TalkTools
+from f9_ai.review.talk import LEAD_SPECS, TALK_SPECS, LeadTools, TalkTools
 from f9_ai.swarm import mcp as mcp_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.board import Board, BoardError
@@ -31,7 +31,7 @@ from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.codebase import CodeBase, Repo
 from f9_ai.swarm.link import FORUM_HEADER
 from f9_ai.swarm.powers import Actor
-from f9_ai.swarm.subagents import FORUM_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
 from f9_ai.swarm.timeline import timeline
 
 TALK = {
@@ -74,7 +74,8 @@ def talking(swarm, runner, repo, tmp_path, monkeypatch):  # noqa: F811  the fixt
         """Return the tools of agent `name`, once it runs."""
         wait_for(lambda: [agent for agent in daemon.subagents.active() if agent.actor == name])
         [agent] = [agent for agent in daemon.subagents.active() if agent.actor == name]
-        return TalkTools(tmp_path, "none", ToolsConfig(), HubClient(0, agent.token, base=url), None)
+        kind = LeadTools if agent.leads else TalkTools
+        return kind(tmp_path, "none", ToolsConfig(), HubClient(0, agent.token, base=url), None)
 
     def state() -> dict[str, Any]:
         return dict(daemon.reviews.shown(review))
@@ -99,7 +100,7 @@ def lanes_of(talking: SimpleNamespace) -> dict[str, dict[str, Any]]:
     return {lane["agent"]: lane for lane in drawn["lanes"]}
 
 
-def use(tools: TalkTools, name: str, **arguments: Any) -> str:
+def use(tools: TalkTools, name: str, /, **arguments: Any) -> str:
     """Return the answer of tool `name` of `tools`."""
     return tools.call(name, json.dumps(arguments))
 
@@ -114,12 +115,13 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     tasks = {agent.actor: agent.task for agent in daemon.subagents.active()}
     assert "You are physics." in tasks["physics"] and "- correctness: Correctness, on claude" in tasks["physics"]
     assert "organize yourselves" in tasks["physics"] and "stay with your side" not in tasks["physics"]
-    assert "Report by " in tasks["correctness"] and "A restart cut" not in tasks["physics"]
+    assert "Report by " in tasks["correctness"] and "said before you came" not in tasks["physics"]
     assert "- lead: Lead, on claude" in tasks["physics"] and "The lead reads along" in tasks["physics"]
     assert "You lead this review, as lead" in tasks["lead"] and "- physics: Physics and" in tasks["lead"]
-    assert "+two" in tasks["lead"] and "Write it by " in tasks["lead"] and "restart cut" not in tasks["lead"]
+    assert "+two" in tasks["lead"] and "Write it by " in tasks["lead"] and "before you came" not in tasks["lead"]
     wait_for(lambda: len([found for found in FakeProcess.started if TASK_VARIABLE in found.env]) == 3)
     started = {found.env.get(FORUM_VARIABLE) for found in FakeProcess.started if TASK_VARIABLE in found.env}
+    assert [found.env[FORUM_VARIABLE] for found in FakeProcess.started if LEAD_VARIABLE in found.env] == ["lead"]
     assert started == {"physics", "correctness", "lead"}
     physics, correctness, lead = talking.tools("physics"), talking.tools("correctness"), talking.tools("lead")
     posted = use(physics, "post", type="finding", title="The weight is squared", body="a.txt:1, seen by running it")
@@ -145,7 +147,7 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     asked = use(physics, "message", to="correctness", text="Which bin?")
     assert "Sent message #" in asked
     assert "[message #" in use(correctness, "wait", seconds=5)
-    assert "There is no Admin here" in use(physics, "message", to="admin", text="Help")
+    assert "such as the lead" in use(physics, "message", to="admin", text="Help")
     assert "Error: " in use(physics, "message", to="nobody", text="Hi") and "Error: " in use(physics, "wait", seconds=0)
     talking.end("physics", "**Verdict:** The weight is squared.")
     wait_for(lambda: hub.board.actor("physics")["status"] == "retired")
@@ -157,7 +159,7 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     wait_for(lambda: talking.state()["status"] == "merging")
     heard = use(lead, "wait", seconds=5)
     assert f"**Verdict:** Squared, yes. {long}" in heard and heard.endswith("and write the review.")
-    assert "Every other agent has reported" in use(lead, "wait", seconds=60)  # at once
+    assert "No other agent works any more" in use(lead, "wait", seconds=60)  # at once
     talking.end("lead", "**Verdict:** Wrong.")
     wait_for(lambda: talking.state()["status"] == "done")
     wait_for(lambda: forum not in daemon.hubs)
@@ -232,12 +234,138 @@ def test_a_lead_that_ends_too_early_writes_no_review_and_another_does_at_the_end
     assert talking.state()["final"] == "**Verdict:** Wrong." and talking.state()["why"] == ""
 
 
-def test_a_review_whose_agents_all_fail_ends_with_its_lead(talking):
+def test_the_lead_writes_the_review_alone_when_the_others_fail(talking):
     talking.end("physics", "")
     talking.end("correctness", "")
+    wait_for(lambda: talking.state()["status"] == "merging")
+    heard = use(talking.tools("lead"), "wait", seconds=60)
+    assert "physics ended without a report" in heard and "No other agent works any more" in heard
+    talking.end("lead", "**Verdict:** Wrong.")
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert talking.state()["final"] == "**Verdict:** Wrong."
+
+
+def test_a_review_with_no_report_at_all_fails(talking):
+    for name in ("physics", "correctness"):
+        talking.end(name, "")
+    wait_for(lambda: talking.state()["status"] == "merging")
+    talking.end("lead", "")
     wait_for(lambda: talking.state()["status"] == "failed")
     assert "No agent gave a report" in talking.state()["why"]
     wait_for(lambda: talking.daemon.subagents.active() == [])
+
+
+def test_the_lead_starts_agents_and_stops_them(talking):
+    daemon, lead, physics = talking.daemon, talking.tools("lead"), talking.tools("physics")
+    daemon.pool.set_budget({"claude": 9})
+    use(physics, "post", type="finding", title="The weight is squared")
+    assert use(lead, "start_agent", role="run", task="Run the tests of a.txt.").startswith("run starts")
+    assert "guidance by lead] run joins, on claude: Run the tests of a.txt." in use(physics, "wait", seconds=5)
+    talking.tools("run")  # once it runs
+    [added] = [agent for agent in daemon.subagents.active() if agent.actor == "run"]
+    assert "Look at this above all: Run the tests of a.txt." in added.task and "You are run." in added.task
+    assert "The weight is squared" in added.task and "said before you came" in added.task and added.copy
+    assert "- lead: Lead, on claude" in added.task and not added.leads
+    assert [agent["role"] for agent in talking.state()["agents"]] == ["physics", "correctness", "run", "lead"]
+    wait_for(lambda: talking.state()["agents"][2]["status"] == "running")
+    assert "run is stopped" in use(lead, "stop_agent", name="run", reason="It repeats physics.")
+    assert added.status == "stopped" and added.id not in [agent.id for agent in daemon.subagents.active()]
+    gone = talking.state()["agents"][2]
+    assert (gone["status"], gone["why"]) == ("stopped", "lead stopped it: It repeats physics.")
+    assert "run ended without a report: lead stopped it: It repeats" in use(physics, "wait", seconds=5)
+    assert "run has ended already" in use(lead, "stop_agent", name="run", reason="Again.")
+    assert "run-2 starts" in use(lead, "start_agent", role="run", task="Again.", model="claude")
+    talking.tools("run-2")
+    assert talking.state()["status"] == "reviewing"
+    logs = {agent["position"]: agent["role"] for agent in talking.state()["agents"]}
+    assert logs == {0: "physics", 1: "correctness", 2: "lead", 3: "run", 4: "run"}
+    for position, role in logs.items():
+        assert daemon.reviews.log(talking.review, position, 0)["agent"]["role"] == role
+
+
+def test_a_restart_starts_an_agent_that_joined_just_before_it_once(talking, monkeypatch):
+    daemon = talking.daemon
+    daemon.pool.set_budget({"claude": 9})
+    monkeypatch.setattr(daemon.reviews, "_join", lambda found: None)  # the daemon stops before its copy is made
+    assert "run starts" in use(talking.tools("lead"), "start_agent", role="run", task="Run the tests.")
+    daemon.reviews = talking.fresh()
+    daemon.subagents.agents.clear()
+    wait_for(lambda: talking.state()["status"] == "reviewing" and len(daemon.subagents.active()) == 4)
+    assert sorted(agent.actor for agent in daemon.subagents.active()) == ["correctness", "lead", "physics", "run"]
+
+
+def test_what_the_lead_may_not_do(talking):
+    lead = talking.tools("lead")
+    for wrong, said in (
+        ({"role": "boss", "task": "Go."}, "The role of an agent is one of"),
+        ({"role": "run", "task": " "}, "Say what it does"),
+        ({"role": "run", "task": "x" * 2001}, "Say what it does"),
+        ({"role": "run", "task": "Go.", "model": "nope"}, "no chat model nope"),
+        ({"role": "run", "task": "Go.", "model": "small"}, "run on claude, not small"),
+        ({"role": "run", "task": "Go.", "effort": "wild"}, "wild"),
+    ):
+        assert said in use(lead, "start_agent", **wrong), wrong
+    for name, reason, said in (("lead", "Me.", "no agent lead"), ("x", "It.", "it has physics, correctness"),
+                               ("physics", " ", "Say why")):  # fmt: skip
+        assert said in use(lead, "stop_agent", name=name, reason=reason)
+    for name in ("physics", "correctness"):
+        [agent] = [agent for agent in talking.daemon.subagents.active() if agent.actor == name]
+        with pytest.raises(HubError, match="Only the lead"):
+            asked = {"role": "run", "task": "Go."}
+            HubClient(0, agent.token, base=talking.url).post("/api/subagents/crew", asked)
+    assert len(talking.state()["agents"]) == 3
+    for _ in range(3):
+        assert "starts" in use(lead, "start_agent", role="run", task="Go.")
+    assert "lets you start 3 agents, and no more" in use(lead, "start_agent", role="run", task="Go.")
+
+
+def test_the_lead_starts_none_as_the_time_runs_out(talking):
+    board = talking.daemon.hubs[talking.forum].board
+    board.set("started", str(time.time() - 85 * 60))
+    said = use(talking.tools("lead"), "start_agent", role="run", task="Go.")
+    assert "runs out" in said and len(talking.state()["agents"]) == 3
+
+
+def test_an_agent_that_starts_once_all_have_reported_is_waited_for(talking):
+    talking.daemon.pool.set_budget({"claude": 9})
+    lead = talking.tools("lead")
+    for name in ("physics", "correctness"):
+        talking.end(name, "**Verdict:** Squared.")
+    wait_for(lambda: talking.state()["status"] == "merging")
+    assert "No other agent works any more" in use(lead, "wait", seconds=60)
+    use(lead, "start_agent", role="run", task="Run the tests.")
+    assert talking.state()["status"] == "reviewing"
+    assert "No other agent works" not in use(lead, "wait", seconds=0.2)
+    talking.tools("run")
+    wait_for(lambda: talking.state()["agents"][2]["status"] == "running")
+    talking.end("run", "**Verdict:** All pass.")
+    wait_for(lambda: talking.state()["status"] == "merging")
+    heard = use(lead, "wait", seconds=60)
+    assert "All pass." in heard and "No other agent works any more" in heard
+    talking.end("lead", "**Verdict:** Wrong.")
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert talking.state()["final"] == "**Verdict:** Wrong."
+
+
+def test_an_agent_without_its_copy_fails_or_stops_and_the_review_goes_on(talking, monkeypatch):
+    lead, made = talking.tools("lead"), threading.Event()
+
+    def git(user: str, job: dict[str, Any], timeout: float) -> tuple[str, int | None, str]:
+        made.wait(20)
+        return "failed", 1, "No space left."
+
+    monkeypatch.setattr(talking.daemon.pool, "git", git)
+    use(lead, "start_agent", role="run", task="Go.")
+    use(lead, "start_agent", role="performance", task="Go.")
+    assert "run is stopped" in use(lead, "stop_agent", name="run", reason="Not needed.")
+    made.set()
+    wait_for(lambda: talking.state()["agents"][3]["status"] == "failed")
+    states = [(agent["role"], agent["status"]) for agent in talking.state()["agents"]]
+    assert states[2:] == [("run", "stopped"), ("performance", "failed"), ("lead", "running")]
+    assert "No space left." in use(lead, "board_read") and talking.state()["status"] == "reviewing"
+    for name in ("physics", "correctness"):
+        talking.end(name, "**Verdict:** Squared.")
+    wait_for(lambda: talking.state()["status"] == "merging")
 
 
 def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_between_their_turns(talking):
@@ -260,7 +388,7 @@ def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_bet
 
 def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
     board = talking.daemon.hubs[talking.forum].board
-    due, last = (Forums(talking.daemon).due(talking.forum, name) for name in ("physics", "lead"))
+    due, last = (Forums(talking.daemon).due(talking.forum, leads) for leads in (False, True))
     assert board.get("time_limit_minutes").startswith(("99.", "100")) and 88 < (due - time.time()) / 60 <= 90
     assert 93 < (last - time.time()) / 60 <= 95  # what a lead writes once it is stopped still counts
     board.set("created", str(time.time() - 85 * 60))
@@ -320,10 +448,10 @@ def test_a_restart_goes_on_in_the_same_subforum(talking):
     wait_for(lambda: talking.state()["status"] == "reviewing" and len(daemon.subagents.active()) == 2)
     again, lead = daemon.subagents.active()
     assert lead.actor == "lead" and lead.task.count("**Verdict:** Squared.") == 1 and "+two" in lead.task
-    assert "A restart cut this review" in lead.task and "finding by physics: The weight is squared" in lead.task
+    assert "said before you came" in lead.task and "finding by physics: The weight is squared" in lead.task
     assert "- physics: Physics and statistics, on claude, whose report is in" in lead.task
     assert (again.forum, again.actor) == (talking.forum, "correctness") and talking.state()["forum"] == talking.forum
-    assert "A restart cut this review" in again.task and "#" in again.task and "whose report is in" in again.task
+    assert "said before you came" in again.task and "#" in again.task and "whose report is in" in again.task
     assert "finding by physics: The weight is squared" in again.task
     assert daemon.hubs[talking.forum].board.actor("physics")["status"] == "retired"
     wait_for(lambda: len(lanes_of(talking)["correctness"]["runs"]) == 2)  # the one that was cut, and this
@@ -400,7 +528,7 @@ def test_what_was_said_fits_in_a_task():
 
 
 def test_the_tools_say_what_they_take():
-    for name, (text, properties, required) in TALK_SPECS.items():
+    for name, (text, properties, required) in LEAD_SPECS.items():
         assert set(required) <= set(properties) and len(text) > 40, name
 
 
@@ -442,6 +570,12 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     assert not isinstance(mcp_module.sources_of(client), TalkTools)
     monkeypatch.setenv(FORUM_VARIABLE, "physics")
     subagent_module.main(["a2", "claude", "none", "-", "-", "."])
+    monkeypatch.setenv(LEAD_VARIABLE, "1")
+    subagent_module.main(["a3", "claude", "none", "-", "-", "."])
+    own = {"mcp__f9-ai__start_agent", "mcp__f9-ai__stop_agent"}
+    assert own <= set(seen[2][0]) and own.isdisjoint(seen[1][0]) and seen[2][1][LEAD_VARIABLE] == "1"
+    assert {"start_agent", "stop_agent"} <= set(mcp_module.sources_of(client).upfront)
+    monkeypatch.delenv(LEAD_VARIABLE)
     assert names <= set(seen[1][0]) and seen[1][1][FORUM_VARIABLE] == "physics"
     served = mcp_module.sources_of(client)  # by the server of its session
     offered = {schema["function"]["name"] for schema in served.schemas()}

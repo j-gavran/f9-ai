@@ -443,7 +443,13 @@ class FakeAgents:
         return ""
 
     def start(
-        self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", review: bool = False
+        self,
+        user: str,
+        data: dict[str, Any],
+        forum: str = "",
+        actor: str = "",
+        leads: bool = False,
+        review: bool = False,
     ) -> dict[str, Any]:
         assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(

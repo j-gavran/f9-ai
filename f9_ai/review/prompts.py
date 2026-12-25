@@ -330,28 +330,31 @@ about this change, and what the comments on it settled.
 Do not mention the agents, their roles or their reports."""
 
 
-LEADING = """You lead this review, as {name}. Others review the change at this moment, each from its own side, and all of \
-you read and write one forum:
+LEADING = """You lead this review, as {name}, and are its Admin. Others review the change at this moment, each from its \
+own side, and all of you read and write one forum:
 {crew}
-There is no Admin, and nobody hands out work: they organize themselves. You do not repeat their review. You check what \
-they find, and write the one review that is posted. So work like this, in place of the steps above:
+They organize themselves, and you step in where that is not enough. You do not repeat their review. You check what they \
+find, and write the one review that is posted. So work like this, in place of the steps above:
 1. Read the diff, and as much around it as you need to follow them. Run nothing yet.
 2. Call wait, with seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
 proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
 reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
-4. Say in the forum what nobody looks at, and look at it yourself if nobody takes it. {user}, who asked for this \
-review, may write there too: that comes first.
+4. See that every part of the change is looked at. Give an agent a task with message: what you ask comes first for it.{more} \
+Stop one with stop_agent when it goes in circles, or does what another does already. {user}, who asked for this review, \
+may write in the forum too: that comes first.
 5. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before you hear \
-that every other agent has reported.
+that no other agent works any more.
 6. Their reports come to you whole. Then write the review, as below: merge the findings that say the same, set each \
 severity by what you saw, drop what does not hold, what is not about this change, and what the comments on it settled, \
 and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
+MORE = """ Start another with start_agent for what these cannot take on, or in place of one that ended without a \
+report: {number} at most, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
 
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
-You are {name}. There is no Admin, and nobody hands out work: organize yourselves. A role says where its agent starts, \
+You are {name}. Nobody hands out the work: organize yourselves. A role says where its agent starts, \
 not where it stops.
 - Read the change first. Then post in a few lines what you take on, after a look at what the others took: two who do the \
 same waste one.
@@ -361,11 +364,14 @@ or against. Settle a disagreement with evidence.
 - Ask the others what they know better, and answer what they ask you before you report.
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
 use one now and then. Search it before you look into something another may have.
-- {user}, who asked for this review, may write there too: that comes first.
+- {user}, who asked for this review, may write there too: that comes first. Next comes what the lead asks of you.
 - When your part is done and nobody waits for your answer, write your report, as below, and you are gone. It has what you \
 found and checked, also with the others, and says what stayed disputed. The lead reads along, checks what you find, and \
 writes the review from the reports and from what was said in the forum.{end}"""
 
+BEFORE_YOU = (
+    "This was said before you came. What is under your own name is yours, from before a restart: go on from there."
+)
 SAID = """# What was said in the forum
 
 {why}
@@ -429,22 +435,37 @@ def form(on_lines: bool) -> list[str]:
     return [FORMAT, LINES.format(before=BEFORE)] if on_lines else [FORMAT]
 
 
-def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, leads: bool = False) -> str:
-    """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
-    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0. The one that `leads`
-    is told how to follow the others.
-    """
+def crew_lines(name: str, crew: list[tuple[str, dict[str, Any]]]) -> str:
+    """Return the lines in which agent `name` of a review reads who is in `crew`, each its name and its agent."""
     lines = []
     for other, agent in crew:
         gone = ", whose report is in" if agent["status"] == "done" else ""
+        if agent["status"] in ("failed", "stopped"):
+            gone = ", who ended without a report"
         title = ROLES[agent["role"]].title if agent["role"] in ROLES else "Lead"
         lines.append(f"- {other}{' (you)' if other == name else ''}: {title}, on {agent['model']}{gone}")
+    return "\n".join(lines)
+
+
+def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float) -> str:
+    """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
+    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0.
+    """
     by = time.strftime("%H:%M", time.localtime(due))
-    if leads:
-        end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
-        return LEADING.format(crew="\n".join(lines), name=name, user=user, end=end)
     end = f"\n- Report by {by}: `date` tells the time." if due else ""
-    return TOGETHER.format(crew="\n".join(lines), name=name, user=user, end=end)
+    return TOGETHER.format(crew=crew_lines(name, crew), name=name, user=user, end=end)
+
+
+def leading(
+    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int, models: list[str]
+) -> str:
+    """Return what the lead `name` of a review is told, as `together` tells the others: how to follow them, and that it
+    may start `number` more on `models`.
+    """
+    by = time.strftime("%H:%M", time.localtime(due))
+    end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
+    more = MORE.format(number=number, models=" or ".join(models)) if number > 0 else ""
+    return LEADING.format(crew=crew_lines(name, crew), name=name, user=user, more=more, end=end)
 
 
 def said_part(posts: list[str], why: str, room: int) -> str:
@@ -463,7 +484,7 @@ def review_task(
 ) -> str:  # fmt: skip
     """Return the task of the agent of `role` in the review of `request` of `project`, with its user's own `focus`;
     `on_lines` when its report is the review, and goes on the lines of the change; with `forum`, what `together` tells
-    it, when the agents talk, and what was `said` there before a restart.
+    it, when the agents talk, and what was `said` there before it came.
     """
     side = ROLES[role].focus
     if role != GENERAL and not forum:
@@ -475,7 +496,7 @@ def review_task(
         parts.append(forum)
     parts += [*form(on_lines), *about(request, change)]
     if said:
-        parts.append(said_part(said, "A restart cut this review. Go on from here, under your name.", SAID_BYTES))
+        parts.append(said_part(said, BEFORE_YOU, SAID_BYTES))
     return fit(parts, change["diff"], change["omitted"])
 
 
@@ -485,7 +506,7 @@ def lead_task(
 ) -> str:  # fmt: skip
     """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
-    One that works with them from the start has `forum`, what `together` tells it, and the diff; and `reports` and what
+    One that works with them from the start has `forum`, what `leading` tells it, and the diff; and `reports` and what
     was `said` only after a restart.
     """
     leads = forum or LEAD.format(count=len(reports))
@@ -493,7 +514,7 @@ def lead_task(
     if said:
         why = "The agents talked as they worked: what one found, another may have confirmed or refuted here."
         if forum:
-            why = "A restart cut this review. Go on from here, under your name."
+            why = BEFORE_YOU
         parts.append(said_part(said, why, SAID_BYTES))
     left = TASK_BYTES - len("\n\n".join(parts).encode())
     if forum:
