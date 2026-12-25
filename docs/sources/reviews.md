@@ -129,7 +129,8 @@ The review is one comment on the merge request: a verdict, the findings with the
 It ends with a table of the agents: the model and effort of each, its time, turns and tool calls, the tokens it read,
 had from the cache and wrote, how many it read and wrote a second, its compactions, and its cost. The speeds of a model
 on the GPU pcs are those its server measured. Those of a Claude or a CERN model are what it wrote over the whole time of
-its requests, waiting included.
+its requests, waiting included. Some CERN models do not say how much of a prompt came from their cache. The table
+then has "not reported", and the tokens read include that part.
 
 ### Full reviews
 

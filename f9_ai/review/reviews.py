@@ -112,7 +112,7 @@ def stats_of(live: Subagent) -> dict[str, float]:
     prompt, cached, completion, _, turns, _ = live.used
     ended = live.ended or time.time()
     return {
-        "prompt": prompt, "cached": cached, "completion": completion, "turns": turns, "tools": sum(live.tools.values()),
+        "prompt": prompt, "cached": cached, "cache_told": live.cache_told, "completion": completion, "turns": turns, "tools": sum(live.tools.values()),
         "seconds": round(ended - live.started) if live.started else 0,
         **{key: live.result.get(key) or 0 for key in ("compactions", "read_s", "write_s")},
     }  # fmt: skip

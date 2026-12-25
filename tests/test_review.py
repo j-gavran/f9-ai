@@ -199,6 +199,16 @@ def test_a_comment_says_what_wrote_it():
     assert both[-1] == "| **All** |  |  | 11 | 10 | 50k | 1.4M | 9.0k |  | 2 | $0.50 |"
 
 
+def test_a_comment_does_not_say_zero_for_a_cache_that_the_server_does_not_report():
+    stats = {"prompt": 1_400_000, "cached": 0, "cache_told": False, "completion": 9979, "turns": 25}
+    hidden = {"title": "One", "status": "done", "model": "m", "effort": "", "usd": 0.0, "stats": stats}
+    told = {**hidden, "title": "Two", "stats": {**stats, "cached": 5000, "cache_told": True}}
+    one, two, every = comment(REPORT, [hidden, told], 50).splitlines()[-3:]
+    assert "| 1.4M | not reported | 10.0k |" in one and "| 1.4M | 5.0k | 10.0k |" in two
+    assert "| 2.8M | at least 5.0k |" in every
+    assert "| 2.8M | not reported |" in comment(REPORT, [hidden, hidden], 50).splitlines()[-1]
+
+
 # The lines of the change that the findings go on.
 
 DIFF = """@@ -1,4 +1,5 @@
@@ -470,7 +480,7 @@ class FakeAgents:
         assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
-            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu,
+            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu, cache_told=True,
         )  # fmt: skip
         self.agents[agent.id] = agent
         return {"id": agent.id}

@@ -73,6 +73,7 @@ class Subagent:
     client: str = ""  # what started it: Claude Code, VS Code, f9-ai run
     # Tokens in, cached and out, dollars, requests, and the dollars paid on top of a Claude subscription: as told.
     used: tuple[int, int, int, float, int, float] = (0, 0, 0, 0.0, 0, 0.0)
+    cache_told: bool = True  # whether its model's server says how much of a prompt came from its cache
     tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
     limits: dict[str, Any] = field(default_factory=dict)  # of its run, of LIMITS, those its hirer gave
     confine: bool = False  # sandboxed on its user's own runner too, as a review of others' code may ask
@@ -81,13 +82,18 @@ class Subagent:
     leads: bool = False  # the lead there, who starts and stops the others
     review: bool = False  # of a review: it tells what it does, and its copy goes as it ends
     gpu: bool = False  # of a review that may use the GPU of its user's own pc
+    forgotten: bool = False  # by the pool, which had its process, once that ended
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
     def shown(self) -> dict[str, Any]:
         """Return it as its user sees it: without its token, its task in short."""
-        found = {key: value for key, value in asdict(self).items() if key not in ("token", "used", "tools", "now")}
+        found = {
+            key: value
+            for key, value in asdict(self).items()
+            if key not in ("token", "used", "tools", "now", "cache_told", "forgotten")
+        }
         found["usd"] = self.used[3]
         found["task"] = self.task[:300]
         return found
@@ -271,7 +277,7 @@ class Subagents:
             if agent.status == "waiting":
                 self.place(agent)
                 continue
-            if not agent.started:  # stopped before it started: the pool never had it
+            if not agent.started or agent.forgotten:  # stopped before it started: the pool never had it
                 code = None
             else:
                 try:
@@ -287,7 +293,7 @@ class Subagents:
                     agent.result = {"final": why}
                     self.board.keep_subagent(agent.kept())
                 self.pool.forget(f"{YOURS}{agent.user}", agent.id)
-                agent.started = 0.0 if agent.status != "running" else agent.started
+                agent.forgotten = True
             if agent.status != "running" and now - agent.ended > KEEP_SECONDS:
                 with self._lock:
                     self.agents.pop(agent.id, None)
@@ -355,6 +361,7 @@ class Subagents:
             agent.id, {name: count - agent.tools.get(name, 0) for name, count in tools.items()}, "agent", agent.client
         )
         agent.tools = {**agent.tools, **tools}
+        agent.cache_told = bool(data.get("cache_told", True))
         counts = (
             int(data.get("prompt_tokens") or 0), int(data.get("cached_tokens") or 0),
             int(data.get("completion_tokens") or 0), float(data.get("usd") or 0.0), int(data.get("turns") or 0),

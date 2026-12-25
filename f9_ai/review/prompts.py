@@ -621,17 +621,35 @@ def work(agents: list[dict[str, Any]]) -> str:
         counts = {key: int(stats.get(key) or 0) for key in COUNTS}
         for key, count in {**counts, "usd": dollars}.items():
             total[key] = total.get(key, 0) + count
-        rows.append(row(name, model, lasted(stats.get("seconds") or 0), counts, speeds(stats), dollars))
+        cached = brief(counts["cached"]) if stats.get("cache_told", True) else "not reported"
+        rows.append(row(name, model, lasted(stats.get("seconds") or 0), counts, cached, speeds(stats), dollars))
     if len(agents) > 1:
         sums = {key: int(total[key]) for key in COUNTS}
-        rows.append(row("**All**", "", "", sums, "", total["usd"]))
+        cached = brief(sums["cached"])
+        if not all(agent["stats"].get("cache_told", True) for agent in agents):
+            cached = f"at least {cached}" if sums["cached"] else "not reported"
+        rows.append(row("**All**", "", "", sums, cached, "", total["usd"]))
     return "\n".join(f"| {' | '.join(cells)} |" for cells in rows)
 
 
-def row(name: str, model: str, time: str, counts: dict[str, int], speed: str, dollars: float) -> tuple[str, ...]:
+def row(
+    name: str, model: str, time: str, counts: dict[str, int], cached: str, speed: str, dollars: float
+) -> tuple[str, ...]:
     """Return a row of the table of `work`."""
-    numbers = [brief(counts[key]) for key in ("turns", "tools", "prompt", "cached", "completion")]
-    return (name, model, time, *numbers, speed, str(counts["compactions"]), f"${dollars:.2f}" if dollars else "free")
+    turns, tools, prompt, written = (brief(counts[key]) for key in ("turns", "tools", "prompt", "completion"))
+    return (
+        name,
+        model,
+        time,
+        turns,
+        tools,
+        prompt,
+        cached,
+        written,
+        speed,
+        str(counts["compactions"]),
+        f"${dollars:.2f}" if dollars else "free",
+    )
 
 
 def comment(final: str, agents: list[dict[str, Any]], seconds: float) -> str:

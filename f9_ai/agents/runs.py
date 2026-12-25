@@ -44,6 +44,7 @@ class Run:
     tool_calls: int = 0
     prompt_tokens: int = 0  # prompt tokens the model had to read, over every turn, cache hits excluded
     cached_tokens: int = 0  # prompt tokens read from the cache
+    cache_told: bool = False  # whether the server ever said how many: else they are among the prompt tokens
     completion_tokens: int = 0
     work_tokens: int = 0  # what the run read and wrote: its context's growth and its output, whatever the cache did
     cost_usd: float = 0.0  # what the run cost on a paid API

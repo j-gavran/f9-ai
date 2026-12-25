@@ -268,13 +268,21 @@ def test_ready_says_why_a_model_cannot_be_used_yet(tmp_path, monkeypatch):
     assert gateway.proxy_url(settings_of(tmp_path, proxy="http://proxy.example:3128")) == "http://proxy.example:3128"
 
 
+def test_a_model_whose_usage_says_nothing_of_its_cache(tmp_path, fake_gateway, monkeypatch):
+    store_key(tmp_path)
+    silent = chunk(None, usage={"prompt_tokens": 120, "completion_tokens": 7})
+    monkeypatch.setitem(globals(), "REPLY", [*REPLY[:3], silent, REPLY[-1]])
+    reply = CernClient(settings_of(tmp_path, fake_gateway.url), glm()).chat([{"role": "user", "content": "Done?"}], [])
+    assert (reply.prompt_tokens, reply.cached_tokens) == (120, 0) and not reply.cache_told
+
+
 def test_a_chat_goes_to_the_gateway_with_the_key_and_comes_back_whole(tmp_path, fake_gateway):
     store_key(tmp_path)
     client = CernClient(settings_of(tmp_path, fake_gateway.url), glm(), max_tokens=100000)
     assert (client.model, client.n_ctx, client.max_tokens, client.effort) == ("glm-x", 8192, 4096, "high")
     reply = client.chat([{"role": "user", "content": "Done?"}], [])
     assert (reply.content, reply.reasoning, reply.finish_reason) == ("All done.", "Two words. ", "stop")
-    assert (reply.prompt_tokens, reply.cached_tokens, reply.completion_tokens) == (120, 100, 7)
+    assert (reply.prompt_tokens, reply.cached_tokens, reply.completion_tokens) == (120, 100, 7) and reply.cache_told
     sent = fake_gateway.requests[-1]
     assert (sent["model"], sent["max_tokens"], sent["reasoning_effort"], sent["stream"]) == (
         "glm-x",

@@ -85,7 +85,7 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None, bas
 def used(run: Run) -> dict[str, Any]:
     """Return what `run` used so far, as the daemon records it: tokens, dollars, requests and tool calls."""
     return {
-        "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
+        "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens, "cache_told": run.cache_told,
         "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "extra_usd": run.extra_usd,
         "turns": run.turns, "tools": run.tool_counts(), "compactions": run.compactions,
         "read_s": round(run.read_s, 1), "write_s": round(run.write_s, 1),

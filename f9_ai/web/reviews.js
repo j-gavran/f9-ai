@@ -18,8 +18,9 @@ const reviewCost = (dollars) => `$${dollars.toFixed(2)}`;
 // What an agent used, as the comment on GitLab has it: its tokens, its speeds, its handoff notes and its time.
 function reviewUse(stats) {
   const speeds = [stats.read_s ? `read ${compact(stats.prompt / stats.read_s)}` : "", stats.write_s ? `wrote ${compact(stats.completion / stats.write_s)}` : ""].filter(Boolean);
+  const cached = stats.cache_told === false ? "cache not reported" : `${compact(stats.cached)} from the cache`;
   return [
-    `${compact(stats.prompt)} tokens read, ${compact(stats.cached)} from the cache, ${compact(stats.completion)} written`,
+    `${compact(stats.prompt)} tokens read, ${cached}, ${compact(stats.completion)} written`,
     speeds.length ? `${speeds.join(", ")} tokens/s` : "",
     stats.compactions ? plural(stats.compactions, "compaction") : "",
     stats.seconds ? (stats.seconds < 60 ? `${stats.seconds} s` : `${Math.round(stats.seconds / 60)} min`) : "",

@@ -54,6 +54,7 @@ class Reply:
     finish_reason: str | None = None
     prompt_tokens: int = 0  # the whole prompt, cached part included
     cached_tokens: int = 0  # the part of the prompt the server had cached
+    cache_told: bool = False  # whether the server said so
     completion_tokens: int = 0
     tokens_per_second: float | None = None
     timings: dict[str, Any] = field(default_factory=dict)  # llama.cpp's own measures of the request, if it gives them
@@ -204,13 +205,13 @@ def stream_reply(
             reply.completion_tokens = chunk.usage.completion_tokens
             details = chunk.usage.prompt_tokens_details
             if details is not None and details.cached_tokens is not None:
-                reply.cached_tokens = details.cached_tokens
+                reply.cached_tokens, reply.cache_told = details.cached_tokens, True
         timings = (chunk.model_extra or {}).get("timings")  # llama.cpp only
         if timings:
             reply.timings = timings
             reply.tokens_per_second = timings.get("predicted_per_second")
             if timings.get("cache_n") is not None:
-                reply.cached_tokens = int(timings["cache_n"])
+                reply.cached_tokens, reply.cache_told = int(timings["cache_n"]), True
         if not chunk.choices:
             continue
         choice = chunk.choices[0]

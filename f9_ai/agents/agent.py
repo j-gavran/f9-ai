@@ -541,6 +541,7 @@ class Agent:
         """
         self.run.prompt_tokens += reply.prompt_tokens - reply.cached_tokens
         self.run.cached_tokens += reply.cached_tokens
+        self.run.cache_told = self.run.cache_told or reply.cache_told
         self.run.completion_tokens += reply.completion_tokens
         self.run.read_s += float(reply.timings.get("prompt_ms") or 0) / 1000
         self.run.write_s += float(reply.timings.get("predicted_ms") or 1000 * reply.seconds) / 1000
