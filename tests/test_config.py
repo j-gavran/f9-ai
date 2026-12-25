@@ -52,9 +52,12 @@ def test_repo_config_loads():
     chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
     assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1"]
     assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
+    for model in chonk:  # not pc13, which gives each user 25 GB of RAM: the server hung there
+        assert model.hosts[0] == "pc04" and "pc13" not in model.hosts
+    fits = [name for name in big if not name.startswith("NemoChonk")]
     small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
-        "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": big, "pc14": big,
+        "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": fits, "pc14": big,
         "pc16": big, "pc17": big, "pc18": big,
     }  # fmt: skip  # the 8 GB cards embed, rerank and read PDFs alone
     assert config.models["qwen3-embedding-4b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models

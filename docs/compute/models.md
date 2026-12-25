@@ -233,7 +233,8 @@ Where the experts go trades speed against the pc's RAM. With one slot of 128k on
 A server of this model needs its RAM available, and the 8 GiB more that a pc keeps for its owner
 (`server.min_ram_available_mib`): with all its experts in RAM about 61 GB, which the pcs of 64 GB have only while
 nothing else runs on them; with 23 layers, as configured, 52 GB. So it runs on the 4090 pcs, which have 64 GB, and
-needs most of their RAM: when the owner of the pc needs it back, the server stops and its agents go on elsewhere.
+needs most of their RAM: when the owner of the pc needs it back, the server stops and its agents go on elsewhere. Not
+on pc13, though: it gives each user 25 GB, and a server that needs more hangs there as it loads.
 
 The rest did not pay:
 

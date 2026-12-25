@@ -460,7 +460,9 @@ models:
     family: mistral
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf
     port: 8102
-    hosts: [pc13, pc04, pc18, pc14, pc16, pc17, pc12]   # the pcs of 64 GB of RAM, pc17 and pc12 last (their owners)
+    # The pcs of 64 GB of RAM, pc17 and pc12 last (their owners). Not pc13: it gives each user 25 GB, and the server
+    # hung there as it loaded, with all that its user ran.
+    hosts: [pc04, pc18, pc14, pc16, pc17, pc12]
     vram_mib: 20500            # the least it needs: the fit gives the cache what more the GPU has free, 23.2 GB in all
     ram_mib: 43500             # measured 42.0 GB with part of its 2 GiB of --cache-ram: its experts in RAM, 38.4 GB
     # Mistral's NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview, 2026-12), Unsloth's UD-Q4_K_XL, 53.4 GB: a
@@ -487,7 +489,7 @@ models:
     family: mistral
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf
     port: 8103
-    hosts: [pc04, pc18, pc14, pc13, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-128k-2-slots', another first
+    hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-128k-2-slots'
     vram_mib: 20500            # the least it needs, as NemoChonk-Nano-95B-A7B-128k-2-slots'
     ram_mib: 43500             # as NemoChonk-Nano-95B-A7B-128k-2-slots'
     # NemoChonk-Nano-95B-A7B for one agent with 256k: 65 tok/s, 63 with 30k of transcript, prompts read at 1,300
