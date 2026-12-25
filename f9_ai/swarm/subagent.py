@@ -11,8 +11,8 @@ as a task of another user's subforum is. Its tools are those of its mode in its 
 folder that COPY names, at SUBDIR from its top; and the shared sources with its own token: the knowledge base and
 arXiv, and ATLAS Search, Indico, GitLab and CDS when its user added a token, or their CERN login for CDS, through
 its user's runner. Its report goes to the daemon, where its user reads it, with the patch of what it changed in the
-copy. An agent of a review also tells the daemon what it does as it works, see f9_ai.review.watch, and leaves nothing
-behind: its packages are cached in its copy, and its transcript goes as it ends.
+copy. An agent of a review also tells the daemon what it does as it works, see f9_ai.review.watch, makes its
+environments on local disk, see f9_ai.review.packages, and leaves no transcript.
 """
 
 import atexit
@@ -39,7 +39,7 @@ from f9_ai.cern.gateway import CernClient, CernModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
-from f9_ai.review.copies import WORK
+from f9_ai.review import packages
 from f9_ai.review.talk import TALK_SPECS, TalkTools
 from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
@@ -57,12 +57,6 @@ BASH_GUIDE = (
     "directory or $TMPDIR. Your Bash tool runs single read-only git commands alone, and refuses all others."
 )
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
-# Where the tools of an agent of a review keep what they download, in the folder of its copy that git ignores: beside
-# its environments, which uv then links it into, and deleted with them. The user's own caches stay as they are.
-CACHES = {
-    "XDG_CACHE_HOME": "cache", "UV_CACHE_DIR": "cache/uv", "UV_PYTHON_INSTALL_DIR": "cache/python",
-    "PIP_CACHE_DIR": "cache/pip", "APPTAINER_CACHEDIR": "cache/apptainer",
-}  # fmt: skip
 
 
 def sources_config(config: Config, folder: Path, checks: Path | None = None, bash_seconds: int = 0) -> Path:
@@ -74,6 +68,8 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None, bas
     env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE, FORUM_VARIABLE) if name in os.environ}
     if checks is not None:
         env.update(run_env(checks, folder, bash_seconds))
+    if bash_seconds and REVIEW_VARIABLE in os.environ:  # Claude Code gives a server little of its own environment
+        env.update({name: os.environ[name] for name in packages.VARIABLES})
     # -P: never the f9_ai of the folder it starts in, such as that of a merge request of F9 AI under review.
     server = {"command": sys.executable, "args": ["-P", "-m", "f9_ai.swarm.mcp", "sources"], "env": env}
     servers = {"f9-ai": server}
@@ -112,15 +108,6 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
         return Directive(messages=answer.get("messages") or [], stop=answer.get("stop"))
 
     return beat
-
-
-def keep_caches(folder: Path) -> None:
-    """Have the commands of an agent of a review on the copy `folder` cache what they download in it, and uv compile
-    the packages it installs once: each command is a process of its own, which would else compile what it imports.
-    """
-    for name, place in CACHES.items():
-        os.environ[name] = str(folder / WORK / place)
-    os.environ["UV_COMPILE_BYTECODE"] = "1"
 
 
 def work(
@@ -210,8 +197,8 @@ def main(argv: list[str]) -> int:
         watched.watch()
         atexit.register(watched.forget)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))  # stopped: it forgets it then too
-        if mode == "full":
-            keep_caches(folder)
+        if mode == "full" and copy is not None:
+            packages.prepare(copy.name)
     task, given = os.environ[TASK_VARIABLE], None if effort == "-" else effort
     try:
         run, final, limit = work(config, client, model_name, mode, folder, given, task, store)

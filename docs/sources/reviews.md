@@ -131,11 +131,16 @@ beside the copies of other [agents you hire](../start/without-a-board.md), and i
 description and the diff of the merge request. A branch `review-base` in the copy is the commit it starts from. A diff
 of more than 60,000 characters is cut there, and the agent reads the rest with git.
 
-An agent makes its environments, builds and scripts in its copy, in the folder `.review`, and what uv, pip and apptainer
-download is cached there, so that a second environment takes seconds. Its commands run on the pc of the runner, with
-their temporary files in its `/tmp`.
+An agent makes its builds and scripts in its copy, in the folder `.review`. Its commands run on the pc of the runner,
+with their temporary files in its `/tmp`.
 
-When an agent ends, all of it is deleted: its copy with what is in it, its temporary files, and what it left running.
+Its Python environments are on the disk of that pc, in `/var/tmp/f9-ai-<user>-reviews`, as an environment on ceph takes
+up to a minute, and there seconds. What uv, pip and apptainer download is cached beside them for all reviews on that pc,
+so only the first review of a project downloads its packages. Reviews that hide your home folder and keys share a cache
+of their own. A cache begins anew every week.
+
+When an agent ends, all of it is deleted: its copy with what is in it, its environments, its temporary files, and what
+it left running. Only the cached packages stay.
 What stays is the review with the agents' reports, and their logs. A copy that a restart of F9 AI left behind is deleted
 within the hour.
 

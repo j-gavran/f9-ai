@@ -16,8 +16,10 @@ from test_no_board import GLM, upstream  # noqa: F401  the fixture
 
 from f9_ai import log
 from f9_ai.agents.runs import Run
+from f9_ai.agents.sandbox import SANDBOX_VARIABLE
 from f9_ai.config import load_config
 from f9_ai.log import logger
+from f9_ai.review import packages
 from f9_ai.review.watch import DRAFT_CHARS, WatchedStore
 from f9_ai.swarm import copies
 from f9_ai.swarm import runner as runner_module
@@ -112,7 +114,7 @@ def agent(config_file, tmp_path, monkeypatch, upstream):  # noqa: F811  the fixt
     monkeypatch.setattr(subagent_module.atexit, "register", at_exit.append)
     handlers: dict[int, Any] = {}
     monkeypatch.setattr(subagent_module.signal, "signal", handlers.__setitem__)
-    for name in (*subagent_module.CACHES, "UV_COMPILE_BYTECODE"):
+    for name in packages.VARIABLES:
         monkeypatch.setenv(name, "of-the-user")  # so that the test's end puts them back
     settings = {
         "F9_AI_CONFIG": str(path),
@@ -137,13 +139,36 @@ def test_an_agent_of_a_review_tells_its_steps_before_its_report_and_keeps_no_rec
     assert places[-2:] == ["/api/subagents/events", "/api/subagents/report"]
     events = [event for where, data in agent.sent if where.endswith("events") for event in data["events"]]
     assert events[0]["kind"] == "user" and events[0]["text"].startswith("Review it.") and events[-1]["text"] == "Hi"
-    cache = agent.copy / "repo" / ".review" / "cache"
+    cache = packages.ROOT / packages.week()
     assert os.environ["UV_CACHE_DIR"] == str(cache / "uv") and os.environ["XDG_CACHE_HOME"] == str(cache)
-    assert os.environ["UV_COMPILE_BYTECODE"] == "1"
+    mine = packages.ROOT / agent.copy.name
+    assert os.environ["UV_PROJECT_ENVIRONMENT"] == str(mine / "venv") and os.environ["UV_COMPILE_BYTECODE"] == "1"
+    assert mine.is_dir() and packages.ROOT.stat().st_mode & 0o777 == 0o700 and SANDBOX_VARIABLE not in os.environ
     assert len(list(agent.runs.glob("*.json"))) == 1
     for forget in agent.at_exit:
         forget()
     assert not list(agent.runs.glob("*.json"))
+
+
+def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_one_reads(agent, monkeypatch):
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(agent.copy))
+    given: list[dict[str, Any]] = []
+
+    def work(config: Any, client: Any, name: str, mode: str, folder: Path, *others: Any) -> Any:
+        made = subagent_module.sources_config(config, folder, folder, 60)
+        given.append(json.loads(made.read_text())["mcpServers"]["f9-ai"]["env"])
+        raise RuntimeError("That is all.")
+
+    monkeypatch.setattr(subagent_module, "work", work)
+    subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."])
+    mine, cache = packages.ROOT / agent.copy.name, packages.ROOT / f"{packages.week()}-sandbox"
+    assert os.environ[SANDBOX_VARIABLE] == f"{agent.copy}:{mine}:{cache}"
+    assert os.environ["UV_CACHE_DIR"] == str(cache / "uv")
+    # the bash of a Claude session is our MCP server's, which must hear of them
+    assert {name: given[0][name] for name in packages.VARIABLES} == {
+        name: os.environ[name] for name in packages.VARIABLES
+    }
+    assert given[0][SANDBOX_VARIABLE] == os.environ[SANDBOX_VARIABLE]
 
 
 def test_one_that_is_stopped_keeps_no_record_either(agent, monkeypatch):
@@ -185,7 +210,14 @@ def test_the_runner_deletes_the_copy_of_a_review_and_ends_what_still_runs_in_it(
                       "log": str(tmp_path / "log"), "sandbox": str(copy)})  # fmt: skip
         return copy
 
+    for name in ("0123456789ab", "0123456789ad", "aaaaaaaaaaaa", packages.week(), "2020-W01", "2020-W01-sandbox"):
+        (packages.ROOT / name / "uv").mkdir(parents=True)
+
+    def local() -> set[str]:
+        return {folder.name for folder in packages.ROOT.iterdir()}
+
     reviewed = start("~x/a1", "0123456789ab", {REVIEW_VARIABLE: "1"})
+    going = start("~x/a3", "0123456789ad", {REVIEW_VARIABLE: "1"})
     hired = start("~x/a2", "0123456789ac", {})
     outside = tmp_path / "work"
     outside.mkdir()
@@ -199,7 +231,13 @@ def test_the_runner_deletes_the_copy_of_a_review_and_ends_what_still_runs_in_it(
         assert left.wait(timeout=10) == -signal.SIGKILL and other.poll() is None
         time.sleep(0.2)
         assert (hired / "repo" / "cache" / "a.py").exists()  # its user takes its changes from there
-        assert not runner.scratch_of("~x/a1").exists() and not runner.copies
+        assert not runner.scratch_of("~x/a1").exists() and list(runner.copies.values()) == [going]
+        # its environment is gone, and that of one that a runner of before left, but not the caches another may use
+        assert local() == {"0123456789ad", packages.week(), "2020-W01", "2020-W01-sandbox"}
+        runner.executor._processes["~x/a3"].code = 0
+        runner.collect()
+        wait_for(lambda: not going.exists())
+        assert local() == {packages.week()}
     finally:
         (hired / "repo" / "cache").chmod(0o700)
         for process in (left, other):

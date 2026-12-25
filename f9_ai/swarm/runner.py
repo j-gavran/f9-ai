@@ -53,6 +53,7 @@ from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
 from f9_ai.log import logger, setup_logging
+from f9_ai.review import packages
 from f9_ai.review.copies import ACTION as REVIEW_COPIES
 from f9_ai.review.copies import make_review
 from f9_ai.swarm import copies, forums
@@ -246,11 +247,12 @@ class ProxyHandler(BaseHTTPRequestHandler):
         logger.debug(f"proxy: {format % args}")
 
 
-def clear(copy: Path) -> None:
-    """Delete `copy`, which an agent of a review worked on, and end what it left running there: this user made files in
-    it that the daemon perhaps cannot delete.
+def clear(copy: Path, running: dict[str, Path]) -> None:
+    """Delete `copy`, which an agent of a review worked on, and its environments, and end what it left running there:
+    this user made files in it that the daemon perhaps cannot delete. The agents of `running` keep theirs.
     """
     copies.end_work(copy)
+    packages.clean({other.name for other in list(running.values())})
     copies.discard(copy)
 
 
@@ -767,7 +769,8 @@ class Runner:
             limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
             copies.discard(scratch)
             if key in self.copies:
-                threading.Thread(target=clear, args=(self.copies.pop(key),), daemon=True, name="clear").start()
+                gone = (self.copies.pop(key), self.copies)
+                threading.Thread(target=clear, args=gone, daemon=True, name="clear").start()
             with self._lock:
                 self.exits[key] = code
                 if code == LIMIT_EXIT:
