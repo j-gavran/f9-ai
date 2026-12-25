@@ -84,7 +84,7 @@ const options = {
   defaults: {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
              max_tokens: 8192, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
              confine: false, guidance: ""},
-  max_agents: 2, claude: true, account: "f9ai", poll_minutes: 3};
+  claude: true, account: "f9ai", poll_minutes: 3};
 """
 
 
@@ -103,7 +103,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
       root.on.input(field("0", "effort", "high"));
       root.on.input(field("0", "focus", "The fit"));
       root.on.click(press("[data-add]"));
-      const two = rows(), hidden = root.parts["[data-add]"].hidden;
+      const two = rows();
       root.on.input(field("lead", "model", "claude"));
       root.on.input(field("lead", "effort", "max"));
       root.on.input(field("1", "model", "m"));
@@ -112,7 +112,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
       root.on.input(setting("discuss", true, "checkbox"));
       const both = now();
       root.on.click(press("[data-drop]", {drop: "0"}));
-      done({one, first, html, two, hidden, both, last: now()});
+      done({one, first, html, two, both, last: now()});
     """,
     )
     assert found["first"]["agents"] == [{"role": "general", "model": "m", "effort": "", "focus": ""}]
@@ -125,7 +125,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
         '<optgroup label="Any code"><option value="general" selected>Whole review</option></optgroup>' in found["one"]
     )
     assert '<optgroup label="Physics analysis"><option value="physics">Physics</option></optgroup>' in found["one"]
-    assert "data-drop" in found["two"] and "<b>Lead</b>" in found["two"] and found["hidden"] is True  # 2 at most
+    assert "data-drop" in found["two"] and "<b>Lead</b>" in found["two"]
     both = found["both"]
     assert both["agents"] == [
         {"role": "general", "model": "c", "effort": "high", "focus": "The fit"},
@@ -137,6 +137,40 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
     )  # one has nobody to talk to
     assert both["discuss"] is True
     assert [agent["role"] for agent in found["last"]["agents"]] == ["physics"] and found["last"]["lead"] is None
+
+
+@needs_node
+def test_the_form_takes_any_number_of_the_same_agent(tmp_path):
+    found = run_page(
+        tmp_path,
+        OPTIONS
+        + """
+      const same = {role: "general", model: "c", effort: "high", focus: ""}, other = {role: "physics", model: "m", effort: "", focus: ""};
+      const root = stage(), rows = () => root.parts["[data-part=agents]"].innerHTML;
+      const form = ReviewForm.mount(root, options, {agents: [same, other, same, same], lead: {model: "m", effort: ""}});
+      const now = () => JSON.parse(JSON.stringify(form.value()));
+      const like = rows(), again = now().agents, said = root.parts["[data-part=total]"].textContent;
+      root.on.input(field("0", "count", "40"));
+      const many = now().agents;
+      root.on.input(field("0", "count", ""));  // as it is typed
+      const typed = now().agents.length;
+      root.on.click(press("[data-drop]", {drop: "1"}));
+      const one = now(), alone = rows();
+      root.on.input(field("0", "count", "2"));
+      root.on.change(field("0", "count", "2"));
+      done({like, again, said, many, typed, one, alone, two: now(), several: rows()});
+    """,
+    )
+    same = {"role": "general", "model": "c", "effort": "high", "focus": ""}
+    assert (
+        found["like"].count('data-field="role"') == 2
+        and 'data-field="count" min="1" step="1" value="3"' in found["like"]
+    )
+    assert [agent["role"] for agent in found["again"]] == ["general"] * 3 + ["physics"] and found["said"] == "4 agents"
+    assert found["many"][:40] == [same] * 40 and len(found["many"]) == 41 and found["typed"] == 2
+    assert found["one"]["agents"] == [same] and found["one"]["lead"] is None and "<b>Lead</b>" not in found["alone"]
+    assert found["two"]["agents"] == [same] * 2 and found["two"]["lead"] == {"model": "m", "effort": ""}
+    assert "<b>Lead</b>" in found["several"] and "data-drop" not in found["several"]  # one row is always there
 
 
 @needs_node

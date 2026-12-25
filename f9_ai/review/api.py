@@ -72,6 +72,6 @@ def options(reviews: Reviews, user: str) -> dict[str, Any]:
             {"name": name, "title": role.title, "about": role.about, "group": role.group}
             for name, role in ROLES.items()
         ],
-        "max_agents": reviews.settings.max_agents, "claude": reviews.pledges_claude(user),
+        "claude": reviews.pledges_claude(user),
         "account": account(reviews), "poll_minutes": reviews.settings.poll_minutes,
     }  # fmt: skip

@@ -70,9 +70,19 @@ def moment(when: float) -> str:
     return datetime.fromtimestamp(when, UTC).isoformat()
 
 
-def title_of(agent: dict[str, Any]) -> str:
-    """Return the title of the role of `agent`, of a review."""
-    return "Lead" if agent["role"] == LEAD else ROLES[agent["role"]].title
+def titles_of(found: dict[str, Any]) -> dict[int, str]:
+    """Return the title of each agent of review `found`, by its position: its role's, with a number from the second of a
+    role on.
+    """
+    titles, counts = {}, dict.fromkeys(ROLES, 0)
+    for agent in found["agents"]:
+        if agent["role"] == LEAD:
+            titles[agent["position"]] = "Lead"
+            continue
+        counts[agent["role"]] += 1
+        number = f" {counts[agent['role']]}" if counts[agent["role"]] > 1 else ""
+        titles[agent["position"]] = f"{ROLES[agent['role']].title}{number}"
+    return titles
 
 
 def lead_of(found: dict[str, Any]) -> dict[str, Any] | None:
@@ -300,9 +310,10 @@ class Reviews:
             raise NotFound(f"No review {review}.")
         found.pop("change")
         found["usd"] = sum(agent["usd"] for agent in found["agents"])
+        titles = titles_of(found)
         found["agents"].sort(key=lambda agent: agent["role"] == LEAD)  # last, after those it started
         for agent in found["agents"]:
-            agent["title"] = title_of(agent)
+            agent["title"] = titles[agent["position"]]
             live = self.subagents.agents.get(agent["agent"])
             agent["events"] = self.store.count_events(agent["agent"])
             if agent["status"] == "running" and live is not None:
@@ -381,7 +392,7 @@ class Reviews:
         with self._crew:
             found = self._led_by(lead)
             plan = Plan(**found["plan"])
-            if len(found["agents"]) > len(plan.agents) + plan.more_agents:  # its lead is one of them
+            if plan.more_agents and len(found["agents"]) > len(plan.agents) + plan.more_agents:  # its lead is one
                 raise BoardError(f"This review lets you start {plan.more_agents} agents, and no more.")
             if self.forums.closes(lead.forum):
                 raise BoardError("The time of this review runs out: no agent starts any more.")
@@ -661,7 +672,7 @@ class Reviews:
             name, leads, told = names[agent["position"]], agent["role"] == LEAD, ""
             if joins:
                 due = self.forums.due(forum, leads)
-                more = len(plan.agents) + 1 + plan.more_agents - len(found["agents"])
+                more = len(plan.agents) + 1 + plan.more_agents - len(found["agents"]) if plan.more_agents else None
                 told = (
                     leading(name, crew, found["user"], due, more, plan.models())
                     if leads
@@ -693,11 +704,11 @@ class Reviews:
             self._halt(now)
 
     def _reports(self, found: dict[str, Any]) -> list[tuple[str, str]]:
-        """Return the reports of the agents of review `found`, its lead's not, each with its role's title."""
-        reports = []
+        """Return the reports of the agents of review `found`, its lead's not, each with its title."""
+        reports, titles = [], titles_of(found)
         for agent in found["agents"]:
             if agent["role"] != LEAD and agent["report"]:
-                reports.append((ROLES[agent["role"]].title, agent["report"]))
+                reports.append((titles[agent["position"]], agent["report"]))
         return reports
 
     def _collect(self, found: dict[str, Any]) -> None:
@@ -778,7 +789,7 @@ class Reviews:
                   "ended": time.time()}  # fmt: skip
         agent.update(values)
         self.store.change_agent(found["id"], agent["position"], **values)
-        title = "The review" if agent["role"] == LEAD else f"Report: {title_of(agent)}"
+        title = "The review" if agent["role"] == LEAD else f"Report: {titles_of(found)[agent['position']]}"
         self.forums.leave(found["forum"], names_of(found)[agent["position"]], title, report, why)
 
     def _finish(self, found: dict[str, Any], final: str, why: str) -> None:
@@ -808,7 +819,8 @@ class Reviews:
 
     def _post(self, found: dict[str, Any]) -> None:
         """Post review `found` as the service account."""
-        agents = [{**agent, "title": title_of(agent)} for agent in found["agents"]]
+        titles = titles_of(found)
+        agents = [{**agent, "title": titles[agent["position"]]} for agent in found["agents"]]
         agents.sort(key=lambda agent: agent["role"] == LEAD)
         try:
             final = self._on_lines(found) if found["plan"]["on_lines"] else found["final"]

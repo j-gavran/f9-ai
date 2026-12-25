@@ -24,8 +24,10 @@ try { const theme = localStorage.getItem("f9-ai-theme"); if (theme === "light" |
 .skill-form button { justify-self: start; padding-left: 28px; padding-right: 28px; }
 .skill-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 /* The form of a review: a row for each agent, with its focus under it, and its limits. */
-.review-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, .9fr) 30px; gap: 6px; align-items: center; }
-.review-row input, .review-row .hint { grid-column: 1 / -1; }
+.review-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, .9fr) 68px 30px; gap: 6px; align-items: center; }
+.review-row > input, .review-row .hint { grid-column: 1 / -1; }
+.review-row .count { display: flex; align-items: center; gap: 4px; }
+.review-row .count input { width: 100%; min-width: 0; }
 .review-row + .review-row { border-top: 1px dashed var(--line); padding-top: 8px; }
 .review-limits { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 14px; margin-top: 8px; }
 .review-limits label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
