@@ -2743,7 +2743,8 @@ class Knowledge:
     def redraw(self) -> int:
         """Draw the map of meaning anew when the vectors of the heads changed since it was drawn, see `layout`, and
         return how many documents it places now: 0 when nothing changed. Each starts where it was: the map changes
-        little. The drawing runs in a process of its own, outside the lock: the base works on meanwhile.
+        little. One drawn otherwise than `layout` draws now is drawn anew too, from scratch: its shape would stay. The
+        drawing runs in a process of its own, outside the lock: the base works on meanwhile.
         """
         with self._lock:
             if not self._has_vectors():
@@ -2758,9 +2759,11 @@ class Knowledge:
         digest = hashlib.sha256()
         for row in rows:
             digest.update(row["doc"].encode() + b"\0" + bytes(row["embedding"]))
-        key = digest.hexdigest()
+        key = f"{layout.DRAWN} {digest.hexdigest()}"
         if drawn is not None and drawn[0] == key:
             return 0
+        if drawn is None or not drawn[0].startswith(f"{layout.DRAWN} "):
+            before = {}
         docs = [str(row["doc"]) for row in rows]
         places = layout.run([bytes(row["embedding"]) for row in rows], [before.get(doc) for doc in docs])
         with self._lock:
