@@ -37,6 +37,7 @@ def test_documents_close_in_meaning_lie_close_and_the_map_changes_little_as_docu
     before = layout.draw(vectors[old])
     assert kept_together(before, labels[old]) == 1.0
     assert np.array_equal(before, layout.draw(vectors[old]))  # the same heads, the same map
+    before = before * [-1.0, 1.0]  # mirrored: as close, but as no drawing from the principal components gives it
     start = np.full((len(vectors), 2), np.nan)
     start[old] = before
     begun = layout.started(vectors, start)
@@ -65,6 +66,16 @@ def spacing(places):
     distances = np.sqrt(((places[:, None] - places[None]) ** 2).sum(-1))
     np.fill_diagonal(distances, np.inf)
     return float(np.median(distances.min(1)) / np.ptp(places, axis=0).max())
+
+
+def test_the_whole_map_draws_documents_close_in_meaning_together_and_a_part_spreads_them():
+    vectors, labels = clusters(each=60, groups=5)
+    whole = layout.draw(vectors)
+    assert kept_together(whole, labels) == 1.0
+    plain = layout.draw(vectors, None, layout.PERPLEXITY, 1.0)  # t-SNE as it is
+    assert spacing(plain) > 2 * spacing(whole)
+    alone = layout.part(vectors, np.full((len(vectors), 2), np.nan))
+    assert spacing(alone) > 1.5 * spacing(whole)
 
 
 def test_a_part_laid_out_alone_keeps_its_groups_spreads_over_its_map_and_lays_none_on_another():

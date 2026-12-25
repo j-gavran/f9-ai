@@ -1407,6 +1407,8 @@ def test_the_map_of_meaning_is_drawn_when_the_heads_change_and_comes_with_the_gr
         knowledge_module.layout, "run", lambda vectors, start: drawn.append(start) or run(vectors, start)
     )
     assert kb.redraw() == 3 and drawn == [[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]]  # from where each was
+    kb._db.execute("UPDATE meta SET value = 'a digest alone' WHERE key = 'map'")  # as drawn another way, before
+    assert kb.redraw() == 3 and drawn[1:] == [[None, None, None]] and kb.redraw() == 0  # from scratch, once
     kb.remove(other, "Only for the test.", "researcher-1")
     assert set(places()) == {paper, pdf}  # its place goes with it
     assert kb._db.execute("SELECT COUNT(*) FROM places WHERE doc = ?", (other,)).fetchone()[0] == 0

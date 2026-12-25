@@ -2,10 +2,13 @@
 
 t-SNE of the documents' head vectors, by their cosine, which keeps each document's nearest neighbours near it far
 better than a layout of forces on a few of them: measured on 2701 documents, 47% of each one's ten nearest stay among
-its ten nearest on the map, and 85% of its neighbours there share a topic with it, where the force layout kept 11%
-and 33%. It starts from the map before, so that the map changes little as documents come and go, or the first time
-from the documents' principal components. It runs in a process of its own, at a low priority and on a few cores, so
-that the daemon serves on meanwhile; the website draws the places it gives, the same for everyone.
+its ten nearest on the map, where the force layout kept 11%. t-SNE as it is pushes all documents apart alike and fills
+a round disc evenly. On the whole map they pull each other EXAGGERATION times as much, so that groups close in meaning
+draw together and gaps open between them: measured on 14959 documents, 45% of each one's ten nearest stay so, where
+t-SNE as it is keeps 50% and UMAP 31%, and 90% of its neighbours there share a topic with it. It starts from the map
+before, so that the map changes little as documents come and go, or the first time from the documents' principal
+components. It runs in a process of its own, at a low priority and on a few cores, so that the daemon serves on
+meanwhile; the website draws the places it gives, the same for everyone.
 
 A part of the base, such as a topic's documents, gets a map of its own: on the whole map they lie among the documents
 of other topics, some in a group too close to read, others far out alone. Laid out alone, measured on three topics of
@@ -13,6 +16,7 @@ of other topics, some in a group too close to read, others far out alone. Laid o
 kept 52%), lie about three times as far apart for the size of the map, and none lies far from all the others.
 Started from where they lie on the whole map, rather than from their principal components, they move about half as
 far to their own on four topics of five, which keeps the part's arrangement as the page goes from one to the other.
+A part is drawn without the exaggeration, which would lay its documents about three times as close to each other.
 """
 
 import math
@@ -26,7 +30,10 @@ import numpy as np
 
 THREADS = 4  # cores the drawing takes at most: the daemon's machine serves a model and the swarm too
 NICE = 10  # its priority, below the daemon's
-PERPLEXITY = 30.0  # about how many neighbours each document holds close: t-SNE's usual
+PERPLEXITY = 15.0  # about how many neighbours each document holds close on the whole map
+EXAGGERATION = 2.0  # how many times as much as in t-SNE as it is they pull each other there: more parts the groups more
+PART_PERPLEXITY = 30.0  # the neighbours each holds close on the map of a part: t-SNE's usual
+DRAWN = f"t-SNE {PERPLEXITY:g} {EXAGGERATION:g}"  # how the whole map is drawn: one drawn otherwise is no start for it
 SPACING = 30.0  # the scale of the map the page draws, as its own layout spreads documents around its middle
 NEAREST = 5  # placed documents at whose middle a new one starts
 APART = 0.5  # the share of their usual distance to their nearest that two documents of a part keep at least
@@ -35,32 +42,42 @@ DRAW_SECONDS = 900.0  # at most, for a drawing: 30000 documents take about 30 s 
 LIMITS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
 
 
-def draw(vectors: np.ndarray, start: np.ndarray | None = None) -> np.ndarray:
-    """Return the places of the documents of unit `vectors`, a row each, as t-SNE gives them: started from `start`,
-    the places before, where it gives one (NaN where it does not: those start at the middle of their nearest placed
-    ones), or else from the principal components. A map started from the one before keeps its arrangement: t-SNE
-    draws it at its own scale, which `spread` makes the page's.
+def draw(
+    vectors: np.ndarray,
+    start: np.ndarray | None = None,
+    perplexity: float = PERPLEXITY,
+    exaggeration: float = EXAGGERATION,
+) -> np.ndarray:
+    """Return the places of the documents of unit `vectors`, a row each, as t-SNE gives them with `perplexity` and
+    `exaggeration`: started from `start`, the places before, where it gives one (NaN where it does not: those start
+    at the middle of their nearest placed ones), or else from the principal components. A map started from the one
+    before keeps its arrangement: t-SNE draws it at its own scale, which `spread` makes the page's.
     """
     count = len(vectors)
     if count < 4:  # too few for t-SNE: in a row
         return np.array([[float(index), 0.0] for index in range(count)]).reshape(-1, 2)
-    from sklearn.manifold import TSNE  # heavy: in the process that draws alone
+    from openTSNE import TSNE  # heavy: in the process that draws alone
 
-    init = started(vectors, start) if start is not None and np.isfinite(start).all(axis=1).any() else "pca"
-    return np.asarray(
-        TSNE(
-            n_components=2, metric="cosine", init=init, perplexity=min(PERPLEXITY, (count - 1) / 3), random_state=0
-        ).fit_transform(vectors),
-        dtype=float,
+    before = started(vectors, start) if start is not None and np.isfinite(start).all(axis=1).any() else None
+    drawing = TSNE(
+        perplexity=min(perplexity, (count - 1) / 3),
+        exaggeration=exaggeration,
+        metric="cosine",
+        neighbors="exact",
+        initialization="pca" if before is None else before,
+        early_exaggeration_iter=250 if before is None else 0,  # to gather the groups first: the map before has them
+        n_jobs=THREADS,
+        random_state=0,
     )
+    return np.array(drawing.fit(vectors), dtype=float)
 
 
 def part(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
     """Return the places of a part of the base, such as a topic's documents, of unit `vectors`, laid out alone: drawn
-    as the whole map is, of their own vectors alone, started from their places on the whole map, `start` (NaN where
-    one has none), so that the part keeps its arrangement there; then pushed `apart`.
+    by t-SNE as it is, of their own vectors alone, started from their places on the whole map, `start` (NaN where one
+    has none), so that the part keeps its arrangement there; then pushed `apart`.
     """
-    return apart(draw(vectors, start))
+    return apart(draw(vectors, start, PART_PERPLEXITY, 1.0))
 
 
 def apart(places: np.ndarray) -> np.ndarray:
@@ -68,7 +85,7 @@ def apart(places: np.ndarray) -> np.ndarray:
     t-SNE lays on top of each other, such as two of nearly the same text, side by side, where each can be seen and
     pointed at. Each round moves the two of a pair too close half of what they lack each, in the line between them.
     """
-    from scipy.spatial import cKDTree  # with scikit-learn
+    from scipy.spatial import cKDTree  # with openTSNE
 
     found = np.array(places, dtype=float)
     if len(found) < 2:

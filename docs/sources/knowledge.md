@@ -347,11 +347,14 @@ out anew. Press `/` to search, and Escape to close what is open.
 In a graph of documents:
 
 - **Where the documents lie.** The daemon draws the map of meaning: t-SNE of the documents' heads, so that those
-  close in meaning lie close, and the same map for everyone. Of each document's ten nearest in meaning, it keeps
-  about half among its ten nearest on the map, where a layout of forces kept a tenth, and 85% of its neighbours on
-  the map share a topic with it. Every five minutes the daemon looks whether a head changed, and if one did, draws
-  the map anew, starting from the one before, so that the documents stay about where they were; it draws in a
-  process of its own, at a low priority, and serves the map before meanwhile. **Every document** shows them where
+  close in meaning lie close, and the same map for everyone. Documents close in meaning pull each other twice as
+  much as in t-SNE as it is (its exaggeration), so that groups draw together with gaps between them instead of
+  filling a round disc. Of each document's ten nearest in meaning, it keeps almost half among its ten nearest on the
+  map, where a layout of forces kept a tenth, and 90% of its neighbours on the map share a topic with it. Every five
+  minutes the daemon looks whether a head changed, and if one did, draws the map anew, starting from the one before,
+  so that the documents stay about where they were; it draws in a process of its own, at a low priority, and serves
+  the map before meanwhile. After an update that draws the map another way, it starts from scratch, and the documents
+  move once. **Every document** shows them where
   they lie on it. A document new since the last drawing sits at the middle of those it connects to until the next.
   Before the daemon drew a map, and on the map of the topics, the page lays the graph out itself.
 - **A part on a map of its own.** On the whole map, a topic's documents lie among those of other topics: some in a
