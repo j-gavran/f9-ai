@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from f9_ai.swarm import layout
+
 SITE = Path(__file__).resolve().parents[1] / "f9_ai" / "web" / "site.html"
 FRONT = SITE.with_name("front.html")
 SORTS = SITE.with_name("sorts.js")
@@ -1108,7 +1110,16 @@ def test_a_big_knowledge_graph_lies_by_meaning_settles_quickly_and_its_hubs_hold
       return {ticks, ms, finite, count: root.n, pulling: KB.pulling.length, hidden, topic: Math.hypot(topic.x - tx, topic.y - ty),
         hub: Math.hypot(at.review.x - cx, at.review.y - cy) / spread, spread, path: path / spread, error: error / total,
         small: kbRadius({kind: "arxiv", cited: 0}) * 0.1 < kbRadius({kind: "arxiv", cited: 400}) * 0.1,
-        far: (() => { KB.view = {x: 0, y: 0, k: 0.05}; const r = kbRadius({kind: "arxiv", cited: 0}) * 0.05; KB.view.k = 1; return r; })()};
+        far: (() => { KB.view = {x: 0, y: 0, k: 0.05}; const r = kbRadius({kind: "arxiv", cited: 0}) * 0.05; KB.view.k = 1; return r; })(),
+        whole: (() => {
+          const was = KB.fade;
+          KB.fade = true;  // the graph of every document
+          const sizes = [0.05, 0.15, 0.3].map((k) => { KB.view = {x: 0, y: 0, k}; return kbRadius({kind: "arxiv", cited: 0}) * k; });
+          KB.view = {x: 0, y: 0, k: 1};
+          const widest = 2 * kbRadius({kind: "arxiv", cited: 1e6});
+          KB.fade = was;
+          return {sizes, widest, gap: KB_GAP};
+        })()};
     })()"""
     found = run_front(tmp_path, code)
     assert found["ticks"] <= 300 and found["finite"] and found["count"] == 2001  # every document in the quadtree
@@ -1123,6 +1134,9 @@ def test_a_big_knowledge_graph_lies_by_meaning_settles_quickly_and_its_hubs_hold
     assert found["ms"] < 100  # a step is quick, so that thousands of documents settle in a second or two
     assert found["small"]  # the more cited, the bigger
     assert found["far"] >= 2.5  # and zoomed far out, a dot of a few pixels still
+    far, near, close = found["whole"]["sizes"]  # of every document, smaller while they lie closer than that
+    assert far == pytest.approx(1.2) and near == pytest.approx(0.15 * layout.GAP / 2) and close == pytest.approx(2.5)
+    assert found["whole"]["widest"] < found["whole"]["gap"] == layout.GAP  # the widest dot covers no other
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")

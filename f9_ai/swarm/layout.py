@@ -4,11 +4,12 @@ t-SNE of the documents' head vectors, by their cosine, which keeps each document
 better than a layout of forces on a few of them: measured on 2701 documents, 47% of each one's ten nearest stay among
 its ten nearest on the map, where the force layout kept 11%. t-SNE as it is pushes all documents apart alike and fills
 a round disc evenly. On the whole map they pull each other EXAGGERATION times as much, so that groups close in meaning
-draw together and gaps open between them: measured on 14959 documents, 45% of each one's ten nearest stay so, where
-t-SNE as it is keeps 50% and UMAP 31%, and 90% of its neighbours there share a topic with it. It starts from the map
-before, so that the map changes little as documents come and go, or the first time from the documents' principal
-components. It runs in a process of its own, at a low priority and on a few cores, so that the daemon serves on
-meanwhile; the website draws the places it gives, the same for everyone.
+draw together and gaps open between them; then no two lie closer than GAP, so that no dot covers another. Measured on
+14977 documents, 40% of each one's ten nearest stay so, where t-SNE as it is keeps 50% and UMAP 31%, and 90% of its
+neighbours there share a topic with it. Without the GAP 47% stayed, but half of the dots covered another by more than
+half, however close one looked. It starts from the map before, so that the map changes little as documents come and
+go, or the first time from the documents' principal components. It runs in a process of its own, at a low priority and
+on a few cores, so that the daemon serves on meanwhile; the website draws the places it gives, the same for everyone.
 
 A part of the base, such as a topic's documents, gets a map of its own: on the whole map they lie among the documents
 of other topics, some in a group too close to read, others far out alone. Laid out alone, measured on three topics of
@@ -33,8 +34,9 @@ NICE = 10  # its priority, below the daemon's
 PERPLEXITY = 15.0  # about how many neighbours each document holds close on the whole map
 EXAGGERATION = 2.0  # how many times as much as in t-SNE as it is they pull each other there: more parts the groups more
 PART_PERPLEXITY = 30.0  # the neighbours each holds close on the map of a part: t-SNE's usual
-DRAWN = f"t-SNE {PERPLEXITY:g} {EXAGGERATION:g}"  # how the whole map is drawn: one drawn otherwise is no start for it
 SPACING = 30.0  # the scale of the map the page draws, as its own layout spreads documents around its middle
+GAP = 22.0  # the least distance of two documents of the whole map at that scale: the page's widest dot there is 21
+DRAWN = f"t-SNE {PERPLEXITY:g} {EXAGGERATION:g} {GAP:g}"  # how the whole map is drawn: from scratch after another way
 NEAREST = 5  # placed documents at whose middle a new one starts
 APART = 0.5  # the share of their usual distance to their nearest that two documents of a part keep at least
 APART_ROUNDS = 50  # pushes apart, at most
@@ -72,6 +74,14 @@ def draw(
     return np.array(drawing.fit(vectors), dtype=float)
 
 
+def whole(vectors: np.ndarray, start: np.ndarray | None = None) -> np.ndarray:
+    """Return the places of all documents of the base, of unit `vectors`, started from `start` as `draw` takes it: drawn
+    in groups, then pushed `apart` to GAP at the page's scale.
+    """
+    places = draw(vectors, start)
+    return apart(places, GAP / scale_of(places))
+
+
 def part(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
     """Return the places of a part of the base, such as a topic's documents, of unit `vectors`, laid out alone: drawn
     by t-SNE as it is, of their own vectors alone, started from their places on the whole map, `start` (NaN where one
@@ -80,19 +90,21 @@ def part(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
     return apart(draw(vectors, start, PART_PERPLEXITY, 1.0))
 
 
-def apart(places: np.ndarray) -> np.ndarray:
-    """Return `places` with no two closer than APART of the usual distance of each to its nearest: documents that
-    t-SNE lays on top of each other, such as two of nearly the same text, side by side, where each can be seen and
-    pointed at. Each round moves the two of a pair too close half of what they lack each, in the line between them.
+def apart(places: np.ndarray, least: float | None = None) -> np.ndarray:
+    """Return `places` with no two closer than `least`, or else than APART of the usual distance of each to its
+    nearest: documents that t-SNE lays on top of each other, such as two of nearly the same text, side by side, where
+    each can be seen and pointed at. Each round moves the two of a pair too close half of what they lack each, in the
+    line between them.
     """
     from scipy.spatial import cKDTree  # with openTSNE
 
     found = np.array(places, dtype=float)
     if len(found) < 2:
         return found
-    nearest = cKDTree(found).query(found, k=2)[0][:, 1]
-    apart_now = nearest[nearest > 0]
-    least = APART * float(np.median(apart_now)) if len(apart_now) else 1.0
+    if least is None:
+        nearest = cKDTree(found).query(found, k=2)[0][:, 1]
+        apart_now = nearest[nearest > 0]
+        least = APART * float(np.median(apart_now)) if len(apart_now) else 1.0
     for _ in range(APART_ROUNDS):
         pairs = cKDTree(found).query_pairs(least * (1 - 1e-6), output_type="ndarray")
         if not len(pairs):
@@ -124,17 +136,23 @@ def started(vectors: np.ndarray, start: np.ndarray) -> np.ndarray:
     return found
 
 
+def scale_of(places: np.ndarray) -> float:
+    """Return how many times as large as `places` the page draws them: see `spread`."""
+    if not len(places):
+        return 1.0
+    rms = math.sqrt(float(((places - places.mean(axis=0)) ** 2).sum(axis=1).mean()))
+    return SPACING * math.sqrt(len(places) / 2) / max(rms, 1e-12)
+
+
 def spread(places: dict[str, tuple[float, float]]) -> dict[str, list[float]]:
     """Return `places` around 0, 0, spread as the page spreads documents: about SPACING apart, its root mean square
     distance from the middle that of as many documents on the page's spiral.
     """
     if not places:
         return {}
-    count = len(places)
-    middle_x = sum(x for x, _ in places.values()) / count
-    middle_y = sum(y for _, y in places.values()) / count
-    rms = math.sqrt(sum((x - middle_x) ** 2 + (y - middle_y) ** 2 for x, y in places.values()) / count)
-    scale = SPACING * math.sqrt(count / 2) / max(rms, 1e-12)
+    points = np.array(list(places.values()), dtype=float)
+    middle_x, middle_y = points.mean(axis=0).tolist()
+    scale = scale_of(points)
     return {doc: [round((x - middle_x) * scale, 1), round((y - middle_y) * scale, 1)] for doc, (x, y) in places.items()}
 
 
@@ -175,7 +193,7 @@ def main(argv: list[str]) -> int:
     if alone:
         np.save(target, part(vectors, start))
     else:
-        np.save(target, draw(vectors, start if np.isfinite(start).all(axis=1).any() else None))
+        np.save(target, whole(vectors, start if np.isfinite(start).all(axis=1).any() else None))
     return 0
 
 

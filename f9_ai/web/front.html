@@ -2252,6 +2252,7 @@ const KB_PLACES = "f9-ai-kb-places-2";     // where this browser keeps the layou
 const KB_MAP_TOPICS = 120;  // topics on the map of the topics, the most used: any other is a search away
 const KB_MAP_LINKS = 2;  // lines of a topic on that map at least, to those it shares the most documents with
 const KB_NEAR = 60;  // documents around one at most, besides it
+const KB_GAP = 22;  // the least distance of two documents on the daemon's map of every document: GAP in layout.py
 const KB_MARKS = 15;  // topics marked on a part of the base, the most used of its documents, each in its color
 const KB_HITS = 30;  // documents a search shows
 const KB_TRAIL = 6;  // steps of the way to a part of the base that its address keeps, the latest
@@ -3048,9 +3049,11 @@ function kbCollide(nodes) {
 }
 
 // The size of a node: a document the bigger the more documents of the base cite it; a topic a small mark, its name
-// the label of its part of the map.
+// the label of its part of the map. Zoomed out it is at least some pixels on the screen: on the graph of every
+// document no more than leaves its neighbours free, down to a small dot.
 function kbRadius(node) {
-  return Math.max(kbBaseRadius(node), (node.kind === "topic" ? 3 : 2.5) / KB.view.k);  // at least some pixels on the screen
+  const least = node.kind === "topic" ? 3 : KB.fade ? Math.max(1.2, Math.min(2.5, KB_GAP / 2 * KB.view.k)) : 2.5;
+  return Math.max(kbBaseRadius(node), least / KB.view.k);
 }
 
 function kbBaseRadius(node) {
