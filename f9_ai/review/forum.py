@@ -1,0 +1,214 @@
+"""The subforum of a review whose agents talk: a freehand swarm, with no Admin, no crew and no tasks.
+
+The daemon opens it as the agents of the review start, for the review's user, and closes it as the review ends. Each
+agent is there under the name of its role. It writes with the token it has as an agent of its user, which stands for
+that name on this board alone. What the others write reaches it with the answers of its tools and, on a local or CERN
+model, between its turns.
+"""
+
+import re
+import time
+from pathlib import Path
+from typing import Any, Protocol
+
+from f9_ai.agents.claude import ClaudeModel
+from f9_ai.config import Config
+from f9_ai.swarm.board import Board, BoardError, mentioned
+from f9_ai.swarm.crew import clipped, message_line
+from f9_ai.swarm.forums import SHARED_DIR
+from f9_ai.swarm.hub import Hub
+from f9_ai.swarm.lifecycle import time_left
+from f9_ai.swarm.specs import RESERVED
+from f9_ai.swarm.subagents import Subagent, Subagents
+
+WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
+EXCERPT = 300  # characters of a post in the news
+GOAL = (
+    "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves: there is no "
+    "Admin, and nobody hands out work. Each leaves with a report, and their lead writes the review from the reports "
+    "and from what is said here."
+)
+
+
+class Daemon(Protocol):
+    """What the subforums of the reviews need of the daemon."""
+
+    config: Config
+    forums: Path
+    hubs: dict[str, Hub]
+    subagents: Subagents
+
+    def join(self, user: str, data: dict[str, Any]) -> dict[str, Any]: ...
+
+
+def names_of(found: dict[str, Any]) -> dict[int, str]:
+    """Return the name of each agent of review `found` in its subforum, by its position: its role, with a number from
+    the second of a role on.
+    """
+    taken, names = {*RESERVED, "user", found["user"]}, {}
+    for agent in found["agents"]:
+        name, number = agent["role"], 2
+        while name in taken:
+            name, number = f"{agent['role']}-{number}", number + 1
+        taken.add(name)
+        names[agent["position"]] = name
+    return names
+
+
+class Forums:
+    """The subforums of the reviews that run on `daemon`."""
+
+    def __init__(self, daemon: Daemon) -> None:
+        self.daemon = daemon
+
+    def open(self, found: dict[str, Any]) -> str:
+        """Open the subforum of review `found`, which ends when the review does, and return its name."""
+        project = re.sub(r"[^a-z0-9]+", "-", found["project"].rpartition("/")[2].lower()).strip("-")[:30]
+        name = f"review-{project}-{found['iid']}-{found['id'][:6]}"
+        directory = self.daemon.forums / name
+        directory.mkdir()
+        directory.chmod(SHARED_DIR)
+        title = f"Review of !{found['iid']}: {found['title']}"[: self.daemon.config.swarm.title_chars]
+        self.daemon.join(found["user"], {"forum": name, "title": title, "goal": GOAL.format(**found)})
+        minutes = found["plan"]["time_minutes"]
+        left = max(1.0, minutes - (time.time() - found["started"]) / 60) if minutes else 0.0
+        board = self.board(name)
+        board.set("time_limit_minutes", str(left))
+        board.set("review", found["id"])
+        return name
+
+    def is_open(self, forum: str) -> bool:
+        """Return whether subforum `forum` is open: its owner may delete it, and a master stop it."""
+        hub = self.daemon.hubs.get(forum)
+        return hub is not None and not hub.stopping
+
+    def board(self, forum: str) -> Board:
+        """Return the board of the open subforum `forum`."""
+        hub = self.daemon.hubs.get(forum)
+        if hub is None:
+            raise BoardError(f"The subforum {forum} of the review is closed.")
+        return hub.board
+
+    def enter(self, forum: str, name: str, agent: dict[str, Any]) -> None:
+        """Have `agent`, of a review, on `forum` as `name`: again, when a restart of the daemon cut it."""
+        board = self.board(forum)
+        if board.actor(name) is None:
+            board.add_actor(name, "agent", model=agent["model"], effort=agent["effort"])
+        board.set_status(name, "active")
+
+    def leave(self, forum: str, name: str, title: str, report: str) -> None:
+        """Post `report` of agent `name` on `forum`, if it gave one, and have it gone: who waits for its answer hears
+        so.
+        """
+        hub = self.daemon.hubs.get(forum)
+        actor = hub.board.actor(name) if hub is not None else None
+        if hub is None or actor is None:
+            return
+        if report:
+            hub.board.post(name, "conclusion", title, report, whole=True)
+        if actor["status"] != "retired":
+            hub.retire("hub", name, "Its report is in." if report else "It ended without a report.")
+
+    def close(self, forum: str) -> None:
+        """Close `forum`, whose review is over."""
+        hub = self.daemon.hubs.get(forum)
+        if hub is not None:
+            hub.stop()
+
+    def sweep(self, reviews: list[str]) -> None:
+        """Close the subforums of reviews that are not among `reviews`, those that run: such as one whose review ended
+        as the daemon stopped.
+        """
+        for hub in list(self.daemon.hubs.values()):
+            review = hub.board.get("review")
+            if review and review not in reviews and not hub.stopping:
+                hub.stop()
+
+    def said(self, forum: str) -> list[str]:
+        """Return what was said on `forum`, the oldest first, without the goal and the reports."""
+        found = []
+        for post in reversed(self.board(forum).latest_posts(limit=1000)):
+            if post["type"] not in ("goal", "conclusion"):
+                answers = f", to #{post['parent']}" if post["parent"] else ""
+                found.append(
+                    f"#{post['id']} {post['type']} by {post['author']}{answers}: {post['title']}\n{post['body']}"
+                )
+        return found
+
+    def due(self, forum: str) -> float:
+        """Return when the reports of the agents on `forum` are due, halfway from the wrap-up to the end of the review,
+        as the lead has the rest; 0 without an end.
+        """
+        clock = time_left(self.board(forum))
+        minutes = clock["limit"] * (100 + clock["wrap_percent"]) / 200
+        return time.time() + 60 * (minutes - clock["used"]) if minutes else 0.0
+
+    # What an agent hears.
+
+    def news(self, agent: Subagent) -> list[str]:
+        """Return what `agent` has not heard yet: the messages to it, the posts of the others, and once that the time
+        of the review runs out.
+        """
+        board = self.board(agent.forum)
+        messages, posts = board.unseen(agent.actor)
+        lines = [message_line(message) for message in messages]
+        mine = {post["id"] for post in board.posts_by(agent.actor, limit=200)}
+        for post in posts:
+            if post["type"] == "goal":
+                continue
+            by = str(post["author"])
+            if post["type"] == "conclusion":
+                lines.append(f"[{by} reported in #{post['id']}, and is gone] {clipped(post['body'], EXCERPT)}")
+                continue
+            how = f" to your #{post['parent']}" if post["parent"] in mine else ""
+            if post["parent"] and not how:
+                how = f" to #{post['parent']}"
+            if agent.actor in mentioned(f"{post['title']} {post['body']}"):
+                how += ", which names you"
+            if by == board.get("owner"):
+                by += ", who asked for this review"
+            lines.append(
+                f"[#{post['id']} {post['type']} by {by}{how}] {post['title']}: {clipped(post['body'], EXCERPT)}"
+            )
+        clock = time_left(board)
+        if clock["phase"] in ("wrap", "over") and not agent.warned:
+            agent.warned = True
+            lines.append(
+                f"[time] {max(0, clock['left']):.0f} minutes are left of the whole review, and its lead needs some of "
+                "them. Settle what is open, and write your report."
+            )
+        return lines
+
+    def look(self, agent: Subagent, waiting: bool) -> dict[str, Any]:
+        """Return the news of `agent`, which asks for them with a tool, `waiting` when it does nothing else until some
+        come; why none will, when nobody else works; and how many do.
+        """
+        lines, now = self.news(agent), time.time()
+        working, resting = 0, []
+        for other in self.daemon.subagents.active():
+            if other.forum != agent.forum or other is agent:
+                continue
+            if other.status == "waiting":  # for its turn on its model
+                resting.append(f"{other.actor} has not started")
+            elif now - other.waited <= WAITS:
+                resting.append(f"{other.actor} waits too")
+            else:
+                working += 1
+        idle = ""
+        if not working and resting:
+            idle = f"Nobody else works now: {', '.join(resting)}. Nothing comes until you go on: take up what is open, or report."
+        elif not working:
+            idle = "Every other agent has reported: nobody answers any more. Finish your part, and report."
+        agent.waited = now if waiting and not lines and not idle else 0.0
+        return {"messages": lines, "idle": idle, "working": working}
+
+    def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
+        """Return `answer`, to what `agent` used so far, with its news, which a Claude session hears from its tools
+        alone, and with a stop once its report is due.
+        """
+        due = self.due(agent.forum)
+        if due and time.time() >= due and not answer["stop"]:
+            answer = {**answer, "stop": "The time for the reports of this review is over."}
+        if isinstance(self.daemon.config.models[agent.model], ClaudeModel):
+            return answer
+        return {**answer, "messages": self.news(agent)}

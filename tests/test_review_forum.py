@@ -1,0 +1,337 @@
+"""A review whose agents talk: its subforum on a real daemon, from its opening to its end, the tools with which its
+agents write and read there, and the time it leaves them. The test plays the agents.
+"""
+
+import json
+import sqlite3
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from test_daemon import ME, FakeProcess, runner, swarm, wait_for  # noqa: F401  the fixtures
+from test_review import CHANGE, DETAILS, PROJECT, REQUEST, repo  # noqa: F401  the fixture
+
+from f9_ai.agents.tools import ToolsConfig
+from f9_ai.config import load_config
+from f9_ai.review import talk
+from f9_ai.review.copies import make_review
+from f9_ai.review.forum import Forums, names_of
+from f9_ai.review.plan import plan_of
+from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, lead_task, review_task, together
+from f9_ai.review.reviews import Reviews
+from f9_ai.review.store import ReviewStore
+from f9_ai.review.talk import TALK_SPECS, TalkTools
+from f9_ai.swarm import mcp as mcp_module
+from f9_ai.swarm import subagent as subagent_module
+from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.codebase import CodeBase, Repo
+from f9_ai.swarm.link import FORUM_HEADER
+from f9_ai.swarm.powers import Actor
+from f9_ai.swarm.subagents import FORUM_VARIABLE, TASK_VARIABLE
+
+TALK = {
+    "agents": [{"role": "physics", "model": "claude"}, {"role": "correctness", "model": "claude"}],
+    "discuss": True, "post": False, "time_minutes": 100,
+}  # fmt: skip
+
+
+@pytest.fixture
+def talking(swarm, runner, repo, tmp_path, monkeypatch):  # noqa: F811  the fixtures
+    """Return a daemon with a review of two agents that talk, both running, and the tools of each."""
+    daemon, config, url = swarm
+    config.daemon.subagents = str(tmp_path / "copies")
+    daemon.pool.set_budget({"claude": 3})
+    monkeypatch.setattr(talk, "WAIT_POLL", 0.05)
+    daemon.code = CodeBase(repo.code, daemon.board, daemon.pool, None)
+    remote = "ssh://git@gitlab.cern.ch:7999/grp/proj.git"
+    daemon.code.repos[PROJECT] = Repo(PROJECT, f"https://gitlab.cern.ch/{PROJECT}", remote, "main", ME, time.time())
+
+    def git(user: str, job: dict[str, Any], timeout: float) -> tuple[str, int | None, str]:
+        status, code, said = make_review({**job, "remote": str(repo.remote)}, str(repo.code), str(repo.shared))
+        return status, code, said
+
+    def fresh() -> Reviews:
+        """Return the reviews as a daemon that starts has them."""
+        reviews = Reviews(config, tmp_path, daemon.code, daemon.pool, daemon.board, daemon.subagents, Forums(daemon))
+        reviews.clean_seconds = 0.0
+        monkeypatch.setattr(reviews, "readers", lambda project, user: [ME])
+        monkeypatch.setattr(reviews, "ask", lambda *_: {**DETAILS, "head": repo.head, "base": repo.base})
+        return reviews
+
+    monkeypatch.setattr(daemon.pool, "git", git)
+    reviews = fresh()
+    reviews.store.keep(PROJECT, [dict(REQUEST)])
+    reviews.store.refreshed(PROJECT, time.time(), "")
+    daemon.reviews = reviews
+    review = reviews.start(ME, PROJECT, 7, TALK)["id"]
+
+    def tools(name: str) -> TalkTools:
+        """Return the tools of agent `name`, once it runs."""
+        wait_for(lambda: [agent for agent in daemon.subagents.active() if agent.actor == name])
+        [agent] = [agent for agent in daemon.subagents.active() if agent.actor == name]
+        return TalkTools(tmp_path, "none", ToolsConfig(), HubClient(0, agent.token, base=url), None)
+
+    def state() -> dict[str, Any]:
+        return dict(daemon.reviews.shown(review))
+
+    def end(name: str, final: str) -> None:
+        """Have agent `name` report `final`."""
+        [agent] = [agent for agent in daemon.subagents.active() if agent.actor == name]
+        daemon.subagents.report(agent.token, {"status": "done", "final": final})
+
+    wait_for(lambda: state()["status"] == "reviewing" and len(daemon.subagents.active()) == 2)
+    wait_for(lambda: all(agent.status == "running" for agent in daemon.subagents.active()))
+    yield SimpleNamespace(
+        daemon=daemon, config=config, url=url, review=review, forum=state()["forum"], tools=tools, state=state, end=end,
+        fresh=fresh, user=runner.token,
+    )  # fmt: skip
+    daemon.reviews = None
+
+
+def use(tools: TalkTools, name: str, **arguments: Any) -> str:
+    """Return the answer of tool `name` of `tools`."""
+    return tools.call(name, json.dumps(arguments))
+
+
+def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
+    daemon, forum = talking.daemon, talking.forum
+    hub = daemon.hubs[forum]
+    assert forum.startswith("review-proj-7-") and hub.board.get("owner") == ME
+    assert hub.board.get("crew") is None or hub.board.get("crew") == ""
+    crew = {actor["name"]: actor["model"] for actor in hub.board.actors() if actor["rank"] == "agent"}
+    assert crew == {"physics": "claude", "correctness": "claude"}
+    tasks = {agent.actor: agent.task for agent in daemon.subagents.active()}
+    assert "You are physics." in tasks["physics"] and "- correctness: Correctness, on claude" in tasks["physics"]
+    assert "organize yourselves" in tasks["physics"] and "stay with your side" not in tasks["physics"]
+    assert "Report by " in tasks["correctness"] and "A restart cut" not in tasks["physics"]
+    wait_for(lambda: len([found for found in FakeProcess.started if TASK_VARIABLE in found.env]) == 2)
+    started = {found.env.get(FORUM_VARIABLE) for found in FakeProcess.started if TASK_VARIABLE in found.env}
+    assert started == {"physics", "correctness"}
+    physics, correctness = talking.tools("physics"), talking.tools("correctness")
+    posted = use(physics, "post", type="finding", title="The weight is squared", body="a.txt:1, seen by running it")
+    number = int(posted.split("#")[1].split(".")[0])
+    told = use(correctness, "wait", seconds=5)
+    assert (
+        f"[#{number} finding by physics] The weight is squared: a.txt:1" in told and "Review merge request" not in told
+    )
+    said = use(correctness, "post", type="finding", title="I see it too, @physics", reply_to=number)
+    assert said.startswith("Posted #") and "New in the forum" not in said  # its own post is no news to it
+    heard = use(physics, "board_read")
+    assert f"#{number} [finding] The weight is squared (physics)" in heard  # the list, and the news after it
+    assert f"to your #{number}, which names you] I see it too" in heard
+    assert "I see it too" in use(physics, "board_read", post=number) and "squared" in use(
+        physics, "board_search", query="squared"
+    )
+    asked = use(physics, "message", to="correctness", text="Which bin?")
+    assert "Sent message #" in asked
+    assert "[message #" in use(correctness, "wait", seconds=5)
+    assert "There is no Admin here" in use(physics, "message", to="admin", text="Help")
+    assert "Error: " in use(physics, "message", to="nobody", text="Hi") and "Error: " in use(physics, "wait", seconds=0)
+    talking.end("physics", "**Verdict:** The weight is squared.")
+    wait_for(lambda: hub.board.actor("physics")["status"] == "retired")
+    gone = use(correctness, "wait", seconds=5)
+    assert "[physics reported in #" in gone and "The weight is squared." in gone
+    assert "Every other agent has reported" in use(correctness, "wait", seconds=60)
+    talking.end("correctness", "**Verdict:** Squared, yes.")
+    wait_for(lambda: talking.state()["status"] == "merging" and daemon.subagents.active())
+    [lead] = daemon.subagents.active()
+    assert "What was said in the forum" in lead.task and "I see it too, @physics" in lead.task and lead.forum == ""
+    assert lead.task.count("**Verdict:** Squared, yes.") == 1 and "2 agents reviewed" in lead.task
+    daemon.subagents.report(lead.token, {"status": "done", "final": "**Verdict:** Wrong."})
+    wait_for(lambda: talking.state()["status"] == "done")
+    wait_for(lambda: forum not in daemon.hubs)
+    board = daemon.board.scope(forum)
+    assert board.get("status") == "stopped"
+    last = board.latest_posts(limit=1)[0]
+    assert (last["author"], last["type"], last["body"]) == ("lead", "conclusion", "**Verdict:** Wrong.")
+    again = httpx.post(
+        f"{talking.url}/api/posts", json={"type": "comment", "title": "And now?", "reply_to": last["id"]},
+        headers={"Authorization": f"Bearer {talking.user}", FORUM_HEADER: forum},
+    )  # fmt: skip
+    assert again.status_code == 400 and "The review of this subforum is over" in again.text, again.text
+
+
+def test_an_agent_waits_for_no_one_who_waits_too(talking):
+    physics, correctness = talking.tools("physics"), talking.tools("correctness")
+    agents = {agent.actor: agent for agent in talking.daemon.subagents.active()}
+    assert use(physics, "wait", seconds=0.2) == "Nothing new in 0 s: 1 other agent(s) work."
+    assert agents["physics"].waited == 0.0  # its wait is over: it works again
+    agents["physics"].waited = time.time()
+    said = use(correctness, "wait", seconds=60)
+    assert said.startswith("Nobody else works now: physics waits too.")
+    agents["physics"].waited, agents["physics"].status = 0.0, "waiting"  # for a slot of its model
+    assert "physics has not started" in use(correctness, "wait", seconds=60)
+
+
+def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_between_their_turns(talking):
+    use(talking.tools("physics"), "post", type="question", title="Which bin?")
+    use(talking.tools("correctness"), "post", type="finding", title="The last one")
+    tokens = {agent.actor: agent.token for agent in talking.daemon.subagents.active()}
+    [local] = [agent for agent in talking.daemon.subagents.active() if agent.actor == "correctness"]
+    local.model = "m"
+
+    def beat(name: str) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {tokens[name]}"}
+        return dict(httpx.post(f"{talking.url}/api/subagents/progress", json={"turns": 1}, headers=headers).json())
+
+    assert beat("physics") == {"stop": None}  # nothing reads them there: they stay for its next tool
+    assert "The last one" in use(talking.tools("physics"), "board_search", query="last")
+    use(talking.tools("physics"), "post", type="finding", title="Bin 3")
+    [news] = beat("correctness")["messages"]
+    assert "Bin 3" in news and beat("correctness")["messages"] == []
+
+
+def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
+    board = talking.daemon.hubs[talking.forum].board
+    due = Forums(talking.daemon).due(talking.forum)
+    assert board.get("time_limit_minutes").startswith(("99.", "100")) and 88 < (due - time.time()) / 60 <= 90
+    board.set("created", str(time.time() - 85 * 60))
+    board.set("started", str(time.time() - 85 * 60))
+    said = use(talking.tools("physics"), "board_read")
+    assert "[time] 1" in said and "[time]" not in use(talking.tools("physics"), "board_read")  # once
+    agents = {agent.actor: agent for agent in talking.daemon.subagents.active()}
+    assert talking.daemon.progress(agents["physics"].token, {})["stop"] is None
+    board.set("started", str(time.time() - 91 * 60))
+    assert "is over" in talking.daemon.progress(agents["physics"].token, {})["stop"]
+    assert "is over" in talking.daemon.progress(agents["correctness"].token, {})["stop"]
+
+
+def test_closing_the_subforum_stops_the_review_and_the_other_way_round(talking):
+    daemon = talking.daemon
+    with pytest.raises(BoardError, match="organize themselves"):
+        daemon.hubs[talking.forum].set_crew(Actor(ME, "user"), {})
+    stopped = httpx.post(
+        f"{talking.url}/api/stop", json={"reason": "enough"},
+        headers={"Authorization": f"Bearer {talking.user}", FORUM_HEADER: talking.forum},
+    )  # fmt: skip
+    assert stopped.status_code == 200, stopped.text
+    wait_for(lambda: talking.state()["status"] == "stopped")
+    assert "was closed" in talking.state()["why"]
+    wait_for(lambda: daemon.subagents.active() == [])
+    second = daemon.reviews.start(ME, PROJECT, 7, TALK)["id"]
+    wait_for(lambda: daemon.reviews.shown(second)["forum"] in daemon.hubs)
+    forum = daemon.reviews.shown(second)["forum"]
+    daemon.reviews.stop(ME, False, second)
+    wait_for(lambda: forum not in daemon.hubs)
+    assert daemon.board.scope(forum).get("status") == "stopped"
+
+
+def test_a_restart_goes_on_in_the_same_subforum(talking):
+    daemon = talking.daemon
+    use(talking.tools("physics"), "post", type="finding", title="The weight is squared")
+    talking.end("physics", "**Verdict:** Squared.")
+    wait_for(lambda: daemon.hubs[talking.forum].board.actor("physics")["status"] == "retired")  # its report is kept
+    daemon.subagents.agents.clear()  # a new daemon knows no agent of the old one
+    wait_for(lambda: talking.state()["status"] == "reviewing" and daemon.subagents.active())
+    [again] = daemon.subagents.active()
+    assert (again.forum, again.actor) == (talking.forum, "correctness") and talking.state()["forum"] == talking.forum
+    assert "A restart cut this review" in again.task and "#" in again.task and "whose report is in" in again.task
+    assert "finding by physics: The weight is squared" in again.task
+    assert daemon.hubs[talking.forum].board.actor("physics")["status"] == "retired"
+
+
+def test_the_subforum_of_a_review_that_is_over_closes(talking):
+    daemon = talking.daemon
+    daemon.reviews.store.change_review(talking.review, was="reviewing", status="failed")  # as the daemon stopped
+    Forums(daemon).sweep(daemon.reviews.store.open_reviews())
+    wait_for(lambda: talking.forum not in daemon.hubs)
+
+
+def test_no_user_makes_an_agent_speak_in_a_subforum(talking):
+    asked = {"task": "Read.", "model": "claude", "mode": "none", "forum": talking.forum, "actor": "admin"}
+    headers = {"Authorization": f"Bearer {talking.user}"}
+    talking.daemon.pool.set_budget({"claude": 5})
+    started = httpx.post(f"{talking.url}/api/subagents", json=asked, headers=headers)
+    assert started.status_code == 200, started.text
+    agent = talking.daemon.subagents.agents[started.json()["id"]]
+    assert agent.forum == agent.actor == ""
+    own = {"Authorization": f"Bearer {agent.token}"}
+    assert httpx.post(f"{talking.url}/api/subagents/news", json={}, headers=own).status_code == 403
+    assert httpx.post(f"{talking.url}/api/posts", json={"type": "finding", "title": "Hi"}, headers=own).status_code in (
+        400, 401, 403,
+    )  # fmt: skip
+
+
+def test_one_agent_has_nobody_to_talk_to(config_file):
+    config = load_config(config_file(agent={"models": ["m"]}))
+    alone = {**TALK, "agents": [{"role": "physics", "model": "m"}]}
+    assert plan_of(alone, config, True).discuss is False
+    two = {**TALK, "agents": [{"role": "physics", "model": "m"}, {"role": "physics", "model": "m"}]}
+    assert plan_of(two, config, True).discuss is True
+
+
+def test_each_agent_has_a_name_of_its_own():
+    agents = [{"role": role, "position": place} for place, role in enumerate(["tests", "tests", "physics", "lead"])]
+    assert names_of({"user": "physics", "agents": agents}) == {0: "tests", 1: "tests-2", 2: "physics-2", 3: "lead"}
+
+
+def test_what_was_said_fits_in_a_task():
+    said = [f"#{number} finding by physics: Long\n{'x' * 4000}" for number in range(40)]
+    crew = [("physics", {"role": "physics", "model": "m", "status": "running"})]
+    told = together("physics", crew, "ann", 0.0)
+    assert (
+        "- physics (you): Physics and statistics, on m" in told and "Report by" not in told and "ann, who asked" in told
+    )
+    change = {**CHANGE, "diff": "+x\n" * 60_000}
+    for task in (
+        review_task(PROJECT, DETAILS, change, "physics", "", True, 60, [], False, told, said),
+        lead_task(PROJECT, DETAILS, change, [("Physics", "r" * 90_000)], True, 60, [], False, said),
+    ):
+        assert len(task.encode()) <= TASK_BYTES and "#39 finding by physics" in task and "#0 finding" in task
+        assert task.count("x" * 100) and len(task.encode()) > SAID_BYTES
+
+
+def test_the_tools_say_what_they_take():
+    for name, (text, properties, required) in TALK_SPECS.items():
+        assert set(required) <= set(properties) and len(text) > 40, name
+
+
+def test_the_reviews_of_before_get_the_new_column(tmp_path):
+    path = tmp_path / "reviews.db"
+    ReviewStore(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE reviews DROP COLUMN forum")
+    for _ in range(2):  # once, and then it is there
+        store = ReviewStore(path)
+        assert store.open_reviews() == []
+        store.change_review("nope", forum="f")
+        store.close()
+
+
+def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talks(config_file, tmp_path, monkeypatch):
+    path = config_file()
+    monkeypatch.setattr(subagent_module, "relayed", lambda client: (None, None, None, None))
+    monkeypatch.setattr(mcp_module, "relayed", lambda client: (None, None, None, None))
+    monkeypatch.setattr(HubClient, "post", lambda self, path, data, timeout=60.0: {"messages": ["News"], "stop": None})
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    class Session:
+        def __init__(self, claude: Any, model: Any, effort: Any, options: Any, before_turn: Any = None) -> None:
+            [server] = json.loads(options.mcp_config.read_text())["mcpServers"].values()
+            seen.append((options.mcp_tools, server["env"]))
+
+        def execute(self, run: Any, store: Any) -> str:
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "ClaudeSession", Session)
+    for name, value in (("F9_AI_CONFIG", str(path)), ("F9_AI_TOKEN", "t"), ("F9_AI_API", "http://127.0.0.1:1"),
+                        (TASK_VARIABLE, "Review."), ("TMPDIR", str(tmp_path))):  # fmt: skip
+        monkeypatch.setenv(name, value)
+    names = {f"mcp__f9-ai__{name}" for name in TALK_SPECS}
+    client = SimpleNamespace(get=lambda path: {})
+    subagent_module.main(["a1", "claude", "none", "-", "-", "."])
+    assert names.isdisjoint(seen[0][0]) and FORUM_VARIABLE not in seen[0][1]
+    assert not isinstance(mcp_module.sources_of(client), TalkTools)
+    monkeypatch.setenv(FORUM_VARIABLE, "physics")
+    subagent_module.main(["a2", "claude", "none", "-", "-", "."])
+    assert names <= set(seen[1][0]) and seen[1][1][FORUM_VARIABLE] == "physics"
+    served = mcp_module.sources_of(client)  # by the server of its session
+    offered = {schema["function"]["name"] for schema in served.schemas()}
+    assert set(TALK_SPECS) | {"knowledge_search"} <= offered and set(TALK_SPECS) <= set(served.upfront)
+    monkeypatch.setattr(subagent_module, "PROGRESS_SECONDS", 0.0)
+    run = SimpleNamespace(**dict.fromkeys(("prompt_tokens", "cached_tokens", "completion_tokens", "turns", "usd"), 0))
+    monkeypatch.setattr(subagent_module, "used", lambda run: {})
+    assert subagent_module.progress(HubClient(0, "t"))(run).messages == ["News"]  # told between the turns

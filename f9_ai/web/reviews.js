@@ -210,7 +210,8 @@ const ReviewForm = (() => {
       if (several && !now.lead) now.lead = {model: now.agents[0].model, effort: now.agents[0].effort};
       root.querySelector("[data-part=agents]").innerHTML = now.agents.map((agent, index) => agentRow(options, agent, index, several)).join("")
         + (several ? `<div class="review-row" data-index="lead"><b>Lead</b>${modelSelect(options, now.lead.model)}${effortSelect(options, now.lead.model, now.lead.effort)}<span></span>
-          <div class="hint">Checks what the others report, and writes the one review.</div></div>` : "");
+          <div class="hint">Checks what the others report, and writes the one review.</div></div>
+          <label class="choice"><input type="checkbox" data-key="discuss"${now.discuss ? " checked" : ""}> Let the agents talk: they share a subforum as they work, split the work themselves and check each other's findings</label>` : "");
       root.querySelector("[data-add]").hidden = now.agents.length >= options.max_agents;
     };
     root.innerHTML = `<div class="section"><h3>Agents</h3><div class="rows" data-part="agents"></div>
@@ -356,6 +357,7 @@ async function viewReview(id) {
       <h2><a href="${esc(item.url)}" target="_blank" rel="noopener">!${item.iid}</a> ${esc(item.title)} ${reviewPill(item.status)}${item.note ? ` <a class="pill small ok" href="${esc(`${item.url}#note_${item.note}`)}" target="_blank" rel="noopener">on GitLab</a>` : ""}</h2>
       <div class="meta">${item.auto ? "By itself, for" : "Asked by"} ${esc(item.user)}, ${reviewDate(item.created)}${item.ended ? `, done ${reviewDate(item.ended)}` : ""}${item.request.head ? ` &middot; at <span class="mono">${esc(item.request.head.slice(0, 8))}</span>` : ""}${item.usd ? ` &middot; ${reviewCost(item.usd)}` : ""}</div>
       ${item.why ? `<div class="meta${item.status === "failed" ? " error" : ""}">${esc(item.why)}</div>` : ""}
+      ${item.forum ? `<div class="meta">Its agents ${running ? "talk" : "talked"} in <a href="${forumLink(item.forum)}">f/${esc(item.forum)}</a></div>` : ""}
       <div class="acts" style="margin-top:6px">${acts}</div></div>
     ${item.final ? `<div class="card"><h3>The review</h3>${reviewHtml(item.final)}</div>` : ""}
     <div class="card"><h3>Its agents</h3><table><tr><th>Role</th><th>Model</th><th>State</th><th>Work</th><th>Cost</th></tr>${agents}</table></div>

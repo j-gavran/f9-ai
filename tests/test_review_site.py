@@ -20,6 +20,7 @@ from f9_ai import web
 from f9_ai.cli import master as master_commands
 from f9_ai.gitlab import GitLabError
 from f9_ai.review import service_account as account_module
+from f9_ai.review.forum import Forums
 from f9_ai.review.reviews import Reviews
 from f9_ai.swarm.codebase import CodeBase, Repo
 from f9_ai.swarm.link import DaemonLink
@@ -33,6 +34,7 @@ STAGE = """
 let mounts = [], editing = false, front = {user: "bob", master: false};
 const token = "t0k", document = {addEventListener: () => {}, getElementById: () => null};
 const location = {hash: ""};
+const forumLink = (forum) => `/f/${forum}/`;
 let answers = {};
 const kbApi = async (path) => { if (!(path in answers)) throw new Error(`No ${path}`); return answers[path]; };
 const sent = [];
@@ -106,6 +108,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
       root.on.input(field("1", "model", "m"));
       root.on.input(setting("max_turns", "40"));
       root.on.input(setting("post", false, "checkbox"));
+      root.on.input(setting("discuss", true, "checkbox"));
       const both = now();
       root.on.click(press("[data-drop]", {drop: "0"}));
       done({one, first, html, two, hidden, both, last: now()});
@@ -128,6 +131,10 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
         {"role": "physics", "model": "m", "effort": "", "focus": ""},  # the next role; its model's own effort
     ]
     assert both["lead"] == {"model": "claude", "effort": "max"} and both["max_turns"] == "40" and not both["post"]
+    assert (
+        'data-key="discuss"' in found["two"] and 'data-key="discuss"' not in found["one"]
+    )  # one has nobody to talk to
+    assert both["discuss"] is True
     assert [agent["role"] for agent in found["last"]["agents"]] == ["physics"] and found["last"]["lead"] is None
 
 
@@ -194,7 +201,7 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
       const show = async (changes) => { answers = {"/api/reviews/r1": {...item, ...changes}}; return viewReview("r1"); };
       const finished = await show({final: "**Verdict:** fine <script>x</script>\\n\\n```cpp\\nint a<b>;\\n```\\nIt reads `$HOME` and `$PATH`.\\n<details><summary>Verified</summary>\\n\\n- ran it\\n\\n</details>"});
       const running = await show({status: "reviewing"});
-      const posted = await show({note: 99});
+      const posted = await show({note: 99, forum: "review-proj-7-r1"});
       front = {user: "carol", master: false};
       const others = await show({}), othersRunning = await show({status: "reviewing"});
       front = {user: "carol", master: true};
@@ -214,6 +221,8 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
 
     assert acts(done) == ["post"] and acts(found["running"]) == ["stop"] and acts(found["posted"]) == []
     assert 'href="https://gitlab.cern.ch/x#note_99"' in found["posted"]
+    assert 'talked in <a href="/f/review-proj-7-r1/">f/review-proj-7-r1</a>' in found["posted"]
+    assert "f/review" not in done
     assert acts(found["others"]) == [] and acts(found["othersRunning"]) == [] and acts(found["master"]) == ["stop"]
     assert "Run it again" in found["others"] and "Run it again" not in found["running"]
     assert "No /api/reviews/nope" in found["missing"]
@@ -226,7 +235,9 @@ def base(master, tmp_path):  # noqa: F811  the fixture of test_master
     daemon.code = CodeBase(tmp_path / "code", daemon.board, daemon.pool, None)
     remote = "ssh://git@gitlab.cern.ch:7999/grp/proj.git"
     daemon.code.repos[PROJECT] = Repo(PROJECT, f"https://gitlab.cern.ch/{PROJECT}", remote, "main", ME, time.time())
-    daemon.reviews = Reviews(master.config, tmp_path, daemon.code, daemon.pool, daemon.board, daemon.subagents)
+    daemon.reviews = Reviews(
+        master.config, tmp_path, daemon.code, daemon.pool, daemon.board, daemon.subagents, Forums(daemon)
+    )
     now = time.time()
     daemon.reviews.store.keep(PROJECT, [{
         "iid": 7, "title": "Fix the fit", "state": "opened", "draft": False, "author": "adoe", "author_name": "Ann Doe",
@@ -298,3 +309,50 @@ def test_the_website_opens_the_reviews_under_the_code_base():
     assert 'if (parts[0] === "reviews") return viewReviewPages(parts.slice(1));' in page
     assert '${codeTabs("code")}' in page and "serviceAccountCard(" in page
     assert re.search(r'location\.hash\.startsWith\("#/reviews/new/"\)|#\\/reviews\\/\(new\|auto\)', page)  # held still
+
+
+@needs_node
+def test_the_subforum_of_a_review_shows_no_admin_crew_or_tasks(tmp_path):
+    site, front = FRONT.with_name("site.html").read_text(), FRONT.read_text()
+
+    def function(page: str, name: str) -> str:
+        start = page.index(f"function {name}(")
+        return page[start : page.index("\n}\n", start) + 3]
+
+    script = tmp_path / "page.js"
+    script.write_text(
+        """
+      const esc = (text) => String(text ?? ""), ago = () => "now", plain = esc, markdown = esc, kept = () => "", token = "t";
+      const statusPill = esc, forumLink = (forum) => `/f/${forum}/`, api = async () => [];
+      let state = {review: "r1", started: Date.now() / 1000 - 60, time_limit_minutes: 10, wrap_up_percent: 80, spend: {usd: 0, gpu_hours: 0}};
+      const agents = {physics: {name: "physics", rank: "agent", model: "m", status: "active"}};
+      """
+        + "\nasync ".join(["", function(site, "viewAgents")])
+        + function(site, "budgets")
+        + function(front, "forumCard")
+        + """
+      const card = {forum: "f", owner: "bob", status: "running", goal: "g", agents: 2, review: "r1"};
+      const all = async () => [await viewAgents(), budgets(), forumCard({...card})];
+      (async () => {
+        const review = await all();
+        state = {...state, review: ""};
+        card.review = "";
+        process.stdout.write(JSON.stringify({review, swarm: await all()}));
+      })();
+    """
+    )
+    ran = subprocess.run(["node", str(script)], capture_output=True, text=True, check=False, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    found = json.loads(ran.stdout)
+    review, swarm_ = found["review"], found["swarm"]
+    assert "physics" in review[0] and "Admin" not in review[0] and "Task" not in review[0]
+    assert "Admin" in swarm_[0] and "<th>Task</th>" in swarm_[0]
+    assert "Time: 1 min of 10 min" in review[1] and "$" not in review[1] and "$" in swarm_[1]
+    assert 'the agents of a <a href="#/reviews/r1">review</a>' in review[2] and "no crew yet" not in review[2]
+    assert "no crew yet" in swarm_[2] and "no tasks yet" in swarm_[2]
+    for part in (
+        '"timeline", "tasks", "costs", "report"',
+        "crewButton.hidden = Boolean(state.review)",
+        "Stop the review",
+    ):
+        assert part in site

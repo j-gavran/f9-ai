@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     plan TEXT NOT NULL, request TEXT NOT NULL DEFAULT '{}', change TEXT NOT NULL DEFAULT '{}',
     final TEXT NOT NULL DEFAULT '', note INTEGER NOT NULL DEFAULT 0, threads TEXT NOT NULL DEFAULT '{}',
     created REAL NOT NULL, started REAL NOT NULL DEFAULT 0, ended REAL NOT NULL DEFAULT 0,
-    after REAL NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0
+    after REAL NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, forum TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS reviews_of ON reviews (project, iid);
 CREATE TABLE IF NOT EXISTS agents (
@@ -60,6 +60,7 @@ FIELDS = {  # that `change_review` and `change_agent` may set
         "ended",
         "after",
         "tries",
+        "forum",
     },
     "agents": {"agent", "copy", "status", "report", "why", "ended", "usd", "stats"},
 }
@@ -75,6 +76,8 @@ class ReviewStore:
         path.chmod(0o600)
         self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(SCHEMA)
+        if "forum" not in [row["name"] for row in self._db.execute("PRAGMA table_info(reviews)")]:  # from before it
+            self._db.execute("ALTER TABLE reviews ADD COLUMN forum TEXT NOT NULL DEFAULT ''")
 
     def _all(self, sql: str, *values: Any) -> list[dict[str, Any]]:
         with self._lock:

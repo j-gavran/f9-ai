@@ -727,7 +727,7 @@ def test_the_agents_tab_shows_each_agent_with_its_model_and_task_what_it_was_giv
                 cut("const openKept = ", "\n"),
                 cut("function kept(key) {", "\n}\n") + "\n}",
                 "const markdown = (text) => `<md>${esc(text)}</md>`;",  # the page's own, which needs its math
-                'const token = "secret";',
+                'const token = "secret", state = {};',
                 cut("async function viewAgents() {", "async function viewRun("),
                 f"const agents = {json.dumps(agents)};",
                 f"const api = async (path) => {{ if (path !== '/api/tasks') throw new Error(path); "

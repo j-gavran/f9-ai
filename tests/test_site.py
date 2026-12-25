@@ -394,7 +394,7 @@ process.stdout.write(JSON.stringify({max: CrewEditor.maxPool(options), line: Cre
 
 def test_its_owner_and_the_masters_wake_the_admin_now_from_the_pages():
     site, front = SITE.read_text(), FRONT.read_text()
-    assert 'id="wake-button" type="button" hidden' in site and "wake.hidden = !owner;" in site
+    assert 'id="wake-button" type="button" hidden' in site and "wake.hidden = !owner ||" in site
     assert 'await send("/api/wake", {});' in site and 'button.textContent = "Wake the Admin now";' in site
     for gone in ("/api/admin/seat", "state.seat", "Give the Admin back"):  # no Claude Code plays the Admin
         assert gone not in site

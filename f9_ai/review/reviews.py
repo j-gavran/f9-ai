@@ -4,8 +4,9 @@ The daemon keeps a list of the merge requests of every project of the code base 
 brought up to date once a day and when a user asks. A user picks one, the agents that review it and their limits. A
 runner then makes a copy of the repository for each agent, at the merge request's last commit, and the pool places
 the agents as it places those that users hire, on the pledges, in the fair share of the user. One agent's report is
-the review; of several, each with a role, a lead checks the reports and writes one review. The service account of F9 AI
-posts it on the merge request, and the copies are deleted.
+the review; of several, each with a role, a lead checks the reports and writes one review. When their user wants it, the
+agents talk in a subforum of the review as they work, and organize themselves. The service account of F9 AI posts the
+review on the merge request, and the copies are deleted.
 
 A user may also have the new merge requests of a project reviewed by themselves, with settings they keep: the daemon
 asks GitLab for new ones every few minutes.
@@ -30,9 +31,10 @@ from f9_ai.config import Config
 from f9_ai.gitlab import REQUEST_DETAILS, REQUESTS_PAGE, GitLabError
 from f9_ai.log import logger
 from f9_ai.review.copies import ACTION
+from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.lines import left_of, parts_of, place_of, shown
 from f9_ai.review.plan import GUIDANCE_CHARS, Plan, plan_of
-from f9_ai.review.prompts import ROLES, comment, joined, lead_task, review_task, safe, tidy
+from f9_ai.review.prompts import ROLES, comment, joined, lead_task, review_task, safe, tidy, together
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.store import OPEN, STATES, ReviewStore
 from f9_ai.swarm.board import Board, BoardError
@@ -82,14 +84,16 @@ class Reviews:
     """The reviews on the daemon: the lists of merge requests, the reviews that run, and the automatic ones."""
 
     def __init__(
-        self, config: Config, directory: Path, code: CodeBase, pool: Pool, board: Board, subagents: Subagents
-    ) -> None:
+        self, config: Config, directory: Path, code: CodeBase, pool: Pool, board: Board, subagents: Subagents,
+        forums: Forums,
+    ) -> None:  # fmt: skip
         self.config = config
         self.settings = config.review
         self.code = code
         self.pool = pool
         self.board = board
         self.subagents = subagents
+        self.forums = forums
         self.store = ReviewStore(directory / "reviews.db")
         self.account = ServiceAccount(config.gitlab, directory / "gitlab-service.json")
         self.clean_seconds = CLEAN_SECONDS  # which tests shorten
@@ -297,6 +301,7 @@ class Reviews:
         if not self.store.change_review(found["id"], was=found["status"], status=status, why=why, ended=time.time()):
             return False
         self._halt(found)
+        self.forums.close(found["forum"])
         self._clean(found["user"], [agent["copy"] for agent in found["agents"]])
         return True
 
@@ -341,6 +346,7 @@ class Reviews:
         if now - self._looked < LOOK_SECONDS:
             return
         self._looked = now
+        self.forums.sweep(self.store.open_reviews())
         if self.settings.update_hours > 0:
             seconds, due = 3600 * self.settings.update_hours, []
             for name in self.projects():
@@ -450,14 +456,27 @@ class Reviews:
         plan, project, request, change = Plan(**found["plan"]), found["project"], found["request"], found["change"]
         guidance = [self.store.project(project)["guidance"], plan.guidance]
         common = (plan.run_code, int(plan.command_minutes * 60), guidance)
+        agents = [agent for agent in agents if agent["status"] != "done"]
+        names, forum, said, due = names_of(found), found["forum"], [], 0.0
+        if plan.discuss:
+            if not forum:
+                forum = self.forums.open(found)
+                self.store.change_review(found["id"], forum=forum)
+                found["forum"] = forum
+            said, due = self.forums.said(forum), self.forums.due(forum)  # said before a restart, or for the lead
+            for agent in agents:  # all of them before the first starts, which may write to any
+                self.forums.enter(forum, names[agent["position"]], agent)
+        crew = [(names[agent["position"]], agent) for agent in found["agents"] if agent["role"] != LEAD]
         for agent in agents:
-            if agent["status"] == "done":
-                continue
+            name, talks = names[agent["position"]], plan.discuss and agent["role"] != LEAD
             if agent["role"] == LEAD:
-                task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines)
+                task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, said)
             else:
                 on_lines = plan.on_lines and plan.lead is None  # with a lead, the lead's report is the review
-                task = review_task(project, request, change, agent["role"], agent["focus"], *common, on_lines)
+                told = together(name, crew, found["user"], due) if talks else ""
+                task = review_task(
+                    project, request, change, agent["role"], agent["focus"], *common, on_lines, told, said
+                )
             copy = copies_of(Path(self.config.daemon.subagents), found["user"]) / agent["copy"]
             asked = {
                 "task": task, "model": agent["model"], "effort": agent["effort"], "copy": str(copy), "client": CLIENT,
@@ -465,9 +484,10 @@ class Reviews:
                 "confine": plan.confine, **plan.limits(),
             }  # fmt: skip
             try:
-                started = self.subagents.start(found["user"], asked)
+                started = self.subagents.start(found["user"], asked, *((forum, name) if talks else ()))
             except BoardError as e:
                 self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
+                self.forums.leave(forum, name, "", "")
                 continue
             self.store.change_agent(found["id"], agent["position"], status="running", agent=started["id"])
         now = self.store.review(found["id"])
@@ -484,6 +504,9 @@ class Reviews:
 
     def _collect(self, found: dict[str, Any]) -> None:
         """Take in the reports of the agents of review `found` that ended, and go on once all did."""
+        if found["forum"] and not self.forums.is_open(found["forum"]):
+            self._end(found, "stopped", f"Its subforum {found['forum']} was closed.")
+            return
         review, plan, now = found["id"], Plan(**found["plan"]), time.time()
         merging = found["status"] == "merging"
         ours = [agent for agent in found["agents"] if (agent["role"] == LEAD) == merging]
@@ -499,13 +522,13 @@ class Reviews:
             if live.status in ("waiting", "running"):
                 if late:
                     self.subagents.stop(found["user"], live.id)
-                    self._take(review, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
+                    self._take(found, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
                 continue
             final = str(live.result.get("final") or "").strip()
             if live.status != "stopped" and live.result.get("status") in USABLE and final:
-                self._take(review, agent, "done", tidy(final), "", live)
+                self._take(found, agent, "done", tidy(final), "", live)
             else:
-                self._take(review, agent, live.status, "", final[:2000] or "It gave no report.", live)
+                self._take(found, agent, live.status, "", final[:2000] or "It gave no report.", live)
         if lost:  # the daemon restarted, and its agents went with it: those without a report start again
             tries = found["tries"] + 1
             if tries > TRIES:
@@ -530,12 +553,18 @@ class Reviews:
         elif self.store.change_review(review, was="reviewing", status="merging"):
             self._launch(found, [agent for agent in found["agents"] if agent["role"] == LEAD])
 
-    def _take(self, review: str, agent: dict[str, Any], status: str, report: str, why: str, live: Subagent) -> None:
-        """Keep how `agent` of review `review` ended, and what `live`, its run, used."""
+    def _take(
+        self, found: dict[str, Any], agent: dict[str, Any], status: str, report: str, why: str, live: Subagent
+    ) -> None:
+        """Keep how `agent` of review `found` ended, and what `live`, its run, used; the others read its report where
+        they talk.
+        """
         values = {"status": status, "report": report, "why": why, "usd": live.used[3], "stats": stats_of(live),
                   "ended": time.time()}  # fmt: skip
         agent.update(values)
-        self.store.change_agent(review, agent["position"], **values)
+        self.store.change_agent(found["id"], agent["position"], **values)
+        title = "The review" if agent["role"] == LEAD else f"Report: {title_of(agent)}"
+        self.forums.leave(found["forum"], names_of(found)[agent["position"]], title, report)
 
     def _finish(self, found: dict[str, Any], final: str, why: str) -> None:
         """Keep `final`, the review of `found`, and post it when its user wants that and there is a service account."""
@@ -545,6 +574,7 @@ class Reviews:
             found["id"], was=found["status"], status=status, final=final, why=why, ended=time.time()
         )
         if going:
+            self.forums.close(found["forum"])
             self._clean(found["user"], [agent["copy"] for agent in found["agents"]])
 
     # The comment on GitLab.
