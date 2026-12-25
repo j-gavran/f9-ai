@@ -118,7 +118,11 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     assert "Report by " in tasks["correctness"] and "said before you came" not in tasks["physics"]
     assert "- lead: Lead, on claude" in tasks["physics"] and "The lead reads along" in tasks["physics"]
     assert "You lead this review, as lead" in tasks["lead"] and "- physics: Physics and" in tasks["lead"]
-    assert "+two" in tasks["lead"] and "Write it by " in tasks["lead"] and "before you came" not in tasks["lead"]
+    assert (
+        ".review/changes.diff" in tasks["lead"]
+        and "Write it by " in tasks["lead"]
+        and "before you came" not in tasks["lead"]
+    )
     wait_for(lambda: len([found for found in FakeProcess.started if TASK_VARIABLE in found.env]) == 3)
     started = {found.env.get(FORUM_VARIABLE) for found in FakeProcess.started if TASK_VARIABLE in found.env}
     assert [found.env[FORUM_VARIABLE] for found in FakeProcess.started if LEAD_VARIABLE in found.env] == ["lead"]
@@ -459,7 +463,9 @@ def test_a_restart_goes_on_in_the_same_subforum(talking):
     daemon.subagents.agents.clear()  # a new daemon knows no agent of the old one
     wait_for(lambda: talking.state()["status"] == "reviewing" and len(daemon.subagents.active()) == 2)
     again, lead = daemon.subagents.active()
-    assert lead.actor == "lead" and lead.task.count("**Verdict:** Squared.") == 1 and "+two" in lead.task
+    assert (
+        lead.actor == "lead" and lead.task.count("**Verdict:** Squared.") == 1 and ".review/changes.diff" in lead.task
+    )
     assert "said before you came" in lead.task and "finding by physics: The weight is squared" in lead.task
     assert "- physics: Physics and statistics, on claude, whose report is in" in lead.task
     assert (again.forum, again.actor) == (talking.forum, "correctness") and talking.state()["forum"] == talking.forum
@@ -529,7 +535,7 @@ def test_what_was_said_fits_in_a_task():
     assert (
         "- physics (you): Physics and statistics, on m" in told and "Report by" not in told and "ann, who asked" in told
     )
-    change = {**CHANGE, "diff": "+x\n" * 60_000}
+    change = {**CHANGE, "stat": "a.txt | 1 +\n" * 300}
     for task in (
         review_task(PROJECT, DETAILS, change, "physics", "", True, 60, [], False, told, said),
         lead_task(PROJECT, DETAILS, change, [("Physics", "r" * 90_000)], True, 60, [], False, "", said),

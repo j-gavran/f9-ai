@@ -79,9 +79,10 @@ def test_a_review_has_a_copy_for_each_agent_at_the_last_commit(repo):
     assert status == "done", said
     found = json.loads(said)
     assert "a.txt" in found["stat"] and "poetry.lock" in found["stat"]
-    assert "+two" in found["diff"] and "generated" not in found["diff"] and found["omitted"] == ["poetry.lock"]
     for name in repo.job["copies"]:
         copy = repo.shared / ME / name / "repo"
+        diff = (copy / ".review/changes.diff").read_text()
+        assert diff.startswith("diff --git a/a.txt b/a.txt\n") and "-one\n+two\n" in diff and "generated" not in diff
         assert git_out(copy, "rev-parse", "HEAD") == repo.head and git_out(copy, "rev-parse", BEFORE) == repo.base
         assert git_out(copy, "rev-parse", "--abbrev-ref", "HEAD") == "review/7"
         assert git_out(copy, "remote", "get-url", "--push", "origin") == codebase.NO_PUSH
@@ -109,31 +110,25 @@ def test_a_copy_that_cannot_be_made_leaves_nothing(repo, change):
     assert left == []
 
 
-def test_a_large_diff_is_cut_and_the_rest_named(repo, monkeypatch):
-    monkeypatch.setattr("f9_ai.review.copies.DIFF_CHARS", 10)
-    found = json.loads(make_review(repo.job, str(repo.code), str(repo.shared))[2])
-    assert found["diff"] == "" and found["omitted"] == ["a.txt", "poetry.lock"]
-
-
 # What the agents are told, and what goes to GitLab.
 
 DETAILS: dict[str, Any] = {
     **REQUEST, "description": "It was wrong.", "base": "b" * 40, "head": "a" * 40,
 }  # fmt: skip
-CHANGE = {"stat": " a.txt | 2 +-", "diff": "-one\n+two", "omitted": ["poetry.lock"], "submodules": ["dep: x is large"]}
+CHANGE = {"stat": " a.txt | 2 +-", "submodules": ["dep: x is large"]}
 
 
 def test_a_task_holds_the_merge_request_and_fits_the_environment():
     task = review_task(PROJECT, DETAILS, CHANGE, "physics", "the weights", True, 1800, ["Use ROOT."])
-    for part in ("!7 of grp/proj", "Ann Doe", "It was wrong.", "gitlab_merge_request and its address, https://gitlab.cern.ch/grp/proj/-/merge_requests/7", "+two",
-                 "poetry.lock", "dep: x is large", "the weights", "Use ROOT.", "30 minutes", "stay with your side", "test with uv and python", "$UV_PROJECT_ENVIRONMENT/bin/python"):  # fmt: skip
+    for part in ("!7 of grp/proj", "Ann Doe", "It was wrong.", "gitlab_merge_request and its address, https://gitlab.cern.ch/grp/proj/-/merge_requests/7", " a.txt | 2 +-",
+                 "The whole diff is in the file .review/changes.diff", "Read the diff in .review/changes.diff", "dep: x is large", "the weights", "Use ROOT.", "30 minutes", "stay with your side", "test with uv and python", "$UV_PROJECT_ENVIRONMENT/bin/python"):  # fmt: skip
         assert part in task, part
     quiet = review_task(PROJECT, DETAILS, CHANGE, "general", "", False, 1800, [""])
     assert "uv venv" not in quiet and "Others review the rest" not in quiet
-    huge = {**CHANGE, "diff": "+é\n" * 90_000}
-    cut = review_task(PROJECT, DETAILS, huge, "general", "", True, 1800, [])
-    assert len(cut.encode()) <= TASK_BYTES and "The diff is cut here" in cut and "### Findings" in cut
-    lead = lead_task(PROJECT, DETAILS, huge, [("A", "x" * 200_000), ("B", "short one")], True, 1800, [])
+    huge = {**DETAILS, "description": "é" * 90_000}
+    cut = review_task(PROJECT, huge, CHANGE, "general", "", True, 1800, [])
+    assert len(cut.encode()) <= TASK_BYTES and "### Findings" in cut
+    lead = lead_task(PROJECT, DETAILS, CHANGE, [("A", "x" * 200_000), ("B", "short one")], True, 1800, [])
     assert len(lead.encode()) <= TASK_BYTES and "short one" in lead and "2 agents reviewed" in lead
 
 
@@ -573,7 +568,7 @@ def test_one_agent_reviews_and_the_service_account_posts(reviews):
     assert (agent["status"], agent["stats"]["tools"], agent["stats"]["turns"], agent["usd"]) == ("running", 2, 3, 0.5)
     asked = reviews.agents.agents["a1"].asked
     assert asked["mode"] == "full" and asked["max_turns"] == 33 and asked["command_seconds"] == 1800
-    assert asked["client"] == "Reviews" and not asked["confine"] and "+two" in asked["task"]
+    assert asked["client"] == "Reviews" and not asked["confine"] and ".review/changes.diff" in asked["task"]
     copy = Path(asked["copy"])
     assert (copy / "repo" / "a.txt").read_text() == "two\n"
     assert reviews.jobs[0]["remote"] == "ssh://git@gitlab.cern.ch:7999/grp/proj.git"

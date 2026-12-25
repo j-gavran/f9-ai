@@ -146,9 +146,13 @@ A project that lets a merge request in only once all its threads are resolved wa
 ## What the agents get
 
 Each agent has a copy of the whole repository at the merge request's last commit, on a branch of its own on ceph,
-beside the copies of other [agents you hire](../start/without-a-board.md), and its task holds the title, the
-description and the diff of the merge request. A branch `review-base` in the copy is the commit it starts from. A diff
-of more than 60,000 characters is cut there, and the agent reads the rest with git.
+beside the copies of other [agents you hire](../start/without-a-board.md), and its task holds the title and the
+description of the merge request, and the files it changes. A branch `review-base` in the copy is the commit it starts
+from.
+
+The whole diff is a file in the copy, `.review/changes.diff`, which the agent searches and reads in parts. So a merge
+request may be of any size. Generated files, such as locks, images and notebooks, are not in it. A very large change is
+better shared by several agents with roles of their own: one agent alone may not read all of it.
 
 An agent makes its builds and scripts in its copy, in the folder `.review`. Its commands run on the pc of the runner,
 with their temporary files in its `/tmp`.
