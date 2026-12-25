@@ -799,6 +799,8 @@ class Reviews:
                     self.subagents.stop(found["user"], live.id)
                     self._take(found, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
                 continue
+            if agent["role"] == LEAD and not merging and not late and self._wrote_in_time(found):
+                continue  # it ended since this round began: the next one takes its review, and stops the others
             final = str(live.result.get("final") or "").strip()
             if agent["role"] == LEAD and not merging and not late:  # it has not read every report: another writes
                 self._take(found, agent, "failed", "", "It ended before the others had reported.", live)

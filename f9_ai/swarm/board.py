@@ -824,12 +824,14 @@ class Board:
             actor["seen_post"],
             name,
         )
-        last_post = self._one("SELECT MAX(id) AS id FROM posts WHERE forum = ?", self.forum)
+        # Up to the last ones read, not the last ones there: what came since is new at the next look.
+        last_message = messages[-1]["id"] if messages else 0
+        last_post = posts[-1]["id"] if posts else 0
         with self._write(visible=False) as db:  # what an agent has seen is not on the website
             db.execute(
-                "UPDATE actors SET seen_message = COALESCE((SELECT MAX(id) FROM messages WHERE forum = ?), 0),"
-                " seen_post = ? WHERE forum = ? AND name = ?",
-                (self.forum, (last_post or {}).get("id") or 0, self.forum, name),
+                "UPDATE actors SET seen_message = MAX(seen_message, ?), seen_post = MAX(seen_post, ?)"
+                " WHERE forum = ? AND name = ?",
+                (last_message, last_post, self.forum, name),
             )
         return messages, posts
 

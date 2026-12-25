@@ -561,6 +561,23 @@ def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
     wait_for(lambda: talking.daemon.subagents.active() == [])
 
 
+def test_the_review_of_a_lead_that_ends_while_others_are_taken_in_counts(talking, monkeypatch):
+    daemon = talking.daemon
+    daemon.hubs[talking.forum].board.set("started", str(time.time() - 96 * 60))
+    real, asked = daemon.reviews._wrote_in_time, []
+
+    def late(found: dict[str, Any]) -> bool:
+        """Say no at the first look at a lead that has ended, as if it ended right after."""
+        said = real(found)
+        asked.append(said)
+        return said and asked.count(True) > 1
+
+    monkeypatch.setattr(daemon.reviews, "_wrote_in_time", late)
+    talking.end("lead", "**Verdict:** Wrong.")  # the others hang
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert (talking.state()["final"], talking.state()["why"]) == ("**Verdict:** Wrong.", "")
+
+
 def test_closing_the_subforum_stops_the_review_and_the_other_way_round(talking):
     daemon = talking.daemon
     wait_for(lambda: all(lane["runs"] for lane in lanes_of(talking).values()))
