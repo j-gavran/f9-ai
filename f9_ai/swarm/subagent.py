@@ -43,12 +43,20 @@ from f9_ai.review import packages, share
 from f9_ai.review.talk import TalkTools, tools_here
 from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
-from f9_ai.swarm.copies import REPO, CopyError, write_changes
+from f9_ai.swarm.copies import REPO, TRANSCRIPT, CopyError, write_changes
 from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_ai.swarm.resources import SOURCE_SPECS
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE, LIMITS_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import (
+    FORUM_VARIABLE,
+    KEEP_VARIABLE,
+    LEAD_VARIABLE,
+    LIMITS_VARIABLE,
+    REVIEW_VARIABLE,
+    TASK_VARIABLE,
+    WOKEN_VARIABLE,
+)
 
 # For a Claude session in full mode in the sandbox, with its instructions: it would take its own Bash else.
 BASH_GUIDE = (
@@ -114,12 +122,17 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
 
 def work(
     config: Config, client: HubClient, model_name: str, mode: str, folder: Path, effort: str | None, task: str,
-    store: RunStore,
+    before: Path | None, store: RunStore,
 ) -> tuple[Run, str, UsageLimit | None]:  # fmt: skip
     """Run the agent, with its transcript in `store`, and return its run and its report, and the limit of its Claude
-    login it met, if any: then its report says so, and its run has what it used up to there.
+    login it met, if any: then its report says so, and its run has what it used up to there. It goes on from the
+    transcript in the file `before`, if given.
     """
     run = Run.new(task, mode, folder, system_prompt(folder, mode))
+    if before is not None:
+        run = going_on(before, run)
+        if isinstance(store, WatchedStore):
+            store.go_on(run)
     run.client = socket.gethostname()
     run.pid = os.getpid()
     model = config.model(model_name)
@@ -179,7 +192,25 @@ def work(
     tools.gitlab = gitlab
     tools.cds = cds
     limits = dataclasses.replace(config.agent, **given)
+    limits.max_compactions += run.compactions  # one that goes on may write as many anew, as it takes as many turns
     return run, Agent(run, chat, tools, store, limits, before_turn=progress(client)).execute(), None
+
+
+def going_on(before: Path, new: Run) -> Run:
+    """Return the run whose transcript is the file `before`, with the task of `new` as its next message. Its name and
+    its place are those of `new`: what the agent ran could write that file too.
+    """
+    run = Run(**json.loads(before.read_text()))
+    run.messages.append(new.messages[-1])
+    return dataclasses.replace(run, id=new.id, mode=new.mode, workdir=new.workdir, status="running")
+
+
+def keep(run: Run, copy: Path) -> None:
+    """Write the transcript of `run` beside its work in `copy`, from which it may go on."""
+    path = copy / TRANSCRIPT
+    path.unlink(missing_ok=True)
+    with path.open("x") as file:  # a new file, not one that a link there leads to
+        json.dump(dataclasses.asdict(run), file)
 
 
 def main(argv: list[str]) -> int:
@@ -201,8 +232,9 @@ def main(argv: list[str]) -> int:
         if mode == "full" and copy is not None:
             packages.prepare(copy.name)
     task, given = os.environ[TASK_VARIABLE], None if effort == "-" else effort
+    before = copy / TRANSCRIPT if copy is not None and WOKEN_VARIABLE in os.environ else None
     try:
-        run, final, limit = work(config, client, model_name, mode, folder, given, task, store)
+        run, final, limit = work(config, client, model_name, mode, folder, given, task, before, store)
         status = run.status if limit is None else "error"
         if limit is not None:
             logger.error(f"Subagent {agent} met a limit of the Claude login: {limit}")
@@ -212,6 +244,8 @@ def main(argv: list[str]) -> int:
     patch = None
     if copy is not None:
         try:
+            if run is not None and KEEP_VARIABLE in os.environ:
+                keep(run, copy)
             patch = write_changes(copy)  # what it changed, whatever its end
         except (CopyError, OSError) as e:
             final = f"{final}\n\nIts changes could not be collected: {e}"

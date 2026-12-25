@@ -1459,12 +1459,16 @@ class Swarm:
         return self.reviews.forums.look(agent, waiting)
 
     def review_crew(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Start an agent for the lead of a review, the subagent of `token`, or stop the one that `data` names."""
+        """Start an agent for the lead of a review, the subagent of `token`, or stop the one that `data` names, or have
+        it go on after its report.
+        """
         agent = self.subagents.of_token(token)
         if agent is None or not agent.leads or self.reviews is None:
             raise Forbidden("Only the lead of a review whose agents talk starts and stops them.")
         if data.get("stop"):
             return self.reviews.dismiss(agent, str(data["stop"]), str(data.get("reason") or ""))
+        if data.get("wake"):
+            return self.reviews.wake(agent, str(data["wake"]), str(data.get("task") or ""))
         return self.reviews.hire(agent, data)
 
     def mcp(self, user: str, data: dict[str, Any]) -> dict[str, Any]:

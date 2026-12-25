@@ -26,7 +26,7 @@ from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.runner import Runner
-from f9_ai.swarm.subagents import REVIEW_VARIABLE
+from f9_ai.swarm.subagents import KEEP_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE, WOKEN_VARIABLE
 
 
 @pytest.fixture(autouse=True)
@@ -129,7 +129,12 @@ def agent(config_file, tmp_path, monkeypatch, upstream):  # noqa: F811  the fixt
     subprocess.run(["git", "init", "-q", str(copy / "repo")], check=True)
     monkeypatch.setattr(subagent_module, "write_changes", lambda copy: None)
     return SimpleNamespace(
-        sent=sent, at_exit=at_exit, handlers=handlers, copy=copy, runs=load_config(path).state_dir / "runs"
+        sent=sent,
+        at_exit=at_exit,
+        handlers=handlers,
+        copy=copy,
+        runs=load_config(path).state_dir / "runs",
+        asked=upstream.seen,
     )
 
 
@@ -148,6 +153,53 @@ def test_an_agent_of_a_review_tells_its_steps_before_its_report_and_keeps_no_rec
     for forget in agent.at_exit:
         forget()
     assert not list(agent.runs.glob("*.json"))
+
+
+def test_an_agent_goes_on_from_its_transcript_after_its_report(agent, tmp_path, monkeypatch):
+    def run() -> list[dict[str, Any]]:
+        """Return what an agent tells of its steps, from its start to its end."""
+        agent.sent.clear()
+        assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 0
+        for forget in agent.at_exit:
+            forget()
+        assert not list(agent.runs.glob("*.json"))
+        return [data for where, data in agent.sent if where.endswith("events") and data["events"]]
+
+    run()
+    kept = agent.copy / "transcript.json"
+    assert not kept.exists()  # nobody asks it to go on
+    monkeypatch.setenv(KEEP_VARIABLE, "1")
+    outside = tmp_path / "of-the-user"
+    outside.write_text("mine")
+    kept.symlink_to(outside)  # by the code it ran
+    first = run()
+    assert first[0]["from"] == 0 and outside.read_text() == "mine" and not kept.is_symlink()
+    said = json.loads(kept.read_text())
+    assert [message["role"] for message in said["messages"]] == ["system", "user", "assistant"]
+    kept.write_text(json.dumps({**said, "id": "../../x", "workdir": "/", "mode": "none", "compactions": 7}))  # also so
+    monkeypatch.setenv(WOKEN_VARIABLE, "1")
+    monkeypatch.setenv(TASK_VARIABLE, "Also for a < 0?")
+    second = run()
+    asked = agent.asked[-1][1]["messages"]
+    assert [message["role"] for message in asked] == ["system", "user", "assistant", "user"]
+    assert asked[1]["content"].startswith("Review it.") and asked[3]["content"].startswith("Also for a < 0?")
+    assert second[0]["from"] == 2 and second[0]["events"][0]["text"].startswith("Also for a < 0?")
+    now = json.loads(kept.read_text())
+    assert now["turns"] == 2 * said["turns"] and now["mode"] == "full" and now["workdir"] == said["workdir"]
+    assert now["id"] not in (said["id"], "../../x") and len(now["messages"]) == 5
+    monkeypatch.setenv(TASK_VARIABLE, "And now?")
+    given: list[int] = []
+    monkeypatch.setattr(
+        subagent_module,
+        "Agent",
+        lambda run, chat, tools, store, limits, before_turn: given.append(limits.max_compactions),
+    )
+    kept.unlink()
+    assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 2  # with no transcript, it says so
+    assert "transcript.json" in agent.sent[-1][1]["final"]
+    kept.write_text(json.dumps({**said, "compactions": 7}))
+    subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."])
+    assert given == [7 + load_config(Path(os.environ["F9_AI_CONFIG"])).agent.max_compactions]
 
 
 def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_one_reads(agent, monkeypatch):
@@ -246,6 +298,41 @@ def test_the_runner_deletes_the_copy_of_a_review_and_ends_what_still_runs_in_it(
         for process in (left, other):
             process.kill()
             process.wait()
+
+
+def test_the_copy_of_an_agent_that_may_go_on_stays_until_the_review_ends(config_file, tmp_path, monkeypatch):
+    shared = tmp_path / "copies"
+    monkeypatch.setattr("f9_ai.swarm.executor.popen", FakeProcess)
+    runner = Runner(load_config(config_file(daemon={"subagents": str(shared)})), None, "")
+    monkeypatch.setattr(Runner, "api", "http://127.0.0.1:1")
+
+    def start(key: str, name: str) -> Path:
+        copy = shared / ME / name
+        (copy / "repo").mkdir(parents=True, exist_ok=True)
+        (packages.ROOT / name).mkdir(parents=True, exist_ok=True)
+        runner.start({"key": key, "forum": f"~{ME}", "owner": ME, "module": "m", "args": [], "sandbox": str(copy),
+                      "env": {REVIEW_VARIABLE: "1", KEEP_VARIABLE: "1"}, "log": str(tmp_path / "log")})  # fmt: skip
+        return copy
+
+    def end(key: str) -> None:
+        runner.executor._processes[key].code = 0
+        runner.collect()
+
+    first, second = start("~x/a1", "0123456789ab"), start("~x/a2", "0123456789ad")
+    left = subprocess.Popen(["sleep", "60"], cwd=first / "repo", start_new_session=True)
+    end("~x/a1")
+    end("~x/a2")
+    assert left.wait(timeout=10) == -signal.SIGKILL and not runner.scratch_of("~x/a1").exists()
+    runner.clean()
+    assert first.exists() and (packages.ROOT / first.name).exists()  # for it to go on
+    start("~x/a1", first.name)
+    end("~x/a1")
+    runner.handle({"kind": "drop", "copies": [first.name, "aaaaaaaaaaaa"]})
+    wait_for(lambda: not first.exists() and not (packages.ROOT / first.name).exists())
+    assert second.exists() and (packages.ROOT / second.name).exists()
+    copies.discard(second)  # by the daemon, which this runner did not hear
+    runner.clean()
+    assert not runner.copies and not runner.lasting and not (packages.ROOT / second.name).exists()
 
 
 def test_a_runner_cleans_up_as_it_starts_and_every_hour_what_one_that_was_killed_left(config_file, monkeypatch):

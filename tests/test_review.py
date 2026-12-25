@@ -188,25 +188,27 @@ def test_a_comment_says_what_wrote_it():
              "read_s": 20.0, "write_s": 100.0, "seconds": 130}  # fmt: skip
     one = {"title": "Whole review", "status": "done", "model": "m", "effort": "high", "usd": 0.0, "stats": stats}
     said = comment(REPORT, [one], 4000)
-    assert said.startswith("**Verdict:**") and "**Reviewed by F9 AI** in 1 h 7 min. A model" in said
-    assert said.splitlines()[-1] == (
+    toggle = "\n<details><summary>:robot: Reviewed by F9 AI</summary>\n\nIt took 1 h 7 min. A model wrote it: check"
+    assert said.startswith("**Verdict:**") and toggle in said and said.endswith("|\n\n</details>")
+    assert said.splitlines()[-3] == (
         "| Whole review | m (high) | 2 min | 11 | 10 | 49k | 1.4M | 8.9k | read 2.5k, wrote 89 | 2 | free |"
     )
     paid = {**one, "title": "Lead", "model": "claude", "effort": "", "usd": 0.5, "status": "failed",
             "stats": {"prompt": 1000, "completion": 50, "write_s": 1.0, "seconds": 40}}  # fmt: skip
-    both = comment(REPORT, [one, paid], 50).splitlines()
-    assert both[-2] == "| Lead (failed) | claude | 40 s | 0 | 0 | 1.0k | 0 | 50 | wrote 50 | 0 | $0.50 |"
-    assert both[-1] == "| **All** |  |  | 11 | 10 | 50k | 1.4M | 9.0k |  | 2 | $0.50 |"
+    both = comment(REPORT, [one, paid], 50).splitlines()[:-2]
+    assert both[-2] == "| Lead (failed) | claude | 40 s | 0 | 0 | 1.0k | 0 | 50 | wrote 50 | 0 | 0.50 USD |"
+    assert both[-1] == "| **All** |  |  | 11 | 10 | 50k | 1.4M | 9.0k |  | 2 | 0.50 USD |"
+    assert "$" not in "".join(both)  # GitLab takes $0 for a snippet, and what is between two for a formula
 
 
 def test_a_comment_does_not_say_zero_for_a_cache_that_the_server_does_not_report():
     stats = {"prompt": 1_400_000, "cached": 0, "cache_told": False, "completion": 9979, "turns": 25}
     hidden = {"title": "One", "status": "done", "model": "m", "effort": "", "usd": 0.0, "stats": stats}
     told = {**hidden, "title": "Two", "stats": {**stats, "cached": 5000, "cache_told": True}}
-    one, two, every = comment(REPORT, [hidden, told], 50).splitlines()[-3:]
+    one, two, every = comment(REPORT, [hidden, told], 50).splitlines()[-5:-2]
     assert "| 1.4M | not reported | 10.0k |" in one and "| 1.4M | 5.0k | 10.0k |" in two
     assert "| 2.8M | at least 5.0k |" in every
-    assert "| 2.8M | not reported |" in comment(REPORT, [hidden, hidden], 50).splitlines()[-1]
+    assert "| 2.8M | not reported |" in comment(REPORT, [hidden, hidden], 50).splitlines()[-3]
 
 
 # The lines of the change that the findings go on.
@@ -480,7 +482,7 @@ class FakeAgents:
         assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
-            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu, cache_told=True,
+            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu, cache_told=True, spent=0.0,
         )  # fmt: skip
         self.agents[agent.id] = agent
         return {"id": agent.id}
@@ -519,9 +521,10 @@ def reviews(config, repo, tmp_path, monkeypatch):
         status, code, output = make_review({**job, "remote": str(repo.remote)}, str(repo.code), str(repo.shared))
         return status, code, output
 
+    dropped: list[str] = []
     pool = SimpleNamespace(
         serves=lambda user, service: gitlab.serves, through_tool=through_tool, git=git, supply=dict,
-        listing=lambda: [{"user": ME}],
+        listing=lambda: [{"user": ME}], drop_copies=dropped.extend, dropped=dropped,
     )  # fmt: skip
     entry = {"name": PROJECT, "remote": "ssh://git@gitlab.cern.ch:7999/grp/proj.git", "added_by": ME, "updated_by": ""}
     others = [
@@ -625,7 +628,7 @@ def test_one_agent_reviews_and_the_service_account_posts(reviews):
     assert done["note"] == 99 and done["final"] == REPORT and done["usd"] == 0.5
     ((project, number, body),) = reviews.posted
     assert (project, number) == (PROJECT, 7) and body.startswith(REPORT) and ME not in body
-    assert "| Whole review | m | 0 s | 3 | 2 | 9 | 5 | 4 | read 3, wrote 2 | 1 | $0.50 |" in body  # what it used
+    assert "| Whole review | m | 0 s | 3 | 2 | 9 | 5 | 4 | read 3, wrote 2 | 1 | 0.50 USD |" in body  # what it used
     assert done["agents"][0]["stats"]["compactions"] == 1 and "becomes a comment on the line" not in asked["task"]
     wait_for(lambda: copies(reviews) == [])  # its copy goes with it
     with pytest.raises(BoardError, match="already"):

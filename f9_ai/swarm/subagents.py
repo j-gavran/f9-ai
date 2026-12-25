@@ -40,6 +40,8 @@ LEAD_VARIABLE = "F9_AI_REVIEW_LEAD"  # set for the lead there, who has the tools
 # That a hirer may give a local or CERN agent; and the longest one of its commands may take, for any agent.
 GPU_VARIABLE = "F9_AI_REVIEW_GPU"  # set for one that may use the GPU of its user's own pc
 REVIEW_VARIABLE = "F9_AI_REVIEW"  # set for an agent of a review: its user watches it, and its files go as it ends
+KEEP_VARIABLE = "F9_AI_REVIEW_KEEP"  # set for one that may go on after its report: its copy stays for that
+WOKEN_VARIABLE = "F9_AI_REVIEW_WOKEN"  # set for one that goes on, from the transcript in its copy
 LOGS = "/tmp/f9-ai-{user}/subagents"  # noqa: S108  on its runner's machine, as its user
 LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int}
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
@@ -83,6 +85,8 @@ class Subagent:
     review: bool = False  # of a review: it tells what it does, and its copy goes as it ends
     gpu: bool = False  # of a review that may use the GPU of its user's own pc
     forgotten: bool = False  # by the pool, which had its process, once that ended
+    woken: bool = False  # whether it goes on after a report, for the lead of its review
+    spent: float = 0.0  # the seconds it ran before that
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
@@ -92,7 +96,7 @@ class Subagent:
         found = {
             key: value
             for key, value in asdict(self).items()
-            if key not in ("token", "used", "tools", "now", "cache_told", "forgotten")
+            if key not in ("token", "used", "tools", "now", "cache_told", "forgotten", "woken", "spent")
         }
         found["usd"] = self.used[3]
         found["task"] = self.task[:300]
@@ -243,6 +247,10 @@ class Subagents:
             env[REVIEW_VARIABLE] = "1"
         if agent.gpu:
             env[GPU_VARIABLE] = "1"
+        if self.lasts(agent):
+            env[KEEP_VARIABLE] = "1"
+        if agent.woken:
+            env[WOKEN_VARIABLE] = "1"
         log = Path(f"{LOGS}/{agent.id}.log")
         try:
             agent.runner = self.pool.start(
@@ -259,8 +267,22 @@ class Subagents:
                 confine=agent.confine,
             )
         except RuntimeError:
-            return  # no runner takes it now: at a later round
-        agent.status, agent.started = "running", time.time()
+            return  # no runner takes it now, or its process before still ends: at a later round
+        agent.status, agent.started, agent.ended, agent.forgotten = "running", time.time(), 0.0, False
+        self.board.keep_subagent(agent.kept())
+
+    def lasts(self, agent: Subagent) -> bool:
+        """Return whether `agent` can go on after its report: one of a review whose lead works with it, on a model whose
+        transcript F9 AI keeps, not Claude Code.
+        """
+        return bool(agent.forum) and not agent.leads and tier_of(self.config, agent.model) != "claude"
+
+    def wake(self, agent: Subagent, task: str) -> None:
+        """Have `agent`, whose report is in, go on with `task` where it left off, once the pool admits it."""
+        agent.spent += agent.ended - agent.started
+        agent.task, agent.woken, agent.started = task, True, 0.0
+        agent.result, agent.now = {}, {}
+        agent.status = "waiting"
         self.board.keep_subagent(agent.kept())
 
     def step(self) -> None:

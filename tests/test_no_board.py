@@ -2370,7 +2370,7 @@ def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, 
     monkeypatch.setattr(member, "choose_server", choose)  # through the agents' own client
     client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}} if path == "/api/out" else {})
     with pytest.raises(Chosen):
-        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.", RunStore(tmp_path / "runs"))
+        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.", None, RunStore(tmp_path / "runs"))
     assert chosen == [["b"]]  # as the daemon says
 
 

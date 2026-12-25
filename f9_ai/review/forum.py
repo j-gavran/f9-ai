@@ -61,7 +61,7 @@ class Forums:
 
     def __init__(self, daemon: Daemon) -> None:
         self.daemon = daemon
-        self._begun: set[str] = set()  # the agents whose start is on their boards, for the timelines
+        self._begun: set[tuple[str, float]] = set()  # the agents' starts that are on their boards, for the timelines
 
     def open(self, found: dict[str, Any]) -> str:
         """Open the subforum of review `found`, which ends when the review does, and return its name."""
@@ -92,17 +92,19 @@ class Forums:
         return hub.board
 
     def enter(self, forum: str, name: str, agent: dict[str, Any]) -> None:
-        """Have `agent`, of a review, on `forum` as `name`: again, when a restart of the daemon cut it."""
+        """Have `agent`, of a review, on `forum` as `name`: again, when a restart of the daemon cut it, or its lead has
+        it go on.
+        """
         board = self.board(forum)
         if board.actor(name) is None:
             board.add_actor(name, "agent", model=agent["model"], effort=agent["effort"])
         board.set_status(name, "active")
 
     def begin(self, forum: str, name: str, agent: Subagent) -> None:
-        """Mark on `forum`, once, that `agent`, there as `name`, had its turn on its model and runs."""
-        hub = self.daemon.hubs.get(forum)
-        if hub is not None and agent.started and agent.id not in self._begun:
-            self._begun.add(agent.id)
+        """Mark on `forum`, once for each start, that `agent`, there as `name`, had its turn on its model and runs."""
+        hub, start = self.daemon.hubs.get(forum), (agent.id, agent.started)
+        if hub is not None and agent.started and start not in self._begun:
+            self._begun.add(start)
             hub.board.log("run", "hub", name, f"{name} runs on {agent.model}.")
 
     def tell(self, forum: str, author: str, title: str, body: str) -> None:
@@ -245,7 +247,10 @@ class Forums:
         ]  # fmt: skip
         lines = self.news(agent)
         if not left:
-            lines.append("No other agent works any more. Settle what is open, and write the review.")
+            lines.append(
+                "No other agent works any more. Settle what is open, with wake_agent where one of them knows it best, "
+                "and write the review."
+            )
         elif self.is_over(agent):
             lines.append(OVER)
         agent.waited = time.time() if waiting and not lines else 0.0

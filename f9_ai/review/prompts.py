@@ -354,7 +354,8 @@ find, and write the one review that is posted. So work like this, in place of th
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
 proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
 reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
-4. See that every part of the change is looked at. Give an agent a task with message: what you ask comes first for it.{more} \
+4. See that every part of the change is looked at. Give an agent a task with message: what you ask comes first for it. One whose report is in reads no message: \
+wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
 Stop one with stop_agent when it goes in circles, or does what another does already. {user}, who asked for this review, \
 may write in the forum too: that comes first.
 5. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before you hear \
@@ -365,6 +366,13 @@ and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
 MORE = """ Start another with start_agent for what these cannot take on, or in place of one that ended without a \
 report: {number}, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
+
+AGAIN = """You go on with this review, after your report. {lead}, who leads it, asks of you:
+{task}
+
+You know what you did, and your copy of the repository is as you left it. What ran in the background has ended. What was \
+said in the forum since then comes with what you read there. Work on this alone, then write another report: it answers \
+what you are asked, and does not repeat the one before, which the lead has.{end}"""
 
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
@@ -460,6 +468,12 @@ def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: 
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\n- Report by {by}: `date` tells the time." if due else ""
     return TOGETHER.format(crew=crew_lines(name, crew), name=name, user=user, end=end)
+
+
+def again(lead: str, task: str, due: float) -> str:
+    """Return what an agent of a review is told that goes on with `task` for `lead` after its report, by `due`."""
+    end = f"\nReport by {time.strftime('%H:%M', time.localtime(due))}: `date` tells the time." if due else ""
+    return AGAIN.format(lead=lead, task=task, end=end)
 
 
 def leading(
@@ -648,7 +662,7 @@ def row(
         written,
         speed,
         str(counts["compactions"]),
-        f"${dollars:.2f}" if dollars else "free",
+        f"{dollars:.2f} USD" if dollars else "free",
     )
 
 
@@ -657,6 +671,6 @@ def comment(final: str, agents: list[dict[str, Any]], seconds: float) -> str:
     used.
     """
     return (
-        f"{safe(final)}\n\n---\n:robot: **Reviewed by F9 AI** in {lasted(seconds)}. A model wrote it: check before you "
-        f"act.\n\n{work(agents)}"
+        f"{safe(final)}\n\n---\n<details><summary>:robot: Reviewed by F9 AI</summary>\n\nIt took {lasted(seconds)}. A model "
+        f"wrote it: check before you act.\n\n{work(agents)}\n\n</details>"
     )
