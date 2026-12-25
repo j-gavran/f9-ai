@@ -21,7 +21,7 @@ def test_a_transcript_is_a_timeline_of_turns_and_tool_outputs():
     events = run_events(run)
     assert [event["kind"] for event in events] == ["user", "assistant", "tool", "assistant"]  # the prompt left out
     assert (
-        events[1]["calls"] == [{"name": "bash", "preview": "command='pytest'"}]
+        events[1]["calls"] == [{"name": "bash", "preview": "command='pytest'", "arguments": '{"command": "pytest"}'}]
         and events[1]["reasoning"] == "look first"
     )
     assert events[2] == {"kind": "tool", "name": "bash", "output": "[exit code 0]\n3 passed", "length": 22}

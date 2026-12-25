@@ -1441,6 +1441,14 @@ class Swarm:
             return answer
         return self.reviews.forums.progress(agent, answer)
 
+    def review_events(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Take what the subagent of `token`, of a review, does, for the page of the review."""
+        agent = self.subagents.of_token(token)
+        if agent is None or not agent.review or self.reviews is None:
+            raise Forbidden("Only the agents of a review tell what they do.")
+        self.reviews.hear(agent, data)
+        return {}
+
     def review_news(self, token: str, waiting: bool) -> dict[str, Any]:
         """Return what is new in the subforum of its review for the subagent of `token`, `waiting` when it does nothing
         else.
@@ -2148,6 +2156,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "subagents", "progress"] and method == "POST":
                 self._json(200, swarm.progress(token, data))
+                return
+            if parts == ["api", "subagents", "events"] and method == "POST":
+                self._json(200, swarm.review_events(token, data))
                 return
             if parts == ["api", "subagents", "news"] and method == "POST":
                 self._json(200, swarm.review_news(token, bool(data.get("waiting"))))

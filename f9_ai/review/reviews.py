@@ -17,7 +17,6 @@ Every step is kept, so one that a restart of the daemon cut goes on after it, wi
 
 import json
 import secrets
-import shutil
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -37,9 +36,10 @@ from f9_ai.review.plan import GUIDANCE_CHARS, Plan, plan_of
 from f9_ai.review.prompts import ROLES, comment, joined, lead_task, review_task, safe, tidy, together
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.store import OPEN, STATES, ReviewStore
+from f9_ai.review.watch import DRAFT_CHARS
 from f9_ai.swarm.board import Board, BoardError
 from f9_ai.swarm.codebase import GIT_SECONDS, CodeBase, folder_of
-from f9_ai.swarm.copies import copies_of
+from f9_ai.swarm.copies import copies_of, discard
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.pool import Pool
 from f9_ai.swarm.powers import Forbidden
@@ -56,6 +56,11 @@ DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for th
 MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
 CLEAN_SECONDS = 20.0  # from the stop of the agents to the end of their copies: their processes end meanwhile
 LOOK_SECONDS = 30.0  # between two looks for lists of merge requests to bring up to date
+SWEEP_SECONDS = 3600.0  # between two looks for copies of reviews that are over, such as after a restart of the daemon
+EVENT_SECONDS = 30 * 24 * 3600.0  # what an agent did is kept this long
+STEPS = 8  # events of an agent at work on the page of its review, each with no more than STEP_CHARS of a text
+STEP_CHARS = 700
+KINDS = ("user", "assistant", "tool")  # of the events of a transcript, see run_events
 RETRY_SECONDS = 1800.0  # after which a list that did not come, such as while no runner ran, is asked for again
 
 
@@ -67,6 +72,15 @@ def moment(when: float) -> str:
 def title_of(agent: dict[str, Any]) -> str:
     """Return the title of the role of `agent`, of a review."""
     return "Lead" if agent["role"] == LEAD else ROLES[agent["role"]].title
+
+
+def shorter(event: dict[str, Any]) -> dict[str, Any]:
+    """Return `event` of a transcript with its texts cut, for the page of a review: its log has them whole."""
+    found = {**event, "calls": [{**call, "arguments": ""} for call in event.get("calls") or []]}
+    for key in ("text", "reasoning", "output"):
+        if len(str(event.get(key) or "")) > STEP_CHARS:
+            found[key] = f"{event[key][:STEP_CHARS]} ..."
+    return found
 
 
 def stats_of(live: Subagent) -> dict[str, float]:
@@ -102,6 +116,7 @@ class Reviews:
         self._refreshing: set[str] = set()  # the projects whose list is brought up to date now
         self._polling = False
         self._looked = 0.0
+        self._swept = 0.0
 
     # The projects and their merge requests.
 
@@ -273,9 +288,41 @@ class Reviews:
         for agent in found["agents"]:
             agent["title"] = title_of(agent)
             live = self.subagents.agents.get(agent["agent"])
+            agent["events"] = self.store.count_events(agent["agent"])
             if agent["status"] == "running" and live is not None:
                 agent.update(status=live.status, runner=live.runner, usd=live.used[3], stats=stats_of(live))
+                agent["now"] = live.now
+                agent["steps"] = [shorter(event) for event in self.store.events(live.id, agent["events"] - STEPS)]
         return found
+
+    def log(self, review: str, position: int, start: int) -> dict[str, Any]:
+        """Return what the agent at `position` of review `review` did, from event `start` on, for the website."""
+        found = self.shown(review)
+        if not 0 <= position < len(found["agents"]):
+            raise NotFound(f"Review {review} has no agent {position}.")
+        agent = found["agents"][position]
+        return {
+            "review": {key: found[key] for key in ("id", "project", "iid", "title", "status")},
+            "agent": {key: value for key, value in agent.items() if key not in ("report", "steps")},
+            "events": self.store.events(agent["agent"], start),
+        }  # fmt: skip
+
+    def hear(self, agent: Subagent, data: dict[str, Any]) -> None:
+        """Take what `agent`, of a review, tells: the events of its transcript from a position on, and what it does
+        now.
+        """
+        start, events, now = data.get("from"), data.get("events"), data.get("now")
+        if not isinstance(start, int) or start < 0 or not isinstance(events, list) or not isinstance(now, dict):
+            raise BoardError("An agent tells its events, from which on, and what it does now.")
+        if not all(isinstance(event, dict) and event.get("kind") in KINDS for event in events):
+            raise BoardError(f"An event is one of {', '.join(KINDS)}.")
+        if events:
+            self.store.hear(agent.id, start, events)
+        since = now.get("since")
+        agent.now = {
+            "line": str(now.get("line") or "")[:STEP_CHARS], "draft": str(now.get("draft") or "")[-DRAFT_CHARS:],
+            "since": float(since) if isinstance(since, int | float) else time.time(),
+        }  # fmt: skip
 
     def _own(self, user: str, master: bool, review: str) -> dict[str, Any]:
         """Return review `review`, which `user` steers: theirs, or anyone's for a master."""
@@ -322,10 +369,21 @@ class Reviews:
         def remove() -> None:
             time.sleep(self.clean_seconds)
             for copy in copies:
-                if copy:
-                    shutil.rmtree(folder / copy, ignore_errors=True)
+                if copy and not discard(folder / copy):  # the next sweep tries again
+                    logger.warning(f"The copy {folder / copy} of a review that is over is not all deleted")
 
         threading.Thread(target=remove, daemon=True, name="review-copies").start()
+
+    def _sweep(self) -> None:
+        """Delete the copies that the reviews which are over left behind, such as when the daemon stopped meanwhile, and
+        forget what the agents did long ago.
+        """
+        self.store.forget_events(time.time() - EVENT_SECONDS)
+        for user, copy in self.store.copies_left():
+            if (copies_of(Path(self.config.daemon.subagents), user) / copy).exists():
+                self._clean(user, [copy])
+            else:
+                self.store.forget_copy(copy)
 
     # The rounds.
 
@@ -347,6 +405,9 @@ class Reviews:
             return
         self._looked = now
         self.forums.sweep(self.store.open_reviews())
+        if now - self._swept >= SWEEP_SECONDS:
+            self._swept = now
+            self._sweep()
         if self.settings.update_hours > 0:
             seconds, due = 3600 * self.settings.update_hours, []
             for name in self.projects():
@@ -423,13 +484,17 @@ class Reviews:
             )  # fmt: skip
             return
         pending = [agent for agent in found["agents"] if agent["status"] != "done"]
-        copies = {agent["position"]: secrets.token_hex(6) for agent in pending}
+        self._clean(user, [agent["copy"] for agent in pending])  # of a start that a restart of the daemon cut
+        for agent in pending:
+            agent["copy"] = secrets.token_hex(6)
+            self.store.change_agent(review, agent["position"], copy=agent["copy"], status="waiting", agent="", why="")
+        copies = [agent["copy"] for agent in pending]
         repo = self.projects()[project]
         running = [str(runner["user"]) for runner in self.pool.listing()]
         worker = user if user in running else self.code.runner_for(self.code.repos[repo["name"]])
         job = {
             "kind": "code", "action": ACTION, "dir": str(self.code.folder / folder_of(repo["name"])),
-            "remote": repo["remote"], "user": user, "copies": list(copies.values()), "iid": found["iid"],
+            "remote": repo["remote"], "user": user, "copies": copies, "iid": found["iid"],
             "head": details["head"], "base": details["base"], "target": details["target"],
             "submodules": plan.submodules, "skip": self.settings.skip_submodules,
         }  # fmt: skip
@@ -437,15 +502,13 @@ class Reviews:
         if status != "done":
             self._end({**found, "status": "preparing"}, "failed", f"The copy of the repository failed: {output}")
             return
-        for position, copy in copies.items():
-            self.store.change_agent(review, position, copy=copy, status="waiting", agent="", why="")
         merging = all(agent["role"] == LEAD for agent in pending)
         going = self.store.change_review(
             review, was="preparing", status="merging" if merging else "reviewing", request=details,
             change=json.loads(output), started=found["started"] or time.time(), why="",
         )  # fmt: skip
         if not going:  # stopped meanwhile
-            self._clean(user, list(copies.values()))
+            self._clean(user, copies)
             return
         now = self.store.review(review)
         if now is not None:
@@ -484,7 +547,8 @@ class Reviews:
                 "confine": plan.confine, **plan.limits(),
             }  # fmt: skip
             try:
-                started = self.subagents.start(found["user"], asked, *((forum, name) if talks else ()))
+                room, actor = (forum, name) if talks else ("", "")
+                started = self.subagents.start(found["user"], asked, room, actor, review=True)
             except BoardError as e:
                 self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
                 self.forums.leave(forum, name, "", "")

@@ -12,7 +12,6 @@ token of its own, never its user's, and its user reads it there.
 import dataclasses
 import json
 import secrets
-import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -27,7 +26,7 @@ from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, check_effort
 from f9_ai.log import logger
 from f9_ai.swarm.board import CLIENT_CHARS, Board, BoardError, tool_counts
-from f9_ai.swarm.copies import NAME, is_copy
+from f9_ai.swarm.copies import NAME, discard, is_copy
 from f9_ai.swarm.hub import NotFound
 from f9_ai.swarm.pool import GONE, NO_BUDGET, YOURS, Pool
 from f9_ai.swarm.powers import Forbidden
@@ -37,6 +36,8 @@ TASK_VARIABLE = "F9_AI_SUBAGENT_TASK"  # its task: in its environment, which oth
 LIMITS_VARIABLE = "F9_AI_SUBAGENT_LIMITS"  # the limits of its run its hirer gave, as JSON: those of the agent section
 FORUM_VARIABLE = "F9_AI_REVIEW_FORUM"  # its name in the subforum of its review, whose tools it then has
 # That a hirer may give a local or CERN agent; and the longest one of its commands may take, for any agent.
+REVIEW_VARIABLE = "F9_AI_REVIEW"  # set for an agent of a review: its user watches it, and its files go as it ends
+LOGS = "/tmp/f9-ai-{user}/subagents"  # noqa: S108  on its runner's machine, as its user
 LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int}
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
@@ -74,12 +75,14 @@ class Subagent:
     confine: bool = False  # sandboxed on its user's own runner too, as a review of others' code may ask
     forum: str = ""  # the subforum of its review, where its token stands for `actor`: see f9_ai.review.forum
     actor: str = ""
+    review: bool = False  # of a review: it tells what it does, and its copy goes as it ends
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
+    now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
     def shown(self) -> dict[str, Any]:
         """Return it as its user sees it: without its token, its task in short."""
-        found = {key: value for key, value in asdict(self).items() if key not in ("token", "used", "tools")}
+        found = {key: value for key, value in asdict(self).items() if key not in ("token", "used", "tools", "now")}
         found["usd"] = self.used[3]
         found["task"] = self.task[:300]
         return found
@@ -131,10 +134,12 @@ class Subagents:
             return str(found.get("why") or "no runner of those who pledge it runs now")  # such as no budget for it
         return None
 
-    def start(self, user: str, data: dict[str, Any], forum: str = "", actor: str = "") -> dict[str, Any]:
+    def start(
+        self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", review: bool = False
+    ) -> dict[str, Any]:
         """Take subagent of `user` that `data` describes: its task, model, mode, folder and effort; start it at once
-        when the pool admits it, else at a later round; and return it. In a review whose agents talk, it is `actor` on
-        `forum`: never as `data` says, which a user writes.
+        when the pool admits it, else at a later round; and return it. An agent of a `review` whose agents talk is
+        `actor` on `forum`: never as `data` says, which a user writes.
         """
         task = str(data.get("task") or "").strip()
         if not task or len(task) > TASK_CHARS:
@@ -196,7 +201,7 @@ class Subagents:
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
             subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], limits=limits,
-            confine=bool(data.get("confine")), forum=forum, actor=actor,
+            confine=bool(data.get("confine")), forum=forum, actor=actor, review=review,
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -219,7 +224,9 @@ class Subagents:
             env[LIMITS_VARIABLE] = json.dumps(agent.limits)
         if agent.forum:
             env[FORUM_VARIABLE] = agent.actor
-        log = Path(f"/tmp/f9-ai-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
+        if agent.review:
+            env[REVIEW_VARIABLE] = "1"
+        log = Path(f"{LOGS}/{agent.id}.log")
         try:
             agent.runner = self.pool.start(
                 forum,
@@ -271,7 +278,7 @@ class Subagents:
                 with self._lock:
                     self.agents.pop(agent.id, None)
                 if agent.copy:  # its patch went to its user long ago
-                    threading.Thread(target=shutil.rmtree, args=(agent.copy, True), daemon=True).start()
+                    threading.Thread(target=discard, args=(Path(agent.copy),), daemon=True).start()
 
     def sweep(self) -> None:
         """Remove the copies in the shared folder that no subagent works on, a day after they last changed: such as
@@ -287,7 +294,7 @@ class Subagents:
                 found = [path for path in folder.iterdir() if NAME.fullmatch(path.name) and str(path) not in known]
                 for copy in found:
                     if copy.stat().st_mtime < stale:
-                        shutil.rmtree(copy, ignore_errors=True)
+                        discard(copy)
             except OSError as e:
                 logger.info(f"The copies in {folder} were not swept: {e}")
 

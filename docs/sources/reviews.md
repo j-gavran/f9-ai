@@ -53,7 +53,12 @@ needs a pledge:** if you pledge 0% of your Claude subscription, the form offers 
 your pledge under **Your pledge**, or take a local or a CERN model.
 
 The page of a review shows each agent as it works, with its turns, tool calls, tokens and cost, then the review and what
-each agent reported. **Stop** ends it, for who asked for it or a master, and **Run it again** starts from its settings. If
+each agent reported. Under **What it does now** are its latest steps and what it does at this moment: the model that
+loads, the command that runs, or what the model writes. **Its log** has every step from its task on, with the thinking,
+the arguments of each tool call and what it gave back. Click a line to open it. Everyone who uses F9 AI can read it, as
+they read the review, for 30 days.
+
+**Stop** ends the review, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.
 
 ### The roles
@@ -124,8 +129,15 @@ A project that lets a merge request in only once all its threads are resolved wa
 Each agent has a copy of the whole repository at the merge request's last commit, on a branch of its own on ceph,
 beside the copies of other [agents you hire](../start/without-a-board.md), and its task holds the title, the
 description and the diff of the merge request. A branch `review-base` in the copy is the commit it starts from. A diff
-of more than 60,000 characters is cut there, and the agent reads the rest with git. The copies are deleted when the
-review ends, with the environments and builds in them.
+of more than 60,000 characters is cut there, and the agent reads the rest with git.
+
+An agent makes its environments, builds and scripts in its copy, in the folder `.review`, and what uv, pip and apptainer
+download is cached there, so that a second environment takes seconds. Its commands run on the pc of the runner, with
+their temporary files in its `/tmp`.
+
+When an agent ends, all of it is deleted: its copy with what is in it, its temporary files, and what it left running.
+What stays is the review with the agents' reports, and their logs. A copy that a restart of F9 AI left behind is deleted
+within the hour.
 
 It has all the tools of an agent you hire: files and commands, the other repositories of the code base, the knowledge
 base, and ATLAS Search, Indico, GitLab and CDS as you see them. With the GitLab tools it reads the comments and the

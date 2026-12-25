@@ -137,6 +137,14 @@ def own_ssh_connections(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
 
 
 @pytest.fixture(autouse=True)
+def own_scratch(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the scratches and the logs of a test's processes out of the folder in /tmp where your runner has them."""
+    folder = tmp_path_factory.mktemp("local")
+    monkeypatch.setattr("f9_ai.swarm.runner.SCRATCH", str(folder / "{user}" / "scratch"))
+    monkeypatch.setattr("f9_ai.swarm.subagents.LOGS", str(folder / "{user}" / "subagents"))
+
+
+@pytest.fixture(autouse=True)
 def no_hub_left(tmp_path: Path) -> Iterator[None]:
     """Stop the hub processes a test started and left running, such as when a check the test relies on is broken:
     one would run on, idle, long after the tests.

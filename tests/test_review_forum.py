@@ -26,11 +26,11 @@ from f9_ai.review.talk import TALK_SPECS, TalkTools
 from f9_ai.swarm import mcp as mcp_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.board import BoardError
-from f9_ai.swarm.client import HubClient
+from f9_ai.swarm.client import HubClient, HubError
 from f9_ai.swarm.codebase import CodeBase, Repo
 from f9_ai.swarm.link import FORUM_HEADER
 from f9_ai.swarm.powers import Actor
-from f9_ai.swarm.subagents import FORUM_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import FORUM_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
 
 TALK = {
     "agents": [{"role": "physics", "model": "claude"}, {"role": "correctness", "model": "claude"}],
@@ -335,3 +335,29 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     run = SimpleNamespace(**dict.fromkeys(("prompt_tokens", "cached_tokens", "completion_tokens", "turns", "usd"), 0))
     monkeypatch.setattr(subagent_module, "used", lambda run: {})
     assert subagent_module.progress(HubClient(0, "t"))(run).messages == ["News"]  # told between the turns
+
+
+def test_the_agents_of_a_review_alone_tell_what_they_do_and_every_user_reads_it(talking):
+    daemon, url = talking.daemon, talking.url
+    [physics] = [agent for agent in daemon.subagents.active() if agent.actor == "physics"]
+    wait_for(lambda: len([found for found in FakeProcess.started if TASK_VARIABLE in found.env]) == 2)
+    started = [found.env for found in FakeProcess.started if TASK_VARIABLE in found.env]
+    assert all(env[REVIEW_VARIABLE] == "1" for env in started)
+    event = {"kind": "user", "text": "Review it."}
+    told = {"from": 0, "events": [event], "now": {"line": "Waiting for m to load on pc16", "draft": "", "since": 1.0}}
+    HubClient(0, physics.token, base=url).post("/api/subagents/events", told)
+    user = {"params": {"token": talking.user}}
+    [mine, other, _] = httpx.get(f"{url}/api/reviews/{talking.review}", **user).json()["agents"]
+    assert mine["now"]["line"] == "Waiting for m to load on pc16" and mine["steps"][0]["text"] == "Review it."
+    assert other["steps"] == [] and other["now"] == {}
+    log = httpx.get(f"{url}/api/reviews/{talking.review}/log/0", **user).json()
+    assert log["events"][0]["text"] == "Review it." and log["agent"]["title"] == mine["title"]
+    later = {"token": talking.user, "start": 1}
+    assert httpx.get(f"{url}/api/reviews/{talking.review}/log/0", params=later).json()["events"] == []
+    assert httpx.get(f"{url}/api/reviews/{talking.review}/log/0", params={"token": "nobody"}).status_code in (401, 403)
+    for token in (talking.user, "nobody"):  # no agent
+        with pytest.raises(HubError):
+            HubClient(0, token, base=url).post("/api/subagents/events", told)
+    physics.review = False  # an agent that a user hired
+    with pytest.raises(HubError, match="Only the agents of a review"):
+        HubClient(0, physics.token, base=url).post("/api/subagents/events", told)

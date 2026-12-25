@@ -11,13 +11,16 @@ as a task of another user's subforum is. Its tools are those of its mode in its 
 folder that COPY names, at SUBDIR from its top; and the shared sources with its own token: the knowledge base and
 arXiv, and ATLAS Search, Indico, GitLab and CDS when its user added a token, or their CERN login for CDS, through
 its user's runner. Its report goes to the daemon, where its user reads it, with the patch of what it changed in the
-copy.
+copy. An agent of a review also tells the daemon what it does as it works, see f9_ai.review.watch, and leaves nothing
+behind: its packages are cached in its copy, and its transcript goes as it ends.
 """
 
+import atexit
 import dataclasses
 import json
 import logging
 import os
+import signal
 import socket
 import sys
 import tempfile
@@ -36,14 +39,16 @@ from f9_ai.cern.gateway import CernClient, CernModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
+from f9_ai.review.copies import WORK
 from f9_ai.review.talk import TALK_SPECS, TalkTools
+from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_ai.swarm.copies import REPO, CopyError, write_changes
 from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import FORUM_VARIABLE, LIMITS_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import FORUM_VARIABLE, LIMITS_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE
 
 # For a Claude session in full mode in the sandbox, with its instructions: it would take its own Bash else.
 BASH_GUIDE = (
@@ -52,6 +57,12 @@ BASH_GUIDE = (
     "directory or $TMPDIR. Your Bash tool runs single read-only git commands alone, and refuses all others."
 )
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
+# Where the tools of an agent of a review keep what they download, in the folder of its copy that git ignores: beside
+# its environments, which uv then links it into, and deleted with them. The user's own caches stay as they are.
+CACHES = {
+    "XDG_CACHE_HOME": "cache", "UV_CACHE_DIR": "cache/uv", "UV_PYTHON_INSTALL_DIR": "cache/python",
+    "PIP_CACHE_DIR": "cache/pip", "APPTAINER_CACHEDIR": "cache/apptainer",
+}  # fmt: skip
 
 
 def sources_config(config: Config, folder: Path, checks: Path | None = None, bash_seconds: int = 0) -> Path:
@@ -103,13 +114,22 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
     return beat
 
 
-def work(
-    config: Config, client: HubClient, model_name: str, mode: str, folder: Path, effort: str | None, task: str
-) -> tuple[Run, str, UsageLimit | None]:
-    """Run the agent, and return its run and its report, and the limit of its Claude login it met, if any: then its
-    report says so, and its run has what it used up to there.
+def keep_caches(folder: Path) -> None:
+    """Have the commands of an agent of a review on the copy `folder` cache what they download in it, and uv compile
+    the packages it installs once: each command is a process of its own, which would else compile what it imports.
     """
-    store = RunStore(config.state_dir / "runs")
+    for name, place in CACHES.items():
+        os.environ[name] = str(folder / WORK / place)
+    os.environ["UV_COMPILE_BYTECODE"] = "1"
+
+
+def work(
+    config: Config, client: HubClient, model_name: str, mode: str, folder: Path, effort: str | None, task: str,
+    store: RunStore,
+) -> tuple[Run, str, UsageLimit | None]:  # fmt: skip
+    """Run the agent, with its transcript in `store`, and return its run and its report, and the limit of its Claude
+    login it met, if any: then its report says so, and its run has what it used up to there.
+    """
     run = Run.new(task, mode, folder, system_prompt(folder, mode))
     run.client = socket.gethostname()
     run.pid = os.getpid()
@@ -184,10 +204,17 @@ def main(argv: list[str]) -> int:
     folder = copy / REPO / subdir if copy is not None else Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     run: Run | None = None
     limit: UsageLimit | None = None
+    store, watched = RunStore(config.state_dir / "runs"), None
+    if REVIEW_VARIABLE in os.environ:
+        store = watched = WatchedStore(store.directory, client)
+        watched.watch()
+        atexit.register(watched.forget)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))  # stopped: it forgets it then too
+        if mode == "full":
+            keep_caches(folder)
+    task, given = os.environ[TASK_VARIABLE], None if effort == "-" else effort
     try:
-        run, final, limit = work(
-            config, client, model_name, mode, folder, None if effort == "-" else effort, os.environ[TASK_VARIABLE]
-        )
+        run, final, limit = work(config, client, model_name, mode, folder, given, task, store)
         status = run.status if limit is None else "error"
         if limit is not None:
             logger.error(f"Subagent {agent} met a limit of the Claude login: {limit}")
@@ -206,6 +233,8 @@ def main(argv: list[str]) -> int:
         "cost_usd": run.cost_usd if run is not None else 0.0, "final": final,
         "patch": str(patch) if patch is not None else "", **(used(run) if run is not None else {}),
     }  # fmt: skip
+    if watched is not None:
+        watched.tell()  # before its report, which ends it for the daemon
     try:
         client.post("/api/subagents/report", report)
     except HubError as e:

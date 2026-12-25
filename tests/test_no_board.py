@@ -28,7 +28,7 @@ from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
 from f9_ai.agents.claude import UsageLimit
-from f9_ai.agents.runs import Run
+from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import BASH_VARIABLE, RUN_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.cern.gateway import CernModel
@@ -991,7 +991,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     )  # fmt: skip
     assert job["env"]["F9_AI_SUBAGENT_TASK"] == "Read the charm papers."  # in its environment, not its args
     assert job["env"][EXTRA_VARIABLE] == "0"  # bob pledges no extra usage: it stops if his subscription is spent
-    assert job["log"] == f"/tmp/f9-ai-{{user}}/subagents/{research['id']}.log"  # on bob's machine, as bob
+    assert job["log"].endswith(f"/{{user}}/subagents/{research['id']}.log")  # on bob's machine, as bob
     coding = agents.start(ME, {**write, "copy": copy("0000000000cc")})
     assert coding["runner"] == ME and pool.mine.jobs[-1]["args"][3:] == [str(yours / "0000000000cc"), "-", "."]
     claude = agents.start(
@@ -2365,7 +2365,7 @@ def test_a_subagent_starts_no_server_on_a_pc_out_of_its_model(config, tmp_path, 
     monkeypatch.setattr(member, "choose_server", choose)  # through the agents' own client
     client = SimpleNamespace(get=lambda path: {"out": {"a": ["m"]}} if path == "/api/out" else {})
     with pytest.raises(Chosen):
-        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.")
+        subagent_module.work(config, client, "m", "none", tmp_path, None, "Say hi.", RunStore(tmp_path / "runs"))
     assert chosen == [["b"]]  # as the daemon says
 
 

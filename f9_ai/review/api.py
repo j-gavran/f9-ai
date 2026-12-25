@@ -39,6 +39,8 @@ def review_api(
             return options(reviews, user)
         if len(parts) == 1:
             return reviews.shown(parts[0])
+        if len(parts) == 3 and parts[1] == "log" and parts[2].isdecimal():
+            return reviews.log(parts[0], int(parts[2]), int(query.get("start") or 0))
     if method == "POST":
         project = str(data.get("project") or "")
         if action == "":

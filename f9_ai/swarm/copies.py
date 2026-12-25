@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import time
@@ -81,6 +82,32 @@ def share_mine(path: Path) -> None:
                     found.chmod(SHARED_DIR if found.is_dir() else stat.st_mode | 0o060)
             except OSError:
                 continue
+
+
+def discard(folder: Path) -> bool:
+    """Delete `folder` with all it holds, what its owner made read-only too, and return whether it is gone."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():  # a folder that nothing can be deleted from, such as a cache of packages
+        for root, folders, _ in os.walk(folder):
+            for path in [Path(root), *(Path(root) / name for name in folders)]:
+                with contextlib.suppress(OSError):  # another user's
+                    if not path.is_symlink():
+                        path.chmod(SHARED_DIR)
+        shutil.rmtree(folder, ignore_errors=True)
+    return not folder.exists()
+
+
+def end_work(folder: Path) -> None:
+    """Kill what this user still runs in `folder`, such as a job that an agent left in the background."""
+    folder = folder.resolve()  # as the system names where a process works
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit():
+            continue
+        try:
+            if (process / "cwd").readlink().is_relative_to(folder):
+                os.kill(int(process.name), signal.SIGKILL)
+        except OSError:  # it ended meanwhile, or is another user's
+            continue
 
 
 def listed(folder: Path, *args: str, git_dir: Path | None = None) -> list[str]:

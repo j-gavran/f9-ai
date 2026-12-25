@@ -228,6 +228,60 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
     assert "No /api/reviews/nope" in found["missing"]
 
 
+@needs_node
+def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_path):
+    found = run_page(
+        tmp_path,
+        """
+      const now = Date.now() / 1000;
+      const agent = {agent: "a1", position: 0, role: "general", title: "Whole review", model: "m", effort: "", focus: "", status: "running", report: "", why: "", usd: 0,
+        runner: "f9pc18", events: 0, steps: [], now: {line: "Waiting for m to load on pc16", draft: "", since: now},
+        stats: {turns: 0, tools: 0, prompt: 0, cached: 0, completion: 0, read_s: 0, write_s: 0, compactions: 0, seconds: 0}};
+      const item = {id: "r1", project: "grp/proj", iid: 7, title: "Fix <it>", url: "https://gitlab.cern.ch/x", status: "reviewing", user: "bob", auto: 0, created: now, ended: 0,
+        why: "", note: 0, request: {head: "a".repeat(40)}, final: "", agents: []};
+      const events = [{kind: "user", text: "Review it.\\nAll of it.", position: 0, at: now},
+        {kind: "assistant", turn: 1, text: "I **run** it.", reasoning: "First <the> tests", calls: [{name: "bash", preview: "command='pytest'", arguments: '{"command": "pytest -x"}'}], position: 1, at: now},
+        {kind: "tool", name: "bash", output: "[exit code 1]\\nE   ValueError\\n1 failed\\n", length: 38, position: 2, at: now}];
+      const show = async (changes) => { answers = {"/api/reviews/r1": {...item, agents: [{...agent, ...changes}]}}; return viewReview("r1"); };
+      const loading = await show({});
+      const waiting = await show({status: "waiting"});
+      const steps = (count) => ({events: count, steps: events.slice(0, count).map((event) => ({...event, calls: event.calls?.map((call) => ({...call, arguments: ""}))}))});
+      const running = await show({...steps(2), now: {line: "-> bash(command='pytest')", draft: "", since: now}});
+      const thinking = await show({...steps(3), now: {line: "", draft: "So the <weight>", since: now}});
+      const ended = await show({status: "done", steps: undefined, now: undefined, events: 3});
+      const asked = [];
+      const serve = (list, id) => { answers = new Proxy({}, {has: () => true, get: () => ({review: item, agent: {...agent, agent: id, ...steps(3)}, events: list})}); };
+      serve(events.slice(0, 2), "a1");
+      const first = await viewReviewPages(["r1", "log", "0"]);
+      serve([{...events[1], text: "I **ran** it."}, events[2]], "a1");  // from the last one that the page has
+      const grown = await viewReviewPages(["r1", "log", "0"]);
+      serve([{...events[0], text: "Again."}], "a2");  // a restart gave its place to another
+      const other = await viewReviewPages(["r1", "log", "0"]);
+      answers = {};
+      done({loading, waiting, running, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
+    """,
+    )
+    assert "What it does now" in found["loading"] and "Waiting for m to load on pc16" in found["loading"]
+    assert "Waits for a free place on its model" in found["waiting"]
+    running = found["running"]
+    assert "Runs 1 tool call" in running and "bash(command=&#39;pytest&#39;)" in running.replace("'", "&#39;")
+    assert "Thought: First &lt;the&gt; tests" in running and "Review it." in running and "<details" not in running
+    assert '<a href="#/reviews/r1/log/0">Its log</a>' in running and "The whole log" in running
+    assert "Thinks and writes" in found["thinking"] and "So the &lt;weight&gt;</pre>" in found["thinking"]
+    assert (
+        "bash gave 38 characters: [exit code 1] 1 failed<" in found["thinking"]
+        and 'class="meta error"' in found["thinking"]
+    )
+    assert "does now" not in found["ended"] and "Its log" in found["ended"]
+    first, grown = found["first"], found["grown"]
+    assert "{&quot;command&quot;: &quot;pytest -x&quot;}</pre>" in first and "All of it.</pre>" in first
+    assert "First &lt;the&gt; tests</pre>" in first and "<strong>run</strong>" in first and "Fix &lt;it&gt;" in first
+    assert "<strong>ran</strong>" in grown and "<strong>run</strong>" not in grown and "Its task" in grown
+    assert grown.count("<b>Turn 1</b>") == 1 and "1 failed\n</pre>" in grown
+    assert "Again." in found["other"] and "Turn 1" not in found["other"]
+    assert "No /api/reviews/r1/log/7" in found["missing"]
+
+
 @pytest.fixture
 def base(master, tmp_path):  # noqa: F811  the fixture of test_master
     """Return the daemon with a code base of one project on GitLab, with one merge request."""

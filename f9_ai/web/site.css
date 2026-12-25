@@ -440,6 +440,14 @@ svg.chart .tl-cross { stroke: var(--muted); stroke-width: 1; pointer-events: non
 .evidence .body > div { margin: 2px 0; }
 .evidence-command { font-size: 12px; margin-top: 6px; }
 .evidence-output { max-height: 160px; overflow: auto; font-size: 11px; margin: 2px 0 4px; }
+/* The log of an agent of a review: a turn, what its tools gave back, and what it does now. */
+.step { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.step:first-of-type { border-top: 0; }
+.step-output { border-top: 0; padding: 0 0 4px 14px; }
+.step-now { background: var(--accent-soft); border-radius: 6px; padding: 8px 10px; margin-top: 6px; }
+.step-line, .step-part > summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--faint); border-radius: 6px; padding: 8px 10px; margin: 4px 0; }
+.step-draft { max-height: 160px; overflow-y: auto; display: flex; flex-direction: column-reverse; }  /* its end shows */
 .kb-image { display: block; max-width: 100%; height: auto; margin: 6px 0; border: 1px solid var(--line, #d0d7de); }
 /* A name longer than its room, such as a model's: cut, until scrollNames makes it scroll to its end and back. */
 .clip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -2,8 +2,10 @@
 
 import logging
 import sys
+from collections.abc import Callable
 
 logger = logging.getLogger("f9_ai")
+listeners: list[Callable[[str], None]] = []  # what else takes the raw model output, as it is written
 
 
 def setup_logging(level: int) -> None:
@@ -16,7 +18,9 @@ def setup_logging(level: int) -> None:
 
 
 def stream(text: str) -> None:
-    """Echo raw model output to stderr when debug logging is on."""
+    """Give raw model output to the listeners, and echo it to stderr when debug logging is on."""
+    for listener in listeners:
+        listener(text)
     if logger.isEnabledFor(logging.DEBUG):
         sys.stderr.write(text)
         sys.stderr.flush()
