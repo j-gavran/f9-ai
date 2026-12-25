@@ -328,6 +328,24 @@ about this change, and what the comments on it settled.
 Do not mention the agents, their roles or their reports."""
 
 
+LEADING = """You lead this review, as {name}, with others who review the change, each from its own side. All of you read \
+and write one forum:
+{crew}
+There is no Admin, and nobody hands out work: they organize themselves. You check what they find, and write the one \
+review that is posted.
+1. Read the change first, so that you know it when their findings come.
+2. Then call wait, with seconds=600: it returns as soon as something is new. Check each finding as it comes, what is \
+serious first: in the code, or better by running it. They may be wrong, also when they agree with each other. Answer in \
+its thread with what you saw, for or against.
+3. Ask who found it for what is missing, and say what nobody looks at. {user}, who asked for this review, may write there \
+too: that comes first.
+4. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before wait says \
+that every other agent has reported.
+5. Their reports come to you whole. Then write the review, as below: merge the findings that say the same, set each \
+severity by what you saw, drop what does not hold, what is not about this change, and what the comments on it settled, \
+and look for what all of them missed, above all where two reports touch.
+Do not mention the agents, the forum or their reports in the review.{end}"""
+
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
 You are {name}. There is no Admin, and nobody hands out work: organize yourselves. A role says where its agent starts, \
@@ -342,8 +360,8 @@ or against. Settle a disagreement with evidence.
 use one now and then. Search it before you look into something another may have.
 - {user}, who asked for this review, may write there too: that comes first.
 - When your part is done and nobody waits for your answer, write your report, as below, and you are gone. It has what you \
-found and checked, also with the others, and says what stayed disputed. A lead writes the review from the reports and from \
-what was said in the forum.{end}"""
+found and checked, also with the others, and says what stayed disputed. The lead reads along, checks what you find, and \
+writes the review from the reports and from what was said in the forum.{end}"""
 
 SAID = """# What was said in the forum
 
@@ -408,17 +426,21 @@ def form(on_lines: bool) -> list[str]:
     return [FORMAT, LINES.format(before=BEFORE)] if on_lines else [FORMAT]
 
 
-def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float) -> str:
+def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, leads: bool = False) -> str:
     """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
-    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0.
+    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0. The one that `leads`
+    is told how to follow the others.
     """
     lines = []
     for other, agent in crew:
         gone = ", whose report is in" if agent["status"] == "done" else ""
-        lines.append(
-            f"- {other}{' (you)' if other == name else ''}: {ROLES[agent['role']].title}, on {agent['model']}{gone}"
-        )
-    end = f"\n- Report by {time.strftime('%H:%M', time.localtime(due))}: `date` tells the time." if due else ""
+        title = ROLES[agent["role"]].title if agent["role"] in ROLES else "Lead"
+        lines.append(f"- {other}{' (you)' if other == name else ''}: {title}, on {agent['model']}{gone}")
+    by = time.strftime("%H:%M", time.localtime(due))
+    if leads:
+        end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
+        return LEADING.format(crew="\n".join(lines), name=name, user=user, end=end)
+    end = f"\n- Report by {by}: `date` tells the time." if due else ""
     return TOGETHER.format(crew="\n".join(lines), name=name, user=user, end=end)
 
 
@@ -456,21 +478,28 @@ def review_task(
 
 def lead_task(
     project: str, request: dict[str, Any], change: dict[str, Any], reports: list[tuple[str, str]], runs: bool,
-    seconds: int, guidance: list[str], on_lines: bool = False, said: list[str] | None = None,
+    seconds: int, guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
 ) -> str:  # fmt: skip
     """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
+    One that works with them from the start has `forum`, what `together` tells it, and the diff; and `reports` and what
+    was `said` only after a restart.
     """
-    parts = [*rules(project, request, runs, seconds, guidance), LEAD.format(count=len(reports)), *form(on_lines)]
-    parts += about(request, change)
+    leads = forum or LEAD.format(count=len(reports))
+    parts = [*rules(project, request, runs, seconds, guidance), leads, *form(on_lines), *about(request, change)]
     if said:
         why = "The agents talked as they worked: what one found, another may have confirmed or refuted here."
+        if forum:
+            why = "A restart cut this review. Go on from here, under your name."
         parts.append(said_part(said, why, SAID_BYTES))
-    room = max(2000, (TASK_BYTES - len("\n\n".join(parts).encode())) // max(1, len(reports)) - 200)
+    left = TASK_BYTES - len("\n\n".join(parts).encode())
+    if forum:
+        left //= 2  # the other half is the diff's
+    room = max(2000, left // max(1, len(reports)) - 200)
     for title, report in reports:
         cut = report.encode()[:room].decode(errors="ignore")
         parts.append(f"# The report on: {title}\n\n{fenced(cut, 'markdown')}")
-    return fit(parts, "", [])
+    return fit(parts, change["diff"], change["omitted"]) if forum else fit(parts, "", [])
 
 
 def joined(reports: list[tuple[str, str]]) -> str:
