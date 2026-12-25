@@ -483,6 +483,37 @@ def test_the_model_client_goes_on_where_its_run_moves_before_a_request(monkeypat
     assert tries == ["http://old", "http://new"] and (client.model, client.n_ctx) == ("http://new", 500)
 
 
+def test_the_model_client_asks_again_when_an_answer_breaks_off(monkeypatch):
+    server = SimpleNamespace(root="http://pc")
+    monkeypatch.setattr(model_module, "model_info", lambda root: (root, 1000))
+    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
+    failures = []
+    tries = []
+
+    def stream(self, messages, tools, think, max_tokens, calls):
+        tries.append(self.server.root)
+        if failures:
+            raise failures.pop(0)
+        return "reply"
+
+    monkeypatch.setattr(model_module.ModelClient, "_stream", stream)
+    client = model_module.ModelClient(server, 100, place=lambda server: server)
+    request = httpx.Request("POST", "http://pc/v1/chat/completions")
+    broken = openai.APIError("The model produced output that does not match the expected format", request, body=None)
+    failures[:] = [broken] * 3
+    assert client.chat([], []) == "reply" and len(tries) == 4
+    failures[:] = [broken] * 4  # no more than ATTEMPTS
+    with pytest.raises(openai.APIError, match="does not match the expected format"):
+        client.chat([], [])
+    refused = openai.BadRequestError("bad", response=httpx.Response(400, request=request), body=None)
+    for error in (openai.APIError("the request exceeds the context size", request, body=None), refused):
+        tries.clear()
+        failures[:] = [error]
+        with pytest.raises(type(error)):  # the same request would fail again
+            client.chat([], [])
+        assert len(tries) == 1
+
+
 def test_the_model_client_goes_on_where_it_is_placed_when_the_connection_drops(monkeypatch):
     old, new = (SimpleNamespace(root=f"http://{name}") for name in ("old", "new"))
     monkeypatch.setattr(model_module, "model_info", lambda root: (root, 1000 if root == "http://old" else 500))

@@ -95,9 +95,9 @@ The shipped config has these:
 | `cern-qwen3.8-flash-next` | `qwen3.8-flash-next-int4` | 229376 | medium; none, low, xhigh | |
 | `cern-gemma-4-12b` | `gemma-4-12b-it-qat-w4a16-ct` | 98304 | none: it thinks or not | |
 
-A request that the gateway drops, refuses as too many or fails on its side is sent again 5, 15, 30, 60 and 90
-seconds later, about three and a half minutes in all, since CERN's server of a model sometimes drops requests for
-a while. Then the run stops, and its message says which failed: the gateway, when it does not answer either, or
+A request that the gateway drops, refuses as too many or fails on its side, also in the middle of its answer, is sent
+again 5, 15, 30, 60 and 90 seconds later, about three and a half minutes in all, since CERN's server of a model
+sometimes drops requests for a while. Then the run stops, and its message says which failed: the gateway, when it does not answer either, or
 the model, while the gateway answers. In a swarm, the Admin hears when a model stopped runs that way more
 than once within an hour, so that it can move their work to another model.
 

@@ -78,6 +78,23 @@ class ChatModel(Protocol):
         ...
 
 
+def overflowed(error: openai.APIError) -> bool:
+    """Return whether `error` says that a request did not fit the context of the model's server: llama.cpp's,
+    before or while it streams, or vLLM's.
+    """
+    return "context" in str(error).lower()
+
+
+def dropped(error: openai.APIError) -> bool:
+    """Return whether the request that failed with `error` can go again as it is: its connection dropped, or its
+    answer broke off. A server whose answer has begun reports what fails then in its stream, as a plain `APIError`:
+    the gateway a connection it lost to its model, llama.cpp a reply of the model that it could not parse.
+    """
+    if isinstance(error, openai.APIConnectionError):
+        return True
+    return type(error) is openai.APIError and not overflowed(error)
+
+
 def again(server: Server) -> Server:
     """Return `server`, started again if it stopped: where a run goes on when its connection drops, by default."""
     server.ensure()
@@ -85,8 +102,8 @@ def again(server: Server) -> Server:
 
 
 class ModelClient:
-    """Chat with the model on `server`, and go on when the connection drops: on the server `place` gives, by default
-    the same one, started again.
+    """Chat with the model on `server`, and go on when the connection drops or an answer breaks off: on the server
+    `place` gives, by default the same one, started again.
 
     The server may have stopped while idle, during a long tool call for example. `Server.ensure` starts it
     again, and opens a new tunnel when the old one broke. It may have stopped as its pc was reserved, too: `place`
@@ -129,8 +146,10 @@ class ModelClient:
         for attempt in range(1, ATTEMPTS):
             try:
                 return self._stream(messages, tools, think, max_tokens, calls)
-            except openai.APIConnectionError as e:
-                logger.info(f"Connection to the model failed ({type(e).__name__}), retry {attempt}/{ATTEMPTS - 1}")
+            except openai.APIError as e:
+                if not dropped(e):
+                    raise
+                logger.info(f"The model gave no whole answer ({str(e)[:200]}), retry {attempt}/{ATTEMPTS - 1}")
                 time.sleep(3 * attempt)
                 self._go_on(self.place(self.server))
         return self._stream(messages, tools, think, max_tokens, calls)
