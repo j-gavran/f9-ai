@@ -23,10 +23,11 @@ from f9_ai.swarm.subagents import Subagent, Subagents
 
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
+OVER = "[time] Your time is over: write now, from what you have."
 GOAL = (
     "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves: there is no "
-    "Admin, and nobody hands out work. Each leaves with a report, and their lead writes the review from the reports "
-    "and from what is said here."
+    "Admin, and nobody hands out work. Each leaves with a report. Their lead reads along, checks what they find, and "
+    "writes the review."
 )
 
 
@@ -60,6 +61,7 @@ class Forums:
 
     def __init__(self, daemon: Daemon) -> None:
         self.daemon = daemon
+        self._begun: set[str] = set()  # the agents whose start is on their boards, for the timelines
 
     def open(self, found: dict[str, Any]) -> str:
         """Open the subforum of review `found`, which ends when the review does, and return its name."""
@@ -89,12 +91,23 @@ class Forums:
             raise BoardError(f"The subforum {forum} of the review is closed.")
         return hub.board
 
-    def enter(self, forum: str, name: str, agent: dict[str, Any]) -> None:
-        """Have `agent`, of a review, on `forum` as `name`: again, when a restart of the daemon cut it."""
+    def enter(self, forum: str, name: str, agent: dict[str, Any], leads: bool) -> None:
+        """Have `agent`, of a review, which `leads` it or not, on `forum` as `name`: again, when a restart of the daemon
+        cut it.
+        """
         board = self.board(forum)
+        if leads:
+            board.set("lead", name)
         if board.actor(name) is None:
             board.add_actor(name, "agent", model=agent["model"], effort=agent["effort"])
         board.set_status(name, "active")
+
+    def begin(self, forum: str, name: str, agent: Subagent) -> None:
+        """Mark on `forum`, once, that `agent`, there as `name`, had its turn on its model and runs."""
+        hub = self.daemon.hubs.get(forum)
+        if hub is not None and agent.started and agent.id not in self._begun:
+            self._begun.add(agent.id)
+            hub.board.log("run", "hub", name, f"{name} runs on {agent.model}.")
 
     def leave(self, forum: str, name: str, title: str, report: str) -> None:
         """Post `report` of agent `name` on `forum`, if it gave one, and have it gone: who waits for its answer hears
@@ -135,30 +148,40 @@ class Forums:
                 )
         return found
 
-    def due(self, forum: str) -> float:
-        """Return when the reports of the agents on `forum` are due, halfway from the wrap-up to the end of the review,
-        as the lead has the rest; 0 without an end.
+    def due(self, forum: str, name: str) -> float:
+        """Return when agent `name` on `forum` is to have written: halfway from the wrap-up to the end of the review, and
+        the lead halfway from there; 0 without an end.
         """
-        clock = time_left(self.board(forum))
-        minutes = clock["limit"] * (100 + clock["wrap_percent"]) / 200
+        board = self.board(forum)
+        clock = time_left(board)
+        percent = (100 + clock["wrap_percent"]) / 2
+        if name == board.get("lead"):
+            percent = (100 + percent) / 2
+        minutes = clock["limit"] * percent / 100
         return time.time() + 60 * (minutes - clock["used"]) if minutes else 0.0
+
+    def is_over(self, agent: Subagent) -> bool:
+        """Return whether the time of `agent` to write is over."""
+        due = self.due(agent.forum, agent.actor)
+        return due > 0 and time.time() >= due
 
     # What an agent hears.
 
     def news(self, agent: Subagent) -> list[str]:
-        """Return what `agent` has not heard yet: the messages to it, the posts of the others, and once that the time
-        of the review runs out.
+        """Return what `agent` has not heard yet: the messages to it, the posts of the others, which the lead has whole,
+        and once that the time of the review runs out.
         """
         board = self.board(agent.forum)
+        leads = agent.actor == board.get("lead")
         messages, posts = board.unseen(agent.actor)
         lines = [message_line(message) for message in messages]
         mine = {post["id"] for post in board.posts_by(agent.actor, limit=200)}
         for post in posts:
             if post["type"] == "goal":
                 continue
-            by = str(post["author"])
+            by, body = str(post["author"]), post["body"] if leads else clipped(post["body"], EXCERPT)
             if post["type"] == "conclusion":
-                lines.append(f"[{by} reported in #{post['id']}, and is gone] {clipped(post['body'], EXCERPT)}")
+                lines.append(f"[{by} reported in #{post['id']}, and is gone] {body}")
                 continue
             how = f" to your #{post['parent']}" if post["parent"] in mine else ""
             if post["parent"] and not how:
@@ -167,23 +190,29 @@ class Forums:
                 how += ", which names you"
             if by == board.get("owner"):
                 by += ", who asked for this review"
-            lines.append(
-                f"[#{post['id']} {post['type']} by {by}{how}] {post['title']}: {clipped(post['body'], EXCERPT)}"
-            )
+            lines.append(f"[#{post['id']} {post['type']} by {by}{how}] {post['title']}: {body}")
+        if leads and any(post["type"] == "finding" for post in posts):
+            lines.append("Check each finding, and answer in its thread, with post and reply_to: does it hold?")
         clock = time_left(board)
         if clock["phase"] in ("wrap", "over") and not agent.warned:
             agent.warned = True
-            lines.append(
-                f"[time] {max(0, clock['left']):.0f} minutes are left of the whole review, and its lead needs some of "
-                "them. Settle what is open, and write your report."
-            )
+            rest = f"[time] {max(0, clock['left']):.0f} minutes are left of the whole review"
+            if leads:
+                lines.append(f"{rest}. The others report soon: write it as soon as all of them have.")
+            else:
+                lines.append(f"{rest}, and its lead needs some of them. Settle what is open, and write your report.")
         return lines
 
     def look(self, agent: Subagent, waiting: bool) -> dict[str, Any]:
         """Return the news of `agent`, which asks for them with a tool, `waiting` when it does nothing else until some
         come; why none will, when nobody else works; and how many do.
         """
+        board = self.board(agent.forum)
+        if agent.actor == board.get("lead"):
+            return self._look_of_lead(agent, board, waiting)
         lines, now = self.news(agent), time.time()
+        if self.is_over(agent):  # no wait goes on past it
+            lines.append(OVER)
         working, resting = 0, []
         for other in self.daemon.subagents.active():
             if other.forum != agent.forum or other is agent:
@@ -202,13 +231,29 @@ class Forums:
         agent.waited = now if waiting and not lines and not idle else 0.0
         return {"messages": lines, "idle": idle, "working": working}
 
+    def _look_of_lead(self, agent: Subagent, board: Board, waiting: bool) -> dict[str, Any]:
+        """Return what `look` does for the lead `agent`, who waits until every other agent has reported, also while all
+        of them wait: they are told that nobody else works, and go on.
+        """
+        # Before the news: a report is on the board before its agent is gone, so with none left the news have them all.
+        left = [
+            actor for actor in board.actors()
+            if actor["rank"] == "agent" and actor["status"] == "active" and actor["name"] != agent.actor
+        ]  # fmt: skip
+        lines = self.news(agent)
+        if not left:
+            lines.append("Every other agent has reported. Settle what is open, and write the review.")
+        elif self.is_over(agent):
+            lines.append(OVER)
+        agent.waited = time.time() if waiting and not lines else 0.0
+        return {"messages": lines, "idle": "", "working": len(left)}
+
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
         """Return `answer`, to what `agent` used so far, with its news, which a Claude session hears from its tools
         alone, and with a stop once its report is due.
         """
-        due = self.due(agent.forum)
-        if due and time.time() >= due and not answer["stop"]:
-            answer = {**answer, "stop": "The time for the reports of this review is over."}
+        if self.is_over(agent) and not answer["stop"]:
+            answer = {**answer, "stop": "The time to write in this review is over."}
         if isinstance(self.daemon.config.models[agent.model], ClaudeModel):
             return answer
         return {**answer, "messages": self.news(agent)}

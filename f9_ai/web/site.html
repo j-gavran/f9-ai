@@ -791,7 +791,7 @@ async function redraw(force) {
     const wake = document.getElementById("wake-button");
     wake.hidden = !owner || Boolean(state.review);  // its owner has the Admin look now
     crewButton.hidden = Boolean(state.review);  // its agents organize themselves, with no Admin, crew or tasks
-    for (const tab of ["timeline", "tasks", "costs", "report"]) document.querySelector(`#tabs a[href="#/${tab}"]`).hidden = Boolean(state.review);
+    for (const tab of ["tasks", "costs", "report"]) document.querySelector(`#tabs a[href="#/${tab}"]`).hidden = Boolean(state.review);
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by F9 AI's master ${state.paused_by}` : "";  // and why
     document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");

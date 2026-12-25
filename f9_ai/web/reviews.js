@@ -382,10 +382,14 @@ function reviewNow(agent, last) {
   const now = agent.now || {};
   const since = now.since ? ` <span class="meta">since ${reviewClock(now.since)}</span>` : "";
   const line = String(now.line || "").replace(/^->\s*/, "");
+  const waits = last?.kind === "assistant" && last.calls.length === 1 && /(^|__)wait$/.test(last.calls[0].name);  // in the forum
   let doing;
   if (agent.status === "waiting") doing = "Waits for a free place on its model";
   else if (now.draft) doing = `Thinks and writes${since}<pre class="mono step-text step-draft">${esc(now.draft)}</pre>`;
-  else if (last?.kind === "assistant" && last.calls.length) doing = `Runs ${plural(last.calls.length, "tool call")}${since}<div class="mono step-line">${esc(line)}</div>`;
+  else if (waits) {
+    const [, most] = String(last.calls[0].preview || "").match(/seconds=([\d.]+)/) || [];
+    doing = `Waits for news from the other agents${most ? `, ${Number(most)} s at most` : ""}${since}`;
+  } else if (last?.kind === "assistant" && last.calls.length) doing = `Runs ${plural(last.calls.length, "tool call")}${since}<div class="mono step-line">${esc(line)}</div>`;
   else if (agent.stats.turns || last?.turn) doing = `Waits for its model's next turn${since}`;
   else doing = `Starts${since}<div class="mono step-line">${esc(line)}</div>`;  // such as the model that loads
   return `<div class="step step-now"><b>Now</b> ${doing}</div>`;

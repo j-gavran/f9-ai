@@ -10,6 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import httpx
 import pytest
@@ -247,6 +248,8 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       const waiting = await show({status: "waiting"});
       const steps = (count) => ({events: count, steps: events.slice(0, count).map((event) => ({...event, calls: event.calls?.map((call) => ({...call, arguments: ""}))}))});
       const running = await show({...steps(2), now: {line: "-> bash(command='pytest')", draft: "", since: now}});
+      const listens = (name, preview) => show({events: 1, steps: [{...events[1], calls: [{name, preview, arguments: ""}]}], now: {line: "-> wait()", draft: "", since: now}});
+      const news = [await listens("wait", "seconds=240.0"), await listens("mcp__f9-ai__wait", "")];
       const thinking = await show({...steps(3), now: {line: "", draft: "So the <weight>", since: now}});
       const ended = await show({status: "done", steps: undefined, now: undefined, events: 3});
       const asked = [];
@@ -258,7 +261,7 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       serve([{...events[0], text: "Again."}], "a2");  // a restart gave its place to another
       const other = await viewReviewPages(["r1", "log", "0"]);
       answers = {};
-      done({loading, waiting, running, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
+      done({loading, waiting, running, news, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
     """,
     )
     assert "What it does now" in found["loading"] and "Waiting for m to load on pc16" in found["loading"]
@@ -267,6 +270,10 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
     assert "Runs 1 tool call" in running and "bash(command=&#39;pytest&#39;)" in running.replace("'", "&#39;")
     assert "Thought: First &lt;the&gt; tests" in running and "Review it." in running and "<details" not in running
     assert '<a href="#/reviews/r1/log/0">Its log</a>' in running and "The whole log" in running
+    assert "Waits for news from the other agents, 240 s at most <span" in found["news"][0]
+    assert "Waits for news from the other agents <span" in found["news"][1] and "Runs 1 tool" not in "".join(
+        found["news"]
+    )
     assert "Thinks and writes" in found["thinking"] and "So the &lt;weight&gt;</pre>" in found["thinking"]
     assert (
         "bash gave 38 characters: [exit code 1] 1 failed<" in found["thinking"]
@@ -405,8 +412,58 @@ def test_the_subforum_of_a_review_shows_no_admin_crew_or_tasks(tmp_path):
     assert 'the agents of a <a href="#/reviews/r1">review</a>' in review[2] and "no crew yet" not in review[2]
     assert "no crew yet" in swarm_[2] and "no tasks yet" in swarm_[2]
     for part in (
-        '"timeline", "tasks", "costs", "report"',
+        'for (const tab of ["tasks", "costs", "report"])',
         "crewButton.hidden = Boolean(state.review)",
         "Stop the review",
     ):
         assert part in site
+
+
+@needs_node
+def test_the_timeline_of_a_review_draws_a_lane_per_agent_and_no_admin_or_dollars(tmp_path):
+    def lane(agent: str, created: int, runs: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
+        found = {"task": None, "title": agent, "agent": agent, "model": "m", "effort": "high", "tier": "local"}
+        return {**found, "created": created, "runs": runs, "end": None, "report": None, "outcome": "", **more}
+
+    def post(number: int, author: str, title: str, created: int) -> dict[str, Any]:
+        return {"id": number, "author": author, "type": "finding", "title": title, "created": created, "verdict": ""}
+
+    data = {
+        "review": True, "start": 0, "now": 3600, "closed": None, "usd_cap": 0, "sessions": [], "spend": [[0, 0.0]],
+        "lanes": [
+            lane("physics", 10, [{"start": 60, "end": 1200}], end=1200, report=4, outcome="done"),
+            lane("running", 10, [{"start": 70, "end": 900}], end=900, outcome="failed"),
+            lane("correctness-2", 10, []),
+        ],
+        "posts": [post(2, "physics", "Squared", 300), post(3, "running", "I see it <too>", 400),
+                  post(4, "physics", "Report: Physics", 1200)],
+        "links": [{"from": 2, "post": 3}],
+        "messages": [{"from": "running", "to": "physics", "created": 500, "text": "Which bin?"}],
+    }  # fmt: skip
+    script = tmp_path / "timeline.js"
+    script.write_text(
+        FRONT.with_name("timeline.js").read_text()
+        + """
+const esc = (value) => String(value ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const document = {addEventListener() {}};
+const given = DATA;
+const api = async () => given.shift();
+(async () => process.stdout.write(JSON.stringify([await viewTimeline(), await viewTimeline()])))();
+""".replace("DATA", json.dumps([data, {**data, "lanes": []}]))
+    )
+    ran = subprocess.run(["node", str(script)], capture_output=True, text=True, check=False, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    html, empty = json.loads(ran.stdout)
+    charts = re.findall(r"<svg .*?</svg>", html, re.DOTALL)
+    assert len(charts) == 2  # the lanes and the agents at work: its spending is on the page of the review
+    for chart in charts:
+        ElementTree.fromstring(chart)  # noqa: S314  our own page's markup
+    assert "Admin" not in html and "tnull" not in html and "#/tasks/" not in html and "Dollars" not in html
+    assert re.findall(r'<g data-lane="(\d+)"><a href="([^"]+)">', html) == [
+        ("0", "#/u/physics"), ("1", "#/u/running"), ("2", "#/u/correctness-2"),
+    ]  # fmt: skip
+    assert html.count('<rect class="tier-local"') == 2 and html.count('class="tl-end"') == 2
+    assert "ended without a report" in html and "correctness-2 waits for its model" in html
+    assert html.count('class="tl-link" data-a="0" data-b="1"') == 1 and "answered by #3 I see it" in html
+    assert html.count('class="tl-message" data-a="1" data-b="0"') == 1 and "<too>" not in html
+    assert "Nothing on the timeline yet: each agent of the review" in empty
