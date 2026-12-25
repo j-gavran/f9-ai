@@ -38,7 +38,8 @@ tools run here, on local files               binary and models read from /ceph
    runs.
 6. **Work.** The agent loop streams the model's replies, runs the tools it calls and saves the transcript
    after every turn. When the connection drops, because the server stopped for example, it starts the server
-   again and continues. When the server's pc was reserved since, or taken out of the model, it continues on a
+   again and continues. An answer that breaks off with an error of the server is asked for again too, up to three
+   times. When the server's pc was reserved since, or taken out of the model, it continues on a
    server of another pc instead. An agent of a swarm, or one you hired, that takes turns on a slot with your other
    runs looks every minute for a free slot on another pc, and moves there at its next turn, once a server there
    answers: its first request there reads its transcript anew, which takes some seconds.

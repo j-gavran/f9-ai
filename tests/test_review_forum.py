@@ -18,7 +18,7 @@ from f9_ai.agents.tools import ToolsConfig
 from f9_ai.config import load_config
 from f9_ai.review import talk
 from f9_ai.review.copies import make_review
-from f9_ai.review.forum import Forums, names_of
+from f9_ai.review.forum import Forums, doing, names_of
 from f9_ai.review.plan import plan_of
 from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, lead_task, leading, review_task, together
 from f9_ai.review.reviews import Reviews
@@ -221,7 +221,59 @@ def test_the_lead_waits_on_while_all_others_wait_and_they_hear_that_it_does(talk
     use(talking.tools("correctness"), "post", type="finding", title="Then this")
     waiting.join(timeout=10)
     assert "Then this" in said[0]
-    assert use(lead, "wait", seconds=0.2) == "Nothing new in 0 s: 2 other agent(s) work."
+    quiet = use(lead, "wait", seconds=0.2).splitlines()  # with what each does
+    assert quiet[0] == "Nothing new in 0 s: 2 other agent(s) work."
+    assert quiet[1:] == ["- physics, on claude, 0 turns: waits for news", "- correctness, on claude, 0 turns: starts"]
+
+
+def test_the_lead_reads_what_a_quiet_agent_does(talking):
+    [agent] = [agent for agent in talking.daemon.subagents.active() if agent.actor == "physics"]
+    agent.used, now = (10, 0, 5, 0.0, 7, 0.0), time.time()
+    agent.now = {"line": "The gateway gave no whole answer,\n retry 1/5", "draft": "", "since": now - 40}
+    said = doing(agent)
+    assert said.startswith("- physics, on claude, 7 turns: its last step was 4")
+    assert said.endswith(" s ago: The gateway gave no whole answer, retry 1/5")
+    agent.now = {**agent.now, "line": "x" * 500, "since": now + 5}  # its pc's clock is ahead
+    assert "was 0 s ago: xxx" in doing(agent) and len(doing(agent)) < 200
+    agent.now = {**agent.now, "draft": "So the weight"}
+    assert doing(agent).endswith("7 turns: its model writes")
+    agent.until = now + 119
+    assert doing(agent).endswith("its model writes, and ends within 2 minutes, with its report")
+    agent.until, agent.status = 0.0, "waiting"
+    assert doing(agent).endswith("waits for its turn on its model")
+
+
+def test_an_agent_at_work_that_the_lead_stops_reports_first(talking):
+    daemon, lead = talking.daemon, talking.tools("lead")
+    agents = {agent.actor: agent for agent in daemon.subagents.active()}
+    physics, correctness = agents["physics"], agents["correctness"]
+    correctness.model = "m"  # not Claude's
+    for agent in (physics, correctness):
+        assert daemon.progress(agent.token, {"prompt_tokens": 10, "turns": 3})["stop"] is None
+        said = use(lead, "stop_agent", name=agent.actor, reason="All is covered.")
+        assert said.startswith(f"{agent.actor} writes its report now, and ends within 5 minutes")
+        assert 290 < agent.until - time.time() <= 300
+    assert "writes its report already" in use(lead, "stop_agent", name="physics", reason="Again.")
+    assert [agent["status"] for agent in talking.state()["agents"]] == ["running"] * 3
+    assert talking.state()["agents"][0]["why"] == "lead stopped it: All is covered."
+    asked = "lead ends your part of this review: All is covered."
+    assert daemon.progress(correctness.token, {})["stop"] == asked  # at its next turn
+    assert daemon.progress(physics.token, {})["stop"] is None  # it would end the session: its tools tell it first
+    heard = {name: use(talking.tools(name), "wait", seconds=60) for name in ("physics", "correctness")}  # at once
+    assert all(f"[stop] {asked} Write your report now" in said for said in heard.values())
+    assert "correctness writes its report now: All is covered." in heard["physics"]  # all of them read why
+    talking.end("correctness", "**Verdict:** Fine.")
+    wait_for(lambda: talking.state()["agents"][1]["report"])
+    agent = talking.state()["agents"][1]
+    assert (agent["status"], agent["report"], agent["why"]) == ("done", "**Verdict:** Fine.", "")
+    physics.until = time.time() + 60
+    assert daemon.progress(physics.token, {})["stop"] == asked  # with its last words as its report
+    assert talking.state()["status"] == "reviewing"  # its lead waits for it
+    physics.until = time.time() - 1
+    wait_for(lambda: talking.state()["agents"][0]["status"] == "stopped")
+    agent = talking.state()["agents"][0]
+    assert agent["why"] == "lead stopped it: All is covered. It gave no report within 5 minutes."
+    assert physics.status == "stopped" and talking.state()["status"] == "merging"
 
 
 def test_a_lead_that_ends_too_early_writes_no_review_and_another_does_at_the_end(talking):
@@ -306,6 +358,7 @@ def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     wait_for(lambda: len(processes("physics")) == 1 and lanes_of(talking)["physics"]["runs"])  # it runs
     assert "physics works still: ask it with message" in use(lead, "wake_agent", name="physics", task="Is it so?")
     daemon.subagents.progress(live.token, {"prompt_tokens": 100, "completion_tokens": 10, "turns": 4})
+    assert "physics writes its report now" in use(lead, "stop_agent", name="physics", reason="It is enough.")
     talking.end("physics", "**Verdict:** Squared.")
     talking.end("correctness", "**Verdict:** Fine.")
     wait_for(lambda: talking.state()["status"] == "merging")
@@ -315,6 +368,7 @@ def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     agent = talking.state()["agents"][0]
     assert (agent["status"], agent["report"]) == ("waiting", "**Verdict:** Squared.")
     assert 0 < live.spent < 60  # what it worked until its report
+    assert (live.ending, live.until) == ("", 0.0)  # though its lead had stopped it
     live.spent += 60  # as if it had worked a minute until its report
     daemon.subagents.step()
     assert live.status == "waiting" and len(processes("physics")) == 1  # its process of before ends first

@@ -482,7 +482,7 @@ class FakeAgents:
         assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
-            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu, cache_told=True, spent=0.0,
+            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={}, gpu=gpu, cache_told=True, spent=0.0, until=0.0,
         )  # fmt: skip
         self.agents[agent.id] = agent
         return {"id": agent.id}

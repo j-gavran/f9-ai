@@ -85,8 +85,8 @@ LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["name", "task"],
     ),
     "stop_agent": (
-        "Stop an agent of your review for good, without a report: what it did not post is lost. Everyone reads the "
-        "reason.",
+        "Stop an agent of your review: it writes its report from what it has, within a few minutes, and ends. That it "
+        "is quiet is no reason: wait says what each does. Everyone reads the reason.",
         {"name": {"type": "string"}, "reason": {"type": "string"}},
         ["name", "reason"],
     ),
@@ -154,7 +154,8 @@ class TalkTools(ResourceTools):
             if found["idle"]:
                 return str(found["idle"])
             if left <= 0:
-                return f"Nothing new in {seconds:.0f} s: {found['working']} other agent(s) work."
+                said = f"Nothing new in {seconds:.0f} s: {found['working']} other agent(s) work."
+                return "\n".join([said, *(found.get("crew") or [])])
             time.sleep(min(WAIT_POLL, left))
 
 
@@ -174,8 +175,10 @@ class LeadTools(TalkTools):
         return f"{name} goes on, and answers in the forum."
 
     def _stop_agent(self, name: str, reason: str) -> str:
-        self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})
-        return f"{name} is stopped."
+        minutes = self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})["minutes"]
+        if not minutes:
+            return f"{name} is stopped."
+        return f"{name} writes its report now, and ends within {minutes:g} minutes: wait for it."
 
 
 def tools_here() -> type[ResourceTools]:

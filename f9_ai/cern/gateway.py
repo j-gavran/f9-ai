@@ -11,7 +11,7 @@ from typing import Any
 
 import openai
 
-from f9_ai.agents.model import Reply, stream_reply
+from f9_ai.agents.model import Reply, dropped, stream_reply
 from f9_ai.log import logger
 
 GATEWAY = "https://aigw.cern.ch/v1"
@@ -21,8 +21,8 @@ UNREACHABLE = (
     "The CERN AI Gateway does not answer. Outside CERN it needs the eduVPN tunnel: see `f9-ai cern vpn status`. "
     "A session lasts 12 hours, then sign in again with `f9-ai cern vpn login`."
 )
-# Seconds before each new attempt at a request that a dropped connection, a busy gateway or a rate limit failed: a few
-# minutes in all, through which CERN's server of a model that drops some requests comes back.
+# Seconds before each new attempt at a request that a dropped connection, an answer broken off, a busy gateway or a
+# rate limit failed: a few minutes in all, through which CERN's server of a model that drops some requests comes back.
 RETRY_SECONDS = (5, 15, 30, 60, 90)
 ANSWER_SECONDS = 15.0  # how long the look at whether the gateway itself answers waits
 
@@ -209,6 +209,11 @@ def models(settings: CernConfig, model: CernModel | None = None) -> list[str]:
         raise GatewayError(f"The gateway refuses the key: {e.message}. Make a new one at {KEYS_PAGE}.") from e
 
 
+def passing(error: openai.APIError) -> bool:
+    """Return whether the request that failed with `error` may succeed later: see `CernClient.chat`."""
+    return dropped(error) or isinstance(error, (openai.RateLimitError, openai.InternalServerError))
+
+
 class CernClient:
     """Chat with a model of the CERN AI Gateway, as `ModelClient` does with a server on the GPU pcs."""
 
@@ -233,22 +238,27 @@ class CernClient:
     ) -> Reply:
         """Send `messages` and return the assembled reply, without thinking if not `think`, with `max_tokens`
         output tokens at most instead of the client's, and, without `calls`, with `tools` the model may not call. A
-        dropped connection, a busy gateway or a rate limit is tried again for a few minutes, then reported: the
-        gateway unreachable, or its model failing.
+        dropped connection, an answer broken off, a busy gateway or a rate limit is tried again for a few minutes,
+        then reported: the gateway unreachable, or its model failing.
         """
         extra = self.spec.extra_body(self.effort, think) or None
         limit = min(max_tokens or self.max_tokens, self.max_tokens)
         for attempt, wait in enumerate(RETRY_SECONDS, 1):
             try:
                 return stream_reply(self._client, self.model, messages, tools, limit, extra, calls=calls)
-            except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
+            except openai.APIError as e:
+                if not passing(e):
+                    raise
                 logger.info(
-                    f"The gateway did not answer ({type(e).__name__}), retry {attempt}/{len(RETRY_SECONDS)} in {wait} s"
+                    f"The gateway gave no whole answer ({type(e).__name__}), retry {attempt}/{len(RETRY_SECONDS)} in "
+                    f"{wait} s"
                 )
                 time.sleep(wait)
         try:
             return stream_reply(self._client, self.model, messages, tools, limit, extra, calls=calls)
-        except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
+        except openai.APIError as e:
+            if not passing(e):
+                raise
             raise self._failed(e) from e
 
     def _failed(self, error: openai.APIError) -> GatewayError:

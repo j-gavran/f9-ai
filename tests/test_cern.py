@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
+import openai
 import pytest
 import yaml
 from conftest import BASE
@@ -74,13 +75,16 @@ REPLY = [
 
 class FakeGateway:
     """The gateway on 127.0.0.1: it lists `ids` and streams REPLY to a request with the key, keeping each request;
-    the first `busy` requests it answers 503, and drops the connection of the first `dropped` without an answer.
+    the first `busy` requests it answers 503, it drops the connection of the first `dropped` without an answer, and
+    breaks the answers of the first `broken` off with the error `why`.
     """
 
     def __init__(self, ids: list[str]) -> None:
         self.ids = ids
         self.busy = 0
         self.dropped = 0
+        self.broken = 0
+        self.why = "Hosted_vllmException - Response payload is not completed"
         self.requests: list[dict[str, Any]] = []
         outer = self
 
@@ -119,6 +123,11 @@ class FakeGateway:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
+                if outer.broken > 0:  # as when the gateway loses its connection to CERN's server of a model
+                    outer.broken -= 1
+                    error = {"error": {"message": outer.why, "code": "500"}}
+                    self.wfile.write(f"{REPLY[0]}data: {json.dumps(error)}\n\n".encode())
+                    return
                 for event in REPLY:
                     self.wfile.write(event.encode())
 
@@ -319,6 +328,19 @@ def test_a_failing_request_is_tried_for_minutes_then_its_model_or_the_gateway_is
     with pytest.raises(ModelFailing, match=r"failed 6 requests in a row \(APIConnectionError\): CERN's server of the"):
         client.chat(asked, [])
     fake_gateway.dropped = 0
+    waits.clear()
+    fake_gateway.broken = 2  # its answers break off once they began: what came of them is not in the reply
+    reply = client.chat(asked, [])
+    assert (reply.content, reply.reasoning) == ("All done.", "Two words. ") and waits == [5, 15]
+    fake_gateway.broken = 100
+    with pytest.raises(ModelFailing, match=r"failed 6 requests in a row \(APIError\)"):
+        client.chat(asked, [])
+    waits.clear()
+    fake_gateway.why = "This model's maximum context length is 8192 tokens"  # not again as it is: the run shortens it
+    with pytest.raises(openai.APIError, match="maximum context length"):
+        client.chat(asked, [])
+    assert not waits
+    fake_gateway.broken = 0
     fake_gateway.stop()
     with pytest.raises(GatewayError, match=r"The CERN AI Gateway does not answer. Outside CERN it needs") as gone:
         client.chat(asked, [])

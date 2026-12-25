@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 import openai
 
-from f9_ai.agents.model import ChatModel, Reply
+from f9_ai.agents.model import ChatModel, Reply, overflowed
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.tools import MODE_DESCRIPTIONS, MODE_TOOLS
 from f9_ai.log import logger
@@ -76,13 +76,6 @@ DELEGATED = "You are a coding agent working as a sub-agent for Claude, another A
 
 class ContextOverflow(RuntimeError):
     """The model's server could not hold a request of the run, even shortened and after waiting."""
-
-
-def overflowed(error: openai.APIError) -> bool:
-    """Return whether `error` says that a request did not fit the context of the model's server: llama.cpp's,
-    before or while it streams, or vLLM's.
-    """
-    return "context" in str(error).lower()
 
 
 def overran(reply: Reply) -> bool:
