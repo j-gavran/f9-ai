@@ -54,6 +54,7 @@ DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for th
 MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
 CLEAN_SECONDS = 20.0  # from the stop of the agents to the end of their copies: their processes end meanwhile
 LOOK_SECONDS = 30.0  # between two looks for lists of merge requests to bring up to date
+RETRY_SECONDS = 1800.0  # after which a list that did not come, such as while no runner ran, is asked for again
 
 
 def moment(when: float) -> str:
@@ -200,10 +201,9 @@ class Reviews:
             except (BoardError, NotFound, KeyError, ValueError) as e:
                 error = str(e)
                 logger.info(f"The merge requests of {project} did not come: {error[:300]}")
-            finally:
-                with self._lock:
-                    self._refreshing.discard(project)
             self.store.refreshed(project, started, error)
+            with self._lock:
+                self._refreshing.discard(project)
 
     def _fetch(self, user: str, project: str, which: dict[str, Any]) -> list[dict[str, Any]]:
         """Keep the merge requests of `project` that `which` names, page by page, and return them."""
@@ -342,8 +342,11 @@ class Reviews:
             return
         self._looked = now
         if self.settings.update_hours > 0:
-            seconds = 3600 * self.settings.update_hours
-            due = [name for name in self.projects() if now - self.store.project(name)["checked"] >= seconds]
+            seconds, due = 3600 * self.settings.update_hours, []
+            for name in self.projects():
+                kept = self.store.project(name)
+                if now - kept["checked"] >= (min(RETRY_SECONDS, seconds) if kept["error"] else seconds):
+                    due.append(name)
             self._refresh_all("", due)
         if self.settings.poll_minutes > 0 and not self._polling:
             rules = [rule for rule in self.store.rules() if now - rule["polled"] >= 60 * self.settings.poll_minutes]

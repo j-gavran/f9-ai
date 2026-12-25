@@ -16,7 +16,7 @@ number, such as `!42`. A repository is listed once, whatever branches of it the 
 
 The daemon brings the lists up to date once a day (`review.update_hours`); **Refresh from GitLab** does it now, for the
 repository you picked or for all. Only what changed since the last time is read, so all but the first refresh are
-quick.
+quick. A list that did not come, such as while nobody's runner ran, is asked for again half an hour later.
 
 The service account reads GitLab for the lists. Where there is none, or it may not see a project, the daemon asks the
 runner of a user with a [GitLab token](gitlab.md): yours when you ask, else that of who added the repository or updated
