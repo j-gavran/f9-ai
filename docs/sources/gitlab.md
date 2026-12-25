@@ -28,6 +28,9 @@ so. The token reads alone, as `login` checks; and F9 AI sends GitLab GET request
 that could write would write nothing. Your processes send the token to GitLab alone and follow no redirect, so it
 never goes to another site.
 
+The [reviews of merge requests](reviews.md) are the one thing F9 AI writes on GitLab: comments of a service account
+that a master adds, with a token of its own. No agent has that token, nor a tool that uses it.
+
 ## What the agents get
 
 Nine read-only tools. A project is its path, such as `atlas/athena`, or its address; a merge request, an issue, a

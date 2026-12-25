@@ -18,7 +18,17 @@ from f9_ai.cli import daemon as cli_daemon
 from f9_ai.cli import main as cli
 from f9_ai.cli import tool_list
 from f9_ai.config import load_config
-from f9_ai.gitlab import GUIDE, SPECS, GitLabConfig, GitLabError, GitLabTools, gitlab_tools, whoami
+from f9_ai.gitlab import (
+    GUIDE,
+    REQUEST_DETAILS,
+    REQUESTS_PAGE,
+    SPECS,
+    GitLabConfig,
+    GitLabError,
+    GitLabTools,
+    gitlab_tools,
+    whoami,
+)
 from f9_ai.swarm import mcp as mcp_module
 from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm.board import Board
@@ -491,3 +501,36 @@ def test_claude_code_sees_gitlabs_tools_only_when_you_added_a_token(config_file,
         out = capsys.readouterr().out
         assert "GitLab's tools are not listed" not in out
         assert all(f"\n    {name} " in out for name in SPECS), command
+
+
+def test_the_daemon_reads_the_merge_requests_of_a_project_page_by_page(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    item = {**ITEM, "created_at": "2026-11-20T10:00:00Z", "author": {"name": "Ann Doe", "username": "adoe"}}
+    gitlab.answers[API] = ([item], {"x-next-page": "3"})
+    asked = {"project": "atlas/athena", "page": 2, "updated_after": "2026-11-01T00:00:00Z", "state": "opened"}
+    page = json.loads(tools.call(REQUESTS_PAGE, asked))
+    assert page["next"] == 3 and page["items"] == [{
+        "iid": 303, "title": "Fix the fit", "state": "opened", "draft": False, "author": "adoe",
+        "author_name": "Ann Doe", "source": "fix-fit", "target": "main", "created": 1795168800.0,
+        "updated": 1795771800.0, "url": ADDRESS,
+    }]  # fmt: skip
+    params = gitlab.asked[-1][-1]
+    assert params["sort"] == "asc" and params["page"] == "2" and params["updated_after"] == asked["updated_after"]
+    assert params["state"] == "opened" and "created_after" not in params
+    gitlab.answers[API] = ([], {"x-next-page": ""})
+    assert json.loads(tools.call(REQUESTS_PAGE, {"project": "atlas/athena"})) == {"items": [], "next": None}
+    assert "state" not in gitlab.asked[-1][-1]  # of every state
+    assert not {REQUESTS_PAGE, REQUEST_DETAILS} & set(SPECS)  # the daemon's alone: no agent is offered them
+
+
+def test_a_review_starts_from_the_text_and_the_two_commits_of_a_merge_request(gitlab):
+    tools = GitLabTools(SETTINGS, TOKEN)
+    one = f"{API}/303"
+    gitlab.answers[one] = {**DETAILS, "diff_refs": {"base_sha": "b" * 40, "head_sha": "a" * 40}}
+    asked = {"project": "atlas/athena", "merge_request": "303"}
+    found = json.loads(tools.call(REQUEST_DETAILS, asked))
+    assert (found["head"], found["base"], found["iid"]) == ("a" * 40, "b" * 40, 303)
+    assert found["description"] == "The fit used the wrong **range**." and found["author_name"] == "Ann Doe"
+    gitlab.answers[one] = {**DETAILS, "diff_refs": None}  # GitLab still prepares the diff of a new one
+    assert json.loads(tools.call(REQUEST_DETAILS, asked))["head"] == ""
+    assert {(method, path) for method, _, _, path, _ in gitlab.asked} == {("GET", one)}  # its agents read the rest

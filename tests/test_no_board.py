@@ -29,7 +29,7 @@ from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa
 
 from f9_ai.agents.claude import UsageLimit
 from f9_ai.agents.runs import Run
-from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.sandbox import BASH_VARIABLE, RUN_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.cern.gateway import CernModel
 from f9_ai.cli import chat as chat_module
@@ -1019,7 +1019,18 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
         "tools": {**told["tools"], "Read": 4},
         "extra_usd": 0.3,
     }
-    assert agents.report(token, {"id": "r1", "status": "done", "final": "Three papers.", **final}) == {"taken": True}
+    assert agents.report(
+        token,
+        {
+            "id": "r1",
+            "status": "done",
+            "final": "Three papers.",
+            "compactions": 2,
+            "read_s": 1.5,
+            "write_s": 8.0,
+            **final,
+        },
+    ) == {"taken": True}
     used = pool.board._all(
         "SELECT forum, actor, model, tier, input_tokens, usd, requests, role, runner, client FROM usage"
     )
@@ -1041,6 +1052,7 @@ def test_the_daemon_places_your_subagents_on_the_whole_pledge(pool):
     assert (
         agents.agents[research["id"]].status == "done"
         and agents.agents[research["id"]].result["final"] == "Three papers."
+        and [agents.agents[research["id"]].result[key] for key in ("compactions", "read_s", "write_s")] == [2, 1.5, 8.0]
     )
     assert agents.of_token(token) is None  # over: its token reads no more
     stopped = agents.stop(ME, coding["id"])
@@ -2005,6 +2017,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert subagent_module.main(["a1", "claude", "write", str(copy), "-", "."]) == 0
     assert seen[-1].settings is None and seen[-1].sandbox is None  # on its own user's runner: as theirs, unconfined
     server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-ai"]
+    assert server["args"][0] == "-P"  # F9 AI's own code, whatever its copy holds, such as a change of F9 AI
     assert "mcp__f9-ai__run" in seen[-1].mcp_tools  # without bash: its commands check in run's sandbox
     assert server["env"][RUN_VARIABLE] == str(copy / "repo") and server["env"]["TMPDIR"] == str(tmp_path)
     monkeypatch.setenv("F9_AI_SANDBOX", str(copy))  # the runner of another user sets it: its copy alone
@@ -2013,9 +2026,22 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
     assert seen[-1].sandbox == [str(copy), str(tmp_path)]  # the whole session in the sandbox: its copy and scratch
+    monkeypatch.setenv(LIMITS_VARIABLE, json.dumps({"command_seconds": 900}))
+    assert subagent_module.main(["a5", "claude", "full", str(copy), "-", "."]) == 0
+    server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-ai"]
+    assert "mcp__f9-ai__bash" in seen[-1].mcp_tools and "mcp__f9-ai__run" not in seen[-1].mcp_tools
+    assert "Run every command with the tool mcp__f9-ai__bash" in seen[-1].instructions
+    assert seen[-1].leave == ["Bash"]  # its commands go through ours, which reaches the network and containers
+    assert server["env"][BASH_VARIABLE] == "900" and str(copy) in server["env"]["F9_AI_SANDBOX"]
+    monkeypatch.delenv("F9_AI_SANDBOX")
+    assert subagent_module.main(["a6", "claude", "full", str(copy), "-", "."]) == 0
+    assert "mcp__f9-ai__bash" not in seen[-1].instructions
+    assert seen[-1].leave == [] and "mcp__f9-ai__bash" not in seen[-1].mcp_tools  # on its user's own: Claude Code's
+    monkeypatch.setenv("F9_AI_SANDBOX", str(copy))
+    monkeypatch.delenv(LIMITS_VARIABLE)
     monkeypatch.setenv(EXTRA_VARIABLE, "0.75")  # what the pool gave it to pay on top of the Claude subscription
     assert subagent_module.main(["a3", "claude", "write", str(copy), "-", "."]) == 0
-    assert caps == [0.0, 0.0, 0.0]  # claude.run_usd, 0: a subagent has no cap of dollars
+    assert set(caps) == {0.0}  # claude.run_usd, 0: a subagent has no cap of dollars
     assert seen[0].extra_usd is None and seen[-1].extra_usd == 0.75
 
     class Limited(Session):  # the runner's Claude login met its usage limit
@@ -2033,6 +2059,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
         reports[-1]["status"] == "error" and "UsageLimit: The Claude login met its usage limit." in reports[-1]["final"]
     )
     assert quota_module.told(tmp_path)["window"] == "seven_day"  # its user hears of it, and the daemon holds the login
+    assert (reports[-1]["compactions"], reports[-1]["read_s"], reports[-1]["write_s"]) == (0, 0.0, 0.0)
     assert reports[-1]["extra_usd"] == 0.25  # what it paid on top of the subscription, for the daemon's books
 
 

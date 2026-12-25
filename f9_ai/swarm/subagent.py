@@ -44,18 +44,26 @@ from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_ai.swarm.services import relayed
 from f9_ai.swarm.subagents import LIMITS_VARIABLE, TASK_VARIABLE
 
+# For a Claude session in full mode in the sandbox, with its instructions: it would take its own Bash else.
+BASH_GUIDE = (
+    "Your shell\nRun every command with the tool mcp__f9-ai__bash: it changes your files, reaches the network, and runs "
+    "builds, tests, environments, containers and the GPU. What must last between two calls goes to your working "
+    "directory or $TMPDIR. Your Bash tool runs single read-only git commands alone, and refuses all others."
+)
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
 
-def sources_config(config: Config, folder: Path, checks: Path | None = None) -> Path:
+def sources_config(config: Config, folder: Path, checks: Path | None = None, bash_seconds: int = 0) -> Path:
     """Write the MCP config of a Claude subagent in `folder`, its scratch, its owner's alone: the shared sources with
     its token, ATLAS Search, Indico, GitLab and CDS as its user sees them when they added them, and run from `checks`,
-    its working directory, in read and write mode; return its file.
+    its working directory, in read and write mode, or bash with `bash_seconds`, in full mode in the sandbox; return
+    its file.
     """
     env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE)}
     if checks is not None:
-        env.update(run_env(checks, folder))
-    server = {"command": sys.executable, "args": ["-m", "f9_ai.swarm.mcp", "sources"], "env": env}
+        env.update(run_env(checks, folder, bash_seconds))
+    # -P: never the f9_ai of the folder it starts in, such as that of a merge request of F9 AI under review.
+    server = {"command": sys.executable, "args": ["-P", "-m", "f9_ai.swarm.mcp", "sources"], "env": env}
     servers = {"f9-ai": server}
     path = folder / "subagent-mcp.json"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -69,7 +77,8 @@ def used(run: Run) -> dict[str, Any]:
     return {
         "prompt_tokens": run.prompt_tokens, "cached_tokens": run.cached_tokens,
         "completion_tokens": run.completion_tokens, "usd": run.cost_usd, "extra_usd": run.extra_usd,
-        "turns": run.turns, "tools": run.tool_counts(),
+        "turns": run.turns, "tools": run.tool_counts(), "compactions": run.compactions,
+        "read_s": round(run.read_s, 1), "write_s": round(run.write_s, 1),
     }  # fmt: skip
 
 
@@ -105,24 +114,32 @@ def work(
     run.pid = os.getpid()
     model = config.model(model_name)
     scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    given = json.loads(os.environ.get(LIMITS_VARIABLE) or "{}")  # its hirer's limits
+    seconds = int(given.pop("command_seconds", None) or config.tools.max_bash_timeout)
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
-        checks = folder if "run" in MODE_TOOLS[mode] else None  # without bash: its commands check in run's sandbox
-        services = [name for found in relayed(client) if found is not None for name in found.specs]  # its user's
-        allowed = [f"mcp__f9-ai__{name}" for name in [*SOURCE_SPECS, *(["run"] if checks else []), *services]]
         writable = sandbox_dirs()  # on another user's runner: confined, as a task of another user's subforum
+        # In full mode there, its commands go through our bash: Claude Code's own sandbox takes the network and
+        # containers from its Bash. Without bash, they check in run's sandbox.
+        shell = "bash" if mode == "full" and writable is not None else "run" if "run" in MODE_TOOLS[mode] else ""
+        checks = folder if shell else None
+        services = [name for found in relayed(client) if found is not None for name in found.specs]  # its user's
+        allowed = [f"mcp__f9-ai__{name}" for name in [*SOURCE_SPECS, *([shell] if shell else []), *services]]
         settings = None
         if writable is not None:
             writable = [*writable, str(scratch)]
             settings = write_settings(scratch / "settings.json", folder, writable)
+        said = SessionOptions().instructions
         options = SessionOptions(
-            mcp_config=sources_config(config, scratch, checks),
+            instructions=f"{said}\n\n{BASH_GUIDE}" if shell == "bash" else said,
+            mcp_config=sources_config(config, scratch, checks, seconds if shell == "bash" else 0),
             mcp_tools=allowed,
             write_dirs=[str(scratch)],
             settings=settings,
             sandbox=writable,
             extra_usd=allowance(),
+            leave=["Bash"] if shell == "bash" else [],
         )
         session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
         try:
@@ -145,11 +162,11 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     reads, indico, gitlab, cds = relayed(client)  # as its user sees them, on their runner, with their token
-    tools = ResourceTools(folder, mode, config.tools, client, reads)
+    tools = ResourceTools(folder, mode, dataclasses.replace(config.tools, max_bash_timeout=seconds), client, reads)
     tools.indico = indico
     tools.gitlab = gitlab
     tools.cds = cds
-    limits = dataclasses.replace(config.agent, **json.loads(os.environ.get(LIMITS_VARIABLE) or "{}"))  # its hirer's
+    limits = dataclasses.replace(config.agent, **given)
     return run, Agent(run, chat, tools, store, limits, before_turn=progress(client)).execute(), None
 
 

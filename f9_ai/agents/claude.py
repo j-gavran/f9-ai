@@ -293,6 +293,8 @@ class ClaudeSession:
                 elif event.get("type") == "system" and event.get("subtype") == "init":
                     if event.get("apiKeySource") in PAID_KEYS:
                         self._paid = (KEY, 0.0)
+                elif event.get("type") == "system" and event.get("subtype") == "compact_boundary":
+                    run.compactions += 1
                 else:
                     turns = run.turns
                     self._record(run, event)
@@ -477,6 +479,7 @@ class ClaudeSession:
         self._meter(run, [result.get("usage") or {}], float(result.get("total_cost_usd") or 0.0))
         if self._paid is not None and self._paid[0] == KEY:
             run.extra_usd = round(self._base_extra + run.cost_usd - self._base[3], 6)  # every token of it
+        run.write_s += float(result.get("duration_api_ms") or 0) / 1000
         final = str(result.get("result") or "")
         if result.get("is_error") or result.get("subtype") != "success":
             run.status = "error"

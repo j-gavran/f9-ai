@@ -133,10 +133,10 @@ def test_a_repository_goes_to_its_branchs_latest_commit_and_is_indexed_again_onl
 def test_the_runner_that_fetches_a_repository_is_one_whose_key_reaches_its_remote(code):
     base, pool, _, _, _ = code
     repo = base.repos["org/tool"]
-    assert base._runner_for(repo) == "bob"  # who added it
+    assert base.runner_for(repo) == "bob"  # who added it
     pool.users = ["carol", "dave"]
-    assert base._runner_for(repo) == "carol"  # anyone's, for a remote over https
+    assert base.runner_for(repo) == "carol"  # anyone's, for a remote over https
     repo.updated_by = "dave"
-    assert base._runner_for(repo) == "dave"  # who updated it last, before anyone
+    assert base.runner_for(repo) == "dave"  # who updated it last, before anyone
     repo.remote, repo.updated_by = "ssh://git@gitlab.cern.ch:7999/org/tool.git", ""
-    assert base._runner_for(repo) == ""  # nobody whose ssh key reaches it runs now
+    assert base.runner_for(repo) == ""  # nobody whose ssh key reaches it runs now

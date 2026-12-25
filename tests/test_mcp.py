@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.sandbox import RUN_VARIABLE, SANDBOX_VARIABLE, run_env
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.swarm import branches, mcp
 from f9_ai.swarm.admin import TOOLS, AdminTools
@@ -199,3 +199,23 @@ def test_a_claude_session_in_read_or_write_mode_gets_run_from_its_server(tmp_pat
     text = [json.loads(line) for line in out.getvalue().splitlines()][-1]["result"]["content"][0]["text"]
     assert "3" in text and "Read-only file system" in text and (work / "entries.txt").read_text() == "a\nb\nc\n"
     assert hub.posted == []  # the board heard nothing of it
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+def test_a_claude_session_in_full_mode_in_the_sandbox_gets_bash_from_its_server(tmp_path, monkeypatch):
+    work, scratch, home = tmp_path / "work", tmp_path / "scratch", tmp_path / "home"
+    for folder in (work, scratch, home):
+        folder.mkdir()
+    (home / "secret").write_text("the key")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(work))
+    for name, value in run_env(work, scratch, bash_seconds=2).items():  # as the session's config gives it
+        monkeypatch.setenv(name, value)
+    served = mcp.checking(SwarmTools(tmp_path, "none", ToolsConfig(), FakeHub(), {"id": 1}))
+    names = [schema["function"]["name"] for schema in served.schemas()]
+    assert names[-1] == "bash" and "run" not in names and "bash" in served.upfront
+    assert mcp.RUN_GUIDE not in served.instructions()  # the session's own instructions tell it of bash
+    said = served.call("bash", json.dumps({"command": f"echo built > out; cat out; cat {home}/secret || echo hidden"}))
+    assert "built" in said and "hidden" in said and "the key" not in said and (work / "out").is_file()
+    slow = served.call("bash", json.dumps({"command": "sleep 60", "timeout": 600}))
+    assert "timed out after 2s" in slow  # the longest a command may take, as its user set it

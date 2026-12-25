@@ -87,6 +87,7 @@ if __name__ == "__main__":
     respond("msg1", [{"type": "text", "text": "Looking."}, tool], first)
     result = {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "cli.py:12"}]}
     emit({"type": "user", "message": {"content": [result]}})
+    emit({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto"}})
     if end in ("overage", "overage-reset"):  # the 5 hours are spent: Anthropic bills what follows by the token
         info = {
             "status": "rejected", "resetsAt": 1800000000, "rateLimitType": "five_hour", "isUsingOverage": True,
@@ -127,6 +128,7 @@ if __name__ == "__main__":
                 "is_error": False,
                 "result": "main is in cli.py.",
                 "total_cost_usd": 0.0042,
+                "duration_api_ms": 2500,
                 "usage": usage,
                 "num_turns": 2,
             }

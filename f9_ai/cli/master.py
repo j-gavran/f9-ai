@@ -3,6 +3,7 @@ runner and user. Each action takes a reason, which the masters' log keeps and th
 """
 
 import argparse
+import getpass
 import sys
 import time
 from typing import Any
@@ -131,6 +132,14 @@ def add_commands(commands: Any, common: argparse.ArgumentParser) -> None:
         help="a model and its agents at once, 0 for none; a local model =slots for as many as its servers take",
     )
     budget.add_argument("--reason", required=True, help=REASON)
+    account = actions.add_parser(
+        "service-account",
+        parents=[common],
+        help="add or remove the service account on GitLab that posts the reviews of merge requests",
+        description="add asks for the access token of the service account, of the scope api, without showing it.",
+    )
+    account.add_argument("action", choices=["add", "remove"])
+    account.add_argument("--reason", required=True, help=REASON)
 
 
 def _print(text: str) -> None:
@@ -225,6 +234,11 @@ def _act(args: argparse.Namespace, link: DaemonLink, token: str) -> int:
         data["budget"] = budget  # a Claude or CERN model at 0 runs none, as one left out; a local one too
         answer = link.call("POST", "/api/master/budget", token, data)
         _print(f"The agent budget now: {budget_text(answer['budget'])}.")
+    elif action == "service-account":
+        if args.action == "add":  # typed, never an argument, which other users of the machine see
+            data["token"] = getpass.getpass("The access token of the service account: ")
+        found = link.call("POST", f"/api/master/service-account/{args.action}", token, data)["service_account"]
+        _print(f"Reviews are posted by {found['username']}." if found else "No service account posts reviews now.")
     elif action == "reset-costs":
         data["confirm"] = "reset"  # the command is the word
         answer = link.call("POST", "/api/master/costs/reset", token, data)

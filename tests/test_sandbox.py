@@ -86,6 +86,36 @@ def test_run_checks_the_work_in_a_sandbox_that_changes_nothing_but_its_scratch(t
 
 
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
+def test_a_sandboxed_command_keeps_a_home_in_its_scratch_and_runs_its_users_uv(tmp_path, monkeypatch):
+    home, scratch, forum = tmp_path / "home", tmp_path / "scratch", tmp_path / "forum"
+    for folder in (home / "bin", scratch, forum):
+        folder.mkdir(parents=True)
+    (home / "secret").write_text("the key")
+    (home / "bin" / "uv").write_text("#!/bin/sh\necho uv of the user\n")  # in the home, which is hidden
+    (home / "bin" / "uv").chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{home / 'bin'}:{os.environ['PATH']}")
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(forum))
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    tools = Tools(forum, "full", ToolsConfig())
+    first = tools.call("bash", json.dumps({"command": f"uv; echo cached > ~/cache; echo x > {home}/bin/uv; ls {home}"}))
+    assert "uv of the user" in first and "secret" not in first
+    assert "cached" in tools.call("bash", json.dumps({"command": "cat ~/cache"}))  # a package cache lasts, say
+    assert (scratch / "home" / "cache").is_file() and "uv of the user" in (home / "bin" / "uv").read_text()
+
+
+def test_the_sandbox_has_the_devices_of_containers_and_gpus(tmp_path, monkeypatch):
+    for name in ("fuse", "nvidia0", "nvidiactl", "sda"):
+        (tmp_path / name).touch()
+
+    real = Path.glob
+    monkeypatch.setattr(Path, "glob", lambda path, pattern: real(tmp_path if path == Path("/dev") else path, pattern))
+    command = bubblewrap(["true"], [])
+    given = [command[place + 1] for place, word in enumerate(command) if word == "--dev-bind-try"]
+    assert given == [str(tmp_path / name) for name in ("fuse", "nvidia0", "nvidiactl")]  # and no disk
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="needs bubblewrap")
 @pytest.mark.parametrize("tool", ["bash", "run"])
 def test_a_timeout_in_the_sandbox_kills_every_process_the_command_started(tmp_path, monkeypatch, tool):
     work, forum, scratch = tmp_path / "work", tmp_path / "forum", tmp_path / "scratch"

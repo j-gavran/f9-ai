@@ -35,7 +35,8 @@ from f9_ai.swarm.powers import Forbidden
 MODULE = "f9_ai.swarm.subagent"  # the process of a subagent, on the runner the pool picks
 TASK_VARIABLE = "F9_AI_SUBAGENT_TASK"  # its task: in its environment, which other users do not see, unlike its args
 LIMITS_VARIABLE = "F9_AI_SUBAGENT_LIMITS"  # the limits of its run its hirer gave, as JSON: those of the agent section
-LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float}  # that a hirer may give a local or CERN agent
+# That a hirer may give a local or CERN agent; and the longest one of its commands may take, for any agent.
+LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int}
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
 SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
@@ -69,6 +70,7 @@ class Subagent:
     used: tuple[int, int, int, float, int, float] = (0, 0, 0, 0.0, 0, 0.0)
     tools: dict[str, int] = field(default_factory=dict)  # its tool calls, as it last told them
     limits: dict[str, Any] = field(default_factory=dict)  # of its run, of LIMITS, those its hirer gave
+    confine: bool = False  # sandboxed on its user's own runner too, as a review of others' code may ask
 
     def shown(self) -> dict[str, Any]:
         """Return it as its user sees it: without its token, its task in short."""
@@ -178,13 +180,17 @@ class Subagents:
                 limits[key] = kind(data[key])
             except (TypeError, ValueError):
                 raise BoardError(f"The {key} of a subagent is a number, not {data[key]!r}.") from None
+        run = {key: value for key, value in limits.items() if key != "command_seconds"}
         try:
-            dataclasses.replace(self.config.agent, **limits)  # checked as the config's own
+            dataclasses.replace(self.config.agent, **run)  # checked as the config's own
+            if "command_seconds" in limits:
+                dataclasses.replace(self.config.tools, max_bash_timeout=limits["command_seconds"])
         except ValueError as e:
             raise BoardError(str(e)) from e
         agent = Subagent(
             secrets.token_hex(4), user, name, mode, workdir, effort, task, copy=copy,
             subdir=subdir, client=str(data.get("client") or "")[:CLIENT_CHARS], limits=limits,
+            confine=bool(data.get("confine")),
         )  # fmt: skip
         with self._lock:
             self.agents[agent.id] = agent
@@ -208,7 +214,17 @@ class Subagents:
         log = Path(f"/tmp/f9-ai-{{user}}/subagents/{agent.id}.log")  # noqa: S108  on its runner's machine, as its user
         try:
             agent.runner = self.pool.start(
-                forum, agent.user, agent.id, MODULE, args, env, log, agent.model, False, sandbox=agent.copy
+                forum,
+                agent.user,
+                agent.id,
+                MODULE,
+                args,
+                env,
+                log,
+                agent.model,
+                False,
+                sandbox=agent.copy,
+                confine=agent.confine,
             )
         except RuntimeError:
             return  # no runner takes it now: at a later round
@@ -277,8 +293,11 @@ class Subagents:
         self.meter(agent, data)
         agent.result = {
             key: data.get(key)
-            for key in ("id", "status", "model", "host", "files_changed", "cost_usd", "final", "patch")
-        }
+            for key in (
+                "id", "status", "model", "host", "files_changed", "cost_usd", "final", "patch", "compactions", "read_s",
+                "write_s",
+            )
+        }  # fmt: skip
         agent.status = "done" if data.get("status") == "done" else "failed"
         agent.ended = time.time()
         self.board.keep_subagent(agent.kept())

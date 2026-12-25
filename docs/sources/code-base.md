@@ -54,6 +54,9 @@ which every user and every agent reads.
 A runner needs git, and your ssh key known to the remote, in an ssh agent or without a passphrase, since nobody types
 a password for it. Its readiness says when it cannot.
 
+Agents review the merge requests of the repositories that are on CERN's GitLab: see
+[Reviews of Merge Requests](reviews.md).
+
 ## The indexes
 
 After each clone and update, the daemon indexes the repository with codebase-memory-mcp, one repository at a time.

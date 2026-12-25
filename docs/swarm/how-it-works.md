@@ -211,7 +211,8 @@ Everything happens in the open, on the board.
 - A task from someone else's subforum runs on your runner **sandboxed**: it sees its work and the system, but
   not what is yours: your home folder, AFS, your Claude login wherever Claude Code keeps it, your folders on
   local disk, such as `/data0/<you>`, and what your other programs keep in `/tmp`, `/var/tmp` and your runtime
-  folder, such as your Kerberos tickets and grid proxy. A task on Claude runs whole in that sandbox, its file
+  folder, such as your Kerberos tickets and grid proxy. It runs any program: it has the network, the GPUs, uv and
+  containers. A task on Claude runs whole in that sandbox, its file
   tools too.
 - A task of your own subforum opened without a folder, such as a digest of papers, runs in the same sandbox on
   your runner: its work needs nothing of yours, so a page its agents read cannot lead them to your keys. A subforum

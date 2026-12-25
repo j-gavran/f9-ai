@@ -49,6 +49,8 @@ class Run:
     cost_usd: float = 0.0  # what the run cost on a paid API
     extra_usd: float = 0.0  # of it, what a Claude login paid on top of its subscription: extra usage, or on a key
     elapsed_s: float = 0.0
+    read_s: float = 0.0  # of the server, reading prompts, 0 where it does not say
+    write_s: float = 0.0  # of the server, writing replies, or of the whole requests where it does not say
     files_changed: list[str] = field(default_factory=list)
     earlier: list[dict[str, Any]] = field(default_factory=list)  # messages compactions took out of `messages`
     compactions: int = 0  # times the model wrote handoff notes and went on from them

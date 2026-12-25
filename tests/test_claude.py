@@ -101,6 +101,7 @@ def test_a_session_is_recorded_like_a_local_run(claude, tmp_path):
     assert run.messages[2]["tool_calls"][0]["function"] == {"name": "Grep", "arguments": '{"pattern": "def main"}'}
     assert run.messages[3] == {"role": "tool", "tool_call_id": "t1", "content": "cli.py:12"}
     assert (run.prompt_tokens, run.cached_tokens, run.completion_tokens) == (940, 12000, 75)
+    assert (run.compactions, run.read_s, run.write_s) == (1, 0.0, 2.5)  # its requests' time: it says no more
     assert run.cost_usd == 0.0042
     assert store.load(run.id).final == "main is in cli.py."
 

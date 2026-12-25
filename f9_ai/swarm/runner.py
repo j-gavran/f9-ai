@@ -53,6 +53,8 @@ from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
 from f9_ai.log import logger, setup_logging
+from f9_ai.review.copies import ACTION as REVIEW_COPIES
+from f9_ai.review.copies import make_review
 from f9_ai.swarm import copies, forums
 from f9_ai.swarm.cds import CdsError, CdsSession, CdsTools
 from f9_ai.swarm.client import API_VARIABLE, HubError
@@ -679,10 +681,14 @@ class Runner:
                 self.results[str(job["id"])] = result  # the next poll brings it
 
     def code(self, job: dict[str, Any]) -> None:
-        """Clone or update a repository of the code base, with git and this user's ssh key, or remove its folder, as the
-        daemon asks for this runner's user; and send the result back at once, as the daemon waits for it.
+        """Clone or update a repository of the code base, with git and this user's ssh key, or remove its folder, or
+        make the copies of a review of one of its merge requests, as the daemon asks for this runner's user; and send
+        the result back at once, as the daemon waits for it.
         """
-        result = run_job(job, self.config.swarm.code_dir)
+        if job.get("action") == REVIEW_COPIES:
+            result = make_review(job, self.config.swarm.code_dir, self.config.daemon.subagents)
+        else:
+            result = run_job(job, self.config.swarm.code_dir)
         logger.info(f"The code base's {job.get('action')} of {Path(str(job.get('dir'))).name}: {result[0]}")
         try:
             self.link.call("POST", "/runner/result", self.runner, {"id": job["id"], "result": result})
