@@ -78,6 +78,30 @@ def test_the_whole_map_draws_documents_close_in_meaning_together_and_a_part_spre
     assert spacing(alone) > 1.5 * spacing(whole)
 
 
+def test_no_two_documents_of_the_whole_map_lie_closer_than_the_widest_dot():
+    vectors, labels = clusters(each=60, groups=5)
+    vectors = np.vstack([vectors, vectors[:20]])  # twenty of them twice: on top of each other as drawn
+    labels = np.r_[labels, labels[:20]]
+
+    def nearest(places):
+        """Return the distance of each document to its nearest, as the page shows them."""
+        points = shown(places)
+        distances = np.sqrt(((points[:, None] - points[None]) ** 2).sum(-1))
+        np.fill_diagonal(distances, np.inf)
+        return distances.min(1)
+
+    drawn = layout.draw(vectors)
+    assert nearest(drawn).min() < 0.1 * layout.GAP
+    placed = layout.whole(vectors)
+    assert nearest(placed).min() > 0.8 * layout.GAP
+    assert kept_together(placed, labels) == 1.0  # and each still among its own
+    again = layout.whole(vectors, placed)  # from the map before, it stays about where it was
+    width = np.ptp(shown(placed), axis=0).max()
+    assert np.median(np.linalg.norm(shown(again) - shown(placed), axis=1)) / width < 0.1
+    assert layout.whole(vectors[:3]).tolist() == [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]  # far enough: as drawn
+    assert layout.whole(vectors[:0]).shape == (0, 2) and layout.whole(vectors[:1]).tolist() == [[0.0, 0.0]]
+
+
 def test_a_part_laid_out_alone_keeps_its_groups_spreads_over_its_map_and_lays_none_on_another():
     vectors, labels = clusters(each=30, groups=6)
     whole = layout.draw(vectors)
@@ -108,12 +132,15 @@ def test_a_part_laid_out_alone_keeps_its_groups_spreads_over_its_map_and_lays_no
 
 
 def test_the_map_is_drawn_in_a_process_of_its_own_and_says_why_it_failed(monkeypatch):
-    vectors, labels = clusters(each=10)
+    vectors, labels = clusters(each=60, groups=5)
     blobs = [vector.astype(np.float32).tobytes() for vector in vectors]
     places = layout.run(blobs, [None] * len(blobs))
     assert len(places) == len(blobs) and kept_together(np.array(places), labels) == 1.0
     started = layout.run(blobs, [*places[:-1], None])  # from the map before, a new document at its neighbours
-    assert kept_together(np.array(started), labels) == 1.0
+    assert kept_together(np.array(started), labels) > 0.98  # where two groups touch, a neighbour may be the other's
+    sent = np.stack([np.frombuffer(blob, dtype=np.float32) for blob in blobs]).astype(np.float64)
+    sent /= np.linalg.norm(sent, axis=1, keepdims=True)
+    assert np.allclose(places, layout.whole(sent), atol=1e-6)  # the whole map, no two too close
     alone = layout.run(blobs[:20], places[:20], alone=True)  # a part, laid out alone from its places on the map
     sent = np.stack([np.frombuffer(blob, dtype=np.float32) for blob in blobs[:20]]).astype(np.float64)
     sent /= np.linalg.norm(sent, axis=1, keepdims=True)
