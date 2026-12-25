@@ -89,7 +89,7 @@ A strong check lets you work alone. "Make it work" needs constant clarification.
 
 ## Style
 
-- Each component has its own folder in `f9_ai/`: `agents/`, `compute/`, `swarm/`, `web/` and `cli/`.
+- Each component has its own folder in `f9_ai/`: `agents/`, `compute/`, `swarm/`, `review/`, `web/` and `cli/`.
   There is no `src/`.
 - Prefer OOP for stateful components: keep state and the logic that uses it in one class
   (`Host`, `Tunnel`, `ModelClient`, `Tools`, `Agent`, `RunStore`, `Hub`, `Board`, `Crew`). Stateless helpers

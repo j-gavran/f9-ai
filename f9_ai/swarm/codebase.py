@@ -632,7 +632,7 @@ class CodeBase:
         elif status != "done":
             logger.warning(f"The code base's {action} of {name} for {user} failed: {output[:300]}")
 
-    def _runner_for(self, repo: Repo) -> str:
+    def runner_for(self, repo: Repo) -> str:
         """Return the user whose runner fetches `repo` for F9 AI itself, "" when none runs: of who added it or
         updated it last, whose ssh key reaches its remote; of anyone for a remote over https, which needs no key.
         """
@@ -664,7 +664,7 @@ class CodeBase:
             if repo is None or repo.busy:
                 return
             repo.checked = time.time()
-        user = self._runner_for(repo)
+        user = self.runner_for(repo)
         with self._lock:
             if not user or repo.busy or name not in self.repos:
                 user = ""  # no runner reaches it now, or a user updates it: the next round tries again
@@ -791,7 +791,7 @@ class CodeBase:
                 if fetched:
                     break
             repo = self._get(name)
-            user = self._runner_for(repo)
+            user = self.runner_for(repo)
             if not user or repo.busy:
                 break
             self._git(user, name, "fetch", "")  # the remote's branches, its checkout and its index as they are

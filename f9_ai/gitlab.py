@@ -5,16 +5,19 @@ Each user who adds GitLab at `f9-ai login` keeps a personal access token of thei
 scope read_api: login refuses a token that may do more than read. Their processes send it to GitLab alone, in GET
 requests alone, following no redirect, and it serves their work alone: their own sessions, and the agents of their
 subforums and their subagents, wherever these run, whose calls go through the daemon to that user's runner, which
-makes them with the token. No tool here posts, comments, approves or opens anything.
+makes them with the token. No tool here posts, comments, approves or opens anything. The daemon reads the merge
+requests of the code base's repositories the same way, for their reviews: see `f9_ai.review`.
 
 Every agent of a user with a token carries the tools with each request, so their descriptions are a line each, and
 their answers are lean: a log without its colours and GitLab's markers, its end first, a pipeline's jobs that did not
 succeed listed and the others counted.
 """
 
+import json
 import re
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -43,6 +46,11 @@ GUIDE = (
     "files (gitlab_file), commits (gitlab_commits) and search (gitlab_search). A project is its path, such as "
     "atlas/athena, or its address. None of them changes GitLab."
 )
+# For the daemon alone, which no agent is offered: a page of the merge requests of a project, and what a review of one
+# starts from, both as JSON.
+REQUESTS_PAGE = "merge_requests_page"
+REQUEST_DETAILS = "merge_request_details"
+DESCRIPTION_CHARS = 8000  # of a description that a review starts from
 PROJECT_ARG = {"type": "string"}  # its path or address, as GUIDE says once
 MR_ARG = {"type": "string", "description": "Address, or number with project"}
 ID_ARG = {"type": "string", "description": "Address, or id with project"}
@@ -207,6 +215,23 @@ def whoami(settings: GitLabConfig, token: str) -> str:
     return str(named or "a user of GitLab")
 
 
+def epoch(text: Any) -> float:
+    """Return the time `text`, as GitLab writes it, such as 2026-11-27T09:30:00.000Z, in seconds; 0 for none."""
+    return datetime.fromisoformat(str(text)).timestamp() if text else 0.0
+
+
+def request_row(item: dict[str, Any]) -> dict[str, Any]:
+    """Return merge request `item` of GitLab's API as the website lists it."""
+    author = item.get("author") or {}
+    return {
+        "iid": int(item["iid"]), "title": str(item.get("title") or ""), "state": str(item.get("state") or ""),
+        "draft": bool(item.get("draft")), "author": str(author.get("username") or ""),
+        "author_name": str(author.get("name") or ""), "source": str(item.get("source_branch") or ""),
+        "target": str(item.get("target_branch") or ""), "created": epoch(item.get("created_at")),
+        "updated": epoch(item.get("updated_at")), "url": str(item.get("web_url") or ""),
+    }  # fmt: skip
+
+
 class GitLabTools:
     """The GitLab tools, with the token of a user: what they may see of it, nothing they could change."""
 
@@ -245,6 +270,12 @@ class GitLabTools:
         if name == "gitlab_file":
             path, ref = text_of(arguments, "path"), text_of(arguments, "ref")
             return self.file(project, path, ref, int(arguments.get("offset") or 0))
+        if name == REQUESTS_PAGE:
+            since, state = text_of(arguments, "created_after"), text_of(arguments, "state")
+            updated = text_of(arguments, "updated_after")
+            return json.dumps(self.requests_page(project, page, updated, since, state or "all"))
+        if name == REQUEST_DETAILS:
+            return json.dumps(self.request_details(project, int(text_of(arguments, "merge_request"))))
         if name == "gitlab_commits":
             ref, path, request = (text_of(arguments, key) for key in ("ref", "path", "merge_request"))
             return self.commits(project, ref, path, request, page)
@@ -322,6 +353,35 @@ class GitLabTools:
         if headers.get("x-next-page"):
             lines.append(f"[page {page + 1} has the next]")
         return "\n".join(lines)
+
+    def requests_page(
+        self, project: str, page: int, updated_after: str = "", created_after: str = "", state: str = "all"
+    ) -> dict[str, Any]:
+        """Return page `page` of the merge requests of `project` in `state`, 100 a page, the oldest change first, so
+        that one changed meanwhile moves to a later page; and the number of the next page, None after the last.
+        """
+        params: dict[str, Any] = {"order_by": "updated_at", "sort": "asc", "per_page": 100, "page": max(1, page)}
+        if state != "all":
+            params["state"] = state
+        if updated_after:
+            params["updated_after"] = updated_after
+        if created_after:
+            params["created_after"] = created_after
+        found, headers = self.get(f"/projects/{quote(self.project_of(project), safe='')}/merge_requests", params)
+        items = [request_row(item) for item in found if isinstance(item, dict)] if isinstance(found, list) else []
+        return {"items": items, "next": int(headers["x-next-page"]) if headers.get("x-next-page") else None}
+
+    def request_details(self, project: str, number: int) -> dict[str, Any]:
+        """Return what a review of merge request `number` of `project` starts from: the request, its description, and
+        the commits of its two sides, empty while GitLab still prepares its diff. Its agents read the rest, such as
+        its comments, with the tools above.
+        """
+        found, _ = self.get(f"/projects/{quote(self.project_of(project), safe='')}/merge_requests/{number}")
+        refs = found.get("diff_refs") or {}
+        return {
+            **request_row(found), "description": str(found.get("description") or "")[:DESCRIPTION_CHARS],
+            "base": str(refs.get("base_sha") or ""), "head": str(refs.get("head_sha") or ""),
+        }  # fmt: skip
 
     def discussion(self, base: str, page: int) -> list[str]:
         """Return the lines of the discussion of the merge request or the issue at `base`: page `page` of its

@@ -57,6 +57,7 @@ class Reply:
     completion_tokens: int = 0
     tokens_per_second: float | None = None
     timings: dict[str, Any] = field(default_factory=dict)  # llama.cpp's own measures of the request, if it gives them
+    seconds: float = 0.0  # from the request to the end of the reply
 
 
 class ChatModel(Protocol):
@@ -181,6 +182,7 @@ def stream_reply(
     request but the model may call none of them: a chat template may write the tools first in the prompt, which
     without them would change, and the server would read the whole conversation again.
     """
+    start = time.monotonic()
     # Messages carry `reasoning_content`, which the OpenAI types do not know about.
     chunks = client.chat.completions.create(
         model=model,
@@ -230,6 +232,7 @@ def stream_reply(
         if choice.finish_reason:
             reply.finish_reason = choice.finish_reason
     stream("\n")
+    reply.seconds = time.monotonic() - start
     reply.content = "".join(content)
     reply.reasoning = "".join(reasoning)
     for index in sorted(called):

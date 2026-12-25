@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from f9_ai.agents.sandbox import bubblewrap, sandbox_dirs
+from f9_ai.agents.sandbox import bubblewrap, sandbox_dirs, with_home
 
 MAX_READ_LINES = 5000
 COMMAND_TIMEOUT = 60  # seconds for a git or find_module call
@@ -679,6 +679,7 @@ class Tools:
         if writable is not None:
             # A task of another user's subforum: its commands see its work, not the home of the user it runs as.
             scratch = os.environ.get("TMPDIR")
+            argv = with_home(argv, scratch)
             argv = bubblewrap(argv, [str(self.workdir), *writable, *([scratch] if scratch else [])])
         return self._shell(argv, command, timeout)
 
@@ -689,7 +690,8 @@ class Tools:
         if shutil.which("bwrap") is None:
             raise ToolError("run needs bubblewrap (bwrap), which this machine lacks: say what you could not check.")
         scratch = os.environ.get("TMPDIR")
-        argv = bubblewrap(["bash", "-c", command], [scratch] if scratch else [], [str(self.workdir)])
+        argv = with_home(["bash", "-c", command], scratch)
+        argv = bubblewrap(argv, [scratch] if scratch else [], [str(self.workdir)])
         return self._shell(argv, command, timeout)
 
     def _shell(self, argv: list[str], command: str, timeout: int) -> str:

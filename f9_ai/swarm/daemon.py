@@ -50,6 +50,8 @@ from f9_ai.compute.hosts import LocalModel, host_report, model_power
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import SPECS as GITLAB_SPECS
 from f9_ai.log import logger, setup_logging
+from f9_ai.review.api import review_api
+from f9_ai.review.reviews import Reviews
 from f9_ai.swarm import forums as folders
 from f9_ai.swarm import reservations
 from f9_ai.swarm.board import (
@@ -241,6 +243,10 @@ class Swarm:
         minutes = self.config.swarm.code_update_minutes
         self.code = CodeBase(Path(code), self.board, self.pool, memory, 60 * minutes) if code else None
         self.lens = Lens(config.swarm.cbm_port) if memory is not None else None
+        # The reviews of the merge requests of the code base's projects.
+        self.reviews = (
+            Reviews(config, self.directory, self.code, self.pool, self.board, self.subagents) if self.code else None
+        )
         # The daily import of Indico, with which each run of one recurring swarm starts, as a master turns it on.
         self.indico_daily = IndicoDaily(config.indico, self.board, self.knowledge, self.through_indico)
         # The recurring swarms, each of which opens a run of its own at its times, as the form for a new swarm does.
@@ -1453,6 +1459,11 @@ class Swarm:
             self.schedules.step()
         except (OSError, sqlite3.Error) as e:
             logger.warning(f"The round of the recurring swarms failed: {e}")
+        if self.reviews is not None:
+            try:
+                self.reviews.step()
+            except (OSError, sqlite3.Error) as e:
+                logger.warning(f"The round of the reviews failed: {e}")
         with self._lock:
             forums = sorted(self.hubs)
             hubs = dict(self.hubs)
@@ -1935,6 +1946,8 @@ class Swarm:
             server.server_close()
             (self.directory / "daemon.json").unlink(missing_ok=True)
             (self.directory / "login.sock").unlink(missing_ok=True)
+            if self.reviews is not None:
+                self.reviews.close()
             if self.code is not None:
                 self.code.close()  # codebase-memory-mcp's daemon, with Lens
             self.board.close()
@@ -2091,6 +2104,13 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts[:2] == ["api", "code"]:  # the code base: its repositories, their files and their indexes
                 self._json(200, swarm.code_api(token, method, parts[2:], query, data))
+                return
+            if parts[:2] == ["api", "reviews"]:  # of the merge requests of the code base's projects
+                user = swarm.user(token)
+                if swarm.reviews is None:
+                    raise NotFound("F9 AI has no code base to review: set swarm.code_dir in its config.")
+                found = review_api(swarm.reviews, user, swarm.is_master(user), method, parts[2:], query, data)
+                self._json(200, found)
                 return
             if parts[:2] == ["api", "skills"]:
                 self._json(200, swarm.skills_api(swarm.user(token), method, parts[2:], data))

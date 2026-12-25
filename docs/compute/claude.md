@@ -27,6 +27,10 @@ f9-ai run --model claude-haiku-5.5 -C ~/proj "Review the diff of this branch aga
 The session gets the same instructions as a local agent: work alone, and end with a self-contained final
 report.
 
+An agent you hire, or one of a [review](../sources/reviews.md), that runs in the sandbox in `full` mode has no `Bash` of
+Claude Code's for its commands: Claude Code's own sandbox takes the network and containers from it. It gets the `bash` of a
+local agent instead, from F9 AI's MCP server, in the sandbox of F9 AI alone.
+
 In a swarm, the session of a task of another user's subforum, or of a subforum opened without a folder, runs whole
 in the sandbox of that task's commands, bubblewrap, so its file tools, which read anywhere else, see no more than its
 commands: not your home, AFS, your folders on local disk, or what your other programs keep in `/tmp`, `/var/tmp` and

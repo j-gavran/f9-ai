@@ -18,6 +18,7 @@ from f9_ai.compute.docling import DoclingConfig
 from f9_ai.compute.hosts import Host, HostConfig, LocalModel, ServerConfig
 from f9_ai.gitlab import GitLabConfig
 from f9_ai.indico import IndicoConfig
+from f9_ai.review.settings import ReviewConfig
 from f9_ai.swarm.lifecycle import SWARM_FILES, SwarmConfig
 from f9_ai.swarm.link import DaemonConfig
 from f9_ai.swarm.specs import AdminModel, CrewFile, CrewModel
@@ -25,7 +26,7 @@ from f9_ai.swarm.specs import AdminModel, CrewFile, CrewModel
 DEFAULT_PATH = Path(__file__).resolve().parents[1] / "config.yaml"
 TOP_LEVEL_KEYS = {
     "server", "ssh", "models", "hosts", "agent", "tools", "claude", "cern", "swarm", "crew", "state_dir",
-    "daemon", "atlas", "indico", "gitlab", "cds", "docling",
+    "daemon", "atlas", "indico", "gitlab", "cds", "docling", "review",
 }  # fmt: skip
 CREW_KEYS = {"admin", "models"}
 DEFAULT_STATE_DIR = "~/.local/state/f9-ai"  # per user, the config may be shared
@@ -58,6 +59,7 @@ class Config:
     gitlab: GitLabConfig = dataclasses.field(default_factory=GitLabConfig)  # GitLab's merge requests, read only
     cds: CdsConfig = dataclasses.field(default_factory=CdsConfig)  # CDS, ATLAS's internal notes too, the same
     docling: DoclingConfig = dataclasses.field(default_factory=DoclingConfig)  # PDFs read by a model, for the base
+    review: ReviewConfig = dataclasses.field(default_factory=ReviewConfig)  # of the merge requests of the code base
 
     def model(self, name: str) -> Model:
         """Return the model called `name`."""
@@ -351,4 +353,5 @@ def load_config(path: Path, files: dict[str, Path] | None = None) -> Config:
         gitlab=_build(GitLabConfig, _mapping(data.get("gitlab"), "gitlab"), "gitlab"),
         cds=_build(CdsConfig, _mapping(data.get("cds"), "cds"), "cds"),
         docling=docling,
+        review=_build(ReviewConfig, _mapping(data.get("review"), "review"), "review"),
     )

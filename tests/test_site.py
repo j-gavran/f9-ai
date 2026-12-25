@@ -215,7 +215,7 @@ def test_the_master_page_shows_to_the_masters_alone_and_asks_why():
     assert "api(`/f/${encodeURIComponent(forum)}/api/crew/settings`)" in crew and "editable: true" in crew
     assert "api(`/api/master/forums/${encodeURIComponent(forum)}/crew`, {crew: settings, reason})" in crew
     assert 'location.hash.startsWith("#/master/crew/")' in front  # held still while the master edits it
-    assert '"master", "code"];  // views of what changes' in front  # it follows the processes as they change
+    assert '"master", "code", "reviews"];  // views of what changes' in front  # it follows the processes as they change
     assert "const paused = state.paused_by ? `paused by F9 AI's master" in SITE.read_text()  # its page says why
 
 
@@ -1600,7 +1600,7 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     script.write_text(
         page[page.index("const esc = ") : page.index("\n", page.index("const esc = "))]
         + "\nlet mounts = [];\nlet editing = false;\nlet front = {user: 'bob', master: false};\nconst token = 't0k';\n"
-        + "const location = {protocol: 'http:', port: '8765'};\n"
+        + "const location = {protocol: 'http:', port: '8765'};\nconst codeTabs = () => '';\n"
         + ago
         + view
         + """
@@ -1681,8 +1681,8 @@ def test_the_code_base_page_adds_updates_and_switches_repositories_and_launches_
     assert beside in page  # the branch chosen, as an entry of its own beside the repository
     assert "No repository nope in the code base" in found["missing"]
     assert "F9 AI has no code base" in found["none"] and found["mounts"] == 4
-    assert 'if (parts[0] === "code") return viewCode(' in page and '"code"]' in page[page.index("const LIVE") :][:80]
-    held = 'const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");'
+    assert 'if (parts[0] === "code") return viewCode(' in page and '"code",' in page[page.index("const LIVE") :][:80]
+    held = 'const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/") ||'
     assert held in page[page.index("async function redraw(") :]  # a repository's page follows it live, as the list
     assert 'const wide = location.hash.startsWith("#/knowledge");  // its graph wide' in page
     header = FRONT.with_name("header.html").read_text()

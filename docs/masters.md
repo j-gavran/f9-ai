@@ -21,6 +21,7 @@ alone. Its page shows, and refreshes as they change:
 | Users | every user, since when, their subforums, pledge, runner and what their pledge paid | sign one out, block or unblock them |
 | Allocations | the weights, caps and reserves of users and subforums, the subforums kept off the GPU pcs, the pcs taken out of models, and the hours a pc takes agents | add one, remove one |
 | Daily import of Indico | when the config names one: the category it imports for its recurring swarm, whether it is on and through whose runner, the import that runs now and the last one | turn it on, through your own runner, or off |
+| Service account on GitLab | the account that posts the [reviews of merge requests](sources/reviews.md#the-service-account), its token's last day and who added it, never the token | add it by its access token, replace it, or remove it |
 | What the masters did | the latest actions of the masters, with their reasons: folded to the latest one, the rest a click away | |
 
 ## What each action does
@@ -141,3 +142,4 @@ Every user reads the allocations on the Pledges page.
 | `f9-ai master alloc hours PC 23:00-07:00 --reason R` | lets a pc take agents only those hours of the day; `any` lets it take them at any hour again |
 | `f9-ai master reset-costs --reason R` | resets every cost of F9 AI to zero |
 | `f9-ai master budget MODEL=N... --reason R` | sets the agents at once of each model it names, 0 for none, for the whole swarm, and with `MODEL=slots` lifts a local model's cap; the others keep theirs |
+| `f9-ai master service-account add --reason R` | adds the account that posts the reviews of merge requests on GitLab, by its access token, which it asks for; `remove` removes it |

@@ -282,6 +282,22 @@ users who add a GitLab token at `f9-ai login`.
 | `token_file` | `gitlab.token` | the name of the token's file in `cern.private_dir`, readable by you alone |
 | `timeout` | `60` | seconds a request may take |
 
+## `review`
+
+The [reviews of merge requests](../sources/reviews.md) of the code base's repositories on GitLab. The limits are the
+defaults of a review: who starts one may set others.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `update_hours` | `24` | how often the lists of merge requests are brought up to date; `0` when a user asks alone |
+| `poll_minutes` | `3` | how often the repositories with automatic reviews are asked for new merge requests; `0` never |
+| `max_agents` | `8` | the agents of one review, its lead not counted |
+| `max_turns` | `150` | model turns of an agent |
+| `max_compactions` | `5` | handoff notes of an agent on a local or CERN model |
+| `command_minutes` | `30` | the longest a command of an agent may take, such as a build |
+| `time_minutes` | `180` | the agents of a review stop after this long, and what they reported is used; `0` never |
+| `skip_submodules` | `[atlas/athena]` | the projects that are left out of a copy when they are its submodules, as too large |
+
 ## `cds`
 
 [CDS](../sources/cds.md), CERN's, as each user sees it, ATLAS's internal notes too, for the agents and the knowledge

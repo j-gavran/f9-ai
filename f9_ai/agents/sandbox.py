@@ -21,11 +21,17 @@ SANDBOX_VARIABLE = "F9_AI_SANDBOX"  # the folders a sandboxed task may write in,
 HIDE_VARIABLE = "F9_AI_HIDE"  # more folders a sandboxed task must not see, separated by colons
 # For the MCP server of a Claude session in read or write mode: the session's working directory, where its run starts.
 RUN_VARIABLE = "F9_AI_RUN_DIR"
+BASH_VARIABLE = "F9_AI_RUN_BASH"  # set for a session in full mode in the sandbox: its commands change the work too
 HIDDEN = ("/afs",)  # besides the home: where the users' private folders are
 DATA_ROOTS = ("/data0",)  # the local disks of the pcs, with a folder per user
 # Empty in the sandbox: what the user's other programs keep there, such as their Kerberos tickets and grid proxy in
 # /tmp, and in their runtime folder the socket of their session's D-Bus, through which a command starts any other.
 EMPTIED = ("/tmp", "/var/tmp", f"/run/user/{os.getuid()}")  # noqa: S108  hidden, not written
+# The devices a sandboxed command has besides the harmless ones: of FUSE, with which apptainer mounts a container's
+# image, and of the machine's GPUs.
+DEVICES = ("fuse", "nvidia*")
+# Programs that users install in their home, which is hidden, shown read-only: uv, which makes Python environments.
+PROGRAMS = ("uv", "uvx")
 # Claude Code in the sandbox: no update of its program, which it sees read-only, and no Anthropic key of its user's
 # in the environment of what it runs, its commands and MCP servers.
 CLAUDE_ENV = ("DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
@@ -57,14 +63,17 @@ def hidden() -> list[str]:
 
 
 def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None = None) -> list[str]:
-    """Return `argv` run in bubblewrap: the system read-only, the home, AFS and the folders of EMPTIED empty,
-    `writable` as they are, and `readable` seen read-only, even inside a folder that is hidden or writable, such as
-    a working directory in the home that a command only reads.
+    """Return `argv` run in bubblewrap: the system read-only with DEVICES and PROGRAMS, the home, AFS and the folders
+    of EMPTIED empty, `writable` as they are, and `readable` seen read-only, even inside a folder that is hidden or
+    writable, such as a working directory in the home that a command only reads.
 
     Start it in a session of its own, as the tools do, which cuts it off any terminal: the command stays in that
     session's process group, so a timeout kills every process it started, as without the sandbox.
     """
     command = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    for pattern in DEVICES:
+        for device in sorted(Path("/dev").glob(pattern)):
+            command += ["--dev-bind-try", str(device), str(device)]
     for path in EMPTIED:
         if Path(path).is_dir():
             command += ["--tmpfs", path]
@@ -73,10 +82,22 @@ def bubblewrap(argv: list[str], writable: list[str], readable: list[str] | None 
     for path in writable:
         if Path(path).exists():
             command += ["--bind", path, path]
-    for path in readable or []:
+    programs = [found for found in map(shutil.which, PROGRAMS) if found is not None]
+    for path in [*programs, *(readable or [])]:
         if Path(path).exists():
             command += ["--ro-bind", path, path]
     return [*command, "--die-with-parent", "--", *argv]
+
+
+def with_home(argv: list[str], scratch: str | None) -> list[str]:
+    """Return `argv` with a home in `scratch`, for a command in the sandbox: the user's is hidden, and the empty one in
+    its place is new for each command, so a package cache or a program's settings would last one command.
+    """
+    if not scratch:
+        return argv
+    home = Path(scratch) / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    return ["env", f"HOME={home}", *argv]
 
 
 def claude_command(command: list[str], writable: list[str]) -> list[str]:
@@ -93,12 +114,17 @@ def claude_command(command: list[str], writable: list[str]) -> list[str]:
     return bubblewrap(["env", *CLAUDE_ENV, program, *command[1:]], [*writable, login], [program])
 
 
-def run_env(workdir: Path | str, scratch: Path | str | None) -> dict[str, str]:
+def run_env(workdir: Path | str, scratch: Path | str | None, bash_seconds: int = 0) -> dict[str, str]:
     """Return what the MCP server of a Claude session in read or write mode needs, in its environment, to give the
     session run as a local agent has it: the session's working directory, its scratch, and the folders it must not
-    see; Claude Code gives a server little of its own environment.
+    see; Claude Code gives a server little of its own environment. With `bash_seconds`, the longest a command may
+    take, it gives the session bash as a local agent in full mode has it in the sandbox: Claude Code's own Bash
+    there reaches no network and starts no container.
     """
     env = {RUN_VARIABLE: str(workdir)}
+    if bash_seconds:
+        env[BASH_VARIABLE] = str(bash_seconds)
+        env[SANDBOX_VARIABLE] = ":".join(sandbox_dirs() or [])
     if scratch:
         env["TMPDIR"] = str(scratch)
     for name in (HIDE_VARIABLE, "CLAUDE_CONFIG_DIR"):

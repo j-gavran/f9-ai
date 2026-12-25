@@ -282,6 +282,16 @@ def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
     assert run.prompt_tokens == 100 + 1100
 
 
+def test_a_run_keeps_how_long_its_model_read_and_wrote(tmp_path, store):
+    timed = Reply(
+        tool_calls=[ToolCall("c1", "list_dir", "{}")], timings={"prompt_ms": 1500, "predicted_ms": 4000}, seconds=9.0
+    )
+    model = FakeModel([timed, Reply(content="Done.", seconds=2.0)])  # as its server says, and by the clock else
+    run = new_run(tmp_path)
+    Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=5)).execute()
+    assert (run.read_s, run.write_s) == (1.5, 6.0)
+
+
 def test_a_context_full_again_after_its_compactions_ends_the_run(tmp_path, store):
     write_big(tmp_path)
     replies = [read_big("c1"), Reply(content="NEXT: read it again"), read_big("c2"), Reply(content="Partial.")]

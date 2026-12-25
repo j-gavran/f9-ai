@@ -23,6 +23,13 @@ try { const theme = localStorage.getItem("f9-ai-theme"); if (theme === "light" |
 .skill-form { margin-top: 10px; }
 .skill-form button { justify-self: start; padding-left: 28px; padding-right: 28px; }
 .skill-form label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+/* The form of a review: a row for each agent, with its focus under it, and its limits. */
+.review-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, .9fr) 30px; gap: 6px; align-items: center; }
+.review-row input, .review-row .hint { grid-column: 1 / -1; }
+.review-row + .review-row { border-top: 1px dashed var(--line); padding-top: 8px; }
+.review-limits { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 14px; margin-top: 8px; }
+.review-limits label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+@media (max-width: 640px) { .review-row { grid-template-columns: 1fr 1fr; } }
 details.skill { padding: 6px 0; border-top: 1px solid var(--line); }
 details.skill:first-of-type { border-top: 0; }
 /* The code base: its repositories, each with its actions and its Lens. */
@@ -130,7 +137,7 @@ a.kb-button { display: inline-block; text-decoration: none; }
 const REFRESH = {{refresh}} * 1000;
 const token = new URLSearchParams(location.search).get("token") || "";
 const FORMS = ["pledge", "new", "knowledge", "budget", "recurring"];  // views with a form, which the page redraws only when asked
-const LIVE = ["", "compute", "costs", "master", "code"];  // views of what changes without a post, such as Home, redrawn at each refresh
+const LIVE = ["", "compute", "costs", "master", "code", "reviews"];  // views of what changes without a post, such as Home, redrawn at each refresh
 let front = null;
 let shown = "";
 let editing = false;  // a form is being filled in: the page does not redraw under it
@@ -1792,7 +1799,7 @@ async function viewCode(open) {
       field.addEventListener("input", () => { editing = true; });  // the page holds still while it is filled in
     }
   });
-  const head = `<div class="card goal"><div class="label">Code base</div><h2>The code the agents read</h2>
+  const head = `${codeTabs("code")}<div class="card goal"><div class="label">Code base</div><h2>The code the agents read</h2>
     <div class="meta">Git repositories the users add. Your runner clones one with your ssh key into the shared folder on ceph, where the agents read it; it is never changed or pushed. codebase-memory-mcp indexes its files, classes, functions and what calls what, and its Lens shows the graph. Add a repository again with another branch, or <b>Add beside</b>, for an entry of its own, such as atlas/athena@dev. The agents, and your Claude Code with <code>f9-ai mcp</code>, search them with the code_ tools; in a terminal, <code>f9-ai code</code>.</div>
     <form class="form code-form" id="code-add">
       <label class="wide">Repository <input name="url" placeholder="https://gitlab.cern.ch/ijs-f9-ljubljana/SeeSawML" required></label>
@@ -2023,6 +2030,7 @@ async function viewMaster() {
     <div class="card"><h3>Allocations</h3>${allocations ? `<table>${allocations}</table>` : none("None: the users share each model equally, and then the subforums of each user.")}
       ${form}
       <div class="meta" style="margin-top:6px">A weight of 2 gets twice the share of a model when several want it; a cap is the most agents at once; a reserve keeps slots of a GPU model while its holder wants them. A pc taken out of a model takes no new agent of it, and that alone: it still reports its GPU use, the agents on it finish their tasks, and its server stops once idle. A pc that takes agents only some hours of the day, such as from 23:00 to 07:00 across midnight, by the daemon's clock, is out of every model the rest of the day.</div></div>
+    ${data.reviews ? serviceAccountCard(data.service_account, act) : ""}
     ${indicoDailyCard(data.indico_daily, act)}
     <div class="card"><h3>Costs</h3><div class="acts">${resetCostsLink()}</div>
       <div class="meta" style="margin-top:6px">Clears the books of all of F9 AI: the Costs tab, and each subforum's costs and what its caps count, from zero again. The names of deleted subforums stay taken.</div></div>
@@ -3710,7 +3718,7 @@ function renderSide() {
 
 async function route() {
   const parts = (location.hash.slice(1) || "/").split("/").filter(Boolean);
-  const view = ["new", "topics", "topic", "recurring", "skills"].includes(parts[0]) ? "forums" : parts[0] || "";  // under Swarms
+  const view = ["new", "topics", "topic", "recurring", "skills"].includes(parts[0]) ? "forums" : parts[0] === "reviews" ? "code" : parts[0] || "";  // under Swarms, and Code base
   for (const link of document.querySelectorAll("#nav a")) {
     link.classList.toggle("on", link.dataset.view === view);
   }
@@ -3722,6 +3730,7 @@ async function route() {
   if (parts[0] === "costs") return viewCosts();
   if (parts[0] === "knowledge") return viewKnowledge(parts.slice(1));
   if (parts[0] === "code") return viewCode(decodeURIComponent(parts[1] || ""));
+  if (parts[0] === "reviews") return viewReviewPages(parts.slice(1));
   if (parts[0] === "pledge") return viewPledge();
   if (parts[0] === "new") return viewNew();
   if (parts[0] === "recurring") return viewRecurring(decodeURIComponent(parts[1] || ""));
@@ -3809,7 +3818,7 @@ async function redraw(force) {
     const view = location.hash.slice(2).split("/")[0];
     const live = LIVE.includes(view) && shown === location.hash;
     // Redrawn only when asked: a view with a form.
-    const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/");
+    const form = FORMS.includes(view) || location.hash.startsWith("#/master/crew/") || /^#\/reviews\/(new|auto)\//.test(location.hash);
     if (!force && (editing || dragging || form || (!changed && !live && shown === location.hash))) return;
     shown = location.hash;
     mounts = [];

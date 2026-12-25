@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.compute.hosts import LocalModel
+from f9_ai.gitlab import GitLabError
 from f9_ai.log import logger
 from f9_ai.swarm.allocations import ALL, MAX_AGENTS, MAX_WEIGHT, Allocations, span_of
 from f9_ai.swarm.board import BoardError, task_ref
@@ -112,6 +113,8 @@ class Master:
             "forums": forums, "jobs": jobs, "hosts": swarm.compute(), "runners": list(runners.values()),
             "users": users, "log": log, "allocations": swarm.pool.allocations.as_dict(), "budget": swarm.pool.budget,
             "models": budget_models(swarm), "max_budget": MAX_BUDGET, "indico_daily": swarm.indico_daily.state(),
+            "reviews": swarm.reviews is not None,
+            "service_account": swarm.reviews.account.state() if swarm.reviews is not None else None,
         }  # fmt: skip
 
     def record(self, master: str, did: str, reason: str = "", forum: str = "") -> None:
@@ -150,7 +153,27 @@ class Master:
             how = f"on, through the runner of {master}" if parts[1] == "on" else "off"
             self.record(master, f"turned the daily import of Indico {how}", reason)
             return {"indico_daily": self.swarm.indico_daily.state()}
+        if len(parts) == 2 and parts[0] == "service-account" and parts[1] in ("add", "remove"):
+            return self.service_account(master, parts[1], reason, data)
         raise NotFound(f"No action of the masters {'/'.join(parts)}.")
+
+    def service_account(self, master: str, action: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Add the service account that posts the reviews on GitLab, by its token, or remove it. The token goes to
+        the daemon's folder alone: no log and no answer has it.
+        """
+        reviews = self.swarm.reviews
+        if reviews is None:
+            raise BoardError("F9 AI has no code base to review: set swarm.code_dir in its config.")
+        if action == "add":
+            try:
+                found = reviews.account.add(str(data.get("token") or ""), master)
+            except GitLabError as e:
+                raise BoardError(str(e)) from None
+            self.record(master, f"added the service account {found['username']} on GitLab, which posts reviews", reason)
+        else:
+            reviews.account.remove()
+            self.record(master, "removed the service account on GitLab", reason)
+        return {"service_account": reviews.account.state()}
 
     def set_budget(self, master: str, reason: str, data: dict[str, Any]) -> dict[str, Any]:
         """Set the agent budget for everyone, agents at once of each Claude and CERN model, as master `master` gives

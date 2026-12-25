@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import unquote, urlparse
 
-from f9_ai.agents.sandbox import RUN_VARIABLE
+from f9_ai.agents.sandbox import BASH_VARIABLE, RUN_VARIABLE
 from f9_ai.agents.tools import Tools, ToolsConfig
 from f9_ai.log import logger
 from f9_ai.swarm.admin import AdminTools
@@ -79,29 +79,35 @@ RUN_GUIDE = (
 
 class Checking:
     """A set of tools with run besides, for a Claude session in read or write mode: its commands check as a local
-    agent's do, in run's sandbox, from the session's working directory `workdir`, which they see read-only.
+    agent's do, in run's sandbox, from the session's working directory `workdir`, which they see read-only. With
+    `bash_seconds`, the longest a command may take, it has bash instead, for a session in full mode in the sandbox.
     """
 
-    def __init__(self, tools: ToolSet, workdir: Path) -> None:
+    def __init__(self, tools: ToolSet, workdir: Path, bash_seconds: int = 0) -> None:
         self.tools = tools
-        self.runner = Tools(workdir, "read", ToolsConfig())  # for its run alone
-        self.upfront = (*tools.upfront, "run")
+        self.name = "bash" if bash_seconds else "run"
+        limits = ToolsConfig(max_bash_timeout=bash_seconds) if bash_seconds else ToolsConfig()
+        self.runner = Tools(workdir, "full" if bash_seconds else "read", limits)  # for its commands alone
+        self.upfront = (*tools.upfront, self.name)
 
     def schemas(self) -> list[dict[str, Any]]:
-        run = [schema for schema in self.runner.schemas() if schema["function"]["name"] == "run"]
+        run = [schema for schema in self.runner.schemas() if schema["function"]["name"] == self.name]
         return [*self.tools.schemas(), *run]
 
     def call(self, name: str, arguments: str) -> str:
-        return self.runner.call(name, arguments) if name == "run" else self.tools.call(name, arguments)
+        return self.runner.call(name, arguments) if name == self.name else self.tools.call(name, arguments)
 
     def instructions(self) -> str:
-        return f"{self.tools.instructions()}\n\n{RUN_GUIDE}"
+        guide = "" if self.name == "bash" else f"\n\n{RUN_GUIDE}"  # the session's own instructions tell it of bash
+        return f"{self.tools.instructions()}{guide}"
 
 
 def checking(tools: ToolSet) -> ToolSet:
-    """Return `tools`, with run when the session's working directory is in RUN_VARIABLE: in read or write mode."""
+    """Return `tools`, with run when the session's working directory is in RUN_VARIABLE: in read or write mode; or
+    with bash, when BASH_VARIABLE says how many seconds a command may take: in full mode in the sandbox.
+    """
     folder = os.environ.get(RUN_VARIABLE)
-    return Checking(tools, Path(folder)) if folder else tools
+    return Checking(tools, Path(folder), int(os.environ.get(BASH_VARIABLE) or 0)) if folder else tools
 
 
 class Session:

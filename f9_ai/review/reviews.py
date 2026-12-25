@@ -1,0 +1,660 @@
+"""Reviews of the merge requests of the code base's projects on CERN's GitLab, by agents that run the code.
+
+The daemon keeps a list of the merge requests of every project of the code base on GitLab, open, merged and closed,
+brought up to date once a day and when a user asks. A user picks one, the agents that review it and their limits. A
+runner then makes a copy of the repository for each agent, at the merge request's last commit, and the pool places
+the agents as it places those that users hire, on the pledges, in the fair share of the user. One agent's report is
+the review; of several, each with a role, a lead checks the reports and writes one review. The service account of F9 AI
+posts it on the merge request, and the copies are deleted.
+
+A user may also have the new merge requests of a project reviewed by themselves, with settings they keep: the daemon
+asks GitLab for new ones every few minutes.
+
+A review goes through waiting, preparing, reviewing, merging (with a lead) and posting, to done, failed or stopped.
+Every step is kept, so one that a restart of the daemon cut goes on after it, with the reports that came already.
+"""
+
+import json
+import secrets
+import shutil
+import threading
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from f9_ai.config import Config
+from f9_ai.gitlab import REQUEST_DETAILS, REQUESTS_PAGE, GitLabError
+from f9_ai.log import logger
+from f9_ai.review.copies import ACTION
+from f9_ai.review.lines import left_of, parts_of, place_of, shown
+from f9_ai.review.plan import GUIDANCE_CHARS, Plan, plan_of
+from f9_ai.review.prompts import ROLES, comment, joined, lead_task, review_task, safe, tidy
+from f9_ai.review.service_account import ServiceAccount
+from f9_ai.review.store import OPEN, STATES, ReviewStore
+from f9_ai.swarm.board import Board, BoardError
+from f9_ai.swarm.codebase import GIT_SECONDS, CodeBase, folder_of
+from f9_ai.swarm.copies import copies_of
+from f9_ai.swarm.hub import NotFound
+from f9_ai.swarm.pool import Pool
+from f9_ai.swarm.powers import Forbidden
+from f9_ai.swarm.subagents import LASTING, Subagent, Subagents
+
+KIND = "review"  # the kind of the board's events that keep who set up, posted and stopped what
+LEAD = "lead"  # the role of the agent that merges the reports
+CLIENT = "Reviews"  # what started the agents, in the books
+FULL, READ = "full", "read"  # the modes of the agents: with the shell that changes their copy, or reading
+USABLE = ("done", "stopped", "full", "max_turns")  # how the run of an agent ended whose report counts
+TRIES = 3  # times a review starts, when restarts of the daemon cut it
+DIFF_WAIT = 20.0  # seconds between two looks at a new merge request whose diff GitLab still prepares
+DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for that diff
+MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
+CLEAN_SECONDS = 20.0  # from the stop of the agents to the end of their copies: their processes end meanwhile
+LOOK_SECONDS = 30.0  # between two looks for lists of merge requests to bring up to date
+
+
+def moment(when: float) -> str:
+    """Return the time `when` as GitLab takes it."""
+    return datetime.fromtimestamp(when, UTC).isoformat()
+
+
+def title_of(agent: dict[str, Any]) -> str:
+    """Return the title of the role of `agent`, of a review."""
+    return "Lead" if agent["role"] == LEAD else ROLES[agent["role"]].title
+
+
+def stats_of(live: Subagent) -> dict[str, float]:
+    """Return what `live`, an agent of a review, used so far: its speeds and handoff notes come with its report."""
+    prompt, cached, completion, _, turns, _ = live.used
+    ended = live.ended or time.time()
+    return {
+        "prompt": prompt, "cached": cached, "completion": completion, "turns": turns, "tools": sum(live.tools.values()),
+        "seconds": round(ended - live.started) if live.started else 0,
+        **{key: live.result.get(key) or 0 for key in ("compactions", "read_s", "write_s")},
+    }  # fmt: skip
+
+
+class Reviews:
+    """The reviews on the daemon: the lists of merge requests, the reviews that run, and the automatic ones."""
+
+    def __init__(
+        self, config: Config, directory: Path, code: CodeBase, pool: Pool, board: Board, subagents: Subagents
+    ) -> None:
+        self.config = config
+        self.settings = config.review
+        self.code = code
+        self.pool = pool
+        self.board = board
+        self.subagents = subagents
+        self.store = ReviewStore(directory / "reviews.db")
+        self.account = ServiceAccount(config.gitlab, directory / "gitlab-service.json")
+        self.clean_seconds = CLEAN_SECONDS  # which tests shorten
+        self._lock = threading.Lock()
+        self._busy: set[str] = set()  # the reviews that a thread prepares or posts now
+        self._refreshing: set[str] = set()  # the projects whose list is brought up to date now
+        self._polling = False
+        self._looked = 0.0
+
+    # The projects and their merge requests.
+
+    def projects(self) -> dict[str, dict[str, Any]]:
+        """Return the projects of the code base on GitLab, by their path, such as atlas/athena: each with the entry
+        of the code base whose clone its reviews start from, the one of the repository before those of its branches.
+        """
+        host = urlsplit(self.config.gitlab.url).netloc
+        found: dict[str, dict[str, Any]] = {}
+        for repo in sorted(self.code.listing(), key=lambda repo: ("@" in repo["name"], repo["name"])):
+            if f"@{host}" in repo["remote"]:  # as the runners clone everything of CERN's GitLab: over ssh
+                found.setdefault(repo["name"].partition("@")[0], repo)
+        return found
+
+    def listing(self) -> list[dict[str, Any]]:
+        """Return the projects for the website: how many merge requests each has, when its list is from, its
+        instructions, and its automatic reviews, if any.
+        """
+        counts = self.store.counts()
+        rules = {rule["project"]: rule for rule in self.store.rules()}
+        listed = []
+        for project in self.projects():
+            kept = self.store.project(project)
+            listed.append({
+                "project": project, "url": f"{self.config.gitlab.url}/{project}", "counts": counts.get(project, {}),
+                "checked": kept["checked"], "error": kept["error"], "guidance": kept["guidance"],
+                "refreshing": project in self._refreshing, "rule": rules.get(project),
+            })  # fmt: skip
+        return listed
+
+    def requests(self, project: str, state: str, text: str, page: int) -> dict[str, Any]:
+        """Return page `page` of the merge requests of `project`, or of every one, in `state`, or in any, that match
+        `text`, each with its latest review.
+        """
+        if state and state not in STATES:
+            raise BoardError(f"A merge request is {', '.join(STATES)}, not {state}.")
+        projects = list(self.projects())
+        if project:
+            projects = [self._project(project)]
+        rows, count = self.store.requests(projects, state, text, page)
+        latest = self.store.latest_of(rows)
+        for row in rows:
+            row["review"] = latest.get((row["project"], row["iid"]))
+        return {"requests": rows, "count": count, "page": page}
+
+    def _project(self, project: str) -> str:
+        if project not in self.projects():
+            raise NotFound(f"The code base has no project {project or '(none given)'} on GitLab.")
+        return project
+
+    def ask(self, users: Iterable[str], name: str, arguments: dict[str, Any]) -> Any:
+        """Return what GitLab says to `name` with `arguments`: read by the service account, else by the first of
+        `users` with a runner that has their GitLab token.
+        """
+        why = ""
+        reader = self.account.reader()
+        if reader is not None:
+            try:
+                return json.loads(reader.call(name, arguments))
+            except GitLabError as e:  # it may not see the project
+                why = f"The service account: {e}"
+        for user in dict.fromkeys(users):
+            if not user or not self.pool.serves(user, "gitlab"):
+                continue
+            status, output = self.pool.through_tool(user, "gitlab", name, arguments, 2 * self.config.gitlab.timeout)
+            if status == "done":
+                return json.loads(output)
+            why = f"{user}: {output}"
+        raise BoardError(
+            why
+            or "Nobody reads this project on GitLab now: a master adds a service account, or you add your GitLab token "
+            "with `f9-ai login` and start your runner."
+        )
+
+    def readers(self, project: str, user: str = "") -> list[str]:
+        """Return the users whose token may read `project` for everyone, `user` first, who asks: those who added its
+        repository to the code base and updated it last.
+        """
+        repo = self.projects()[project]
+        return [user, str(repo["added_by"]), str(repo["updated_by"])]
+
+    def refresh(self, user: str, project: str = "") -> list[str]:
+        """Bring the list of `project`, or of every one, up to date for `user`, in the background; return which."""
+        return self._refresh_all(user, [self._project(project)] if project else list(self.projects()))
+
+    def _refresh_all(self, user: str, wanted: list[str]) -> list[str]:
+        """Bring the lists of `wanted` up to date, one after the other in a thread, but those that are already."""
+        with self._lock:
+            wanted = [name for name in wanted if name not in self._refreshing]
+            self._refreshing.update(wanted)
+        if wanted:
+            threading.Thread(target=self._refresh, args=(user, wanted), daemon=True, name="merge-requests").start()
+        return wanted
+
+    def _refresh(self, user: str, projects: list[str]) -> None:
+        for project in projects:
+            started, error = time.time(), ""
+            try:
+                since = self.store.project(project)["synced"]
+                self._fetch(user, project, {"updated_after": moment(since)} if since else {})
+            except (BoardError, NotFound, KeyError, ValueError) as e:
+                error = str(e)
+                logger.info(f"The merge requests of {project} did not come: {error[:300]}")
+            finally:
+                with self._lock:
+                    self._refreshing.discard(project)
+            self.store.refreshed(project, started, error)
+
+    def _fetch(self, user: str, project: str, which: dict[str, Any]) -> list[dict[str, Any]]:
+        """Keep the merge requests of `project` that `which` names, page by page, and return them."""
+        found: list[dict[str, Any]] = []
+        page: int | None = 1
+        while page:
+            answer = self.ask(self.readers(project, user), REQUESTS_PAGE, {"project": project, "page": page, **which})
+            self.store.keep(project, answer["items"])
+            found += answer["items"]
+            page = answer["next"]
+        return found
+
+    def guide(self, user: str, project: str, text: str) -> dict[str, Any]:
+        """Keep `text`, the instructions of `user` for every review of `project`."""
+        text = text.strip()
+        if len(text) > GUIDANCE_CHARS:
+            raise BoardError(f"The instructions for a project are at most {GUIDANCE_CHARS} characters.")
+        self.store.guide(self._project(project), text)
+        self.board.log(KIND, user, project, f"{user} changed what every review of {project} is told")
+        return self.store.project(project)
+
+    # A review.
+
+    def pledges_claude(self, user: str) -> bool:
+        """Return whether `user` pledges some of their Claude subscription: a review of theirs may run on Claude."""
+        return float(self.board.pledge_of(user)["quota_pct"]) > 0
+
+    def check(self, user: str, data: Any) -> Plan:
+        """Return the settings `data` of a review of `user`, checked, each of its models one that agents run on."""
+        plan = plan_of(data, self.config, self.pledges_claude(user))
+        supply = self.pool.supply()
+        for model in plan.models():
+            why = self.subagents.unusable(model, supply)
+            if why in LASTING:
+                raise BoardError(f"No agent runs on {model}: {why}. Pick another model.")
+        return plan
+
+    def start(self, user: str, project: str, iid: int, data: Any, auto: bool = False) -> dict[str, Any]:
+        """Review merge request `iid` of `project` for `user` with the settings `data`; return the review."""
+        plan = self.check(user, data)
+        request = self.store.request(self._project(project), iid)
+        if request is None:
+            raise NotFound(f"No merge request !{iid} of {project} in the list: refresh it.")
+        review = {
+            "id": secrets.token_hex(5), "project": project, "iid": iid, "title": request["title"],
+            "url": request["url"], "user": user, "auto": int(auto), "status": "waiting",
+            "plan": json.dumps(asdict(plan)), "created": time.time(),
+        }  # fmt: skip
+        agents = list(plan.agents)
+        if plan.lead is not None:
+            agents.append({"role": LEAD, "focus": "", **plan.lead})
+        self.store.add(review, agents)
+        logger.info(f"Review {review['id']} of !{iid} of {project} for {user}, by {len(agents)} agent(s)")
+        return self.shown(review["id"])
+
+    def shown(self, review: str) -> dict[str, Any]:
+        """Return review `review` for the website, with its agents and texts."""
+        found = self.store.review(review)
+        if found is None:
+            raise NotFound(f"No review {review}.")
+        found.pop("change")
+        found["usd"] = sum(agent["usd"] for agent in found["agents"])
+        for agent in found["agents"]:
+            agent["title"] = title_of(agent)
+            live = self.subagents.agents.get(agent["agent"])
+            if agent["status"] == "running" and live is not None:
+                agent.update(status=live.status, runner=live.runner, usd=live.used[3], stats=stats_of(live))
+        return found
+
+    def _own(self, user: str, master: bool, review: str) -> dict[str, Any]:
+        """Return review `review`, which `user` steers: theirs, or anyone's for a master."""
+        found = self.store.review(review)
+        if found is None:
+            raise NotFound(f"No review {review}.")
+        if found["user"] != user and not master:
+            raise Forbidden(f"{found['user']} asked for this review: they steer it, or a master does.")
+        return found
+
+    def stop(self, user: str, master: bool, review: str) -> dict[str, Any]:
+        """Stop review `review` for `user`, with its agents."""
+        found = self._own(user, master, review)
+        over = found["status"] not in OPEN or found["status"] == "posting"
+        if over or not self._end(found, "stopped", f"{user} stopped it."):
+            raise BoardError("This review is over.")
+        return self.shown(review)
+
+    def _end(self, found: dict[str, Any], status: str, why: str) -> bool:
+        """End review `found` as `status`, stop its agents that still run and remove its copies; return whether it
+        still was where `found` has it.
+        """
+        if not self.store.change_review(found["id"], was=found["status"], status=status, why=why, ended=time.time()):
+            return False
+        self._halt(found)
+        self._clean(found["user"], [agent["copy"] for agent in found["agents"]])
+        return True
+
+    def _halt(self, found: dict[str, Any]) -> None:
+        """Stop the agents of review `found` that still wait or run."""
+        for agent in found["agents"]:
+            if agent["status"] not in ("waiting", "running"):
+                continue
+            live = self.subagents.agents.get(agent["agent"])
+            if live is not None and live.status in ("waiting", "running"):
+                self.subagents.stop(found["user"], live.id)
+            self.store.change_agent(found["id"], agent["position"], status="stopped", ended=time.time())
+
+    def _clean(self, user: str, copies: list[str]) -> None:
+        """Delete the copies `copies` of a review of `user`, once the processes that worked in them ended."""
+        folder = copies_of(Path(self.config.daemon.subagents), user)
+
+        def remove() -> None:
+            time.sleep(self.clean_seconds)
+            for copy in copies:
+                if copy:
+                    shutil.rmtree(folder / copy, ignore_errors=True)
+
+        threading.Thread(target=remove, daemon=True, name="review-copies").start()
+
+    # The rounds.
+
+    def step(self) -> None:
+        """Do one round: each review that is not over goes on, and the lists and new merge requests are asked for when
+        they are due. Whatever waits for GitLab, git or a model does so in a thread or on a runner.
+        """
+        for review in self.store.open_reviews():
+            found = self.store.review(review)
+            if found is None:
+                continue
+            try:
+                self._advance(found)
+            except Exception as e:  # noqa: BLE001  one review that fails must not stop the others
+                logger.exception(f"Review {review} failed")
+                self._end(found, "failed", f"{type(e).__name__}: {e}")
+        now = time.time()
+        if now - self._looked < LOOK_SECONDS:
+            return
+        self._looked = now
+        if self.settings.update_hours > 0:
+            seconds = 3600 * self.settings.update_hours
+            due = [name for name in self.projects() if now - self.store.project(name)["checked"] >= seconds]
+            self._refresh_all("", due)
+        if self.settings.poll_minutes > 0 and not self._polling:
+            rules = [rule for rule in self.store.rules() if now - rule["polled"] >= 60 * self.settings.poll_minutes]
+            if rules:
+                self._polling = True
+                threading.Thread(target=self._poll, args=(rules,), daemon=True, name="review-poll").start()
+
+    def _advance(self, found: dict[str, Any]) -> None:
+        """Take review `found` a step on, if it can."""
+        status = found["status"]
+        with self._lock:
+            busy = found["id"] in self._busy
+        if busy:
+            return
+        if status in ("waiting", "preparing"):  # preparing with no thread: the daemon restarted meanwhile
+            if found["after"] <= time.time():
+                self._in_thread(found["id"], self._prepare)
+        elif status == "posting":
+            self._in_thread(found["id"], self._post)
+        else:
+            self._collect(found)
+
+    def _in_thread(self, review: str, work: Callable[[dict[str, Any]], None]) -> None:
+        """Do `work` on review `review` in a thread, one at a time."""
+
+        def run() -> None:
+            found = self.store.review(review)
+            try:
+                if found is not None:
+                    work(found)
+            except Exception as e:  # noqa: BLE001  the review says why, and the daemon goes on
+                logger.exception(f"Review {review} failed")
+                found = self.store.review(review) or found
+                if found is not None:
+                    self._end(found, "failed", f"{type(e).__name__}: {e}")
+            finally:
+                with self._lock:
+                    self._busy.discard(review)
+
+        with self._lock:
+            if review in self._busy:
+                return
+            self._busy.add(review)
+        threading.Thread(target=run, daemon=True, name=f"review-{review}").start()
+
+    def _prepare(self, found: dict[str, Any]) -> None:
+        """Read the merge request, have a runner make a copy of the repository for each agent that has no report yet,
+        and start them.
+        """
+        review, user, project = found["id"], found["user"], found["project"]
+        if found["status"] == "waiting" and not self.store.change_review(review, was="waiting", status="preparing"):
+            return
+        plan = Plan(**found["plan"])
+        try:
+            details = self.ask(
+                self.readers(project, user), REQUEST_DETAILS, {"project": project, "merge_request": str(found["iid"])}
+            )
+        except (BoardError, KeyError) as e:
+            self._end({**found, "status": "preparing"}, "failed", f"GitLab did not give the merge request: {e}")
+            return
+        if not details["head"] or not details["base"]:  # a new one: GitLab still works out what it changes
+            if time.time() - found["created"] > DIFF_SECONDS:
+                self._end({**found, "status": "preparing"}, "failed", "GitLab prepared no diff of it: has it commits?")
+                return
+            self.store.change_review(
+                review, was="preparing", status="waiting", after=time.time() + DIFF_WAIT,
+                why="GitLab still prepares its diff.",
+            )  # fmt: skip
+            return
+        pending = [agent for agent in found["agents"] if agent["status"] != "done"]
+        copies = {agent["position"]: secrets.token_hex(6) for agent in pending}
+        repo = self.projects()[project]
+        running = [str(runner["user"]) for runner in self.pool.listing()]
+        worker = user if user in running else self.code.runner_for(self.code.repos[repo["name"]])
+        job = {
+            "kind": "code", "action": ACTION, "dir": str(self.code.folder / folder_of(repo["name"])),
+            "remote": repo["remote"], "user": user, "copies": list(copies.values()), "iid": found["iid"],
+            "head": details["head"], "base": details["base"], "target": details["target"],
+            "submodules": plan.submodules, "skip": self.settings.skip_submodules,
+        }  # fmt: skip
+        status, _, output = self.pool.git(worker or user, job, GIT_SECONDS)
+        if status != "done":
+            self._end({**found, "status": "preparing"}, "failed", f"The copy of the repository failed: {output}")
+            return
+        for position, copy in copies.items():
+            self.store.change_agent(review, position, copy=copy, status="waiting", agent="", why="")
+        merging = all(agent["role"] == LEAD for agent in pending)
+        going = self.store.change_review(
+            review, was="preparing", status="merging" if merging else "reviewing", request=details,
+            change=json.loads(output), started=found["started"] or time.time(), why="",
+        )  # fmt: skip
+        if not going:  # stopped meanwhile
+            self._clean(user, list(copies.values()))
+            return
+        now = self.store.review(review)
+        if now is not None:
+            self._launch(now, [agent for agent in now["agents"] if (agent["role"] == LEAD) == merging])
+
+    def _launch(self, found: dict[str, Any], agents: list[dict[str, Any]]) -> None:
+        """Start those of `agents`, of review `found`, that have no report, each on its copy."""
+        plan, project, request, change = Plan(**found["plan"]), found["project"], found["request"], found["change"]
+        guidance = [self.store.project(project)["guidance"], plan.guidance]
+        common = (plan.run_code, int(plan.command_minutes * 60), guidance)
+        for agent in agents:
+            if agent["status"] == "done":
+                continue
+            if agent["role"] == LEAD:
+                task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines)
+            else:
+                on_lines = plan.on_lines and plan.lead is None  # with a lead, the lead's report is the review
+                task = review_task(project, request, change, agent["role"], agent["focus"], *common, on_lines)
+            copy = copies_of(Path(self.config.daemon.subagents), found["user"]) / agent["copy"]
+            asked = {
+                "task": task, "model": agent["model"], "effort": agent["effort"], "copy": str(copy), "client": CLIENT,
+                "mode": FULL if plan.run_code else READ, "workdir": f"{project}!{found['iid']}",
+                "confine": plan.confine, **plan.limits(),
+            }  # fmt: skip
+            try:
+                started = self.subagents.start(found["user"], asked)
+            except BoardError as e:
+                self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
+                continue
+            self.store.change_agent(found["id"], agent["position"], status="running", agent=started["id"])
+        now = self.store.review(found["id"])
+        if now is not None and now["status"] not in OPEN:  # stopped while they started
+            self._halt(now)
+
+    def _reports(self, found: dict[str, Any]) -> list[tuple[str, str]]:
+        """Return the reports of the agents of review `found`, its lead's not, each with its role's title."""
+        reports = []
+        for agent in found["agents"]:
+            if agent["role"] != LEAD and agent["report"]:
+                reports.append((ROLES[agent["role"]].title, agent["report"]))
+        return reports
+
+    def _collect(self, found: dict[str, Any]) -> None:
+        """Take in the reports of the agents of review `found` that ended, and go on once all did."""
+        review, plan, now = found["id"], Plan(**found["plan"]), time.time()
+        merging = found["status"] == "merging"
+        ours = [agent for agent in found["agents"] if (agent["role"] == LEAD) == merging]
+        late = plan.time_minutes > 0 and now - found["started"] > 60 * plan.time_minutes
+        lost = False
+        for agent in ours:
+            if agent["status"] != "running":
+                continue
+            live = self.subagents.agents.get(agent["agent"])
+            if live is None:
+                lost = True
+                continue
+            if live.status in ("waiting", "running"):
+                if late:
+                    self.subagents.stop(found["user"], live.id)
+                    self._take(review, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
+                continue
+            final = str(live.result.get("final") or "").strip()
+            if live.status != "stopped" and live.result.get("status") in USABLE and final:
+                self._take(review, agent, "done", tidy(final), "", live)
+            else:
+                self._take(review, agent, live.status, "", final[:2000] or "It gave no report.", live)
+        if lost:  # the daemon restarted, and its agents went with it: those without a report start again
+            tries = found["tries"] + 1
+            if tries > TRIES:
+                self._end(found, "failed", "Restarts of F9 AI cut it several times: run it again.")
+                return
+            self._clean(found["user"], [agent["copy"] for agent in ours])
+            self.store.change_review(review, was=found["status"], status="waiting", tries=tries, why="F9 AI restarted.")
+            return
+        if any(agent["status"] in ("waiting", "running") for agent in ours):
+            return
+        reports = self._reports(found)
+        if merging:
+            written = ours[0]["report"]
+            why = "" if written else f"Its lead gave no review ({ours[0]['why'][:300]}): these are its agents' reports."
+            self._finish(found, written or joined(reports), why)
+        elif not reports:
+            whys = " ".join(dict.fromkeys(agent["why"] for agent in ours if agent["why"]))
+            self._end(found, "failed", f"No agent gave a report. {whys}"[:3000])
+        elif plan.lead is None or late:
+            only = reports[0][1] if len(found["agents"]) == 1 else joined(reports)
+            self._finish(found, only, "Its time was over: it has no lead's review." if late and plan.lead else "")
+        elif self.store.change_review(review, was="reviewing", status="merging"):
+            self._launch(found, [agent for agent in found["agents"] if agent["role"] == LEAD])
+
+    def _take(self, review: str, agent: dict[str, Any], status: str, report: str, why: str, live: Subagent) -> None:
+        """Keep how `agent` of review `review` ended, and what `live`, its run, used."""
+        values = {"status": status, "report": report, "why": why, "usd": live.used[3], "stats": stats_of(live),
+                  "ended": time.time()}  # fmt: skip
+        agent.update(values)
+        self.store.change_agent(review, agent["position"], **values)
+
+    def _finish(self, found: dict[str, Any], final: str, why: str) -> None:
+        """Keep `final`, the review of `found`, and post it when its user wants that and there is a service account."""
+        posts = found["plan"]["post"] and self.account.state() is not None
+        status = "posting" if posts else "done"
+        going = self.store.change_review(
+            found["id"], was=found["status"], status=status, final=final, why=why, ended=time.time()
+        )
+        if going:
+            self._clean(found["user"], [agent["copy"] for agent in found["agents"]])
+
+    # The comment on GitLab.
+
+    def post(self, user: str, master: bool, review: str) -> dict[str, Any]:
+        """Post review `review` on its merge request, as `user` asks who had it made."""
+        found = self._own(user, master, review)
+        if found["note"]:
+            raise BoardError("This review is on its merge request already.")
+        if self.account.state() is None:
+            raise BoardError("F9 AI has no service account on GitLab: a master adds one on the Master page.")
+        if not found["final"] or not self.store.change_review(review, was="done", status="posting", why=""):
+            raise BoardError("There is no finished review to post.")
+        self._in_thread(review, self._post)
+        return self.shown(review)
+
+    def _post(self, found: dict[str, Any]) -> None:
+        """Post review `found` as the service account."""
+        agents = [{**agent, "title": title_of(agent)} for agent in found["agents"]]
+        try:
+            final = self._on_lines(found) if found["plan"]["on_lines"] else found["final"]
+            body = comment(final, agents, found["ended"] - found["started"])
+            note = self.account.comment(found["project"], found["iid"], body)
+        except GitLabError as e:
+            self.store.change_review(found["id"], was="posting", status="done", why=f"It is not on GitLab: {e}")
+            return
+        self.store.change_review(found["id"], was="posting", status="done", note=note, why=found["why"])
+        self.board.log(
+            KIND, found["user"], found["project"], f"Review {found['id']} went on !{found['iid']} of {found['project']}"
+        )
+
+    def _on_lines(self, found: dict[str, Any]) -> str:
+        """Post the findings of review `found` on their lines of the change, and return the rest of it, for the comment
+        under them. Each is kept as it is posted, so that a review which a restart or GitLab cut posts none twice. What
+        GitLab shows no line for stays in the rest, as does all of a review that no one agent wrote.
+        """
+        project, iid, final = found["project"], found["iid"], found["final"]
+        if found["agents"][-1]["report"] != final:  # the reports of several agents, whose lead gave none
+            return str(final)
+        parts, posted = parts_of(final), {int(index): note for index, note in found["threads"].items()}
+        version = self.account.version(project, iid, found["request"]["head"])
+        if version is None:
+            return left_of(parts, posted)
+        files = shown(version["diffs"])
+        commits = {f"{side}_sha": version[f"{side}_commit_sha"] for side in ("base", "start", "head")}
+        for index, part in enumerate(parts):
+            place = place_of(part, files)
+            if place is None or index in posted or len(posted) >= MAX_THREADS:
+                continue
+            note = self.account.thread(project, iid, safe(part.body), {**commits, **place})
+            if note:
+                posted[index] = note
+                self.store.change_review(found["id"], threads=posted)
+        if not posted:
+            return str(final)
+        many = "1 comment is" if len(posted) == 1 else f"{len(posted)} comments are"
+        verdict, _, rest = left_of(parts, posted).partition("\n\n")
+        return f"{verdict}\n\n{many} on the lines of the change.\n\n{rest}".strip()
+
+    # The automatic reviews.
+
+    def set_rule(self, user: str, master: bool, project: str, data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Have the new merge requests of `project` reviewed by themselves for `user`, with the settings of `data`, or
+        no more; one who set it up, or a master, changes it. Their agents see neither the home nor the keys of `user`
+        unless the settings say so: whoever may open a merge request there has them run its code, with nobody looking.
+        """
+        self._project(project)
+        old = next((rule for rule in self.store.rules() if rule["project"] == project), None)
+        if old is not None and old["user"] != user and not master:
+            raise Forbidden(
+                f"{old['user']} set up the automatic reviews of {project}: they change it, or a master does."
+            )
+        if not data.get("on"):
+            self.store.drop_rule(project)
+            self.board.log(KIND, user, project, f"{user} turned the automatic reviews of {project} off")
+            return self.listing()
+        owner = old["user"] if old is not None else user  # a master's change leaves them on the pledge they were on
+        plan = self.check(owner, {"confine": True, **(data.get("plan") or {})})
+        since = old["since"] if old is not None else time.time()
+        self.store.set_rule(project, owner, asdict(plan), bool(data.get("drafts")), since)
+        self.board.log(KIND, user, project, f"{user} set up the automatic reviews of {project}")
+        return self.listing()
+
+    def _poll(self, rules: list[dict[str, Any]]) -> None:
+        """Ask GitLab for the new merge requests of the projects of `rules`, and review those that had no automatic
+        review yet.
+        """
+        try:
+            for rule in rules:
+                project, user, error = rule["project"], rule["user"], ""
+                try:
+                    self._project(project)
+                    self.check(user, rule["plan"])  # such as a pledge of Claude that its user took back
+                    self._review_new(rule)
+                except (BoardError, NotFound, KeyError, ValueError) as e:
+                    error = str(e)
+                self.store.polled(project, time.time(), error)
+                if error:
+                    logger.info(f"The automatic reviews of {project} for {user} wait: {error[:300]}")
+        except Exception:  # noqa: BLE001  the next round asks again
+            logger.exception("The automatic reviews failed")
+        finally:
+            self._polling = False
+
+    def _review_new(self, rule: dict[str, Any]) -> None:
+        """Start a review of each open merge request that came since `rule` was set up and had none by itself."""
+        project, which = rule["project"], {"state": "opened", "created_after": moment(rule["since"])}
+        for request in self._fetch(rule["user"], project, which):
+            if request["draft"] and not rule["drafts"]:
+                continue  # once it is ready
+            if not self.store.reviewed(project, request["iid"]):
+                self.start(rule["user"], project, request["iid"], rule["plan"], auto=True)
+
+    def close(self) -> None:
+        """Close the tables, as the daemon stops."""
+        self.store.close()

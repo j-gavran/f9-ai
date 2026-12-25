@@ -21,6 +21,7 @@ nav = [
   { Sources = [
     { "The Knowledge Base" = "sources/knowledge.md" },
     { "The Code Base" = "sources/code-base.md" },
+    { "Reviews of Merge Requests" = "sources/reviews.md" },
     { "ATLAS Search" = "sources/atlas.md" },
     { Indico = "sources/indico.md" },
     { GitLab = "sources/gitlab.md" },
@@ -94,6 +95,17 @@ nav = [
       { Client = "api/swarm/client.md" },
       { Lifecycle = "api/swarm/lifecycle.md" },
       { Mcp = "api/swarm/mcp.md" },
+    ] },
+    { Review = [
+      { Reviews = "api/review/reviews.md" },
+      { Plan = "api/review/plan.md" },
+      { Prompts = "api/review/prompts.md" },
+      { Lines = "api/review/lines.md" },
+      { Copies = "api/review/copies.md" },
+      { Store = "api/review/store.md" },
+      { "Service account" = "api/review/service_account.md" },
+      { API = "api/review/api.md" },
+      { Settings = "api/review/settings.md" },
     ] },
     { CLI = [
       { Main = "api/cli/main.md" },

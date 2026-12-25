@@ -1,0 +1,136 @@
+# Reviews of Merge Requests
+
+Agents review the merge requests of the [code base](code-base.md)'s repositories on CERN's GitLab: one agent for the
+whole change, or several, each with a role, and a lead who checks what they report and writes one review. They work
+on a full copy of the repository, run its code, and read the other repositories and the knowledge base. The review
+shows on the website, and a service account of F9 AI posts it on the merge request as a comment.
+
+It works for repositories on the GitLab of the config (`gitlab.url`) alone: one from another host, such as GitHub, is
+in the code base but not in the reviews.
+
+## The list
+
+**Code base** on the website has two tabs, **Repositories** and **Reviews**. Reviews lists every merge request of
+those repositories, open, merged and closed, by repository, state and words: of its title, author or branch, or its
+number, such as `!42`. A repository is listed once, whatever branches of it the code base has.
+
+The daemon brings the lists up to date once a day (`review.update_hours`); **Refresh from GitLab** does it now, for the
+repository you picked or for all. Only what changed since the last time is read, so all but the first refresh are
+quick.
+
+The service account reads GitLab for the lists. Where there is none, or it may not see a project, the daemon asks the
+runner of a user with a [GitLab token](gitlab.md): yours when you ask, else that of who added the repository or updated
+it last. Everyone who uses F9 AI sees the lists and the reviews, as they see the code base.
+
+## Reviewing one
+
+Click **Review** on a merge request, of any state, set it up and click **Start the review**. Everything has a default,
+so the button alone is enough.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Agents | one, for the whole review | each with a role, a model, an effort, and what it should look at above all; up to 8 |
+| Lead | the model of the first agent | with several agents: checks their reports and writes the one review |
+| Instructions | none | what every agent of this review is told |
+| Run code | on | the agents build, make environments and run tests; off, they read and check alone |
+| Check out its submodules | on | the copy has them too, but the largest, `review.skip_submodules` |
+| Post the review on GitLab | on | the service account posts it once it is done; off, it stays on the website, where **Post on GitLab** posts it later |
+| Full review: comment on the lines | off | each finding goes on its line of the change, see [Full reviews](#full-reviews) |
+| Hide my home folder and keys | off | see [What the agents may do](#what-the-agents-may-do) |
+| Model turns of an agent | 150 | after which it must report |
+| Minutes in all | 180 | the agents stop then, and what they reported is used; 0 for no end |
+| Minutes a command may take | 30 | such as a build |
+| Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |
+| Handoff notes of an agent | 5 | of a local or CERN agent |
+| Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
+
+The roles are the whole review, correctness, physics and statistics, running the code, C++ and build, performance,
+security, design and code quality, and documentation. Two agents may have the same role, on two models, say.
+
+The models are those the masters' [agent budget](../masters.md#the-agent-budget) lets agents run on. **A Claude model
+needs a pledge:** if you pledge 0% of your Claude subscription, the form offers none and the daemon refuses one. Raise
+your pledge under **Your pledge**, or take a local or a CERN model.
+
+The page of a review shows each agent as it works, with its turns, tool calls, tokens and cost, then the review and what
+each agent reported. **Stop** ends it, for who asked for it or a master, and **Run it again** starts from its settings. If
+the lead fails, the reports are the review, one after the other.
+
+## On GitLab
+
+The review is one comment on the merge request: a verdict, the findings with their file and line, and what was checked.
+It ends with a table of the agents: the model and effort of each, its time, turns and tool calls, the tokens it read,
+had from the cache and wrote, how many it read and wrote a second, its compactions, and its cost. The speeds of a model
+on the GPU pcs are those its server measured. Those of a Claude or a CERN model are what it wrote over the whole time of
+its requests, waiting included.
+
+### Full reviews
+
+With **Full review: comment on the lines of the change**, the service account reviews as a person does: each finding, and
+each remark on the code, is a thread on the line it is about, which the author answers and resolves there. Then comes
+the one comment, with the verdict, what was checked, the table of the agents, and every finding that is about no line of
+the change, such as one in a file it does not touch.
+
+The threads go on the version of the change that the agents read: after a later push, GitLab shows them as on an old
+version. At most 30 go on lines, and the rest in the comment. With several agents, only the lead's review goes on lines;
+if the lead fails, their reports are one comment.
+
+A project that lets a merge request in only once all its threads are resolved waits for these too.
+
+## What the agents get
+
+Each agent has a copy of the whole repository at the merge request's last commit, on a branch of its own on ceph,
+beside the copies of other [agents you hire](../start/without-a-board.md), and its task holds the title, the
+description and the diff of the merge request. A branch `review-base` in the copy is the commit it starts from. A diff
+of more than 60,000 characters is cut there, and the agent reads the rest with git. The copies are deleted when the
+review ends, with the environments and builds in them.
+
+It has all the tools of an agent you hire: files and commands, the other repositories of the code base, the knowledge
+base, and ATLAS Search, Indico, GitLab and CDS as you see them. With the GitLab tools it reads the comments and the
+pipeline of the merge request. They need your GitLab token and your runner: without them, those tools do not work in
+your review, and it goes by the code and the text of the merge request.
+
+What every review of a repository should know, such as how to build and test it, goes under **Automatic reviews**, its
+repository, **What every review is told**. Any user may write it.
+
+## What the agents may do
+
+A review runs the code of who wrote the merge request, which may be anyone who can open one.
+
+- **On your own runner** the agents run as you, unconfined, as an agent you hire does. Tick **Hide my home folder and
+  keys** for a merge request you do not trust.
+- **On another user's runner** they always run in a [sandbox](../swarm/how-it-works.md#safety) that hides that user's
+  home, keys and folders.
+- **Automatic reviews** have that box ticked at first, since nobody looks at the code before it runs.
+
+The sandbox hides files and limits no program: the agents reach the network and the GPU, make environments with uv,
+and run containers with cvmfs in it, in either case. They cannot push, and nothing they write goes to GitLab but the
+review itself. In it, `/merge` and other quick actions of GitLab do nothing, and an `@name` calls nobody.
+
+## Automatic reviews
+
+**Automatic reviews**, on the Reviews tab, lists the repositories. Pick one, choose the settings as for one review and
+click **Turn on**: each merge request opened from then on is reviewed once, by itself, on your runner and your pledge.
+The daemon looks for new ones every 3 minutes (`review.poll_minutes`). A draft waits until it is ready, unless you tick
+**Review drafts too**. The merge requests that are there already are not reviewed, nor is one again when new commits
+come: start that from the list.
+
+One user sets up a repository, and they or a master change it or turn it off. When a review cannot start, such as after
+you took back your pledge of Claude, the page says why, and the daemon tries again at its next look.
+
+## The service account
+
+A master adds a service account of CERN's GitLab, once. Until then, reviews stay on the website.
+
+1. Get a service account at CERN and sign it in to GitLab once, or make a project or group access token, whose bot
+   user then posts.
+2. Give it the role **Reporter** on each project, or on their group.
+3. Make an access token of it with the scope **api**, which a comment and a thread need.
+4. Add the token on the **Master** page, under **Service account on GitLab**, or with
+   `f9-ai master service-account add --reason R`, which asks for it and does not show it.
+
+The daemon asks GitLab whether the token may comment, and keeps it in a file of its own folder that only its user
+reads. It is not on the board, in no log, and no page or agent sees it. It reads merge requests and posts reviews, and
+does nothing else. `f9-ai master service-account remove --reason R` removes it.
+
+When GitLab refuses a comment, such as in a project without the account, the review says why, and **Post on GitLab**
+tries again.

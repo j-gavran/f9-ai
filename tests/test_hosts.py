@@ -738,7 +738,7 @@ def test_tools_the_model_may_not_call_stay_in_the_request_with_tool_choice_none(
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     tools = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]
-    model_module.stream_reply(client, "m", [], tools, 100, None)
+    assert model_module.stream_reply(client, "m", [], tools, 100, None).seconds > 0
     model_module.stream_reply(client, "m", [], tools, 100, None, calls=False)  # such as for the closing reply
     model_module.stream_reply(client, "m", [], [], 100, None, calls=False)
     assert [request["tools"] for request in sent[:2]] == [tools, tools]  # the same prompt for the server

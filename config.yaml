@@ -784,6 +784,18 @@ gitlab:
   token_file: gitlab.token
   timeout: 60                # seconds a request may take
 
+# The reviews of the merge requests of the code base's projects on GitLab, on the website under Code base. Whoever asks
+# for a review may change its limits there. See docs/sources/reviews.md.
+review:
+  update_hours: 24           # the lists of merge requests are brought up to date this often, 0: when a user asks
+  poll_minutes: 3            # projects with automatic reviews are asked for new merge requests this often, 0: never
+  max_agents: 8              # of one review, its lead not counted
+  max_turns: 150             # model turns of an agent
+  max_compactions: 5         # handoff notes of an agent on a local or CERN model
+  command_minutes: 30        # the longest a command of an agent may take, such as a build
+  time_minutes: 180          # the agents stop after this long, and what they reported is used, 0: never
+  skip_submodules: [atlas/athena]   # too large to clone for a review
+
 # CERN's CDS as each user sees it, ATLAS's internal notes too. CDS has no tokens: a user who adds CDS at
 # `f9-ai login` types their CERN password into kinit, which keeps a Kerberos ticket of their account, of `realm`,
 # in cern.private_dir, renewable for `renewable`; their runner renews it every hour. With it, their processes sign
