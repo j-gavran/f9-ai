@@ -245,6 +245,23 @@ def test_the_runner_deletes_the_copy_of_a_review_and_ends_what_still_runs_in_it(
             process.wait()
 
 
+def test_a_runner_cleans_up_as_it_starts_and_every_hour_what_one_that_was_killed_left(config_file, monkeypatch):
+    runner = Runner(load_config(config_file()), None, "")
+    monkeypatch.setattr(runner, "renew", lambda: None)
+    left = [packages.ROOT / name for name in ("0123456789ab", "2020-W01", packages.week())]
+    for folder in left:
+        (folder / "venv").mkdir(parents=True)
+    runner.report()
+    wait_for(lambda: [folder.exists() for folder in left] == [False, False, True])
+    left[0].mkdir()
+    runner.report()
+    time.sleep(0.2)
+    assert left[0].exists()  # within the hour
+    runner._renewed = time.time() - runner_module.RENEW_SECONDS - 1
+    runner.report()
+    wait_for(lambda: not left[0].exists())
+
+
 def test_a_runner_deletes_nothing_but_a_copy_of_the_agents_user(config_file, tmp_path, monkeypatch):
     config = load_config(config_file(daemon={"subagents": str(tmp_path / "copies")}))
     monkeypatch.setattr("f9_ai.swarm.executor.popen", FakeProcess)

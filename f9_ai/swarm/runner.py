@@ -247,15 +247,6 @@ class ProxyHandler(BaseHTTPRequestHandler):
         logger.debug(f"proxy: {format % args}")
 
 
-def clear(copy: Path, running: dict[str, Path]) -> None:
-    """Delete `copy`, which an agent of a review worked on, and its environments, and end what it left running there:
-    this user made files in it that the daemon perhaps cannot delete. The agents of `running` keep theirs.
-    """
-    copies.end_work(copy)
-    packages.clean({other.name for other in list(running.values())})
-    copies.discard(copy)
-
-
 class Runner:
     """A runner of the user it runs as, linked to the daemon by `link` and signed in with `token`."""
 
@@ -444,6 +435,7 @@ class Runner:
         if time.time() - self._renewed > RENEW_SECONDS:
             self._renewed = time.time()
             threading.Thread(target=self.renew, daemon=True, name="renew").start()  # never in the way of a poll
+            threading.Thread(target=self.clean, daemon=True, name="clean").start()
         if time.time() - self._ready_at > READY_SECONDS:
             report["ready"] = readiness(self.config)
             report["cern_ends"] = cern_session_ends(self.config)
@@ -769,8 +761,7 @@ class Runner:
             limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
             copies.discard(scratch)
             if key in self.copies:
-                gone = (self.copies.pop(key), self.copies)
-                threading.Thread(target=clear, args=gone, daemon=True, name="clear").start()
+                threading.Thread(target=self.clear, args=(self.copies.pop(key),), daemon=True, name="clear").start()
             with self._lock:
                 self.exits[key] = code
                 if code == LIMIT_EXIT:
@@ -780,6 +771,20 @@ class Runner:
                 logger.info(f"{key} met the usage limit of your Claude login")
             else:
                 logger.info(f"{key} ended with code {code}")
+
+    def clear(self, copy: Path) -> None:
+        """Delete `copy`, which an agent of a review worked on, and its environments, and end what it left running
+        there: this user made files in it that the daemon perhaps cannot delete.
+        """
+        copies.end_work(copy)
+        self.clean()
+        copies.discard(copy)
+
+    def clean(self) -> None:
+        """Delete the environments of the agents of reviews that run here no more, and the caches of the weeks before:
+        as an agent ends, and as the runner starts and each hour, for what one that was killed left.
+        """
+        packages.clean({copy.name for copy in list(self.copies.values())})
 
     def embed(self, job: dict[str, Any]) -> None:
         """Embed the texts of a job with F9 AI's embedding model on the GPU pcs, and send the vectors back at once:

@@ -140,7 +140,8 @@ so only the first review of a project downloads its packages. Reviews that hide 
 of their own. A cache begins anew every week.
 
 When an agent ends, all of it is deleted: its copy with what is in it, its environments, its temporary files, and what
-it left running. Only the cached packages stay.
+it left running. Only the cached packages stay. What an agent left on a pc that was shut down or restarted goes when
+the runner starts there again.
 What stays is the review with the agents' reports, and their logs. A copy that a restart of F9 AI left behind is deleted
 within the hour.
 

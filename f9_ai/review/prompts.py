@@ -271,11 +271,11 @@ changed code with the input you think breaks it is worth more than more reading.
 for how the project is set up. Its CI runs its whole test suite already: run the tests that cover the change.
 - Put your scripts and builds in {work}/ of your working directory, which git ignores. A command may take {minutes:g} \
 minutes; run a longer one in the background with its output in a file there.
-- Python: your environment goes to $UV_PROJECT_ENVIRONMENT, on a fast local disk where packages are cached: set no \
-other place, nor $UV_CACHE_DIR. For a project with a uv.lock, `uv sync` makes it, with the extras and groups that its \
-tests need: read pyproject.toml and its CI first, and take them all at once. For another, `uv venv \
-$UV_PROJECT_ENVIRONMENT`, then `uv pip install --python $UV_PROJECT_ENVIRONMENT -e .`, or what its docs say. Then \
-call $UV_PROJECT_ENVIRONMENT/bin/python.
+- Python: test with uv and python. `uv sync` makes the environment of a project that has a uv.lock, with the extras \
+and groups that its tests need: read pyproject.toml and its CI first, and take them all at once. For another project, \
+`uv venv $UV_PROJECT_ENVIRONMENT`, then `uv pip install --python $UV_PROJECT_ENVIRONMENT -e .`, or what its docs say. \
+Then $UV_PROJECT_ENVIRONMENT/bin/python runs your scripts and, with `-m pytest`, its tests. The environment is on a \
+fast local disk where packages are cached, so an install takes seconds: set no other place for it, nor $UV_CACHE_DIR.
 - C++ and the software of ATLAS: cvmfs is there, and AlmaLinux 9 as a container, all in one command, such as \
 `apptainer exec -B /cvmfs -B /ceph {container} bash -lc 'export \
 ATLAS_LOCAL_ROOT_BASE=/cvmfs/atlas.cern.ch/repo/ATLASLocalRootBase; source \
