@@ -1,0 +1,235 @@
+"""What an agent of a review tells the daemon as it works, and what it leaves behind: nothing, whatever its end."""
+
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from conftest import BASE
+from test_daemon import ME, FakeProcess, wait_for
+from test_no_board import GLM, upstream  # noqa: F401  the fixture
+
+from f9_ai import log
+from f9_ai.agents.runs import Run
+from f9_ai.config import load_config
+from f9_ai.log import logger
+from f9_ai.review.watch import DRAFT_CHARS, WatchedStore
+from f9_ai.swarm import copies
+from f9_ai.swarm import runner as runner_module
+from f9_ai.swarm import subagent as subagent_module
+from f9_ai.swarm.client import HubError
+from f9_ai.swarm.runner import Runner
+from f9_ai.swarm.subagents import REVIEW_VARIABLE
+
+
+@pytest.fixture(autouse=True)
+def nobody_listens(monkeypatch):
+    """Leave no store of a test listening to the log and the model of the next."""
+    monkeypatch.setattr("f9_ai.review.watch.listeners", [])
+    kept = list(logger.filters)
+    yield
+    logger.filters[:] = kept
+
+
+class Hub:
+    """The daemon, which may be away."""
+
+    def __init__(self) -> None:
+        self.told: list[dict[str, Any]] = []
+        self.away = False
+
+    def post(self, path: str, data: dict[str, Any]) -> dict[str, Any]:
+        if self.away:
+            raise HubError("The daemon does not answer.")
+        assert path == "/api/subagents/events"
+        self.told.append(json.loads(json.dumps(data)))
+        return {}
+
+
+def test_the_daemon_hears_each_step_once_and_what_the_model_writes_now(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="f9_ai")  # as the process of an agent logs
+    listening: list[Any] = []
+    monkeypatch.setattr("f9_ai.review.watch.listeners", listening)
+    monkeypatch.setattr(log, "listeners", listening)
+    monkeypatch.setattr("f9_ai.review.watch.TELL_SECONDS", 3600.0)  # the test tells
+    hub = Hub()
+    store = WatchedStore(tmp_path / "runs", hub)
+    store.watch()
+    logger.info("Waiting for m to load on pc16")
+    store.tell()
+    assert hub.told[-1]["events"] == [] and hub.told[-1]["now"]["line"] == "Waiting for m to load on pc16"
+    store.tell()
+    assert len(hub.told) == 1  # nothing is new
+    run = Run.new("Review it.", "read", tmp_path, "You are an agent.")
+    store.save(run)
+    store.tell()
+    assert hub.told[-1]["from"] == 0 and [event["text"] for event in hub.told[-1]["events"]] == ["Review it."]
+    log.stream("Let me ")
+    log.stream("look.")
+    store.tell()
+    assert hub.told[-1]["now"]["draft"] == "Let me look." and hub.told[-1]["events"] == []
+    log.stream("z" * 5000)
+    store.tell()
+    assert hub.told[-1]["now"]["draft"] == "z" * DRAFT_CHARS  # its end
+    run.messages.append({"role": "assistant", "content": "", "reasoning_content": "Let me look."})
+    store.save(run)
+    hub.away = True
+    store.tell()  # lost, and no failure of the agent's
+    hub.away = False
+    store.tell()
+    assert hub.told[-1]["from"] == 1 and hub.told[-1]["events"][0]["reasoning"] == "Let me look."
+    assert hub.told[-1]["now"]["draft"] == ""  # it is a step now
+    run.messages[-1]["content"] = "It is right."  # the same turn, a block later
+    run.messages.append({"role": "user", "content": "Report."})
+    store.save(run)
+    store.tell()
+    assert hub.told[-1]["from"] == 1 and [event["text"] for event in hub.told[-1]["events"]] == [
+        "It is right.",
+        "Report.",
+    ]
+    store.forget()
+    assert not list((tmp_path / "runs").glob("*.json"))
+
+
+@pytest.fixture
+def agent(config_file, tmp_path, monkeypatch, upstream):  # noqa: F811  the fixture
+    """Return an agent of a review on a copy, whose process the test runs, with the daemon it reports to."""
+    monkeypatch.setenv("CERN_API_KEY", "cern-key")
+    cern = {"url": f"{upstream.root}/v1", "private_dir": str(tmp_path / "private"), "proxy": ""}
+    path = config_file(models={**BASE["models"], "glm": GLM}, cern=cern)
+    upstream.plain = True  # the gateway answers in a line
+    sent: list[tuple[str, dict[str, Any]]] = []
+    client = SimpleNamespace(
+        post=lambda where, data: sent.append((where, data)) or {}, get=lambda where, **params: {"tools": {}}
+    )
+    monkeypatch.setattr(subagent_module, "HubClient", lambda port, token, base: client)
+    at_exit: list[Any] = []
+    monkeypatch.setattr(subagent_module.atexit, "register", at_exit.append)
+    handlers: dict[int, Any] = {}
+    monkeypatch.setattr(subagent_module.signal, "signal", handlers.__setitem__)
+    for name in (*subagent_module.CACHES, "UV_COMPILE_BYTECODE"):
+        monkeypatch.setenv(name, "of-the-user")  # so that the test's end puts them back
+    settings = {
+        "F9_AI_CONFIG": str(path),
+        "F9_AI_TOKEN": "t",
+        "F9_AI_API": "http://127.0.0.1:1",
+        "TMPDIR": str(tmp_path),
+    }
+    for name, value in {**settings, "F9_AI_SUBAGENT_TASK": "Review it.", REVIEW_VARIABLE: "1"}.items():
+        monkeypatch.setenv(name, value)
+    copy = tmp_path / "copies" / ME / "0123456789ab"
+    (copy / "repo").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(copy / "repo")], check=True)
+    monkeypatch.setattr(subagent_module, "write_changes", lambda copy: None)
+    return SimpleNamespace(
+        sent=sent, at_exit=at_exit, handlers=handlers, copy=copy, runs=load_config(path).state_dir / "runs"
+    )
+
+
+def test_an_agent_of_a_review_tells_its_steps_before_its_report_and_keeps_no_record(agent):
+    assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 0
+    places = [where for where, _ in agent.sent]
+    assert places[-2:] == ["/api/subagents/events", "/api/subagents/report"]
+    events = [event for where, data in agent.sent if where.endswith("events") for event in data["events"]]
+    assert events[0]["kind"] == "user" and events[0]["text"].startswith("Review it.") and events[-1]["text"] == "Hi"
+    cache = agent.copy / "repo" / ".review" / "cache"
+    assert os.environ["UV_CACHE_DIR"] == str(cache / "uv") and os.environ["XDG_CACHE_HOME"] == str(cache)
+    assert os.environ["UV_COMPILE_BYTECODE"] == "1"
+    assert len(list(agent.runs.glob("*.json"))) == 1
+    for forget in agent.at_exit:
+        forget()
+    assert not list(agent.runs.glob("*.json"))
+
+
+def test_one_that_is_stopped_keeps_no_record_either(agent, monkeypatch):
+    def work(*args: Any) -> Any:
+        args[-1].save(Run.new("Review it.", "read", agent.copy, "You are an agent."))
+        agent.handlers[signal.SIGTERM](signal.SIGTERM, None)  # as the runner stops it
+
+    monkeypatch.setattr(subagent_module, "work", work)
+    with pytest.raises(SystemExit):
+        subagent_module.main(["a1", "glm", "read", str(agent.copy), "-", "."])
+    assert os.environ["UV_CACHE_DIR"] == "of-the-user"  # it reads alone
+    assert len(list(agent.runs.glob("*.json"))) == 1
+    for forget in agent.at_exit:
+        forget()
+    assert not list(agent.runs.glob("*.json"))
+
+
+def test_an_agent_that_a_user_hired_keeps_its_record_and_the_users_caches(agent, monkeypatch):
+    monkeypatch.delenv(REVIEW_VARIABLE)
+    assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 0
+    assert [where for where, _ in agent.sent] == ["/api/subagents/report"]
+    assert not agent.at_exit and not agent.handlers and len(list(agent.runs.glob("*.json"))) == 1
+    assert os.environ["UV_CACHE_DIR"] == "of-the-user"
+
+
+def test_the_runner_deletes_the_copy_of_a_review_and_ends_what_still_runs_in_it(config_file, tmp_path, monkeypatch):
+    shared = tmp_path / "copies"
+    config = load_config(config_file(daemon={"subagents": str(shared)}))
+    monkeypatch.setattr("f9_ai.swarm.executor.popen", FakeProcess)
+    runner = Runner(config, None, "")
+    monkeypatch.setattr(Runner, "api", "http://127.0.0.1:1")
+
+    def start(key: str, name: str, env: dict[str, str]) -> Path:
+        copy = shared / ME / name
+        (copy / "repo" / "cache").mkdir(parents=True)
+        (copy / "repo" / "cache" / "a.py").write_text("x = 1\n")
+        (copy / "repo" / "cache").chmod(0o500)  # nothing in it can be deleted
+        runner.start({"key": key, "forum": f"~{ME}", "owner": ME, "module": "m", "args": [], "env": env,
+                      "log": str(tmp_path / "log"), "sandbox": str(copy)})  # fmt: skip
+        return copy
+
+    reviewed = start("~x/a1", "0123456789ab", {REVIEW_VARIABLE: "1"})
+    hired = start("~x/a2", "0123456789ac", {})
+    outside = tmp_path / "work"
+    outside.mkdir()
+    left = subprocess.Popen(["sleep", "60"], cwd=reviewed / "repo", start_new_session=True)
+    other = subprocess.Popen(["sleep", "60"], cwd=outside, start_new_session=True)
+    try:
+        for key in ("~x/a1", "~x/a2"):
+            runner.executor._processes[key].code = 0
+        runner.collect()
+        wait_for(lambda: not reviewed.exists())
+        assert left.wait(timeout=10) == -signal.SIGKILL and other.poll() is None
+        time.sleep(0.2)
+        assert (hired / "repo" / "cache" / "a.py").exists()  # its user takes its changes from there
+        assert not runner.scratch_of("~x/a1").exists() and not runner.copies
+    finally:
+        (hired / "repo" / "cache").chmod(0o700)
+        for process in (left, other):
+            process.kill()
+            process.wait()
+
+
+def test_a_runner_deletes_nothing_but_a_copy_of_the_agents_user(config_file, tmp_path, monkeypatch):
+    config = load_config(config_file(daemon={"subagents": str(tmp_path / "copies")}))
+    monkeypatch.setattr("f9_ai.swarm.executor.popen", FakeProcess)
+    runner = Runner(config, None, "")
+    monkeypatch.setattr(Runner, "api", "http://127.0.0.1:1")
+    (tmp_path / "mine" / "0123456789ab" / "repo").mkdir(parents=True)
+    job = {"key": "~x/a1", "forum": "~x", "owner": ME, "module": "m", "args": [], "env": {REVIEW_VARIABLE: "1"},
+           "log": str(tmp_path / "log"), "sandbox": str(tmp_path / "mine" / "0123456789ab")}  # fmt: skip
+    runner.start(job)
+    assert not runner.copies
+
+
+def test_a_link_out_of_a_folder_is_deleted_and_what_it_points_to_stays(tmp_path):
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "a.txt").write_text("mine")
+    kept.chmod(0o500)
+    folder = tmp_path / "folder"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "out").symlink_to(kept)
+    (folder / "sub").chmod(0o500)
+    assert copies.discard(folder) and not folder.exists()
+    assert (kept / "a.txt").read_text() == "mine" and kept.stat().st_mode & 0o777 == 0o500
+    assert copies.discard(folder)  # gone already
+    kept.chmod(0o700)
+    assert runner_module.SCRATCH.startswith(str(tmp_path.parents[1]))  # a test's, never your runner's

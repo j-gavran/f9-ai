@@ -5,6 +5,7 @@ GitLab last gave them, the reviews with their agents and reports, and the projec
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,11 @@ CREATE TABLE IF NOT EXISTS agents (
     ended REAL NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, stats TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (review, position)
 );
+CREATE TABLE IF NOT EXISTS events (
+    agent TEXT NOT NULL, position INTEGER NOT NULL, at REAL NOT NULL, event TEXT NOT NULL,
+    PRIMARY KEY (agent, position)
+);
+CREATE INDEX IF NOT EXISTS events_at ON events (at);
 CREATE TABLE IF NOT EXISTS rules (
     project TEXT PRIMARY KEY, user TEXT NOT NULL, plan TEXT NOT NULL, drafts INTEGER NOT NULL, since REAL NOT NULL,
     polled REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT ''
@@ -237,6 +243,45 @@ class ReviewStore:
     def change_agent(self, review: str, position: int, **values: Any) -> None:
         """Change `values` of the agent at `position` of review `review`."""
         self._change("agents", "review = ? AND position = ?", (review, position), values)
+
+    def copies_left(self) -> list[tuple[str, str]]:
+        """Return the copies of the reviews that are over which are not known to be deleted, each with its user."""
+        marks = ", ".join("?" for _ in OPEN)
+        rows = self._all(
+            "SELECT reviews.user, agents.copy FROM agents JOIN reviews ON reviews.id = agents.review"  # noqa: S608
+            f" WHERE agents.copy != '' AND reviews.status NOT IN ({marks})",
+            *OPEN,
+        )
+        return [(row["user"], row["copy"]) for row in rows]
+
+    def forget_copy(self, copy: str) -> None:
+        """Forget the copy `copy` of an agent, which is deleted."""
+        self._do("UPDATE agents SET copy = '' WHERE copy = ?", copy)
+
+    # What the agents do.
+
+    def hear(self, agent: str, start: int, events: list[dict[str, Any]]) -> None:
+        """Keep the `events` of the transcript of `agent`, from its position `start` on."""
+        with self._lock:
+            self._do("DELETE FROM events WHERE agent = ? AND position >= ?", agent, start)
+            for position, event in enumerate(events, start):
+                self._do("INSERT INTO events VALUES (?, ?, ?, ?)", agent, position, time.time(), json.dumps(event))
+
+    def count_events(self, agent: str) -> int:
+        """Return how many events of `agent` there are."""
+        found = self._one("SELECT COUNT(*) AS n FROM events WHERE agent = ?", agent)
+        return int(found["n"]) if found is not None else 0
+
+    def events(self, agent: str, start: int = 0) -> list[dict[str, Any]]:
+        """Return the events of `agent` from its position `start` on, each with its position and when it came."""
+        rows = self._all(
+            "SELECT position, at, event FROM events WHERE agent = ? AND position >= ? ORDER BY position", agent, start
+        )
+        return [{**json.loads(row["event"]), "position": row["position"], "at": row["at"]} for row in rows]
+
+    def forget_events(self, before: float) -> None:
+        """Forget the events that came before the time `before`."""
+        self._do("DELETE FROM events WHERE at < ?", before)
 
     # The projects reviewed by themselves.
 

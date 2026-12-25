@@ -80,13 +80,14 @@ from f9_ai.swarm.pool import (
     state_to_json,
 )
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
-from f9_ai.swarm.subagents import KEEP_SECONDS
+from f9_ai.swarm.subagents import KEEP_SECONDS, REVIEW_VARIABLE
 from f9_ai.swarm.translate import usage_of
 
 RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
 # The longest path of a task's scratch, its TMPDIR: Claude Code's sandbox makes its sockets there, such as
 # claude-socks-<16 hex digits>.sock, and the path of a socket holds 107 characters at most.
 SCRATCH_CHARS = 72
+SCRATCH = "/tmp/f9-ai-{user}/scratch"  # noqa: S108  the folder of the scratches: per user, on local disk
 READY_SECONDS = 120.0  # how often the runner says again what is ready
 RENEW_SECONDS = 3600.0  # how often it renews your Kerberos ticket and AFS token, see renew_login
 RENEW_COMMANDS = (("kinit", "-R"), ("aklog",))  # the ticket, then an AFS token with it
@@ -245,6 +246,14 @@ class ProxyHandler(BaseHTTPRequestHandler):
         logger.debug(f"proxy: {format % args}")
 
 
+def clear(copy: Path) -> None:
+    """Delete `copy`, which an agent of a review worked on, and end what it left running there: this user made files in
+    it that the daemon perhaps cannot delete.
+    """
+    copies.end_work(copy)
+    copies.discard(copy)
+
+
 class Runner:
     """A runner of the user it runs as, linked to the daemon by `link` and signed in with `token`."""
 
@@ -256,7 +265,8 @@ class Runner:
         self.user = getpass.getuser()
         self.host = socket.gethostname()
         self.executor = LocalExecutor()
-        self.scratch = Path(f"/tmp/f9-ai-{self.user}/scratch")  # noqa: S108  per user, on local disk
+        self.scratch = Path(SCRATCH.format(user=self.user))
+        self.copies: dict[str, Path] = {}  # those of the agents of reviews that run, by key
         self.forums = Path(config.daemon.forums)
         self.exits: dict[str, int] = {}
         self.results: dict[str, list[Any]] = {}
@@ -741,6 +751,9 @@ class Runner:
             with self._lock:
                 self.exits[key] = 127
             return
+        copy = Path(str(job.get("sandbox") or ""))
+        if REVIEW_VARIABLE in env and copies.is_copy(Path(self.config.daemon.subagents), str(job.get("owner")), copy):
+            self.copies[key] = copy
         logger.info(f"Started {key} on {job.get('model') or 'its model'}")
 
     def collect(self) -> None:
@@ -752,7 +765,9 @@ class Runner:
             self.executor.forget(key)
             scratch = self.scratch_of(key)
             limit = told(scratch) if code == LIMIT_EXIT else None  # the usage limit of your Claude login it met
-            shutil.rmtree(scratch, ignore_errors=True)
+            copies.discard(scratch)
+            if key in self.copies:
+                threading.Thread(target=clear, args=(self.copies.pop(key),), daemon=True, name="clear").start()
             with self._lock:
                 self.exits[key] = code
                 if code == LIMIT_EXIT:

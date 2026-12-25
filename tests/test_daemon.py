@@ -268,7 +268,7 @@ def test_a_runner_runs_the_tasks_of_a_subforum_on_its_pledge(swarm, runner, tmp_
     process = FakeProcess.started[-1]
     assert process.command[-4:] == [str(daemon.forums / forum), str(task), "claude", str(daemon.config_file)]
     assert process.env["F9_AI_API"] == runner.api and "F9_AI_SANDBOX" not in process.env
-    assert process.env["TMPDIR"].startswith(f"/tmp/f9-ai-{ME}/scratch/")
+    assert Path(process.env["TMPDIR"]).parent == runner.scratch
     assert hub.board.get_task(task)["status"] == "working"
     assert daemon.pool.where(forum, f"t{task}") == ME
     # The agent reaches the API through the runner.

@@ -18,7 +18,7 @@ from f9_ai.agents.sandbox import HIDE_VARIABLE, SANDBOX_VARIABLE, bubblewrap, cl
 from f9_ai.agents.tools import Tools, ToolsConfig
 from f9_ai.config import load_config
 from f9_ai.swarm.forums import NAME
-from f9_ai.swarm.runner import Runner
+from f9_ai.swarm.runner import SCRATCH, Runner
 
 RUNTIME = Path(f"/run/user/{os.getuid()}")  # the user's runtime folder, with the socket of their session's D-Bus
 
@@ -178,6 +178,7 @@ def test_a_claude_session_of_another_users_task_sees_no_more_than_its_commands(t
 
 def test_the_scratch_of_a_task_of_a_long_named_subforum_holds_the_sockets_of_claude_codes_sandbox(config_file):
     runner = Runner(load_config(config_file()), None, "")
+    runner.scratch = Path(SCRATCH.format(user=getpass.getuser()))  # where a runner has them, unlike a test
     assert runner.scratch_of("hunt/t12") == runner.scratch / "hunt-t12"  # named after its task
     forum = "f" * 64  # as long as the name of a subforum may be
     assert NAME.fullmatch(forum) and not NAME.fullmatch(f"{forum}f")

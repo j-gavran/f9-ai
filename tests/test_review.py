@@ -442,10 +442,13 @@ class FakeAgents:
     def unusable(self, model: str, supply: Any) -> str:
         return ""
 
-    def start(self, user: str, data: dict[str, Any], forum: str = "", actor: str = "") -> dict[str, Any]:
+    def start(
+        self, user: str, data: dict[str, Any], forum: str = "", actor: str = "", review: bool = False
+    ) -> dict[str, Any]:
+        assert review  # so that it tells what it does, and its copy goes as it ends
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
-            runner="r", started=time.time(), ended=0.0, tools={"bash": 2},
+            runner="r", started=time.time(), ended=0.0, tools={"bash": 2}, now={},
         )  # fmt: skip
         self.agents[agent.id] = agent
         return {"id": agent.id}
@@ -784,6 +787,8 @@ def test_a_restart_of_the_daemon_keeps_the_reports_that_came(reviews):
     reviews.agents.agents.clear()  # a new daemon knows no agent of the old one
     wait_for(lambda: reviews.it.step() or bool(reviews.agents.agents))
     (again,) = reviews.agents.agents.values()
+    names = {agent["copy"] for agent in reviews.it.store.review(review)["agents"]}
+    wait_for(lambda: {copy.name for copy in copies(reviews)} <= names)  # the copy of the one that was cut is gone
     assert "Correctness" not in again.asked["task"].splitlines()[0] and "Look for bugs" in again.asked["task"]
     reviews.agents.end(again.id, "**Verdict:** Two.")
     go(reviews, review, "merging")
@@ -940,3 +945,70 @@ def test_the_website_asks_for_all_of_it(reviews):
 def test_the_reviews_file_is_the_daemons_alone(reviews):
     path = Path(reviews.it.account.path).with_name("reviews.db")
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_the_page_shows_what_an_agent_does_and_its_log_stays_a_month(reviews, monkeypatch):
+    review = reviews.it.start(ME, PROJECT, 7, {})["id"]
+    go(reviews, review, "reviewing")
+    agent = reviews.agents.agents["a1"]
+    assert reviews.it.shown(review)["agents"][0]["steps"] == []  # it starts
+    task = {"kind": "user", "text": "Review it. " + "x" * 1000}
+    turn = {"kind": "assistant", "turn": 1, "text": "", "reasoning": "Look first.",
+            "calls": [{"name": "bash", "preview": "command='pytest'", "arguments": '{"command": "pytest"}'}]}  # fmt: skip
+    reviews.it.hear(agent, {"from": 0, "events": [task, turn], "now": {"line": "-> bash", "draft": "", "since": 5.0}})
+    shown = reviews.it.shown(review)["agents"][0]
+    assert shown["events"] == 2 and shown["now"] == {"line": "-> bash", "draft": "", "since": 5.0}
+    assert [step["position"] for step in shown["steps"]] == [0, 1] and len(shown["steps"][0]["text"]) < 800
+    assert shown["steps"][1]["calls"][0]["arguments"] == ""  # its log has it whole
+    output = {"kind": "tool", "name": "bash", "output": "3 passed", "length": 8}
+    grown = {**turn, "text": "And run it."}  # a turn may grow block by block
+    reviews.it.hear(agent, {"from": 1, "events": [grown, output], "now": {"draft": "y" * 9000}})
+    log = reviews.it.log(review, 0, 0)
+    assert [event["kind"] for event in log["events"]] == ["user", "assistant", "tool"]
+    assert log["events"][0]["text"] == task["text"] and log["events"][1]["text"] == "And run it."
+    assert log["events"][1]["calls"][0]["arguments"] == '{"command": "pytest"}'
+    assert "report" not in log["agent"] and len(log["agent"]["now"]["draft"]) == 2000
+    assert [event["position"] for event in reviews.it.log(review, 0, 2)["events"]] == [2]  # what is new alone
+    for told in ({}, {"from": -1, "events": [], "now": {}}, {"from": 0, "events": [{"kind": "x"}], "now": {}}):
+        with pytest.raises(BoardError):
+            reviews.it.hear(agent, told)
+    with pytest.raises(NotFound, match="no agent 3"):
+        reviews.it.log(review, 3, 0)
+    many = [{**output, "output": str(n)} for n in range(20)]
+    reviews.it.hear(agent, {"from": 3, "events": many, "now": {}})
+    assert [step["output"] for step in reviews.it.shown(review)["agents"][0]["steps"]] == [
+        str(n) for n in range(12, 20)
+    ]
+    reviews.agents.end("a1", REPORT)
+    done = go(reviews, review, "done")["agents"][0]
+    assert "steps" not in done and "now" not in done and done["events"] == 23  # its log is still there
+    monkeypatch.setattr(reviews_module, "EVENT_SECONDS", -1.0)  # a month later
+    reviews.it._swept = 0.0
+    reviews.it.step()
+    assert reviews.it.shown(review)["agents"][0]["events"] == 0 and reviews.it.log(review, 0, 0)["events"] == []
+
+
+def test_a_copy_that_a_restart_or_a_read_only_folder_left_behind_goes_at_the_next_sweep(reviews, monkeypatch):
+    clean = reviews.it._clean
+    review = reviews.it.start(ME, PROJECT, 7, {})["id"]
+    go(reviews, review, "reviewing")
+    [copy] = copies(reviews)
+    reviews.it._swept = 0.0
+    reviews.it.step()
+    time.sleep(0.2)
+    assert copies(reviews) == [copy]  # its agent works on it
+    monkeypatch.setattr(reviews.it, "_clean", lambda user, copies: None)  # the daemon stops before it is done
+    cache = copy / "repo" / WORK / "cache" / "packages"
+    cache.mkdir(parents=True)
+    (cache / "kept.py").write_text("x = 1\n")
+    cache.chmod(0o500)  # as Go and others keep theirs: nothing in it can be deleted
+    reviews.agents.end("a1", REPORT)
+    go(reviews, review, "done")
+    assert copies(reviews) == [copy] and reviews.it.store.copies_left() == [(ME, copy.name)]
+    monkeypatch.setattr(reviews.it, "_clean", clean)
+    reviews.it._swept = 0.0
+    reviews.it.step()
+    wait_for(lambda: not copies(reviews))
+    reviews.it._swept = 0.0
+    reviews.it.step()
+    assert not reviews.it.store.copies_left()  # nothing to look for any more

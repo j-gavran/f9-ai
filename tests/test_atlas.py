@@ -8,7 +8,7 @@ import pytest
 from fake_mcp import FakeMcp
 from test_crew import Direct, Scripted, make_swarm, start
 
-from f9_ai.agents.runs import Run
+from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.atlas.search import AtlasConfig, AtlasTools, McpClient, McpError, compact
 from f9_ai.cli import daemon as daemon_cli
@@ -302,7 +302,8 @@ def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(conf
     monkeypatch.setenv("F9_AI_TOKEN", "the-subagents")
     monkeypatch.setenv("F9_AI_API", "http://127.0.0.1:1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
-    subagent_module.work(config, client, "claude", "none", tmp_path, None, "Find the ttH analyses.")
+    store = RunStore(tmp_path / "runs")
+    subagent_module.work(config, client, "claude", "none", tmp_path, None, "Find the ttH analyses.", store)
     [(allowed, written)] = seen
     assert "mcp__f9-ai__aos_search" in allowed and not any(name.startswith("mcp__atlas__") for name in allowed)
     assert list(written["mcpServers"]) == ["f9-ai"]  # its own server alone: no token of anyone's
@@ -317,7 +318,7 @@ def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(conf
 
     monkeypatch.setattr(subagent_module, "local_client", lambda *args, **kwargs: None)
     monkeypatch.setattr(subagent_module, "Agent", Loop)
-    subagent_module.work(config, client, "m", "read", tmp_path, None, "Find the ttH analyses.")
+    subagent_module.work(config, client, "m", "read", tmp_path, None, "Find the ttH analyses.", store)
     assert "aos_search" in carried and "read_file" in carried  # its mode's, and ATLAS Search as its user sees it
 
 

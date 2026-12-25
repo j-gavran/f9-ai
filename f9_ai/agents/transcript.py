@@ -30,7 +30,9 @@ def run_events(run: Run) -> list[dict[str, Any]]:
             calls = []
             for call in message.get("tool_calls") or []:
                 names[call["id"]] = call["function"]["name"]
-                calls.append({"name": call["function"]["name"], "preview": preview(call["function"]["arguments"])})
+                arguments = call["function"]["arguments"]
+                shown = {"preview": preview(arguments), "arguments": truncate(arguments, MAX_SHOWN)}
+                calls.append({"name": call["function"]["name"], **shown})
             reasoning = truncate(message.get("reasoning_content") or "", MAX_SHOWN)
             events.append(
                 {"kind": "assistant", "turn": turn, "text": message["content"], "reasoning": reasoning, "calls": calls}

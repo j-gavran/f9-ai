@@ -329,6 +329,96 @@ async function viewAutoReviews(project) {
       <div><button type="submit" class="primary">Keep</button> <span class="hint note"></span></div></form>`;
 }
 
+// What the agents of the reviews do: the steps of their transcripts, as the daemon hears them while they work.
+const reviewLogs = new Map();  // of each agent whose log was opened, its events: the page asks for what is new alone
+const reviewOpened = new Set();  // the parts of the logs that their viewer opened, still open as the page draws them again
+const reviewClock = (epoch) => new Date(epoch * 1000).toLocaleTimeString([], {hour12: false});
+const logLink = (review, position) => `#/reviews/${esc(review)}/log/${position}`;
+
+document.addEventListener("toggle", (event) => {
+  const key = event.target.dataset?.reviewPart;
+  if (key) event.target.open ? reviewOpened.add(key) : reviewOpened.delete(key);
+}, true);
+
+// A part of a log that opens at a click: its first line, and the whole of it.
+function reviewPart(key, first, whole, code = true) {
+  return `<details class="step-part" data-review-part="${esc(key)}"${reviewOpened.has(key) ? " open" : ""}><summary>${first}</summary>
+    ${code ? `<pre class="mono step-text">${esc(whole)}</pre>` : whole}</details>`;
+}
+
+const clipLine = (line, most) => esc(line.length > most ? `${line.slice(0, most)}\u2026` : line);
+const linesOf = (text) => String(text || "").split("\n").map((found) => found.trim()).filter(Boolean);
+const firstLine = (text, most = 160) => clipLine(linesOf(text)[0] || "", most);
+
+// What a tool gave back, in a line: of a command its last, which says how it went, after its exit code if it failed.
+function outputLine(output) {
+  const [code] = String(output || "").match(/^\[exit code \d+\]/) || [];
+  if (!code) return firstLine(output);
+  const last = linesOf(output.slice(code.length)).pop() || "";
+  return clipLine(code === "[exit code 0]" ? last : `${code} ${last}`, 160);
+}
+
+// One step of agent `agent`: a turn of its model with its thinking and its tool calls, what a tool gave back, or what
+// it was told. In `brief`, on the page of the review, the steps say no more than their first lines.
+function reviewStep(agent, event, brief) {
+  const key = `${agent}:${event.position}`;
+  const open = (part, first, whole, code) => (brief ? `<div class="step-line">${first}</div>` : reviewPart(`${key}:${part}`, first, whole, code));
+  if (event.kind === "user") {
+    const label = event.position ? "Told" : "Its task";
+    return `<div class="step">${open("text", `<b>${label}</b> <span class="meta">${reviewClock(event.at)} ${firstLine(event.text)}</span>`, event.text)}</div>`;
+  }
+  if (event.kind === "tool") {
+    const failed = /^(Error|\[timed out|\[exit code (?!0\]))/.test(event.output || "");
+    return `<div class="step step-output">${open("output", `<span class="meta${failed ? " error" : ""}">${esc(event.name)} gave ${plural(event.length, "character")}: ${outputLine(event.output)}</span>`, event.output)}</div>`;
+  }
+  const thought = event.reasoning ? open("reasoning", `<span class="meta">Thought: ${firstLine(event.reasoning)}</span>`, event.reasoning) : "";
+  const said = event.text ? (brief ? `<div class="step-line">${firstLine(event.text, 300)}</div>` : reviewHtml(event.text)) : "";
+  const calls = event.calls.map((call, index) => open(`call${index}`, `<span class="mono">&rarr; ${esc(call.name)}(${esc(call.preview)})</span>`, call.arguments)).join("");
+  return `<div class="step"><b>Turn ${event.turn}</b> <span class="meta">${reviewClock(event.at)}</span>${thought}${said}${calls}</div>`;
+}
+
+// What a running agent does right now: `last` is its latest step.
+function reviewNow(agent, last) {
+  const now = agent.now || {};
+  const since = now.since ? ` <span class="meta">since ${reviewClock(now.since)}</span>` : "";
+  const line = String(now.line || "").replace(/^->\s*/, "");
+  let doing;
+  if (agent.status === "waiting") doing = "Waits for a free place on its model";
+  else if (now.draft) doing = `Thinks and writes${since}<pre class="mono step-text step-draft">${esc(now.draft)}</pre>`;
+  else if (last?.kind === "assistant" && last.calls.length) doing = `Runs ${plural(last.calls.length, "tool call")}${since}<div class="mono step-line">${esc(line)}</div>`;
+  else if (agent.stats.turns || last?.turn) doing = `Waits for its model's next turn${since}`;
+  else doing = `Starts${since}<div class="mono step-line">${esc(line)}</div>`;  // such as the model that loads
+  return `<div class="step step-now"><b>Now</b> ${doing}</div>`;
+}
+
+// The whole log of the agent at `position` of review `id`, the oldest step first, as it grows.
+async function viewReviewLog(id, position) {
+  const key = `${id}/${position}`;
+  let found;
+  try {
+    const known = reviewLogs.get(key) || [];
+    const start = Math.max(known.length - 1, 0);  // the last may have grown
+    found = await reviewApi(`/${encodeURIComponent(id)}/log/${encodeURIComponent(position)}`, {start});
+    const same = !known.length || (found.events.length && known[0].agent === found.agent.agent);
+    if (!same) {  // another agent took its place, after a restart of F9 AI
+      reviewLogs.delete(key);
+      return viewReviewLog(id, position);
+    }
+    reviewLogs.set(key, [...known.slice(0, start), ...found.events.map((event) => ({...event, agent: found.agent.agent}))]);
+  } catch (error) {
+    return `${codeTabs("reviews")}<div class="card empty">${esc(error.message)} <a href="#/reviews">All reviews</a></div>`;
+  }
+  const {agent, review} = found;
+  const events = reviewLogs.get(key);
+  const running = ["waiting", "running"].includes(agent.status);
+  const steps = events.map((event) => reviewStep(agent.agent, event, false)).join("");
+  return `${codeTabs("reviews")}<div class="card goal"><div class="label"><a href="#/reviews">Reviews</a> &rsaquo; <a href="#/reviews/${esc(review.id)}">!${review.iid} ${esc(review.title)}</a></div>
+      <h2>${esc(agent.title)} ${reviewPill(agent.status)}</h2>
+      <div class="meta">${esc(agent.model)}${agent.effort ? ` ${esc(agent.effort)}` : ""}${agent.stats.turns ? ` &middot; ${plural(agent.stats.turns, "turn")}, ${plural(agent.stats.tools, "tool call")} &middot; ${reviewUse(agent.stats)}` : ""}</div>
+      ${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}</div>
+    <div class="card"><h3>What it did</h3>${steps || (running ? "" : '<div class="empty">Nothing is kept: a log goes after 30 days.</div>')}${running ? reviewNow(agent, events[events.length - 1]) : ""}</div>`;
+}
+
 // One review: its agents as they work, and what they found.
 async function viewReview(id) {
   let item;
@@ -348,9 +438,13 @@ async function viewReview(id) {
   const agents = item.agents.map((agent) => {
     const did = agent.stats.turns ? `${plural(agent.stats.turns, "turn")}, ${plural(agent.stats.tools, "tool call")}${agent.runner ? ` on ${esc(agent.runner)}` : ""}
       <div class="meta">${reviewUse(agent.stats)}</div>` : "";
+    const log = agent.events ? `<div><a href="${logLink(item.id, agent.position)}">Its log</a></div>` : "";
     return `<tr><td>${esc(agent.title)}${agent.focus ? `<div class="meta">${esc(agent.focus)}</div>` : ""}</td><td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-      <td>${reviewPill(agent.status)}</td><td>${did}${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}</td><td>${agent.usd ? reviewCost(agent.usd) : ""}</td></tr>`;
+      <td>${reviewPill(agent.status)}</td><td>${did}${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}${log}</td><td>${agent.usd ? reviewCost(agent.usd) : ""}</td></tr>`;
   }).join("");
+  const live = item.agents.filter((agent) => agent.steps).map((agent) => `<div class="card"><h3>What ${item.agents.length > 1 ? `${esc(agent.title)} does` : "it does"} now</h3>
+      ${agent.steps.map((event) => reviewStep(agent.agent, event, true)).join("")}${reviewNow(agent, agent.steps[agent.steps.length - 1])}
+      ${agent.events ? `<div class="acts"><a href="${logLink(item.id, agent.position)}">The whole log, with its thinking and outputs</a></div>` : ""}</div>`).join("");
   const reports = item.agents.length > 1 ? item.agents.filter((agent) => agent.report && agent.role !== "lead")
     .map((agent) => `<details class="skill"><summary><b>${esc(agent.title)}</b> <span class="meta">${esc(agent.model)}</span></summary>${reviewHtml(agent.report)}</details>`).join("") : "";
   return `${codeTabs("reviews")}<div class="card goal"><div class="label"><a href="#/reviews">Reviews</a> &rsaquo; ${esc(item.project)}</div>
@@ -361,6 +455,7 @@ async function viewReview(id) {
       <div class="acts" style="margin-top:6px">${acts}</div></div>
     ${item.final ? `<div class="card"><h3>The review</h3>${reviewHtml(item.final)}</div>` : ""}
     <div class="card"><h3>Its agents</h3><table><tr><th>Role</th><th>Model</th><th>State</th><th>Work</th><th>Cost</th></tr>${agents}</table></div>
+    ${live}
     ${reports ? `<div class="card"><h3>What each reported</h3>${reports}</div>` : ""}`;
 }
 
@@ -382,6 +477,7 @@ document.addEventListener("click", async (event) => {
 function viewReviewPages(parts) {
   const [first, project, iid, like] = parts.map(decodeURIComponent);
   if (first === "new" && iid) return viewNewReview(project, iid, like);
+  if (project === "log" && iid) return viewReviewLog(first, iid);
   if (first === "auto") return project ? viewAutoReviews(project) : viewReviewRules();
   return first ? viewReview(first) : viewReviews();
 }
