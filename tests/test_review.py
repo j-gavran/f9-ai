@@ -23,7 +23,7 @@ from f9_ai.review.api import review_api
 from f9_ai.review.copies import BEFORE, WORK, make_review
 from f9_ai.review.lines import Part, left_of, parts_of, place_of, shown
 from f9_ai.review.plan import NO_CLAUDE, defaults, plan_of
-from f9_ai.review.prompts import TASK_BYTES, comment, lead_task, review_task, safe, tidy
+from f9_ai.review.prompts import ROLES, TASK_BYTES, comment, lead_task, review_task, safe, tidy
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.settings import ReviewConfig
@@ -134,6 +134,17 @@ def test_a_task_holds_the_merge_request_and_fits_the_environment():
     assert len(cut.encode()) <= TASK_BYTES and "The diff is cut here" in cut and "### Findings" in cut
     lead = lead_task(PROJECT, DETAILS, huge, [("A", "x" * 200_000), ("B", "short one")], True, 1800, [])
     assert len(lead.encode()) <= TASK_BYTES and "short one" in lead and "2 agents reviewed" in lead
+
+
+def test_every_role_says_what_it_looks_for_and_comes_in_one_group():
+    titles = [role.title for role in ROLES.values()]
+    assert len(set(titles)) == len(titles) and {"training", "triggers", "fits", "jobs", "note"} <= set(ROLES)
+    groups = [role.group for role in ROLES.values()]
+    assert groups[0] == "Any code" and set(groups) == {"Any code", "Machine learning", "Physics analysis"}
+    for name, role in ROLES.items():
+        assert role.about and "\n" not in role.focus and role.focus.endswith("."), name
+        task = review_task(PROJECT, DETAILS, CHANGE, name, "", True, 1800, [])
+        assert role.focus in task and len(task.encode()) <= TASK_BYTES
 
 
 def test_a_text_in_the_merge_request_cannot_close_its_block():
@@ -901,6 +912,7 @@ def test_the_website_asks_for_all_of_it(reviews):
     options = get("options")
     assert options["claude"] is False and options["defaults"]["max_turns"] == 150 and options["max_agents"] == 3
     assert {role["name"] for role in options["roles"]} >= {"general", "physics"} and options["models"]
+    assert options["roles"][0]["group"] == "Any code"
     post("guidance", project=PROJECT, text="Use ROOT.")
     review = post("", project=PROJECT, iid=7, plan={"guidance": "And uproot."})["id"]
     go(reviews, review, "reviewing")

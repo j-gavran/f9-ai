@@ -189,7 +189,8 @@ const ReviewForm = (() => {
 
   function agentRow(options, agent, index, several) {
     const role = options.roles.find((item) => item.name === agent.role) || options.roles[0];
-    const roles = options.roles.map((item) => `<option value="${esc(item.name)}"${item.name === role.name ? " selected" : ""}>${esc(item.title)}</option>`).join("");
+    const roles = [...new Set(options.roles.map((item) => item.group))].map((group) => `<optgroup label="${esc(group)}">${options.roles.filter((item) => item.group === group)
+      .map((item) => `<option value="${esc(item.name)}"${item.name === role.name ? " selected" : ""}>${esc(item.title)}</option>`).join("")}</optgroup>`).join("");
     return `<div class="review-row" data-index="${index}"><select data-field="role" aria-label="Role">${roles}</select>
       ${modelSelect(options, agent.model)}${effortSelect(options, agent.model, agent.effort)}
       ${several ? `<button type="button" class="drop" data-drop="${index}" title="Remove" aria-label="Remove">&times;</button>` : "<span></span>"}

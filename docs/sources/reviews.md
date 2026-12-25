@@ -44,8 +44,8 @@ so the button alone is enough.
 | Handoff notes of an agent | 5 | of a local or CERN agent |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
 
-The roles are the whole review, correctness, physics and statistics, running the code, C++ and build, performance,
-security, design and code quality, and documentation. Two agents may have the same role, on two models, say.
+The role of an agent is what it looks for, see [The roles](#the-roles). Two agents may have the same role, on two
+models, say.
 
 The models are those the masters' [agent budget](../masters.md#the-agent-budget) lets agents run on. **A Claude model
 needs a pledge:** if you pledge 0% of your Claude subscription, the form offers none and the daemon refuses one. Raise
@@ -54,6 +54,30 @@ your pledge under **Your pledge**, or take a local or a CERN model.
 The page of a review shows each agent as it works, with its turns, tool calls, tokens and cost, then the review and what
 each agent reported. **Stop** ends it, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.
+
+### The roles
+
+| For | Roles |
+|---|---|
+| Any code | whole review, correctness, running the code, C++ and build, performance, security, design and code quality, documentation, configs and versions, jobs and submission |
+| Machine learning | models and training, models in use, data pipeline |
+| Physics analysis | physics and statistics, fits and systematics, systematic uncertainties, background estimates, objects and recommendations, triggers, samples and cross sections, plots and tables, note or paper |
+
+The form says in a line what each looks at. One agent for the whole review does for most changes. For a large one, take
+the two to four roles that what changed asks for:
+
+| What changes | Roles that fit |
+|---|---|
+| Losses, models or training, such as in SeeSawML or nnsf | models and training, running the code, performance |
+| Reading, scaling or converting events, such as in F9Columnar | data pipeline, models and training |
+| The export of a model, or a new model in an analysis | models in use, configs and versions |
+| Histograms, weights and variations, such as in TNAnalysis | systematic uncertainties, C++ and build, running the code |
+| Trigger chains, matching or their scale factors | triggers, objects and recommendations |
+| A new release or configs of the ntuple production, such as in EnhancedCPToolkit | configs and versions, objects and recommendations, samples and cross sections |
+| Fake factors or charge flips | background estimates, physics and statistics |
+| A fit's configuration, for TRExFitter or WSMaker | fits and systematics, systematic uncertainties, plots and tables |
+| Batch or grid submission | jobs and submission, running the code |
+| An internal note or a paper | note or paper, physics and statistics |
 
 ## On GitLab
 
