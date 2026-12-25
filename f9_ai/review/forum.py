@@ -191,6 +191,8 @@ class Forums:
             if by == board.get("owner"):
                 by += ", who asked for this review"
             lines.append(f"[#{post['id']} {post['type']} by {by}{how}] {post['title']}: {body}")
+        if leads and any(post["type"] == "finding" for post in posts):
+            lines.append("Check each finding, and answer in its thread, with post and reply_to: does it hold?")
         clock = time_left(board)
         if clock["phase"] in ("wrap", "over") and not agent.warned:
             agent.warned = True

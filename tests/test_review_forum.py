@@ -130,8 +130,10 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     )
     long = f"Seen at a.txt:1. {'x' * 900} The end."
     use(correctness, "post", type="finding", title="One more", body=long)
-    assert long in use(lead, "wait", seconds=5)  # whole, as it checks it
-    assert "One more" in use(physics, "wait", seconds=5)
+    heard = use(lead, "wait", seconds=5)
+    assert long in heard and heard.endswith("does it hold?")  # whole, as it checks it
+    heard = use(physics, "wait", seconds=5)
+    assert "One more" in heard and "does it hold?" not in heard
     said = use(correctness, "post", type="finding", title="I see it too, @physics", reply_to=number)
     assert said.startswith("Posted #") and "New in the forum" not in said  # its own post is no news to it
     heard = use(physics, "board_read")
@@ -150,7 +152,7 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     gone = use(correctness, "wait", seconds=5)
     assert "[physics reported in #" in gone and "The weight is squared." in gone
     heard = use(lead, "wait", seconds=5)
-    assert "[physics reported in #" in heard and "Every other agent" not in heard
+    assert "[physics reported in #" in heard and "Every other agent" not in heard and "I see it too" in heard
     talking.end("correctness", f"**Verdict:** Squared, yes. {long}")
     wait_for(lambda: talking.state()["status"] == "merging")
     heard = use(lead, "wait", seconds=5)

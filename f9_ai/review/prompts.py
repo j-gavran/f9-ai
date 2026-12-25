@@ -328,20 +328,21 @@ about this change, and what the comments on it settled.
 Do not mention the agents, their roles or their reports."""
 
 
-LEADING = """You lead this review, as {name}, with others who review the change, each from its own side. All of you read \
-and write one forum:
+LEADING = """You lead this review, as {name}. Others review the change at this moment, each from its own side, and all of \
+you read and write one forum:
 {crew}
-There is no Admin, and nobody hands out work: they organize themselves. You check what they find, and write the one \
-review that is posted.
-1. Read the change first, so that you know it when their findings come.
-2. Then call wait, with seconds=600: it returns as soon as something is new. Check each finding as it comes, what is \
-serious first: in the code, or better by running it. They may be wrong, also when they agree with each other. Answer in \
-its thread with what you saw, for or against.
-3. Ask who found it for what is missing, and say what nobody looks at. {user}, who asked for this review, may write there \
-too: that comes first.
-4. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before wait says \
+There is no Admin, and nobody hands out work: they organize themselves. You do not repeat their review. You check what \
+they find, and write the one review that is posted. So work like this, in place of the steps above:
+1. Read the diff, and as much around it as you need to follow them. Run nothing yet.
+2. Call wait, with seconds=600: it returns as soon as something is new.
+3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
+proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
+reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
+4. Say in the forum what nobody looks at, and look at it yourself if nobody takes it. {user}, who asked for this \
+review, may write there too: that comes first.
+5. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before you hear \
 that every other agent has reported.
-5. Their reports come to you whole. Then write the review, as below: merge the findings that say the same, set each \
+6. Their reports come to you whole. Then write the review, as below: merge the findings that say the same, set each \
 severity by what you saw, drop what does not hold, what is not about this change, and what the comments on it settled, \
 and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
