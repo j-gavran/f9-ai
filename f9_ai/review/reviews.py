@@ -33,7 +33,7 @@ from f9_ai.review.copies import ACTION
 from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.lines import left_of, parts_of, place_of, shown
 from f9_ai.review.plan import FOCUS_CHARS, GUIDANCE_CHARS, Plan, member, plan_of
-from f9_ai.review.prompts import ROLES, comment, joined, lead_task, leading, review_task, safe, tidy, together
+from f9_ai.review.prompts import ROLES, comment, joined, lead_task, leading, pc_part, review_task, safe, tidy, together
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.store import OPEN, STATES, ReviewStore
 from f9_ai.review.watch import DRAFT_CHARS
@@ -283,6 +283,13 @@ class Reviews:
             why = self.subagents.unusable(model, supply)
             if why in LASTING:
                 raise BoardError(f"No agent runs on {model}: {why}. Pick another model.")
+        for model, count in plan.at_once().items():
+            most = supply.get(model, {}).get("agents", count)
+            if count > most:
+                lead = ", its lead too" if plan.discuss and plan.lead and plan.lead["model"] == model else ""
+                raise BoardError(
+                    f"F9 AI runs at most {most} agents at once on {model}, and this review has {count}{lead}."
+                )
         return plan
 
     def start(self, user: str, project: str, iid: int, data: Any, auto: bool = False) -> dict[str, Any]:
@@ -402,6 +409,13 @@ class Reviews:
             chosen = member(given, self.config, True, "this agent")  # its user may take the models of the review
             if chosen["model"] not in plan.models():
                 raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
+            busy = [a for a in found["agents"] if a["model"] == chosen["model"] and a["status"] in OPEN_AGENT]
+            most = self.pool.supply().get(chosen["model"], {}).get("agents")
+            if most is not None and len(busy) >= most:
+                raise BoardError(
+                    f"F9 AI runs at most {most} agents at once on {chosen['model']}, and this review has {len(busy)}: "
+                    "start it on another of its models, or once one has ended."
+                )
             position = self.store.add_agent(found["id"], {"role": role, "focus": task, **chosen})
             found = self.store.review(found["id"]) or found
             name = names_of(found)[position]
@@ -655,6 +669,7 @@ class Reviews:
         plan, project, request, change = Plan(**found["plan"]), found["project"], found["request"], found["change"]
         guidance = [self.store.project(project)["guidance"], plan.guidance]
         common = (plan.run_code, int(plan.command_minutes * 60), guidance)
+        pc = pc_part(self.settings.pc_share, plan.gpu)
         agents = [agent for agent in agents if agent["status"] == "waiting"]
         names, forum, said = names_of(found), found["forum"], []
         # A lead that starts once all have reported needs no forum.
@@ -679,11 +694,11 @@ class Reviews:
                     else together(name, crew, found["user"], due)
                 )
             if leads:
-                task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said)
+                task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said, pc)
             else:
                 on_lines = plan.on_lines and plan.lead is None  # with a lead, the lead's report is the review
                 task = review_task(
-                    project, request, change, agent["role"], agent["focus"], *common, on_lines, told, said
+                    project, request, change, agent["role"], agent["focus"], *common, on_lines, told, said, pc
                 )
             copy = copies_of(Path(self.config.daemon.subagents), found["user"]) / agent["copy"]
             asked = {
@@ -693,7 +708,7 @@ class Reviews:
             }  # fmt: skip
             try:
                 room, actor = (forum, name) if joins else ("", "")
-                started = self.subagents.start(found["user"], asked, room, actor, joins and leads, review=True)
+                started = self.subagents.start(found["user"], asked, room, actor, joins and leads, True, plan.gpu)
             except BoardError as e:
                 self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
                 self.forums.leave(forum, name, "", "", str(e))

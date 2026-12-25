@@ -170,13 +170,20 @@ const ReviewForm = (() => {
     ["post", "Post the review on GitLab when it is done"],
     ["on_lines", "Full review: comment on the lines of the change, each finding on its line, then the verdict in one comment"],
     ["confine", "Hide my home folder and keys from the agents on my own runner too, as another user's runner always does"],
+    ["gpu", "Let the agents use the GPU of my own runner's pc, all of it"],
   ];
+
+  // How many agents F9 AI runs at once on model `name`: by the masters' budget, and on a local one by its pcs.
+  const most = (options, name) => ((options.supply || {})[name] || {agents: Infinity}).agents;
 
   function modelSelect(options, selected) {
     const groups = REVIEW_BACKENDS.map(([backend, title]) => {
       const barred = backend === "claude" && !options.claude;
       const items = options.models.filter((item) => item.backend === backend)
-        .map((item) => `<option value="${esc(item.name)}"${item.name === selected ? " selected" : ""}${barred ? " disabled" : ""}>${esc(item.name)}</option>`).join("");
+        .map((item) => {
+          const agents = most(options, item.name);
+          return `<option value="${esc(item.name)}"${item.name === selected ? " selected" : ""}${barred || !agents ? " disabled" : ""}>${esc(item.name)}${agents < Infinity ? ` (${agents || "none"} at once)` : ""}</option>`;
+        }).join("");
       return items ? `<optgroup label="${title}${barred ? ": you pledge 0% of Claude" : ""}">${items}</optgroup>` : "";
     }).join("");
     return `<select data-field="model" aria-label="Model">${groups}</select>`;
@@ -202,13 +209,13 @@ const ReviewForm = (() => {
 
   const total = (rows) => rows.reduce((sum, row) => sum + row.count, 0);
 
-  function agentRow(options, agent, index, several) {
+  function agentRow(options, agent, index, several, room) {
     const role = options.roles.find((item) => item.name === agent.role) || options.roles[0];
     const roles = [...new Set(options.roles.map((item) => item.group))].map((group) => `<optgroup label="${esc(group)}">${options.roles.filter((item) => item.group === group)
       .map((item) => `<option value="${esc(item.name)}"${item.name === role.name ? " selected" : ""}>${esc(item.title)}</option>`).join("")}</optgroup>`).join("");
     return `<div class="review-row" data-index="${index}"><select data-field="role" aria-label="Role">${roles}</select>
       ${modelSelect(options, agent.model)}${effortSelect(options, agent.model, agent.effort)}
-      <label class="count" title="How many of this agent">&times;<input type="number" data-field="count" min="1" step="1" value="${agent.count}" aria-label="How many"></label>
+      <label class="count" title="How many of this agent">&times;<input type="number" data-field="count" min="1"${room < Infinity ? ` max="${room}"` : ""} step="1" value="${agent.count}" aria-label="How many"></label>
       ${several ? `<button type="button" class="drop" data-drop="${index}" title="Remove" aria-label="Remove">&times;</button>` : "<span></span>"}
       <input data-field="focus" value="${esc(agent.focus)}" placeholder="Look at this above all (optional)" aria-label="Its focus">
       <div class="hint">${esc(role.about)}</div></div>`;
@@ -217,25 +224,34 @@ const ReviewForm = (() => {
   function mount(root, options, plan) {
     const now = JSON.parse(JSON.stringify({...options.defaults, ...plan}));
     // A model that is gone from F9 AI, or that this user may not take, such as of another's review: the first they may.
-    const usable = REVIEW_BACKENDS.flatMap(([backend]) => options.models.filter((item) => item.backend === backend && (backend !== "claude" || options.claude)));
+    const usable = REVIEW_BACKENDS.flatMap(([backend]) => options.models.filter((item) => item.backend === backend && (backend !== "claude" || options.claude) && most(options, item.name)));
     for (const agent of [...now.agents, ...(now.lead ? [now.lead] : [])]) {
       if (!usable.some((item) => item.name === agent.model)) Object.assign(agent, {model: usable.length ? usable[0].name : "", effort: ""});
     }
     now.agents = grouped(now.agents);
+    // How many run at once on model `name`, but those of row `but`: the lead too when they talk, else it comes last.
+    const taken = (name, but) => total(now.agents.filter((agent) => agent !== but && agent.model === name))
+      + (now.discuss && now.lead && total(now.agents) > 1 && now.lead.model === name ? 1 : 0);
+    const room = (agent) => Math.max(1, most(options, agent.model) - taken(agent.model, agent));
     const draw = () => {
+      for (const agent of now.agents) agent.count = Math.min(agent.count, room(agent));
       const several = total(now.agents) > 1;
       if (several && !now.lead) now.lead = {model: now.agents[0].model, effort: now.agents[0].effort};
-      root.querySelector("[data-part=agents]").innerHTML = now.agents.map((agent, index) => agentRow(options, agent, index, now.agents.length > 1)).join("")
+      root.querySelector("[data-part=agents]").innerHTML = now.agents.map((agent, index) => agentRow(options, agent, index, now.agents.length > 1, room(agent))).join("")
         + (several ? `<div class="review-row" data-index="lead"><b>Lead</b>${modelSelect(options, now.lead.model)}${effortSelect(options, now.lead.model, now.lead.effort)}<span></span><span></span>
           <div class="hint">Checks what the others find, and writes the one review. When they talk, it is their Admin: it gives them tasks, stops them, and starts more of them if the work needs it, on the models chosen here.</div></div>
           <label class="choice"><input type="checkbox" data-key="discuss"${now.discuss ? " checked" : ""}> Let the agents talk: they share a subforum as they work, split the work themselves and check each other's findings</label>` : "");
       root.querySelector("[data-part=total]").textContent = plural(total(now.agents), "agent");
+      const over = [...new Set([...now.agents, ...(now.lead ? [now.lead] : [])].map((agent) => agent.model))].filter((name) => taken(name) > most(options, name));
+      root.querySelector("[data-part=over]").textContent = over.map((name) => `${name}: ${most(options, name)} at once, and you picked ${taken(name)}${now.discuss && now.lead.model === name ? ", the lead too" : ""}. Pick another model for the others.`).join(" ");
     };
     root.innerHTML = `<div class="section"><h3>Agents</h3><div class="rows" data-part="agents"></div>
         <div style="margin-top:8px"><button type="button" data-add>Add an agent with a role of its own</button> <span class="hint" data-part="total"></span></div>
+        <div class="hint" style="color:var(--bad)" data-part="over"></div>
         ${options.claude ? "" : '<div class="hint">Claude models are for those who pledge some of their Claude subscription: <a href="#/pledge">your pledge</a> is 0%.</div>'}</div>
       <label class="field">Instructions for the agents <textarea data-key="guidance" rows="3" placeholder="What the agents should know or look at (optional)">${esc(now.guidance)}</textarea></label>
       <div class="rows">${CHOICES.map(([key, label]) => `<label class="choice"><input type="checkbox" data-key="${key}"${now[key] ? " checked" : ""}> ${label}</label>`).join("")}
+        <div class="hint">All the agents of reviews on a pc, however many, have at most ${Math.round(options.pc_share * 100)}% of its memory and cores together.</div>
         ${options.account ? "" : '<div class="hint">F9 AI has no service account on GitLab yet: the review stays here until a master adds one.</div>'}</div>
       <details><summary>Limits</summary><div class="review-limits">${LIMITS.map(([key, label, least, step]) => `<label>${label} <input type="number" data-key="${key}" min="${least}" step="${step}" value="${esc(now[key])}"></label>`).join("")}</div></details>`;
     draw();
@@ -244,11 +260,12 @@ const ReviewForm = (() => {
       const {field, key} = event.target.dataset;
       if (row && field) {
         const agent = row.dataset.index === "lead" ? now.lead : now.agents[Number(row.dataset.index)];
-        agent[field] = field === "count" ? Math.max(1, Math.floor(Number(event.target.value)) || 1) : event.target.value;
+        agent[field] = field === "count" ? Math.min(room(agent), Math.max(1, Math.floor(Number(event.target.value)) || 1)) : event.target.value;
         if (field === "model") agent.effort = "";  // of the model before
         if (field === "model" || field === "role") draw();
       } else if (key) {
         now[key] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
+        if (key === "discuss") draw();  // the lead then works beside them, and counts
       }
     });
     root.addEventListener("change", (event) => {
@@ -261,7 +278,8 @@ const ReviewForm = (() => {
         const used = now.agents.map((agent) => agent.role);
         const next = options.roles.find((role) => !used.includes(role.name)) || options.roles[0];
         const last = now.agents[now.agents.length - 1];
-        now.agents.push({role: next.name, model: last.model, effort: last.effort, focus: "", count: 1});
+        const free = [{name: last.model}, ...usable].find((item) => taken(item.name) < most(options, item.name)) || {name: last.model};
+        now.agents.push({role: next.name, model: free.name, effort: free.name === last.model ? last.effort : "", focus: "", count: 1});
       } else return;
       draw();
     });

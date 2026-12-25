@@ -152,6 +152,8 @@ def test_an_agent_of_a_review_tells_its_steps_before_its_report_and_keeps_no_rec
 
 def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_one_reads(agent, monkeypatch):
     monkeypatch.setenv(SANDBOX_VARIABLE, str(agent.copy))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    monkeypatch.setenv("OMP_NUM_THREADS", "4")
     given: list[dict[str, Any]] = []
 
     def work(config: Any, client: Any, name: str, mode: str, folder: Path, *others: Any) -> Any:
@@ -168,6 +170,7 @@ def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_on
     assert {name: given[0][name] for name in packages.VARIABLES} == {
         name: os.environ[name] for name in packages.VARIABLES
     }
+    assert given[0]["CUDA_VISIBLE_DEVICES"] == "" and given[0]["OMP_NUM_THREADS"] == "4"
     assert given[0][SANDBOX_VARIABLE] == os.environ[SANDBOX_VARIABLE]
 
 

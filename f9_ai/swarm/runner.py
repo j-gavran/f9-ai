@@ -53,7 +53,7 @@ from f9_ai.compute.hosts import HostUnavailable, probe_all
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import GitLabError, GitLabTools
 from f9_ai.log import logger, setup_logging
-from f9_ai.review import packages
+from f9_ai.review import packages, share
 from f9_ai.review.copies import ACTION as REVIEW_COPIES
 from f9_ai.review.copies import make_review
 from f9_ai.swarm import copies, forums
@@ -61,7 +61,7 @@ from f9_ai.swarm.cds import CdsError, CdsSession, CdsTools
 from f9_ai.swarm.client import API_VARIABLE, HubError
 from f9_ai.swarm.codebase import CODE, run_job
 from f9_ai.swarm.endpoint import Endpoint, answer, open_endpoint
-from f9_ai.swarm.executor import LocalExecutor
+from f9_ai.swarm.executor import NOT_STARTED, LocalExecutor
 from f9_ai.swarm.indico import IndicoError, IndicoTools
 from f9_ai.swarm.indico import get as indico_get
 from f9_ai.swarm.knowledge import CDS_HOSTS, KnowledgeError, Page, fetch, short_hash
@@ -81,7 +81,7 @@ from f9_ai.swarm.pool import (
     state_to_json,
 )
 from f9_ai.swarm.quota import LIMIT_EXIT, QuotaReader, told
-from f9_ai.swarm.subagents import KEEP_SECONDS, REVIEW_VARIABLE
+from f9_ai.swarm.subagents import GPU_VARIABLE, KEEP_SECONDS, REVIEW_VARIABLE
 from f9_ai.swarm.translate import usage_of
 
 RESULT_BYTES = 3_000_000  # of a result a poll brings: with the rest of the poll, within the daemon's BODY_LIMIT
@@ -404,6 +404,7 @@ class Runner:
         self.endpoint = open_endpoint(self.config, self)
         if self.endpoint is not None:
             threading.Thread(target=self.endpoint.serve_forever, daemon=True, name="endpoint").start()
+        threading.Thread(target=self.watch_gpu, daemon=True, name="watch-gpu").start()
         self.hello()
         if self.state is not None:
             self.state.write_text(json.dumps({"pid": os.getpid(), "api": self.api, "started": time.time()}))
@@ -416,6 +417,12 @@ class Runner:
                     self._stopping.wait(RETRY_SECONDS)
         finally:
             self.shutdown()
+
+    def watch_gpu(self) -> None:
+        """Keep the agents of reviews that run here off the GPU, but those that may use it, until the runner stops."""
+        while not self._stopping.wait(share.LOOK_SECONDS):
+            for pid in share.keep_off_gpu() if self.copies else []:
+                logger.warning(f"Killed process {pid} of a review's agent: it used the GPU, which it may not")
 
     def report(self) -> dict[str, Any]:
         """Return what the next poll tells the daemon."""
@@ -725,7 +732,8 @@ class Runner:
 
     def start(self, job: dict[str, Any]) -> None:
         """Start the process of a job: an agent's or the Admin's session, with the API, a scratch of its own, and the
-        sandbox when its subforum is another user's, or one of yours that confines your agents too.
+        sandbox when its subforum is another user's, or one of yours that confines your agents too; an agent of a
+        review within the part of this pc that they all have together.
         """
         key = str(job["key"])
         env = {str(name): str(value) for name, value in (job.get("env") or {}).items()}
@@ -738,12 +746,17 @@ class Runner:
             env[HIDE_VARIABLE] = str(self.config.cern.private())  # the private folder, wherever the config puts it
         log = Path(str(job["log"]).replace("{user}", self.user))  # a subagent's: on this machine, as its user
         log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        within = None
         try:
-            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, log)
+            if REVIEW_VARIABLE in env:
+                gpu = GPU_VARIABLE in env and job.get("owner") == self.user  # never another user's GPU
+                env.update(share.environment(gpu))
+                within = share.within(self.config.review.pc_share, gpu)
+            self.executor.start(key, str(job["module"]), [str(arg) for arg in job["args"]], env, log, within=within)
         except (OSError, RuntimeError) as e:
             logger.warning(f"Could not start {key}: {e}")
             with self._lock:
-                self.exits[key] = 127
+                self.exits[key] = NOT_STARTED
             return
         copy = Path(str(job.get("sandbox") or ""))
         if REVIEW_VARIABLE in env and copies.is_copy(Path(self.config.daemon.subagents), str(job.get("owner")), copy):

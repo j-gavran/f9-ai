@@ -13,6 +13,8 @@ from typing import Any
 
 from f9_ai.compute.hosts import Host, HostState, probe_all
 
+NOT_STARTED = 127  # the exit code of a process that its runner could not start
+
 
 def task_key(task_id: int) -> str:
     """Return the key of the process of task `task_id`."""
@@ -135,13 +137,15 @@ class LocalExecutor(Executor):
         log: Path,
         model: str = "",
         owner: bool = False,
+        within: list[str] | None = None,
     ) -> None:
+        """Start it as `Executor.start` says, with `within` before its command, such as what limits it."""
         if self.running(key):
             raise RuntimeError(f"Process {key} runs already.")
         with log.open("ab") as output:
             # A new session keeps the process apart from the hub's terminal and signals.
             self._processes[key] = popen(
-                [sys.executable, "-m", module, *args], stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                [*(within or []), sys.executable, "-m", module, *args], stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                 env={**os.environ, **env}, start_new_session=True,
             )  # fmt: skip
 

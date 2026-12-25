@@ -39,7 +39,7 @@ from f9_ai.cern.gateway import CernClient, CernModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
-from f9_ai.review import packages
+from f9_ai.review import packages, share
 from f9_ai.review.talk import TalkTools, tools_here
 from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
@@ -71,6 +71,7 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None, bas
         env.update(run_env(checks, folder, bash_seconds))
     if bash_seconds and REVIEW_VARIABLE in os.environ:  # Claude Code gives a server little of its own environment
         env.update({name: os.environ[name] for name in packages.VARIABLES})
+        env.update({name: os.environ[name] for name in share.VARIABLES if name in os.environ})
     # -P: never the f9_ai of the folder it starts in, such as that of a merge request of F9 AI under review.
     server = {"command": sys.executable, "args": ["-P", "-m", "f9_ai.swarm.mcp", "sources"], "env": env}
     servers = {"f9-ai": server}

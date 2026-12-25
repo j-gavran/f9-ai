@@ -320,7 +320,17 @@ def test_what_the_lead_may_not_do(talking):
     assert len(talking.state()["agents"]) == 3
 
 
+def test_the_lead_starts_no_more_agents_of_a_model_than_run_at_once(talking):
+    lead = talking.tools("lead")  # with it, three of the four that the masters allow
+    assert "starts" in use(lead, "start_agent", role="run", task="Go.")
+    said = use(lead, "start_agent", role="run", task="Go.")
+    assert "at most 4 agents at once on claude, and this review has 4" in said and len(talking.state()["agents"]) == 4
+    talking.end("physics", "Nothing.")
+    wait_for(lambda: "starts" in use(lead, "start_agent", role="run", task="Go."))
+
+
 def test_the_lead_starts_any_number_of_agents_unless_its_user_sets_a_limit(talking):
+    talking.daemon.pool.set_budget({"claude": 100})
     lead = talking.tools("lead")
     [leader] = [agent for agent in talking.daemon.subagents.active() if agent.leads]
     assert "as many as the work needs, on claude." in leader.task
@@ -364,6 +374,7 @@ def test_an_agent_that_starts_once_all_have_reported_is_waited_for(talking):
 
 
 def test_an_agent_without_its_copy_fails_or_stops_and_the_review_goes_on(talking, monkeypatch):
+    talking.daemon.pool.set_budget({"claude": 5})
     lead, made = talking.tools("lead"), threading.Event()
 
     def git(user: str, job: dict[str, Any], timeout: float) -> tuple[str, int | None, str]:

@@ -83,8 +83,8 @@ const options = {
           {name: "physics", title: "Physics", about: "Weights", group: "Physics analysis"}],
   defaults: {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
              max_tokens: 8192, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
-             confine: false, guidance: ""},
-  claude: true, account: "f9ai", poll_minutes: 3};
+             confine: false, gpu: false, guidance: ""},
+  claude: true, account: "f9ai", poll_minutes: 3, pc_share: 0.5};
 """
 
 
@@ -119,7 +119,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
     assert found["first"]["lead"] is None and "data-drop" not in found["one"]
     for key in ("max_turns", "time_minutes", "command_minutes", "compact_at", "max_compactions", "max_tokens"):
         assert f'data-key="{key}"' in found["html"]
-    for key in ("run_code", "submodules", "post", "on_lines", "confine"):
+    for key in ("run_code", "submodules", "post", "on_lines", "confine", "gpu"):
         assert f'type="checkbox" data-key="{key}"' in found["html"]
     assert (
         '<optgroup label="Any code"><option value="general" selected>Whole review</option></optgroup>' in found["one"]
@@ -171,6 +171,37 @@ def test_the_form_takes_any_number_of_the_same_agent(tmp_path):
     assert found["one"]["agents"] == [same] and found["one"]["lead"] is None and "<b>Lead</b>" not in found["alone"]
     assert found["two"]["agents"] == [same] * 2 and found["two"]["lead"] == {"model": "m", "effort": ""}
     assert "<b>Lead</b>" in found["several"] and "data-drop" not in found["several"]  # one row is always there
+
+
+@needs_node
+def test_the_form_takes_no_more_agents_of_a_model_than_run_at_once(tmp_path):
+    found = run_page(
+        tmp_path,
+        OPTIONS
+        + """
+      const supply = {m: {agents: 0}, c: {agents: 3}, claude: {agents: 1}};
+      const root = stage(), part = (name) => root.parts[`[data-part=${name}]`];
+      const like = {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null};  // the masters took m away
+      const form = ReviewForm.mount(root, {...options, supply}, like);
+      const now = () => JSON.parse(JSON.stringify(form.value())).agents.map((agent) => agent.model);
+      const first = now(), rows = part("agents").innerHTML;
+      root.on.input(field("0", "count", "40"));
+      const most = now();
+      root.on.click(press("[data-add]"));  // no room on c: the next model that has some
+      const added = now(), full = part("over").textContent;
+      root.on.input(setting("discuss", true, "checkbox"));  // the lead, on c, now works beside them
+      const talking = now(), over = part("over").textContent;
+      root.on.input(field("lead", "model", "claude"));
+      const both = part("over").textContent;
+      done({first, rows, most, added, full, talking, over, both, html: root.innerHTML});
+    """,
+    )
+    assert found["first"] == ["c"] and '<option value="m" disabled>m (none at once)</option>' in found["rows"]
+    assert "c (3 at once)</option>" in found["rows"] and 'min="1" max="3" step="1"' in found["rows"]
+    assert found["most"] == ["c"] * 3 and found["added"] == ["c"] * 3 + ["claude"] and found["full"] == ""
+    assert found["talking"] == ["c"] * 2 + ["claude"] and found["over"] == ""
+    assert found["both"].startswith("claude: 1 at once, and you picked 2, the lead too.")
+    assert "at most 50% of its memory and cores together" in found["html"]
 
 
 @needs_node
