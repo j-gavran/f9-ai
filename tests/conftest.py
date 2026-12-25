@@ -111,6 +111,12 @@ def no_ticket_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def packages_away(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test off the environments and packages of your reviews: a runner cleans them as an agent ends."""
+    monkeypatch.setattr("f9_ai.review.packages.ROOT", tmp_path / "local")
+
+
+@pytest.fixture(autouse=True)
 def no_server_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the runs of a test from keeping their servers up: the thread of each would ssh to its pc a minute on, long
     after the test. A test of the keeping calls it itself.

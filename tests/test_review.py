@@ -126,7 +126,7 @@ CHANGE = {"stat": " a.txt | 2 +-", "diff": "-one\n+two", "omitted": ["poetry.loc
 def test_a_task_holds_the_merge_request_and_fits_the_environment():
     task = review_task(PROJECT, DETAILS, CHANGE, "physics", "the weights", True, 1800, ["Use ROOT."])
     for part in ("!7 of grp/proj", "Ann Doe", "It was wrong.", "gitlab_merge_request and its address, https://gitlab.cern.ch/grp/proj/-/merge_requests/7", "+two",
-                 "poetry.lock", "dep: x is large", "the weights", "Use ROOT.", "30 minutes", "stay with your side"):  # fmt: skip
+                 "poetry.lock", "dep: x is large", "the weights", "Use ROOT.", "30 minutes", "stay with your side", "test with uv and python", "$UV_PROJECT_ENVIRONMENT/bin/python"):  # fmt: skip
         assert part in task, part
     quiet = review_task(PROJECT, DETAILS, CHANGE, "general", "", False, 1800, [""])
     assert "uv venv" not in quiet and "Others review the rest" not in quiet
