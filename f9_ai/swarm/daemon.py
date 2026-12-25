@@ -51,6 +51,7 @@ from f9_ai.config import Config, config_path, load_config
 from f9_ai.gitlab import SPECS as GITLAB_SPECS
 from f9_ai.log import logger, setup_logging
 from f9_ai.review.api import review_api
+from f9_ai.review.forum import Forums
 from f9_ai.review.reviews import Reviews
 from f9_ai.swarm import forums as folders
 from f9_ai.swarm import reservations
@@ -107,7 +108,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{16}")  # the id an MCP session gives itself
 SPECS_SECONDS = 3600.0  # the tools of ATLAS Search, as a runner listed them, are asked for again after this long
 ITEM_ROWS = 12  # of each breakdown of a range of history: the users, models, subforums and tools that did the most
 LISTED = (
-    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "background", "recurring",
+    "owner", "status", "goal_post", "created", "run_on", "crew", "closed", "background", "recurring", "review",
 )  # what the list of the subforums shows of their settings  # fmt: skip
 # Of a subforum, for a runner's poll: its work goes back to its owner once it stopped and no merge waits.
 COPIES = ("owner", "status", "source", "workdir", "given_back", "source_host", MERGING)
@@ -245,7 +246,9 @@ class Swarm:
         self.lens = Lens(config.swarm.cbm_port) if memory is not None else None
         # The reviews of the merge requests of the code base's projects.
         self.reviews = (
-            Reviews(config, self.directory, self.code, self.pool, self.board, self.subagents) if self.code else None
+            Reviews(config, self.directory, self.code, self.pool, self.board, self.subagents, Forums(self))
+            if self.code
+            else None
         )
         # The daily import of Indico, with which each run of one recurring swarm starts, as a master turns it on.
         self.indico_daily = IndicoDaily(config.indico, self.board, self.knowledge, self.through_indico)
@@ -378,6 +381,8 @@ class Swarm:
             if running is not None or (closing is not None and closing.is_alive()):
                 # Asked to stop, or stopping: its shutdown would undo a new start, and nothing reads what it takes.
                 raise BoardError(f"Subforum {forum} is still closing: write again in a minute.")
+            if hub.board.get("review"):
+                raise BoardError("The review of this subforum is over, and nobody reads it any more.")
             answer = route(hub, actor, method, path, query, data)
             hub.reopen(actor.name, int(answer["id"]))
             self.open_hub(forum)
@@ -782,7 +787,7 @@ class Swarm:
                 "usd": spend["usd"], "gpu_hours": spend["gpu_hours"], "run_on": settings.get("run_on") or "any",
                 "crew": bool(settings.get("crew")), "closed": float(settings.get("closed") or 0),
                 "time": time_left(board), "background": bool(settings.get("background")),
-                "recurring": settings.get("recurring", ""),
+                "recurring": settings.get("recurring", ""), "review": settings.get("review", ""),
             })  # fmt: skip
         return sorted(found, key=lambda item: -item["created"])
 
@@ -1425,6 +1430,25 @@ class Swarm:
         )  # fmt: skip
         board.record_tools(runner.user, tool_counts(data.get("tools")), "session", client)
         return {"taken": True}
+
+    def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Take what the subagent of `token` used so far, and return whether it must stop, and what is new for it in the
+        subforum of its review, if it is in one.
+        """
+        answer = self.subagents.progress(token, data)
+        agent = self.subagents.of_token(token)
+        if agent is None or not agent.forum or self.reviews is None:
+            return answer
+        return self.reviews.forums.progress(agent, answer)
+
+    def review_news(self, token: str, waiting: bool) -> dict[str, Any]:
+        """Return what is new in the subforum of its review for the subagent of `token`, `waiting` when it does nothing
+        else.
+        """
+        agent = self.subagents.of_token(token)
+        if agent is None or not agent.forum or self.reviews is None:
+            raise Forbidden("Only the agents of a review that talk have news.")
+        return self.reviews.forums.look(agent, waiting)
 
     def mcp(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take what the MCP session of a client of `user`, such as VS Code's, tells: that it opened, that it is still
@@ -2123,7 +2147,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 self._json(200, swarm.subagents.report(token, data))
                 return
             if parts == ["api", "subagents", "progress"] and method == "POST":
-                self._json(200, swarm.subagents.progress(token, data))
+                self._json(200, swarm.progress(token, data))
+                return
+            if parts == ["api", "subagents", "news"] and method == "POST":
+                self._json(200, swarm.review_news(token, bool(data.get("waiting"))))
                 return
             if parts == ["api", "mcp"] and method == "POST":
                 self._json(200, swarm.mcp(swarm.user(token), data))
@@ -2257,6 +2284,11 @@ class DaemonHandler(BaseHTTPRequestHandler):
             if hub is None:
                 raise Forbidden(f"Subforum {forum} is closed.")
             return hub, Actor(actor["name"], actor["rank"])
+        agent = swarm.subagents.of_token(token)
+        if agent is not None and agent.forum:  # of a review whose agents talk
+            if agent.forum not in swarm.hubs:
+                raise Forbidden(f"Subforum {agent.forum} is closed.")
+            return swarm.hubs[agent.forum], Actor(agent.actor, "agent")
         user = swarm.user(token)
         forum = self.headers.get(FORUM_HEADER, "")
         if not forum:

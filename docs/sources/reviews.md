@@ -31,6 +31,7 @@ so the button alone is enough.
 |---|---|---|
 | Agents | one, for the whole review | each with a role, a model, an effort, and what it should look at above all; up to 8 |
 | Lead | the model of the first agent | with several agents: checks their reports and writes the one review |
+| Let the agents talk | off | with several agents: they share a subforum and organize themselves, see [Agents that talk](#agents-that-talk) |
 | Instructions | none | what every agent of this review is told |
 | Run code | on | the agents build, make environments and run tests; off, they read and check alone |
 | Check out its submodules | on | the copy has them too, but the largest, `review.skip_submodules` |
@@ -78,6 +79,24 @@ the two to four roles that what changed asks for:
 | A fit's configuration, for TRExFitter or WSMaker | fits and systematics, systematic uncertainties, plots and tables |
 | Batch or grid submission | jobs and submission, running the code |
 | An internal note or a paper | note or paper, physics and statistics |
+
+### Agents that talk
+
+Several agents work apart: each reviews its side of the change, and only the lead sees what all of them found. With
+**Let the agents talk**, they work together instead. The review opens a [subforum](../swarm/running.md) of its own, where
+its agents post what they take on and what they find, check each other's findings, and ask each other. It has no Admin
+and no tasks: the agents split the work themselves, and a role only says where an agent starts. An agent that is done
+posts its report and leaves. The lead then writes the review, from the reports and from what was said.
+
+Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents
+read each other's posts, so it uses more tokens than agents that work apart.
+
+- The page of the review links to the subforum, which anyone may read, also once the review is over. You may post there
+  while the agents work: they are told that what you write comes first. **Stop the review** there ends the review.
+- The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, and at 90%
+  they must report, so that the lead has the rest.
+- An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
+- The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
 
 ## On GitLab
 

@@ -37,6 +37,7 @@ class Plan:
     run_code: bool = True
     submodules: bool = True
     post: bool = True
+    discuss: bool = False  # the agents, of several, talk in a subforum of the review and organize themselves
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     guidance: str = ""
@@ -143,6 +144,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         run_code=bool(given["run_code"]),
         submodules=bool(given["submodules"]),
         post=bool(given["post"]),
+        discuss=bool(given["discuss"]) and len(checked) > 1,
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
         guidance=guidance,

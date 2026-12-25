@@ -36,13 +36,14 @@ from f9_ai.cern.gateway import CernClient, CernModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
+from f9_ai.review.talk import TALK_SPECS, TalkTools
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_ai.swarm.copies import REPO, CopyError, write_changes
 from f9_ai.swarm.member import local_client
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 from f9_ai.swarm.resources import SOURCE_SPECS, ResourceTools
 from f9_ai.swarm.services import relayed
-from f9_ai.swarm.subagents import LIMITS_VARIABLE, TASK_VARIABLE
+from f9_ai.swarm.subagents import FORUM_VARIABLE, LIMITS_VARIABLE, TASK_VARIABLE
 
 # For a Claude session in full mode in the sandbox, with its instructions: it would take its own Bash else.
 BASH_GUIDE = (
@@ -59,7 +60,7 @@ def sources_config(config: Config, folder: Path, checks: Path | None = None, bas
     its working directory, in read and write mode, or bash with `bash_seconds`, in full mode in the sandbox; return
     its file.
     """
-    env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE)}
+    env = {name: os.environ[name] for name in ("F9_AI_TOKEN", API_VARIABLE, FORUM_VARIABLE) if name in os.environ}
     if checks is not None:
         env.update(run_env(checks, folder, bash_seconds))
     # -P: never the f9_ai of the folder it starts in, such as that of a merge request of F9 AI under review.
@@ -84,7 +85,7 @@ def used(run: Run) -> dict[str, Any]:
 
 def progress(client: HubClient) -> Callable[[Run], Directive]:
     """Return the before-turn hook that tells the daemon what the subagent used so far, at most every
-    PROGRESS_SECONDS, and passes on whether to stop.
+    PROGRESS_SECONDS, and passes on whether to stop, and what the others in its review wrote, if they talk.
     """
     last = [time.monotonic()]
 
@@ -97,7 +98,7 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
         except HubError as e:  # such as the daemon's restart: it hears all at the next beat, or at the end
             logger.info(f"The daemon did not hear what the subagent used: {e}")
             return Directive()
-        return Directive(stop=answer.get("stop"))
+        return Directive(messages=answer.get("messages") or [], stop=answer.get("stop"))
 
     return beat
 
@@ -116,6 +117,7 @@ def work(
     scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     given = json.loads(os.environ.get(LIMITS_VARIABLE) or "{}")  # its hirer's limits
     seconds = int(given.pop("command_seconds", None) or config.tools.max_bash_timeout)
+    talks = FORUM_VARIABLE in os.environ  # with the other agents of its review
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
         store.save(run)
@@ -125,7 +127,8 @@ def work(
         shell = "bash" if mode == "full" and writable is not None else "run" if "run" in MODE_TOOLS[mode] else ""
         checks = folder if shell else None
         services = [name for found in relayed(client) if found is not None for name in found.specs]  # its user's
-        allowed = [f"mcp__f9-ai__{name}" for name in [*SOURCE_SPECS, *([shell] if shell else []), *services]]
+        sources = [*SOURCE_SPECS, *(TALK_SPECS if talks else {})]
+        allowed = [f"mcp__f9-ai__{name}" for name in [*sources, *([shell] if shell else []), *services]]
         settings = None
         if writable is not None:
             writable = [*writable, str(scratch)]
@@ -162,7 +165,8 @@ def work(
     else:
         raise ValueError(f"{model_name} is no chat model.")
     reads, indico, gitlab, cds = relayed(client)  # as its user sees them, on their runner, with their token
-    tools = ResourceTools(folder, mode, dataclasses.replace(config.tools, max_bash_timeout=seconds), client, reads)
+    kind = TalkTools if talks else ResourceTools
+    tools = kind(folder, mode, dataclasses.replace(config.tools, max_bash_timeout=seconds), client, reads)
     tools.indico = indico
     tools.gitlab = gitlab
     tools.cds = cds

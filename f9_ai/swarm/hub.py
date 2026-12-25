@@ -296,6 +296,7 @@ class Hub:
             "agents": len(self.crew.agents()),
             "inbox": len(board.inbox()),
             "messages_waiting": len(board.waiting_messages()),
+            "review": board.get("review") or "",  # whose agents talk here, without an Admin: see f9_ai.review.forum
             "external": board.get("external") == "1",  # anyone of the swarm may message its Admin, from outside
             "crew_set": bool(board.get("crew") or self.config.crew.models or self.config.crew.admin),
             "topics": board.topics(limit=15),
@@ -392,6 +393,8 @@ class Hub:
         """
         if actor.rank != "user":
             raise Forbidden("Only the owner of the subforum sets its crew, on its website.")
+        if self.board.get("review"):
+            raise BoardError("The agents of a review organize themselves: its subforum has no crew.")
         settings, crew = check_crew(data, self.config)
         self.board.set("crew", json.dumps(settings))
         self.crew.set_crew(crew)

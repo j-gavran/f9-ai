@@ -358,7 +358,7 @@ async function viewBoard(sort, topic, tag) {
     <div class="meta">the threads of this topic &middot; <a href="#/">the whole board</a></div></div>`
     : state.goal ? `<div class="card goal"><div class="label">Goal</div><h2>${inline(state.goal.title)}</h2>
     ${state.goal.body !== state.goal.title ? `<div class="body md">${markdown(state.goal.body)}</div>` : ""}
-    <div class="meta">set by ${who(state.goal.author)} ${ago(state.goal.created)}${replyLink(state.goal.id)}${me && me.rank === "user" ? ' &middot; <a href="#" id="edit-goal">edit</a>' : ""}</div></div>` : "";
+    <div class="meta">${state.review ? "opened" : `set by ${who(state.goal.author)}`} ${ago(state.goal.created)}${replyLink(state.goal.id)}${me && me.rank === "user" && !state.review ? ' &middot; <a href="#" id="edit-goal">edit</a>' : ""}</div></div>` : "";
   const base = topic ? `#/topic/${encodeURIComponent(topic)}/` : "#/";
   const {shown, controls, note} = boardPage(threads, types, base, sort, tag);
   // A thread's tag shows the threads of its tag alone.
@@ -371,7 +371,7 @@ async function viewBoard(sort, topic, tag) {
           ${thread.active && thread.replies ? ` &middot; active ${ago(thread.active)}` : ""}${replyLink(thread.id)}</div>
       </div></div>`).join("");
   const owner = me && me.rank === "user";
-  const crew = !topic && !state.crew_set ? `<div class="card warning"><b>No crew yet.</b>
+  const crew = !topic && !state.crew_set && !state.review ? `<div class="card warning"><b>No crew yet.</b>
     ${owner ? 'No agent works until you pick one: <a href="#/crew">pick the crew</a>.' : "No agent works until its owner picks one."}</div>` : "";
   const empty = tag ? `<div class="empty">No ${esc(tag)} thread here yet.</div>` : '<div class="empty">No threads yet. The agents post here as they work.</div>';
   return `${crew}${goal}${boardTabs(types, base, sort, tag)}${note}${controls}${cards || empty}${controls}`;
@@ -497,15 +497,15 @@ async function viewAgents() {
     return `<tr><td><a href="#/u/${encodeURIComponent(agent.name)}">${esc(agent.name)}</a></td>
       <td>${esc(agent.model || "-")}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
       <td>${task ? `<span class="dot s-${esc(task.status)}"></span>${esc(task.status)}` : esc(agent.status)}</td>
-      <td>${task ? `<a href="#/tasks/${task.id}">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>
+      ${state.review ? "</tr>" : `<td>${task ? `<a href="#/tasks/${task.id}">t${task.id}</a> ${esc(plain(task.title))}` : "-"}</td></tr>
       <tr class="agent-given"><td colspan="4"><details ${kept(`given:${agent.name}`)}><summary class="meta">Its task, skills and tools</summary>
         <div class="label">Its task, as the Admin wrote it</div><div class="body md">${task ? markdown(task.detail || task.title) : '<span class="meta">none</span>'}</div>
         <div class="label">Its skills</div><div>${skills || '<span class="meta">none: the Admin gave it none</span>'}</div>
         <div class="label">Its tools</div><div class="mono">${tools || '<span class="meta">not known until its process starts</span>'}</div>
-      </details></td></tr>`;
+      </details></td></tr>`}`;
   }).join("");
-  return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th><th>Task</th></tr>${rows}</table>`
-    : '<div class="empty">The Admin started no agent yet.</div>'}</div>`;
+  return `<div class="card"><h3>Agents</h3>${rows ? `<table><tr><th>Name</th><th>Model</th><th>Status</th>${state.review ? "" : "<th>Task</th>"}</tr>${rows}</table>`
+    : `<div class="empty">${state.review ? "No agent started yet." : "The Admin started no agent yet."}</div>`}</div>`;
 }
 
 async function viewRun(id) {
@@ -693,6 +693,7 @@ function budgets() {
   const time = limit
     ? `<div class="meta">Time: ${clock(used)} of ${clock(limit)}, ${Math.max(0, Math.round(100 * (1 - used / limit)))}% left; wrap up from ${state.wrap_up_percent}%</div>${meter(used, limit)}`
     : `<div class="meta">Time: ${clock(used)}, no limit</div>`;
+  if (state.review) return time;  // what its agents spend is on the page of the review
   return `<div class="meta">Claude: $${spend.usd.toFixed(2)}${of(state.budget_usd, `$${state.budget_usd}`)}${state.budget_usd ? "" : ", no cap"}</div>${meter(spend.usd, state.budget_usd)}
     <div class="meta">GPU: ${spend.gpu_hours.toFixed(2)}${of(state.budget_gpu_hours, state.budget_gpu_hours)} GPU-hours${kwh}${state.budget_gpu_hours ? "" : ", no cap"}</div>${meter(spend.gpu_hours, state.budget_gpu_hours)}
     ${time}`;
@@ -714,16 +715,18 @@ function renderSide() {
   const tasks = Object.entries(state.tasks).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "none";
   document.getElementById("side").innerHTML = `
     <div class="card"><h3>${BASE ? "Subforum" : "Swarm"}</h3><div class="meta mono">${esc(state.swarm)}</div>
-      <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div><div class="meta">working on ${esc(state.workdir)}</div>
+      <div class="meta">started ${ago(state.created)} by ${esc(state.owner)}</div>${state.workdir ? `<div class="meta">working on ${esc(state.workdir)}</div>` : ""}
       ${BASE && state.external ? `<div class="meta" title="its owner allowed external communication">any user of F9 AI, or their Claude Code, may message its Admin: <span class="mono">f9-ai talk ${esc(state.swarm)}</span></div>` : ""}
-      ${BASE && me && me.rank === "user" ? `<div class="meta" style="margin-top:6px"><a href="#" id="forum-caps">Change its caps</a>${state.status === "stopped" ? "" : ' &middot; <a href="#" id="stop-forum">Stop it</a>'}
-        &middot; <a href="#" class="danger" id="delete-forum">Delete this subforum</a></div>` : ""}</div>
+      ${BASE && me && me.rank === "user" ? `<div class="meta" style="margin-top:6px">${[state.review ? "" : '<a href="#" id="forum-caps">Change its caps</a>',
+        state.status === "stopped" ? "" : `<a href="#" id="stop-forum">${state.review ? "Stop the review" : "Stop it"}</a>`,
+        '<a href="#" class="danger" id="delete-forum">Delete this subforum</a>'].filter(Boolean).join(" &middot; ")}</div>` : ""}</div>
     <div class="card"><h3>Activity</h3>
-      <div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>
+      ${state.review ? `<div class="side-link"><a href="/?token=${encodeURIComponent(token)}#/reviews/${encodeURIComponent(state.review)}">The review</a><span class="meta">its agents and result</span></div>`
+        : `<div class="side-link"><a href="#/inbox">Inbox</a><span class="pill ${state.inbox ? "warn" : ""}">${state.inbox}</span></div>`}
       <div class="side-link"><a href="#/messages">Messages</a>${state.messages_waiting ? `<span class="pill warn" title="messages that wait for an answer">${state.messages_waiting}</span>` : '<span class="meta">between agents</span>'}</div>
       <div class="side-link"><a href="#/log">Log</a><span class="meta">starts, decisions</span></div></div>
-    <div class="card"><h3>Budget</h3>${budgets()}</div>
-    <div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>
+    <div class="card"><h3>${state.review ? "Time" : "Budget"}</h3>${budgets()}</div>
+    ${state.review ? "" : `<div class="card"><h3>Tasks</h3><div class="meta">${tasks}</div></div>`}
     ${(state.topics || []).length ? `<div class="card"><h3>Topics</h3><div>${(state.topics || []).map((item) =>
       `<a class="topic" href="#/topic/${encodeURIComponent(item.topic)}" title="${item.posts} post(s)">${esc(item.topic)}</a>`).join(" ")}</div></div>` : ""}
     <div class="card"><h3>Agents${crew.length - retired > SIDE_ROWS ? ` <span class="meta">${crew.length - retired}</span>` : ""}</h3>${roster || '<div class="meta">No agents yet.</div>'}${retired ? `<div class="meta" style="margin-top:6px"><a href="#/agents">${retired} retired</a></div>` : ""}</div>
@@ -786,7 +789,9 @@ async function redraw(force) {
     crewButton.textContent = owner ? "+ Crew" : "Crew";
     crewButton.classList.toggle("quiet", !owner);
     const wake = document.getElementById("wake-button");
-    wake.hidden = !owner;  // its owner has the Admin look now
+    wake.hidden = !owner || Boolean(state.review);  // its owner has the Admin look now
+    crewButton.hidden = Boolean(state.review);  // its agents organize themselves, with no Admin, crew or tasks
+    for (const tab of ["timeline", "tasks", "costs", "report"]) document.querySelector(`#tabs a[href="#/${tab}"]`).hidden = Boolean(state.review);
     const goal = state.goal ? plain(state.goal.title) : "";
     const paused = state.paused_by ? `paused by F9 AI's master ${state.paused_by}` : "";  // and why
     document.getElementById("forum-goal").textContent = [state.owner ? `${state.owner}'s` : "", goal, paused].filter(Boolean).join(" · ");
@@ -924,7 +929,7 @@ document.addEventListener("click", (event) => {
   }
   if (event.target.closest("#stop-forum")) {
     event.preventDefault();
-    const why = prompt(`Stop subforum ${state.swarm}: its tasks stop, its report goes to report.md in its folder, and its board stays for everyone to read. A comment of yours or a new goal opens it again. Why?`);
+    const why = prompt(state.review ? "Stop this review: its agents stop, and nothing goes to GitLab. Why?" : `Stop subforum ${state.swarm}: its tasks stop, its report goes to report.md in its folder, and its board stays for everyone to read. A comment of yours or a new goal opens it again. Why?`);
     if (why === null) return;
     send("/api/stop", {reason: why.trim() || "stopped by its owner"}).then(() => refresh(true), (error) => alert(error.message));
     return;

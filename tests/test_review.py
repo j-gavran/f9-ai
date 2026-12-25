@@ -21,6 +21,7 @@ from f9_ai.review import reviews as reviews_module
 from f9_ai.review import service_account as account_module
 from f9_ai.review.api import review_api
 from f9_ai.review.copies import BEFORE, WORK, make_review
+from f9_ai.review.forum import Forums
 from f9_ai.review.lines import Part, left_of, parts_of, place_of, shown
 from f9_ai.review.plan import NO_CLAUDE, defaults, plan_of
 from f9_ai.review.prompts import ROLES, TASK_BYTES, comment, lead_task, review_task, safe, tidy
@@ -441,7 +442,7 @@ class FakeAgents:
     def unusable(self, model: str, supply: Any) -> str:
         return ""
 
-    def start(self, user: str, data: dict[str, Any]) -> dict[str, Any]:
+    def start(self, user: str, data: dict[str, Any], forum: str = "", actor: str = "") -> dict[str, Any]:
         agent = SimpleNamespace(
             id=f"a{len(self.agents) + 1}", user=user, asked=data, status="running", result={}, used=(9, 5, 4, 0.5, 3, 0.0),
             runner="r", started=time.time(), ended=0.0, tools={"bash": 2},
@@ -498,7 +499,8 @@ def reviews(config, repo, tmp_path, monkeypatch):
     agents = FakeAgents()
     directory = tmp_path / "daemon"
     directory.mkdir()
-    found = Reviews(config, directory, code, pool, board, agents)
+    forums = Forums(SimpleNamespace(hubs={}))  # none opens here: see test_review_forum
+    found = Reviews(config, directory, code, pool, board, agents, forums)
     found.clean_seconds = 0.0
     posted: list[tuple[str, int, str]] = []
 

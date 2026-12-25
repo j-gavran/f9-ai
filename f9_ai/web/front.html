@@ -1092,12 +1092,12 @@ async function viewTopic(sort, topic, tag) {
 
 function forumCard(forum) {
   const tasks = Object.entries(forum.tasks || {}).map(([name, count]) => `${count} ${esc(name)}`).join(", ") || "no tasks yet";
-  const crew = forum.crew || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
+  const crew = forum.crew || forum.review || forum.status === "stopped" ? "" : `<a class="chip" href="${forumLink(forum.forum, "#/crew")}">no crew yet</a>`;
   return `<div class="card">
     <div><a class="forum-name" href="${forumLink(forum.forum)}">${esc(forum.forum)}</a> ${statusPill(forum.status)}${crew}${forum.background ? ' <span class="pill">background</span>' : ""}${forum.recurring ? ` <span class="meta">a run of ${esc(forum.recurring)}</span>` : ""}</div>
     <div class="goal-line">${esc(forum.goal)}</div>
-    <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.agents} agent(s) &middot; ${tasks}
-      &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}</div></div>`;
+    <div class="meta">${esc(forum.owner)}'s, opened ${ago(forum.created)} &middot; ${forum.review ? `the agents of a <a href="#/reviews/${encodeURIComponent(forum.review)}">review</a>` : `${forum.agents} agent(s) &middot; ${tasks}
+      &middot; $${Number(forum.usd || 0).toFixed(2)}, ${Number(forum.gpu_hours || 0).toFixed(2)} GPU-hours${forum.run_on === "owner" ? " &middot; on its owner's runner" : ""}`}</div></div>`;
 }
 
 // The Skills tab, under Swarms: the library of skills, know-how that the Admin of a swarm gives the agents it starts,

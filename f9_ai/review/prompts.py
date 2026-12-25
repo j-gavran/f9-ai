@@ -3,6 +3,7 @@ review as GitLab gets it.
 """
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,6 +11,7 @@ from f9_ai.review.copies import BEFORE, WORK
 
 COUNTS = ("turns", "tools", "prompt", "cached", "completion", "compactions")  # of what an agent used
 TASK_BYTES = 95_000  # of a task: it goes to the agent in one variable of its environment, which holds 128 KiB
+SAID_BYTES = 25_000  # of what the agents of a review said to each other, in a task
 CONTAINER = "/ceph/grid/home/atlas/tadej/containers/alma9-batch.sif"  # AlmaLinux 9, for the software of ATLAS
 
 
@@ -326,6 +328,30 @@ about this change, and what the comments on it settled.
 Do not mention the agents, their roles or their reports."""
 
 
+TOGETHER = """You review this change together with others, in a forum that all of you read and write:
+{crew}
+You are {name}. There is no Admin, and nobody hands out work: organize yourselves. A role says where its agent starts, \
+not where it stops.
+- Read the change first. Then post in a few lines what you take on, after a look at what the others took: two who do the \
+same waste one.
+- Post each thing you establish as you establish it, as a finding of its own.
+- Check what the others find, above all what is serious: run it yourself, and answer in its thread with what you saw, for \
+or against. Settle a disagreement with evidence.
+- Ask the others what they know better, and answer what they ask you before you report.
+- What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
+use one now and then. Search it before you look into something another may have.
+- {user}, who asked for this review, may write there too: that comes first.
+- When your part is done and nobody waits for your answer, write your report, as below, and you are gone. It has what you \
+found and checked, also with the others, and says what stayed disputed. A lead writes the review from the reports and from \
+what was said in the forum.{end}"""
+
+SAID = """# What was said in the forum
+
+{why}
+
+{posts}"""
+
+
 def fenced(text: str, language: str = "") -> str:
     """Return `text` as a code block, with a fence longer than any in it."""
     longest = max((len(found) for found in re.findall(r"`{3,}", text)), default=2)
@@ -382,31 +408,64 @@ def form(on_lines: bool) -> list[str]:
     return [FORMAT, LINES.format(before=BEFORE)] if on_lines else [FORMAT]
 
 
+def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float) -> str:
+    """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
+    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0.
+    """
+    lines = []
+    for other, agent in crew:
+        gone = ", whose report is in" if agent["status"] == "done" else ""
+        lines.append(
+            f"- {other}{' (you)' if other == name else ''}: {ROLES[agent['role']].title}, on {agent['model']}{gone}"
+        )
+    end = f"\n- Report by {time.strftime('%H:%M', time.localtime(due))}: `date` tells the time." if due else ""
+    return TOGETHER.format(crew="\n".join(lines), name=name, user=user, end=end)
+
+
+def said_part(posts: list[str], why: str, room: int) -> str:
+    """Return the section of a task with `posts`, what was said in the forum of the review, `why` before them: in at
+    most `room` bytes, the longest cut when they do not fit.
+    """
+    share = max(100, room // len(posts) - 10)
+    if len("\n\n".join(posts).encode()) > room:
+        posts = [post.encode()[:share].decode(errors="ignore") for post in posts]
+    return SAID.format(why=why, posts=fenced("\n\n".join(posts), "markdown"))
+
+
 def review_task(
     project: str, request: dict[str, Any], change: dict[str, Any], role: str, focus: str, runs: bool, seconds: int,
-    guidance: list[str], on_lines: bool = False,
+    guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
 ) -> str:  # fmt: skip
     """Return the task of the agent of `role` in the review of `request` of `project`, with its user's own `focus`;
-    `on_lines` when its report is the review, and goes on the lines of the change.
+    `on_lines` when its report is the review, and goes on the lines of the change; with `forum`, what `together` tells
+    it, when the agents talk, and what was `said` there before a restart.
     """
     side = ROLES[role].focus
-    if role != GENERAL:
+    if role != GENERAL and not forum:
         side += " Others review the rest of this change: stay with your side, and go deep."
     parts = [*rules(project, request, runs, seconds, guidance), f"Your part: {side}"]
     if focus.strip():
         parts.append(f"Look at this above all: {focus.strip()}")
-    return fit([*parts, *form(on_lines), *about(request, change)], change["diff"], change["omitted"])
+    if forum:
+        parts.append(forum)
+    parts += [*form(on_lines), *about(request, change)]
+    if said:
+        parts.append(said_part(said, "A restart cut this review. Go on from here, under your name.", SAID_BYTES))
+    return fit(parts, change["diff"], change["omitted"])
 
 
 def lead_task(
     project: str, request: dict[str, Any], change: dict[str, Any], reports: list[tuple[str, str]], runs: bool,
-    seconds: int, guidance: list[str], on_lines: bool = False,
+    seconds: int, guidance: list[str], on_lines: bool = False, said: list[str] | None = None,
 ) -> str:  # fmt: skip
     """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
-    `on_lines` when the review goes on the lines of the change.
+    `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
     """
     parts = [*rules(project, request, runs, seconds, guidance), LEAD.format(count=len(reports)), *form(on_lines)]
     parts += about(request, change)
+    if said:
+        why = "The agents talked as they worked: what one found, another may have confirmed or refuted here."
+        parts.append(said_part(said, why, SAID_BYTES))
     room = max(2000, (TASK_BYTES - len("\n\n".join(parts).encode())) // max(1, len(reports)) - 200)
     for title, report in reports:
         cut = report.encode()[:room].decode(errors="ignore")
