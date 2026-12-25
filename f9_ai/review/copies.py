@@ -10,6 +10,7 @@ can push.
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from f9_ai.swarm.copies import BASE, NAME, REPO, copies_of
 from f9_ai.swarm.forums import SHARED_DIR
 
 ACTION = "review"  # of a job of the code base: make the copies of a review
+COPYING = 8  # copies made at once: the shared folder takes several as fast as one
 WORK = ".review"  # in a copy, ignored by git: an agent's scripts, environments and builds
 BEFORE = "review-base"  # the branch of a copy at the commit the merge request starts from
 DIFF_CHARS = 60_000  # of the diff that the agents get with their task: the rest they read with git
@@ -66,15 +68,18 @@ def make_review(job: dict[str, Any], code_dir: str, shared: str) -> list[Any]:
         skip = [str(name) for name in job.get("skip") or []]
         found = checkout(source, first, remote, job)
         found["submodules"] = add_submodules(first, skip) if job.get("submodules") else []
-        for copy in made[1:]:
-            subprocess.run(
-                ["cp", "-a", str(first), str(copy / REPO)], check=True, capture_output=True, timeout=GIT_SECONDS
-            )
+        with ThreadPoolExecutor(COPYING) as pool:
+            list(pool.map(lambda copy: copy_of(first, copy / REPO), made[1:]))
         return ["done", 0, json.dumps(found)]
     except (CodeError, ValueError, KeyError, OSError, subprocess.SubprocessError) as e:
         for copy in made:
             shutil.rmtree(copy, ignore_errors=True)
         return ["fail", None, str(e)[-OUTPUT_CHARS:]]
+
+
+def copy_of(first: Path, folder: Path) -> None:
+    """Copy the finished copy `first` to `folder`, for another agent."""
+    subprocess.run(["cp", "-a", str(first), str(folder)], check=True, capture_output=True, timeout=GIT_SECONDS)
 
 
 def sha_of(text: Any) -> str:

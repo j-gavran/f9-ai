@@ -350,7 +350,7 @@ severity by what you saw, drop what does not hold, what is not about this change
 and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
 MORE = """ Start another with start_agent for what these cannot take on, or in place of one that ended without a \
-report: {number} at most, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
+report: {number}, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
 
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
@@ -457,14 +457,15 @@ def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: 
 
 
 def leading(
-    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int, models: list[str]
+    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, models: list[str]
 ) -> str:
     """Return what the lead `name` of a review is told, as `together` tells the others: how to follow them, and that it
-    may start `number` more on `models`.
+    may start `number` more on `models`, None for any number.
     """
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
-    more = MORE.format(number=number, models=" or ".join(models)) if number > 0 else ""
+    most = "as many as the work needs" if number is None else f"{number} at most"
+    more = MORE.format(number=most, models=" or ".join(models)) if number is None or number > 0 else ""
     return LEADING.format(crew=crew_lines(name, crew), name=name, user=user, more=more, end=end)
 
 
@@ -500,6 +501,19 @@ def review_task(
     return fit(parts, change["diff"], change["omitted"])
 
 
+def share(sizes: list[int], room: int) -> int:
+    """Return the most bytes that each of texts of `sizes` may have so that all fit in `room`: the short ones leave
+    theirs to the long.
+    """
+    most = room
+    for count, size in enumerate(sorted(sizes), start=1):
+        most = room // (len(sizes) - count + 1)
+        if size > most:
+            break
+        room -= size
+    return most
+
+
 def lead_task(
     project: str, request: dict[str, Any], change: dict[str, Any], reports: list[tuple[str, str]], runs: bool,
     seconds: int, guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
@@ -519,9 +533,11 @@ def lead_task(
     left = TASK_BYTES - len("\n\n".join(parts).encode())
     if forum:
         left //= 2  # the other half is the diff's
-    room = max(2000, left // max(1, len(reports)) - 200)
+    room = max(0, share([len(report.encode()) for _, report in reports], left - 200 * len(reports)))
     for title, report in reports:
         cut = report.encode()[:room].decode(errors="ignore")
+        if cut != report:
+            cut += "\n[the rest is cut]"
         parts.append(f"# The report on: {title}\n\n{fenced(cut, 'markdown')}")
     return fit(parts, change["diff"], change["omitted"]) if forum else fit(parts, "", [])
 

@@ -29,7 +29,7 @@ so the button alone is enough.
 
 | Setting | Default | What it does |
 |---|---|---|
-| Agents | one, for the whole review | each with a role, a model, an effort, and what it should look at above all; up to 8 |
+| Agents | one, for the whole review | each with a role, a model, an effort, how many of it, and what it should look at above all; any number |
 | Lead | the model of the first agent | with several agents: checks what they find and writes the one review |
 | Let the agents talk | off | with several agents: they share a subforum and organize themselves, see [Agents that talk](#agents-that-talk) |
 | Instructions | none | what every agent of this review is told |
@@ -45,8 +45,14 @@ so the button alone is enough.
 | Handoff notes of an agent | 5 | of a local or CERN agent |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
 
-The role of an agent is what it looks for, see [The roles](#the-roles). Two agents may have the same role, on two
-models, say.
+The role of an agent is what it looks for, see [The roles](#the-roles). Several may have the same role. The number after
+**×** is how many of the same agent the review has, such as five for the whole review on one model: each may find what
+the others miss, and the lead merges it. They show with a number, such as **Whole review 2**. Two rows may also have the
+same role on two models.
+
+A review has as many agents as you like. Those that its models have no place for yet wait for their turn, and the time
+of the review goes on. All of them run on the pc of your runner, so many that build or test at once are slow there: take
+fewer, or turn **Run code** off.
 
 The models are those the masters' [agent budget](../masters.md#the-agent-budget) lets agents run on. **A Claude model
 needs a pledge:** if you pledge 0% of your Claude subscription, the form offers none and the daemon refuses one. Raise
@@ -98,8 +104,9 @@ The lead works with them from the start, as their Admin:
   still there. In between it waits for the next.
 - It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
 - It starts more agents, for what the others cannot take on or in place of one that failed, and stops those that go in
-  circles. Everyone reads whom it starts or stops, and why. It may start 3, on the models that you chose for the review:
-  **Agents the lead may add when they talk**, under **Limits**, sets how many, and 0 is none.
+  circles. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
+  chose for the review. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
+  on a Claude model.
 - Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
   the reports.
 

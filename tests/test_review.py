@@ -24,7 +24,7 @@ from f9_ai.review.copies import BEFORE, WORK, make_review
 from f9_ai.review.forum import Forums
 from f9_ai.review.lines import Part, left_of, parts_of, place_of, shown
 from f9_ai.review.plan import NO_CLAUDE, defaults, plan_of
-from f9_ai.review.prompts import ROLES, TASK_BYTES, comment, lead_task, review_task, safe, tidy
+from f9_ai.review.prompts import ROLES, TASK_BYTES, comment, lead_task, review_task, safe, share, tidy
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.service_account import ServiceAccount
 from f9_ai.review.settings import ReviewConfig
@@ -135,6 +135,20 @@ def test_a_task_holds_the_merge_request_and_fits_the_environment():
     assert len(cut.encode()) <= TASK_BYTES and "The diff is cut here" in cut and "### Findings" in cut
     lead = lead_task(PROJECT, DETAILS, huge, [("A", "x" * 200_000), ("B", "short one")], True, 1800, [])
     assert len(lead.encode()) <= TASK_BYTES and "short one" in lead and "2 agents reviewed" in lead
+
+
+def test_the_lead_reads_the_reports_of_many_agents_each_in_part():
+    many = [(f"Whole review {number}", f"finding {number} " + "x" * 9000) for number in range(40)]
+    lead = lead_task(PROJECT, DETAILS, CHANGE, [*many, ("Short", "all of it is here")], True, 1800, [])
+    assert len(lead.encode()) <= TASK_BYTES and "all of it is here\n```" in lead
+    for number in range(40):
+        assert f"finding {number} " in lead
+    assert lead.count("[the rest is cut]") == 40
+
+
+def test_short_texts_leave_their_room_to_the_long():
+    assert share([10, 5000, 5000], 1010) == 500 and share([10, 20], 1000) >= 20 and share([], 10) == 10
+    assert share([900, 900], 1000) == 500
 
 
 def test_every_role_says_what_it_looks_for_and_comes_in_one_group():
@@ -368,7 +382,7 @@ def config(config_file, tmp_path):
     """Return a config with a local and a Claude model and the reviews of a code base."""
     return load_config(config_file(
         agent={"models": ["m"]}, daemon={"subagents": str(tmp_path / "copies")},
-        review={"max_agents": 3, "poll_minutes": 3},
+        review={"poll_minutes": 3},
     ))  # fmt: skip
 
 
@@ -389,8 +403,7 @@ def test_a_review_has_sensible_settings_and_any_may_change(config):
 @pytest.mark.parametrize(
     ("data", "why"),
     [
-        ({"agents": []}, "1 to 3 agents"),
-        ({"agents": [{"model": "m"}] * 4}, "1 to 3 agents"),
+        ({"agents": []}, "one agent or more"),
         ({"agents": [{"model": "nothing"}]}, "no chat model nothing"),
         ({"agents": [{"model": "m", "role": "king"}]}, "The role of an agent"),
         ({"agents": [{"model": "m", "effort": "huge"}]}, "huge"),
@@ -424,7 +437,7 @@ def test_claude_reviews_need_a_claude_pledge(config):
 
 
 def test_the_review_settings_are_checked():
-    for wrong in ({"poll_minutes": -1}, {"max_agents": 0}, {"command_minutes": 0}, {"skip_submodules": "x"}):
+    for wrong in ({"poll_minutes": -1}, {"more_agents": -1}, {"command_minutes": 0}, {"skip_submodules": "x"}):
         with pytest.raises(ValueError, match="review"):
             ReviewConfig(**wrong)
 
@@ -744,6 +757,21 @@ def test_a_lead_merges_the_reports_of_several_roles(reviews):
     assert [agent["status"] for agent in done["agents"]] == ["done", "failed", "done"]
 
 
+def test_a_review_has_any_number_of_the_same_agent(reviews):
+    review = reviews.it.start(ME, PROJECT, 7, {"agents": [{"model": "m"}] * 30, "post": False})["id"]
+    go(reviews, review, "reviewing")
+    copies = {agent.asked["copy"] for agent in reviews.agents.agents.values()}
+    assert len(copies) == 30 and all((Path(copy) / "repo" / "a.txt").is_file() for copy in copies)
+    for number in range(1, 31):
+        reviews.agents.end(f"a{number}", f"Finding of {number}.")
+    go(reviews, review, "merging")
+    task = reviews.agents.agents["a31"].asked["task"]
+    assert "# The report on: Whole review\n" in task and "# The report on: Whole review 30\n" in task
+    reviews.agents.end("a31", REPORT)
+    titles = [agent["title"] for agent in go(reviews, review, "done")["agents"]]
+    assert titles[:3] == ["Whole review", "Whole review 2", "Whole review 3"] and titles[-1] == "Lead"
+
+
 def test_a_lead_that_fails_leaves_the_reports_as_they_are(reviews):
     review = reviews.it.start(ME, PROJECT, 7, TWO)["id"]
     go(reviews, review, "reviewing")
@@ -929,7 +957,7 @@ def test_the_website_asks_for_all_of_it(reviews):
     front = get("")
     assert front["projects"][0]["project"] == PROJECT and front["account"] == ""
     options = get("options")
-    assert options["claude"] is False and options["defaults"]["max_turns"] == 150 and options["max_agents"] == 3
+    assert options["claude"] is False and options["defaults"]["max_turns"] == 150
     assert {role["name"] for role in options["roles"]} >= {"general", "physics"} and options["models"]
     assert options["roles"][0]["group"] == "Any code"
     post("guidance", project=PROJECT, text="Use ROOT.")

@@ -20,7 +20,7 @@ from f9_ai.review import talk
 from f9_ai.review.copies import make_review
 from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.plan import plan_of
-from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, lead_task, review_task, together
+from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, lead_task, leading, review_task, together
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.store import ReviewStore
 from f9_ai.review.talk import LEAD_SPECS, TALK_SPECS, LeadTools, TalkTools
@@ -314,9 +314,21 @@ def test_what_the_lead_may_not_do(talking):
             asked = {"role": "run", "task": "Go."}
             HubClient(0, agent.token, base=talking.url).post("/api/subagents/crew", asked)
     assert len(talking.state()["agents"]) == 3
-    for _ in range(3):
+
+
+def test_the_lead_starts_any_number_of_agents_unless_its_user_sets_a_limit(talking):
+    lead = talking.tools("lead")
+    [leader] = [agent for agent in talking.daemon.subagents.active() if agent.leads]
+    assert "as many as the work needs, on claude." in leader.task
+    for _ in range(25):
         assert "starts" in use(lead, "start_agent", role="run", task="Go.")
-    assert "lets you start 3 agents, and no more" in use(lead, "start_agent", role="run", task="Go.")
+    assert len(talking.state()["agents"]) == 28
+    limited = "UPDATE reviews SET plan = json_set(plan, '$.more_agents', ?) WHERE id = ?"
+    talking.daemon.reviews.store._do(limited, 26, talking.review)
+    assert "starts" in use(lead, "start_agent", role="run", task="Go.")
+    assert "lets you start 26 agents, and no more" in use(lead, "start_agent", role="run", task="Go.")
+    assert "3 at most, on m or n." in leading("lead", [], ME, 0, 3, ["m", "n"])
+    assert "start_agent" not in leading("lead", [], ME, 0, 0, ["m"])
 
 
 def test_the_lead_starts_none_as_the_time_runs_out(talking):

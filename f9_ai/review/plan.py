@@ -13,7 +13,6 @@ from f9_ai.review.prompts import GENERAL, ROLES
 from f9_ai.swarm.board import BoardError
 
 FOCUS_CHARS = 2000  # of what a user tells one agent to look at
-MAX_MORE = 20  # agents that a lead may start
 GUIDANCE_CHARS = 10_000  # of what a user tells every agent of a review, or of every review of a repository
 MAX_TURNS = 2000  # of the turns a user may give an agent
 MAX_COMMAND_MINUTES = 240.0
@@ -39,7 +38,7 @@ class Plan:
     submodules: bool = True
     post: bool = True
     discuss: bool = False  # the agents, of several, talk in a subforum of the review and organize themselves
-    more_agents: int = 0  # that the lead may start then, on the models of the review
+    more_agents: int = 0  # the most that the lead may start then, on the models of the review; 0: any number
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     guidance: str = ""
@@ -118,8 +117,8 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         raise BoardError(f"A review has no setting {', '.join(unknown)}.")
     given = {**defaults(config), **data}
     agents = given["agents"]
-    if not isinstance(agents, list) or not 1 <= len(agents) <= config.review.max_agents:
-        raise BoardError(f"A review has 1 to {config.review.max_agents} agents.")
+    if not isinstance(agents, list) or not agents:
+        raise BoardError("A review has one agent or more.")
     checked = []
     for found in agents:
         role = str(found.get("role") or GENERAL) if isinstance(found, dict) else ""
@@ -148,7 +147,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         submodules=bool(given["submodules"]),
         post=bool(given["post"]),
         discuss=bool(given["discuss"]) and len(checked) > 1,
-        more_agents=int(number(given, "more_agents", 0, MAX_MORE)),
+        more_agents=int(number(given, "more_agents", 0, 1_000_000)),
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
         guidance=guidance,
