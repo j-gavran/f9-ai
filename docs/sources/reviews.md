@@ -105,7 +105,8 @@ The lead works with them from the start, as their Admin:
   still there. In between it waits for the next.
 - It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
 - It starts more agents, for what the others cannot take on or in place of one that failed, and stops those that go in
-  circles. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
+  circles. One that it stops has 5 minutes to report what it has. While nothing new comes, the lead sees what each agent
+  does, so that it leaves those that work slowly to finish. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
   chose for the review, up to the number that run at once on each. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
   on a Claude model.
 - It can ask an agent that has reported to go on, with a question or a task. The agent still knows all it did, and its

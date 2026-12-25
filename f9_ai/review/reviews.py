@@ -67,6 +67,7 @@ TRIES = 3  # times a review starts, when restarts of the daemon cut it
 DIFF_WAIT = 20.0  # seconds between two looks at a new merge request whose diff GitLab still prepares
 DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for that diff
 MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
+STOP_SECONDS = 300.0  # from the lead's stop of an agent at work to its end: it writes its report meanwhile
 CLEAN_SECONDS = 20.0  # from the stop of the agents to the end of their copies: their processes end meanwhile
 LOOK_SECONDS = 30.0  # between two looks for lists of merge requests to bring up to date
 SWEEP_SECONDS = 3600.0  # between two looks for copies of reviews that are over, such as after a restart of the daemon
@@ -476,7 +477,9 @@ class Reviews:
         return {"name": name}
 
     def dismiss(self, lead: Subagent, name: str, reason: str) -> dict[str, Any]:
-        """Stop agent `name` of the review of `lead`, without a report, for `reason`."""
+        """Stop agent `name` of the review of `lead` for `reason`: one at work has STOP_SECONDS for its report, one that
+        did nothing yet ends at once. Return the minutes it has.
+        """
         if not reason.strip():
             raise BoardError("Say why it stops: all of them read it.")
         with self._crew:
@@ -485,14 +488,22 @@ class Reviews:
             live = self.subagents.agents.get(agent["agent"])
             if agent["status"] not in OPEN_AGENT or (live is not None and live.status not in OPEN_AGENT):
                 raise BoardError(f"{name} has ended already.")
+            if live is not None and live.until:
+                raise BoardError(f"{name} writes its report already: wait for it.")
             why = f"{lead.actor} stopped it: {reason.strip()}"
+            if live is not None and live.status == "running" and live.used[4]:  # it took turns
+                self.store.change_agent(found["id"], agent["position"], why=why)
+                self.forums.tell(lead.forum, lead.actor, f"{name} writes its report now", reason.strip())
+                live.ending = f"{lead.actor} ends your part of this review: {reason.strip().rstrip('.')}."
+                live.until = time.time() + STOP_SECONDS
+                return {"name": name, "minutes": STOP_SECONDS / 60}
             if live is not None:
                 self.subagents.stop(found["user"], live.id)
                 self._take(found, agent, "stopped", "", why, live)
             else:  # its copy is not made yet
                 self.store.change_agent(found["id"], agent["position"], status="stopped", why=why, ended=time.time())
                 self.forums.leave(lead.forum, name, "", "", why)
-        return {"name": name}
+        return {"name": name, "minutes": 0}
 
     def _end(self, found: dict[str, Any], status: str, why: str) -> bool:
         """End review `found` as `status`, stop its agents that still run and remove its copies; return whether it
@@ -798,6 +809,10 @@ class Reviews:
                 if late:
                     self.subagents.stop(found["user"], live.id)
                     self._take(found, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
+                elif live.until and now >= live.until:
+                    self.subagents.stop(found["user"], live.id)
+                    why = f"{agent['why']} It gave no report within {STOP_SECONDS / 60:g} minutes."
+                    self._take(found, agent, "stopped", "", why, live)
                 continue
             if agent["role"] == LEAD and not merging and not late and self._wrote_in_time(found):
                 continue  # it ended since this round began: the next one takes its review, and stops the others

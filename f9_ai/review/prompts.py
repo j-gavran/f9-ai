@@ -356,7 +356,9 @@ proves or refutes it. They may be wrong, also when they agree with each other. T
 reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
 4. See that every part of the change is looked at. Give an agent a task with message: what you ask comes first for it. One whose report is in reads no message: \
 wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
-Stop one with stop_agent when it goes in circles, or does what another does already. {user}, who asked for this review, \
+Stop one with stop_agent when it goes in circles, or does what another does already: it writes its report first. \
+Never stop one because it is quiet. A slow model takes minutes for a turn, and wait tells you what each does when \
+nothing else is new. While there is time, let those that work finish. {user}, who asked for this review, \
 may write in the forum too: that comes first.
 5. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before you hear \
 that no other agent works any more.

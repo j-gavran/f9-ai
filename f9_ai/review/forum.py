@@ -23,6 +23,10 @@ from f9_ai.swarm.subagents import Subagent, Subagents
 
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
+LINE = 120  # characters of what an agent does now, for its lead
+# Before the end of an agent that its lead stops, when a Claude session is stopped with its last text as its report: it
+# hears that it is to write one only as it uses the forum.
+LAST_SECONDS = 90.0
 OVER = "[time] Your time is over: write now, from what you have."
 GOAL = (
     "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves. Their lead is "
@@ -54,6 +58,24 @@ def names_of(found: dict[str, Any]) -> dict[int, str]:
         taken.add(name)
         names[agent["position"]] = name
     return names
+
+
+def doing(agent: Subagent) -> str:
+    """Return a line for the lead of a review on what its `agent` does now: a quiet one may work on a slow model."""
+    now = time.time()
+    if agent.status == "waiting":
+        does = "waits for its turn on its model"
+    elif now - agent.waited <= WAITS:
+        does = "waits for news"
+    elif agent.now.get("draft"):
+        does = "its model writes"
+    elif agent.now:
+        line = clipped(agent.now["line"], LINE)
+        does = f"its last step was {max(0.0, now - agent.now['since']):.0f} s ago{f': {line}' if line else ''}"
+    else:
+        does = "starts"
+    ends = f", and ends within {max(0.0, agent.until - now) / 60:.0f} minutes, with its report" if agent.until else ""
+    return f"- {agent.actor}, on {agent.model}, {agent.used[4]} turns: {does}{ends}"
 
 
 class Forums:
@@ -216,7 +238,9 @@ class Forums:
         if agent.leads:
             return self._look_of_lead(agent, waiting)
         lines, now = self.news(agent), time.time()
-        if self.is_over(agent):  # no wait goes on past it
+        if agent.until:  # no wait goes on past either
+            lines.append(f"[stop] {agent.ending} Write your report now, from what you have.")
+        elif self.is_over(agent):
             lines.append(OVER)
         working, resting = 0, []
         for other in self.daemon.subagents.active():
@@ -238,7 +262,7 @@ class Forums:
 
     def _look_of_lead(self, agent: Subagent, waiting: bool) -> dict[str, Any]:
         """Return what `look` does for the lead `agent`, who waits until no other agent works any more, also while all
-        of them wait: they are told that nobody else works, and go on.
+        of them wait: they are told that nobody else works, and go on. It has what each of them does too.
         """
         # Before the news: a report is on the board before its agent is gone, so with none left the news have them all.
         left = [
@@ -254,14 +278,21 @@ class Forums:
         elif self.is_over(agent):
             lines.append(OVER)
         agent.waited = time.time() if waiting and not lines else 0.0
-        return {"messages": lines, "idle": "", "working": len(left)}
+        others = [
+            other for other in self.daemon.subagents.active() if other.forum == agent.forum and other is not agent
+        ]
+        return {"messages": lines, "idle": "", "working": len(left), "crew": [doing(other) for other in others]}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
         """Return `answer`, to what `agent` used so far, with its news, which a Claude session hears from its tools
-        alone, and with a stop once its report is due.
+        alone, and with a stop once its report is due, or its lead stopped it.
         """
-        if self.is_over(agent) and not answer["stop"]:
-            answer = {**answer, "stop": "The time to write in this review is over."}
-        if isinstance(self.daemon.config.models[agent.model], ClaudeModel):
+        claude = isinstance(self.daemon.config.models[agent.model], ClaudeModel)
+        if not answer["stop"]:
+            if agent.until and (not claude or time.time() >= agent.until - LAST_SECONDS):
+                answer = {**answer, "stop": agent.ending}
+            elif self.is_over(agent):
+                answer = {**answer, "stop": "The time to write in this review is over."}
+        if claude:
             return answer
         return {**answer, "messages": self.news(agent)}

@@ -89,6 +89,8 @@ class Subagent:
     spent: float = 0.0  # the seconds it ran before that
     waited: float = 0.0  # when it last looked there for news with nothing else to do
     warned: bool = False  # whether it heard that the time of its review runs out
+    ending: str = ""  # who stops it and why, once the lead of its review did: it writes its report
+    until: float = 0.0  # when it ends then, with its report or without
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
     def shown(self) -> dict[str, Any]:
@@ -282,6 +284,7 @@ class Subagents:
         agent.spent += agent.ended - agent.started
         agent.task, agent.woken, agent.started = task, True, 0.0
         agent.result, agent.now = {}, {}
+        agent.ending, agent.until = "", 0.0
         agent.status = "waiting"
         self.board.keep_subagent(agent.kept())
 
