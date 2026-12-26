@@ -400,6 +400,39 @@ def processes(name: str) -> list[FakeProcess]:
     return [found for found in FakeProcess.started if found.env.get(FORUM_VARIABLE) == name]
 
 
+def test_the_lead_hears_once_of_each_agent_that_reported_and_can_go_on(talking, monkeypatch):
+    daemon, lead = talking.daemon, talking.tools("lead")
+    assert "can go on" not in use(lead, "wait", seconds=0.1)
+    monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)  # as on a model not Claude's
+    talking.end("agent-1", "**Verdict:** Squared.")
+    board = daemon.hubs[talking.forum].board
+    wait_for(lambda: board.actor("agent-1")["status"] == "retired")
+    said = use(lead, "wait", seconds=60)
+    assert "**Verdict:** Squared." in said and "[forum] agent-1 reported, and can go on" in said
+    assert "At work now:\n- agent-2 (The callers), on claude, 0 turns: starts\nBefore you wait on" in said
+    assert "can go on" not in use(lead, "wait", seconds=0.1)  # once
+    assert "agent-1 goes on" in use(lead, "wake_agent", name="agent-1", task="Also for a < 0?")
+    wait_for(lambda: [found for found in daemon.subagents.active() if found.actor == "agent-1"])
+    assert "can go on" not in use(lead, "wait", seconds=0.1)
+    talking.end("agent-1", "**Verdict:** Also then.")
+    wait_for(lambda: board.actor("agent-1")["status"] == "retired")
+    said = use(lead, "wait", seconds=5)
+    assert "Also then." in said and "can go on" not in said  # not for ever
+    board.set("started", str(time.time() - 85 * 60))  # no agent goes on any more
+    talking.end("agent-2", "**Verdict:** Fine.")
+    wait_for(lambda: board.actor("agent-2")["status"] == "retired")
+    assert "can go on" not in use(lead, "wait", seconds=5)
+
+
+def test_the_lead_is_not_told_to_have_one_go_on_that_cannot(talking, monkeypatch):
+    lead, board = talking.tools("lead"), talking.daemon.hubs[talking.forum].board
+    monkeypatch.setattr(talking.daemon.subagents, "lasts", lambda agent: agent.actor == "agent-2")
+    talking.end("agent-1", "**Verdict:** Squared.")  # as on a model of Claude's
+    talking.end("agent-2", "")  # no report
+    wait_for(lambda: all(board.actor(name)["status"] == "retired" for name in ("agent-1", "agent-2")))
+    assert "can go on" not in use(lead, "wait", seconds=5)
+
+
 def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     daemon, lead = talking.daemon, talking.tools("lead")
     monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)  # as on a model not Claude's
@@ -448,6 +481,20 @@ def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     talking.end("lead", "**Verdict:** Squared, always.")
     wait_for(lambda: talking.state()["status"] == "done")
     wait_for(lambda: {"kind": "drop", "copies": copies} in dropped)  # which its runner kept until now
+
+
+def test_an_agent_that_goes_on_at_once_starts_when_its_old_process_is_gone(talking, monkeypatch):
+    daemon, lead = talking.daemon, talking.tools("lead")
+    monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)
+    [live] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+    wait_for(lambda: len(processes("agent-1")) == 1)
+    talking.end("agent-1", "**Verdict:** Squared.")  # its report is in, while its process still ends
+    wait_for(lambda: daemon.hubs[talking.forum].board.actor("agent-1")["status"] == "retired")
+    assert "agent-1 goes on" in use(lead, "wake_agent", name="agent-1", task="Also for a < 0?")
+    time.sleep(1.0)
+    assert live.status == "waiting" and len(processes("agent-1")) == 1
+    processes("agent-1")[0].code = 0
+    wait_for(lambda: len(processes("agent-1")) == 2 and live.status == "running")
 
 
 def test_what_an_agent_said_before_stands_when_it_does_not_answer(talking, monkeypatch):
@@ -617,7 +664,7 @@ def test_the_lead_starts_any_number_of_agents_unless_its_user_sets_a_limit(talki
     assert "start_agent" not in leading("lead", [], ME, 0, 0, ["m"])
     alone = [("agent-1", {"role": "agent", "part": "", "focus": "", "model": "m", "status": "running"})]
     said = together("agent-1", alone, ME, 0, 3, ["m", "n"])
-    assert "start_agent starts another agent, on m or n, when a place is free there: 3 at most." in said
+    assert "start_agent to another agent, on m or n, when a place is free there: 3 at most." in said
     for start in (said, leading("lead", [], ME, 0, 3, ["m"]), again("lead, who leads it,", "Is it so?", 0)):
         assert "Before anything else, call board_read" in start  # at its first start, after a restart and once woken
     none = together("agent-1", alone, ME, 0, 0, ["m"])

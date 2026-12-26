@@ -62,6 +62,11 @@ LEAD_REMINDER = (
 )
 CLAIM_ONE = " You have no role yet: claim a part of the change, with claim."
 FREE = "Nobody has these files of the change: {files}. A folder stands for all its files."
+RESTED = """[forum] {names} reported, and can go on: a place is free for each. At work now:
+{work}
+Before you wait on or write the review, give the free ones what is open, each with wake_agent: a part that one at work \
+has not got to, and tell that one with message, a finding that two see differently, the fix of a serious finding tried \
+out, or a path that nobody ran. When nothing is open, go on."""
 OWED = "[forum] The others wait for this from you:\n{owed}\nDo it now, before you go on with anything else."
 NOT_YET = """[forum] Not yet. Do this first:
 {owed}
@@ -522,8 +527,19 @@ class Forums:
             if self._holds(agent, owed):
                 lines.append(OWED.format(owed="\n".join(owed)))
                 agent.reminded = agent.used[4]
+        rested, crew = [], [doing(other) for other in others]
+        for other in list(self.daemon.subagents.agents.values()):
+            if other.forum != agent.forum or other.status != "done" or not other.result.get("final"):
+                continue
+            gone = all(actor["name"] != other.actor for actor in left)  # its report is on the board
+            # Each once: a lead that has every agent go on after every report would never end.
+            if gone and other.actor not in agent.rested and self.daemon.subagents.lasts(other):
+                rested.append(other.actor)
+        if rested and waiting and not self.closes(agent.forum):
+            agent.rested += rested
+            lines.append(RESTED.format(names=", ".join(rested), work="\n".join(crew) or "nobody"))
         agent.waited = time.time() if waiting and not lines else 0.0
-        return {"messages": lines, "idle": "", "working": len(left), "crew": [doing(other) for other in others]}
+        return {"messages": lines, "idle": "", "working": len(left), "crew": crew}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
         """Return `answer`, to what `agent` used so far, with its news, a reminder when one is due, and a stop once its

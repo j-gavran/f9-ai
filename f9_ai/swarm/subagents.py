@@ -99,6 +99,7 @@ class Subagent:
     held: int = 0  # times it was held up for just that
     offers: int = 0  # times it was offered the files that nobody has before it reports
     leaving: bool = False  # whether it wanted to report
+    rested: list[str] = field(default_factory=list)  # who reported and can go on, as the lead of its review was told
     said: int = 0  # its posts and messages when it was last reminded
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 

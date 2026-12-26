@@ -146,9 +146,10 @@ proves or refutes it. They may be wrong, also when they agree with each other. T
 with post and reply_to: does it hold, does it go into the review and how severe, and if not, why. Who found it may know \
 better, and works on from your answer, so give it at once, one finding at a time. Another agent checks each finding too: \
 where the two of you differ, settle it in the thread.
-4. See that every part of the change is looked at. Give an agent that is done with its role another one with assign, and \
-ask it something with message: what you ask comes first for it. One whose report is in reads neither: \
-wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
+4. See that every part of the change is looked at, and that nobody rests while something is open. One at work gets \
+another role with assign, and a question with message: what you ask comes first for it. One whose report is in reads \
+neither, and its place is free: have it go on with wake_agent, as it knows all it did. Give it a part that a slow one has \
+not got to, a finding that two see differently, the fix of a serious finding to try out, or a path that nobody ran.{more} \
 Stop one with stop_agent when it goes in circles, or does what another does already: it writes its report first. \
 Never stop one because it is quiet. A slow model takes minutes for a turn, and wait tells you what each does when \
 nothing else is new. While there is time, let those that work finish. {user}, who asked for this review, \
@@ -160,8 +161,8 @@ that no other agent works any more.
 severity by what you saw, drop what does not hold, what is not about this change, and what the comments on it settled, \
 and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
-MORE = """ Start another with start_agent for what these cannot take on, or in place of one that ended without a \
-report: {number}, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
+MORE = """ Start another with start_agent when the change asks for more roles than there are agents, or in place of one \
+that ended without a report: {number}, on {models}. It reads the whole change first, so wake_agent is quicker."""
 
 AGAIN = """You go on with this review, after your report. {asks} asks of you:
 {task}
@@ -201,9 +202,9 @@ change and have none, call wait, with seconds=300. If none comes, claim a part o
 file is one agent's, and you are told who has it and what nobody has."""
 HAS_ROLE = "Your role: {part}."
 MORE_TOGETHER = """
-- For a part that none of you can take on, start_agent starts another agent, on {models}, when a place is free there: \
-{number}. It reads the whole change first, so do yourself what takes you a few minutes, and look in the forum first \
-whether somebody has it."""
+- When your role is more than you get through soon, or something you saw needs a look of its own, hand that part on, \
+with its files and what to run. wake_agent gives it to one whose report is in, which is quicker, and start_agent to \
+another agent, on {models}, when a place is free there: {number}. Look in the forum first whether somebody has it."""
 
 BEFORE_YOU = (
     "This was said before you came. What is under your own name is yours, from before a restart: go on from there."

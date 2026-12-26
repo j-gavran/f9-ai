@@ -118,6 +118,8 @@ Every agent, and the lead, may add to the review:
 - It has an agent that has reported go on, with a question or a task. That agent still knows all it did, and its copy of
   the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the first.
   This works for local and CERN models, not for Claude ones.
+- When an agent reports and can go on, the lead is told so once, with what the others still work on. It then gives it
+  what is open, such as a part that a slow agent has not got to.
 - Everyone reads whom it starts, wakes or stops, and why.
 
 Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents
