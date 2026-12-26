@@ -399,11 +399,15 @@ function outputLine(output) {
   return clipLine(code === "[exit code 0]" ? last : `${code} ${last}`, 160);
 }
 
-// One step of agent `agent`: a turn of its model with its thinking and its tool calls, what a tool gave back, or what
-// it was told. In `brief`, on the page of the review, the steps say no more than their first lines.
+const lastStep = (events) => events.findLastIndex((event) => event.kind !== "harness");  // of the agent itself
+
+// One step of agent `agent`: a turn of its model with its thinking and its tool calls, what a tool gave back, what it
+// was told, or what F9 AI did with it, such as having it write handoff notes. In `brief`, on the page of the review,
+// the steps say no more than their first lines.
 function reviewStep(agent, event, brief) {
   const key = `${agent}:${event.position}`;
   const open = (part, first, whole, code) => (brief ? `<div class="step-line">${first}</div>` : reviewPart(`${key}:${part}`, first, whole, code));
+  if (event.kind === "harness") return `<div class="step"><b>F9 AI</b> <span class="meta">${reviewClock(event.at)} ${esc(event.text)}</span></div>`;
   if (event.kind === "user") {
     const label = event.position ? "Told" : "Its task";
     return `<div class="step">${open("text", `<b>${label}</b> <span class="meta">${reviewClock(event.at)} ${firstLine(event.text)}</span>`, event.text)}</div>`;
@@ -442,7 +446,7 @@ async function viewReviewLog(id, position) {
   let found;
   try {
     const known = reviewLogs.get(key) || [];
-    const start = Math.max(known.length - 1, 0);  // the last may have grown
+    const start = Math.max(lastStep(known), 0);  // the last may have grown
     found = await reviewApi(`/${encodeURIComponent(id)}/log/${encodeURIComponent(position)}`, {start});
     const same = !known.length || (found.events.length && known[0].agent === found.agent.agent);
     if (!same) {  // another agent took its place, after a restart of F9 AI
@@ -461,7 +465,7 @@ async function viewReviewLog(id, position) {
       <h2>${esc(agent.title)} ${reviewPill(agent.status)}</h2>
       <div class="meta">${esc(agent.model)}${agent.effort ? ` ${esc(agent.effort)}` : ""}${agent.stats.turns ? ` &middot; ${plural(agent.stats.turns, "turn")}, ${plural(agent.stats.tools, "tool call")} &middot; ${reviewUse(agent.stats)}` : ""}</div>
       ${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}</div>
-    <div class="card"><h3>What it did</h3>${steps || (running ? "" : '<div class="empty">Nothing is kept: a log goes after 30 days.</div>')}${running ? reviewNow(agent, events[events.length - 1]) : ""}</div>`;
+    <div class="card"><h3>What it did</h3>${steps || (running ? "" : '<div class="empty">Nothing is kept: a log goes after 30 days.</div>')}${running ? reviewNow(agent, events[lastStep(events)]) : ""}</div>`;
 }
 
 // One review: its agents as they work, and what they found.
@@ -488,7 +492,7 @@ async function viewReview(id) {
       <td>${reviewPill(agent.status)}</td><td>${did}${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}${log}</td><td>${agent.usd ? reviewCost(agent.usd) : ""}</td></tr>`;
   }).join("");
   const live = item.agents.filter((agent) => agent.steps).map((agent) => `<div class="card"><h3>What ${item.agents.length > 1 ? `${esc(agent.title)} does` : "it does"} now</h3>
-      ${agent.steps.map((event) => reviewStep(agent.agent, event, true)).join("")}${reviewNow(agent, agent.steps[agent.steps.length - 1])}
+      ${agent.steps.map((event) => reviewStep(agent.agent, event, true)).join("")}${reviewNow(agent, agent.steps[lastStep(agent.steps)])}
       ${agent.events ? `<div class="acts"><a href="${logLink(item.id, agent.position)}">The whole log, with its thinking and outputs</a></div>` : ""}</div>`).join("");
   const reports = item.agents.length > 1 ? item.agents.filter((agent) => agent.report && agent.role !== "lead")
     .map((agent) => `<details class="skill"><summary><b>${esc(agent.title)}</b> <span class="meta">${esc(agent.model)}</span></summary>${reviewHtml(agent.report)}</details>`).join("") : "";

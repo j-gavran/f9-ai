@@ -73,7 +73,7 @@ SWEEP_SECONDS = 3600.0  # between two looks for copies of reviews that are over,
 EVENT_SECONDS = 30 * 24 * 3600.0  # what an agent did is kept this long
 STEPS = 8  # events of an agent at work on the page of its review, each with no more than STEP_CHARS of a text
 STEP_CHARS = 700
-KINDS = ("user", "assistant", "tool")  # of the events of a transcript, see run_events
+KINDS = ("user", "assistant", "tool", "harness")  # of the events of a transcript, see run_events and with_lines
 RETRY_SECONDS = 1800.0  # after which a list that did not come, such as while no runner ran, is asked for again
 
 

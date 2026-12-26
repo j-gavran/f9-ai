@@ -1050,6 +1050,9 @@ def test_the_page_shows_what_an_agent_does_and_its_log_stays_a_month(reviews, mo
     assert log["events"][1]["calls"][0]["arguments"] == '{"command": "pytest"}'
     assert "report" not in log["agent"] and len(log["agent"]["now"]["draft"]) == 2000
     assert [event["position"] for event in reviews.it.log(review, 0, 2)["events"]] == [2]  # what is new alone
+    full = {"kind": "harness", "text": "Context full"}  # what F9 AI does is a step too
+    reviews.it.hear(agent, {"from": 3, "events": [full], "now": {}})
+    assert reviews.it.shown(review)["agents"][0]["steps"][-1]["text"] == "Context full"
     for told in ({}, {"from": -1, "events": [], "now": {}}, {"from": 0, "events": [{"kind": "x"}], "now": {}}):
         with pytest.raises(BoardError):
             reviews.it.hear(agent, told)

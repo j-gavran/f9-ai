@@ -312,6 +312,7 @@ class ClaudeSession:
                         self._paid = (KEY, 0.0)
                 elif event.get("type") == "system" and event.get("subtype") == "compact_boundary":
                     run.compactions += 1
+                    logger.info("Context full: Claude Code went on from its summary of it")
                 else:
                     turns = run.turns
                     self._record(run, event)

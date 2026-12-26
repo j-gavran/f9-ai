@@ -42,3 +42,12 @@ def run_events(run: Run) -> list[dict[str, Any]]:
             name = names.get(message["tool_call_id"], "tool")
             events.append({"kind": "tool", "name": name, "output": truncate(output, MAX_SHOWN), "length": len(output)})
     return events
+
+
+def with_lines(events: list[dict[str, Any]], lines: list[list[Any]]) -> list[dict[str, Any]]:
+    """Return `events` of a run with `lines` of its log between them, each after as many events as it says."""
+    found = []
+    for count, event in enumerate(events, 1):
+        found.append(event)
+        found.extend({"kind": "harness", "text": text} for before, text in lines if before == count)
+    return found

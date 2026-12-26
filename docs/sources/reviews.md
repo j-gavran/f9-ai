@@ -61,9 +61,11 @@ your pledge under **Your pledge**, or take a local or a CERN model.
 
 The page of a review shows each agent as it works, with its turns, tool calls, tokens and cost, then the review and what
 each agent reported. Under **What it does now** are its latest steps and what it does at this moment: the model that
-loads, the command that runs, what the model writes, or that it waits for news from the other agents. **Its log** has every step from its task on, with the thinking,
-the arguments of each tool call and what it gave back. Click a line to open it. Everyone who uses F9 AI can read it, as
-they read the review, for 30 days.
+loads, the command that runs, what the model writes, or that it waits for news from the other agents. **Its log** has
+every step from its task on, with the thinking, the arguments of each tool call and what it gave back. The lines of
+**F9 AI** in it say what F9 AI did with the agent: started its model, had it write handoff notes as its context was full,
+asked again after an answer that broke off, or asked for the report. Click a line to open it. Everyone who uses F9 AI can
+read the log, as they read the review, for 30 days.
 
 **Stop** ends the review, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.

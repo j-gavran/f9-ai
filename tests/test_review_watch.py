@@ -1,5 +1,6 @@
 """What an agent of a review tells the daemon as it works, and what it leaves behind: nothing, whatever its end."""
 
+import dataclasses
 import json
 import os
 import signal
@@ -70,7 +71,10 @@ def test_the_daemon_hears_each_step_once_and_what_the_model_writes_now(tmp_path,
     run = Run.new("Review it.", "read", tmp_path, "You are an agent.")
     store.save(run)
     store.tell()
-    assert hub.told[-1]["from"] == 0 and [event["text"] for event in hub.told[-1]["events"]] == ["Review it."]
+    assert hub.told[-1]["from"] == 0 and [(event["kind"], event["text"]) for event in hub.told[-1]["events"]] == [
+        ("user", "Review it."),
+        ("harness", "Waiting for m to load on pc16"),  # what F9 AI does is a step, after the task
+    ]
     log.stream("Let me ")
     log.stream("look.")
     store.tell()
@@ -84,15 +88,40 @@ def test_the_daemon_hears_each_step_once_and_what_the_model_writes_now(tmp_path,
     store.tell()  # lost, and no failure of the agent's
     hub.away = False
     store.tell()
-    assert hub.told[-1]["from"] == 1 and hub.told[-1]["events"][0]["reasoning"] == "Let me look."
+    assert hub.told[-1]["from"] == 2 and hub.told[-1]["events"][0]["reasoning"] == "Let me look."
     assert hub.told[-1]["now"]["draft"] == ""  # it is a step now
     run.messages[-1]["content"] = "It is right."  # the same turn, a block later
     run.messages.append({"role": "user", "content": "Report."})
     store.save(run)
     store.tell()
-    assert hub.told[-1]["from"] == 1 and [event["text"] for event in hub.told[-1]["events"]] == [
+    assert hub.told[-1]["from"] == 2 and [event["text"] for event in hub.told[-1]["events"]] == [
         "It is right.",
         "Report.",
+    ]
+    logger.info("turn 1: 5s, ctx 2.0k, -> bash")  # steps already
+    logger.info("  -> bash(ls)")
+    logger.debug("Nothing for a reader")
+    logger.info("Context full, 236k of 262k tokens: asking for handoff notes")
+    store.tell()  # at once, before the run is saved again
+    assert hub.told[-1]["from"] == 4 and hub.told[-1]["events"] == [
+        {"kind": "harness", "text": "Context full, 236k of 262k tokens: asking for handoff notes"}
+    ]
+    run.messages[-1]["content"] = "Report now."  # a step before that line
+    store.save(run)
+    store.tell()
+    assert hub.told[-1]["from"] == 3 and [event["kind"] for event in hub.told[-1]["events"]] == ["user", "harness"]
+
+    before = Run(**json.loads(json.dumps(dataclasses.asdict(run))))  # it goes on after its report, in another process
+    before.messages.append({"role": "user", "content": "One more question."})
+    woken = WatchedStore(tmp_path / "runs", hub)
+    woken.watch()
+    logger.info("Starting m on pc17")
+    woken.go_on(before)
+    woken.save(before)
+    woken.tell()
+    assert hub.told[-1]["from"] == 5 and [event["text"] for event in hub.told[-1]["events"]] == [
+        "One more question.",
+        "Starting m on pc17",
     ]
     store.forget()
     assert not list((tmp_path / "runs").glob("*.json"))
