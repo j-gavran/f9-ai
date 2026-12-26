@@ -1456,14 +1456,15 @@ class Swarm:
         agent = self.subagents.of_token(token)
         if agent is None or not agent.forum or self.reviews is None:
             raise Forbidden("Only the agents of a review that talk have news.")
-        return self.reviews.forums.look(agent, waiting)
+        free = self.reviews.free(agent) if agent.leads and waiting and not agent.offers else []
+        return self.reviews.forums.look(agent, waiting, free)
 
     def review_post(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Post `data` in the subforum of its review for the subagent of `token`, unless another's finding says it."""
         agent = self.subagents.of_token(token)
         if agent is None or not agent.forum or self.reviews is None:
             raise Forbidden("Only the agents of a review that talk post in its subforum.")
-        return self.reviews.forums.post(agent, data)
+        return self.reviews.say(agent, data)
 
     def review_crew(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Start an agent for the subagent of `token`, of a review whose agents talk, or do what else `data` asks: have
@@ -1484,7 +1485,7 @@ class Swarm:
         if data.get("claim"):
             return self.reviews.claim(agent, data)
         if data.get("leave"):
-            return {"first": self.reviews.forums.first(agent)}
+            return {"first": self.reviews.forums.first(agent, self.reviews.free(agent))}
         if data.get("wake"):
             return self.reviews.wake(agent, str(data["wake"]), str(data.get("task") or ""))
         return self.reviews.hire(agent, data)

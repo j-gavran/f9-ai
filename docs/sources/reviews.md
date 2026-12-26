@@ -77,24 +77,31 @@ agents have a role each, post what they find, check each other's findings, and a
 posts its report and leaves.
 
 You pick no roles. The lead reads the change first, and then gives each agent the role that this change asks for, such as
-the weights after a new cut, or the callers that a new name left behind.
+the weights after a new cut, or the callers that a new name left behind. With each role it names another agent, and what
+the two settle with each other, such as what one part writes and the other reads.
 
 F9 AI sees to it that the agents share the work and answer each other:
 
 - **Each file is one agent's.** An agent that has no role 5 minutes after the lead began, or that is done with its role,
-  claims a part of the change with its files. When others have them, it hears who does, and which files nobody has.
+  claims a part of the change with its files. When others have them, it hears who does, and which files nobody has. The
+  lead is told of those files once the roles are given, and so is each agent that is about to leave.
 - **A finding is there once.** When a new one says much the same as another agent's, above all about the same line, it
   is not posted. Its agent is shown the first one, and answers there with what it saw. If it is another finding after
   all, it says so and posts it.
-- **Findings are checked before anyone leaves.** An agent that wants to report first gets 3 findings that no other
-  agent has answered: an answer of the lead does not count. It checks them and answers in their threads, and then its
-  report counts. Those it answered before count too. **Findings of others an agent checks**, under **Limits**, sets another number, or 0 for none.
+- **Another agent checks each finding, at once.** It goes to the agent that has the file it names, or else to the one
+  with the fewest to check, while who found it is still there to answer. Each agent gets 3 at most. **Findings of others
+  an agent checks**, under **Limits**, sets another number, or 0 for none.
+- **Nobody leaves the others waiting.** A report counts once its agent has checked its findings, settled what the lead
+  asked it to settle, and answered the messages and the questions that name it. One that checked fewer than 3 findings
+  gets more, of those that no other agent has answered. An agent that only writes its report again may leave after the
+  third time, and nothing holds it once the time runs out.
 
 The lead works with them from the start, as their Admin:
 
 - It gives each agent its role, with a task and files, and another one once an agent is done.
-- It checks each finding as it comes, by running the code where it can. When one does not hold, or it saw more, it
-  answers in the thread, while who found it is still there. In between it waits for the next.
+- It checks each finding as it comes, by running the code where it can, and gives its verdict in the thread: whether it
+  holds, and whether it goes into the review. Who found it can still object. It is told of findings without a verdict
+  when it wants to wait for the next.
 - It asks an agent something with a message. What it asks comes first for them.
 - It stops an agent that goes in circles, or does what another does already. That one is asked for its report first, and
   reminded until it is in. While nothing new comes, the lead sees what each agent does, so that it leaves those that work
@@ -124,8 +131,9 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
 - The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, at 90% they
   must report, and at 95% the lead must write the review.
 - Each agent starts with a look at the forum, also after a restart or when it goes on after its report.
-- Every 5 turns each agent is reminded to read the forum, answer the others, and post what it found and what it does
-  now. **Turns between reminders**, under **Limits**, sets another number, or 0 for none.
+- Every 5 turns each agent is told what the others wait for from it. One that owes them nothing is reminded to read the
+  forum and to post what it found and what it does now, or, when it wrote nothing since the last time, asked for what it
+  has so far. **Turns between reminders**, under **Limits**, sets another number, or 0 for none.
 - An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
 - The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
 

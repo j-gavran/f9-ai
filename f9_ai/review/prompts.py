@@ -137,12 +137,15 @@ that takes work to answer, with the files it is in: what a changed formula, cut,
 code against the code before, run on the same input; callers and configs that the change left behind; the build; time \
 and memory at full size; how events, their order and their weights get through a new step; what happens when a job fails \
 halfway; what the tests miss; what the docs say that is wrong now. Take what this change asks for. Give no two agents \
-the same role, cover every file, and give the hardest to the strongest models. Several may look at one file, each for \
-another question. Then call wait, with seconds=600: it returns as soon as something is new.
+the same role, cover every file, the tests too, and give the hardest to the strongest models. Several may look at one \
+file, each for another question. Say with each role which other agent it touches, and what the two settle with each \
+other: what one part writes and the other reads, or a result that both have to agree on. Then call wait, with \
+seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
-proves or refutes it. They may be wrong, also when they agree with each other. Answer in its thread, with post and \
-reply_to, when it does not hold, or when you saw more than it says: they work on from your answer, so give it at once. \
-That it holds needs no answer of yours: the others check each other's findings, and see better what you have not said.
+proves or refutes it. They may be wrong, also when they agree with each other. Then give your verdict in its thread, \
+with post and reply_to: does it hold, does it go into the review and how severe, and if not, why. Who found it may know \
+better, and works on from your answer, so give it at once, one finding at a time. Another agent checks each finding too: \
+where the two of you differ, settle it in the thread.
 4. See that every part of the change is looked at. Give an agent that is done with its role another one with assign, and \
 ask it something with message: what you ask comes first for it. One whose report is in reads neither: \
 wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
@@ -175,12 +178,14 @@ matter to you whole.
 - Then read the change. {role}
 - Your role is yours alone: go deep there, and leave the others theirs. Once you are done with it, take on what nobody \
 has, with claim.
-- Post each thing you establish as you establish it, as a finding of its own. If another has posted it already, you are \
-shown that post: answer there with what you saw.
+- Post each thing you establish as you establish it, as a finding of its own, and never keep them for the end: another \
+agent checks each, and can ask you only while you are here. If another has posted it already, you are shown that post: \
+answer there with what you saw.
 - Check what the others find, above all what is serious: run it yourself, and answer in its thread, with post and \
-reply_to, for or against. Settle a disagreement with evidence. Before you report, you are given findings that no \
-other agent has checked yet.
-- Ask the others what they know better, and answer what they ask you before you report. One whose report is in reads \
+reply_to, for or against. Settle a disagreement with evidence. Some are given to you to check: do that at once.
+- When the lead names an agent with whom you settle something, write to it early, with message: say what you saw on your \
+side, and ask what you need of its side.
+- Ask the others what they know better, and answer at once what they ask you. One whose report is in reads \
 no message: wake_agent has it go on with your question, and it knows all it did.{more}
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
 use one now and then. Search it before you look into something another may have.

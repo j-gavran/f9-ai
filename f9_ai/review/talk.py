@@ -7,7 +7,6 @@ import time
 from typing import Any
 
 from f9_ai.agents.tools import ToolError
-from f9_ai.review.plan import listed
 from f9_ai.swarm.board import AGENT_TYPES, ref_of
 from f9_ai.swarm.resources import ResourceTools
 from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE
@@ -97,7 +96,7 @@ TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "claim": (
         "Take on a part of the change, before you work on it: when the lead gave you no role, or once you are done with "
         "yours. Each file is one agent's. You are told who has what you name, and what nobody has. Everyone reads what "
-        "you take on, so post nothing about it.",
+        "you take on, so post nothing about it. What the lead gave you is yours already.",
         {"role": ROLE, "files": FILES},
         ["role", "files"],
     ),
@@ -115,8 +114,14 @@ LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
                 "description": "What to find out, where to look and what to run: in a few lines",
             },
             "files": FILES,
+            "partner": {"type": "string", "description": "Another agent, whose role touches this one"},
+            "settle": {
+                "type": "string",
+                "description": "The question that it settles with that agent, by message: where their parts meet, such "
+                "as what one writes and the other reads",
+            },
         },
-        ["name", "role", "task"],
+        ["name", "role", "task", "files", "partner", "settle"],
     ),
     "stop_agent": (
         "Stop an agent of your review: it finishes the step it is on, writes its report from what it has, and ends. "
@@ -214,6 +219,9 @@ class TalkTools(ResourceTools):
                 "Not yet: the lead reads the change, and gives you your role in a post that names you. Read on. Once you "
                 "have read the change, call wait, with seconds=300."
             )
+        if "yours" in done:
+            free = f" Nobody has these yet: {done['free']}." if done["free"] else ""
+            return f"You have that already: {done['yours']}. Go on with it.{free}"
         said, taken = [f"It is yours: {role}."], done["taken"]
         if done["files"]:
             said.append(f"Your files: {done['files']}.")
@@ -243,14 +251,21 @@ class LeadTools(TalkTools):
     forum = LEAD_SPECS
     upfront = (*ResourceTools.upfront, *LEAD_SPECS)
 
-    def _assign(self, name: str, role: str, task: str, files: list[str] | None = None) -> str:
-        data = {"assign": name, "role": role, "task": task, "files": files or []}
+    def _assign(
+        self, name: str, role: str, task: str, files: list[str] | None = None, partner: str = "", settle: str = ""
+    ) -> str:
+        data = {
+            "assign": name, "role": role, "task": task, "files": files or [], "partner": partner, "settle": settle,
+        }  # fmt: skip
         done = self.client.post("/api/subagents/crew", data)
         said = [f"{name} has it."]
         if done["left"]:
             said.append(f"No role yet: {', '.join(done['left'])}.")
         elif done["free"]:
-            said.append(f"Everyone has a role, and nobody has these files: {listed(done['free'])}.")
+            said.append(
+                f"Everyone has a role, and nobody has these files: {done['free']}. Give them out too, with assign: a "
+                "folder stands for all its files."
+            )
         return " ".join(said)
 
     def _stop_agent(self, name: str, reason: str) -> str:

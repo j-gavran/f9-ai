@@ -419,6 +419,16 @@ class Reviews:
                 return found
         raise BoardError("This review is over.")
 
+    def free(self, by: Subagent) -> list[str]:
+        """Return the files of the change of the review of `by` that no agent has."""
+        found = self._review_of(by)
+        held = holders(found)
+        return [file for file in found["change"].get("files") or [] if file not in held]
+
+    def say(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
+        """Post `data` for `by` in the subforum of its review: see `Forums.post`."""
+        return self.forums.post(by, data, holders(self._review_of(by)))
+
     def hire(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
         """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, on a model
         of the review, and return its name on their forum. Its copy is made at the next round.
@@ -453,35 +463,46 @@ class Reviews:
         return {"name": name}
 
     def assign(self, lead: Subagent, name: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Give agent `name` of the review of `lead` the role, the task and the files that `data` has, which all of them
-        read, and return which agents have no role yet and which files of the change are nobody's.
+        """Give agent `name` of the review of `lead` the role, the task and the files that `data` has, and the `partner`
+        with whom it is to `settle` a question, which all of them read. Return which agents have no role yet and which
+        files of the change are nobody's.
         """
         part, task = part_of(data), str(data.get("task") or "").strip()
         if not task or len(task) > FOCUS_CHARS:
             raise BoardError(f"Say what it finds out, in at most {FOCUS_CHARS} characters.")
+        partner, settle = (str(data.get(key) or "").strip() for key in ("partner", "settle"))
+        if bool(partner) != bool(settle) or partner == name or len(settle) > FOCUS_CHARS:
+            raise BoardError(f"Name another agent as partner, and what {name} settles with it.")
         with self._crew:
             found = self._review_of(lead)
             agent = self._named(found, name)
+            if partner:
+                self._named(found, partner)
             if agent["status"] not in OPEN_AGENT:
                 raise BoardError(f"{name} has ended: have it go on with wake_agent, or start another.")
             self._check_new(found, part)
             files = covered(data.get("files"), found["change"].get("files") or [])
+            if not files and found["change"].get("files"):
+                raise BoardError(f"Name the files of the change that {name} looks at, or their folders.")
             self._give(found, agent, part, files)
+            live = self.subagents.agents.get(agent["agent"])
+            if live is not None and partner:
+                live.partner = (partner, settle)
             where = f"\n\nIts files: {listed(files)}" if files else ""
+            where += f"\n\nIt settles with @{partner}: {settle}" if partner else ""
             self.forums.tell(lead.forum, lead.actor, f"@{name}: {part}", f"{task}{where}")
             now = self._review_of(lead)
         names, left = names_of(now), []
         for other in now["agents"]:
             if other["role"] != LEAD and other["status"] in OPEN_AGENT and not other["part"]:
                 left.append(names[other["position"]])
-        held = holders(now)
-        return {"left": left, "free": [file for file in now["change"].get("files") or [] if file not in held]}
+        return {"left": left, "free": listed(self.free(lead))}
 
     def claim(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
         """Give `by`, an agent of a review, the part of the change that it names in `data`, in a few words and with its
         files, and return which are its own, who has the others, and which nobody has. Each file is one agent's: who
         names only what others have is refused, while there are files that nobody has. One whose lead is about to give
-        it a role is told to wait for that.
+        it a role is told to wait for that, and one that names its own role or files hears that it has them.
         """
         part = part_of(data)
         if by.leads:
@@ -498,6 +519,9 @@ class Reviews:
             if files and not wanted:
                 raise BoardError(f"Name the files of the change that it is about. Nobody has {listed(free) or 'none'}.")
             mine = [file for file in wanted if file not in held]
+            has = part.lower() in agent["part"].lower().split("; ")
+            if set(mine) <= set(agent["files"]) and (has or mine):
+                return {"yours": agent["part"], "free": listed(free)}
             taken = "; ".join(f"{file}: {', '.join(held[file])}" for file in wanted if file in held)[:FOCUS_CHARS]
             if taken and not mine and free:
                 raise BoardError(f"Others have that ({taken}). Claim what nobody has: {listed(free)}.")
@@ -507,7 +531,9 @@ class Reviews:
 
     def _give(self, found: dict[str, Any], agent: dict[str, Any], part: str, files: list[str]) -> None:
         """Keep that `agent` of review `found` has the role `part`, after those it had, and `files` of the change."""
-        parts = "; ".join(dict.fromkeys([*filter(None, agent["part"].split("; ")), part]))
+        parts = agent["part"]
+        if part.lower() not in parts.lower().split("; "):
+            parts = f"{parts}; {part}" if parts else part
         every = list(dict.fromkeys([*agent["files"], *files]))
         self.store.change_agent(found["id"], agent["position"], part=parts, files=every)
         live = self.subagents.agents.get(agent["agent"])

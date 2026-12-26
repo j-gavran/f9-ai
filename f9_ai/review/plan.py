@@ -14,7 +14,7 @@ from f9_ai.swarm.board import BoardError
 AGENT, LEAD = "agent", "lead"  # the roles of the agents of a review: the lead merges the reports
 FOCUS_CHARS = 2000  # of what a user tells one agent to look at
 PART_CHARS = 120  # of the role of an agent, as the others read it
-LISTED = 40  # files of a change named in an answer to an agent
+LISTED = 12  # files of a change named one by one in an answer to an agent: of more, their folders
 GUIDANCE_CHARS = 10_000  # of what a user tells every agent of a review, or of every review of a repository
 MAX_TURNS = 2000  # of the turns a user may give an agent
 MAX_COMMAND_MINUTES = 240.0
@@ -131,9 +131,16 @@ def covered(names: Any, files: list[str]) -> list[str]:
 
 
 def listed(files: list[str]) -> str:
-    """Return `files` as a text, the first LISTED of many."""
-    more = f" and {len(files) - LISTED} more" if len(files) > LISTED else ""
-    return ", ".join(files[:LISTED]) + more
+    """Return `files` as a text: of more than LISTED, each folder that has several of them, with their number."""
+    if len(files) <= LISTED:
+        return ", ".join(files)
+    folders: dict[str, list[str]] = {}
+    for file in files:
+        folders.setdefault(file.rpartition("/")[0], []).append(file)
+    found = []
+    for folder, these in folders.items():
+        found += [f"{folder}/ ({len(these)} files)"] if folder and len(these) > 1 else these
+    return ", ".join(found)
 
 
 def number(data: dict[str, Any], key: str, least: float, most: float) -> float:
