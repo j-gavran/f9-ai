@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,9 @@ def test_it_becomes_strata_s_server_with_the_python_next_to_the_engine(tmp_path,
     (tmp_path / "strata-8105.log").write_text("of the engine before")
     started = []
     monkeypatch.setattr(strata_server.os, "execv", lambda path, command: started.append((path, command)))
-    strata_server.main(["--engine", str(engine), *ARGS[2:], "--", "--ctx", "{context}"])
+    monkeypatch.setenv("A_SETTING", "0")
+    strata_server.main(["--engine", str(engine), *ARGS[2:], "--env", "A_SETTING=1=2", "--", "--ctx", "{context}"])
+    assert os.environ["A_SETTING"] == "1=2"  # the server reads its own settings there
     [(path, command)] = started
     home = tmp_path / "strata"
     assert path == command[0] == str(home / "venv/bin/python") and command[1] == str(home / "terminal/serve/server.py")

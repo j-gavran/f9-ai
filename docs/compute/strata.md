@@ -17,7 +17,7 @@ F9 AI's folder on the pc, and becomes the server:
 | `--engine` | the program of the model's engine; the entry names it as its `gpu_process` too, since it is what runs on the GPU |
 | `--alias`, `--host`, `--port`, `-c`, `--parallel` | as llama.cpp's |
 | `--tokenizer` | the folder with the model's tokenizer and chat template |
-| `--env` | a variable for the engine, `NAME=VALUE`; may be repeated |
+| `--env` | a variable for the server and the engine, `NAME=VALUE`; may be repeated |
 | `--` | what follows goes to the engine, with the model's file, since each engine names its options its own way; `{context}` in it becomes the context |
 
 The server's log is `server-PORT.log` in F9 AI's folder on the pc, as for every model, and the engine's own is
@@ -44,12 +44,24 @@ token. Strata has two packs of it, and each has an entry with 256k and one with 
 | Ultra | 50.7 GB | 98.3% | 95 to 112 tok/s |
 
 The agreement is from the packs' model card. Until December 2026 the model ran on llama.cpp, in Unsloth's UD-Q4_K_XL of
-53.4 GB, with the experts of 23 layers in RAM. There it wrote 64 to 75 tok/s, took 17 minutes to load from ceph instead
-of six to eight, and past about 300k of context gave wrong answers, which it does not on Strata.
+53.4 GB, with the experts of 23 layers in RAM. There it wrote 64 to 75 tok/s, and took 17 minutes to load from ceph
+instead of six to eight.
+
+The model decides with its first token whether to think, and the longer its context, the more often it answers without,
+and wrongly. So the entries set `STRATA_NEMOCHONK_THINK_FIRST=1`, a switch of [our fork](#the-installation): Strata's
+server then ends each prompt in `[THINK]`, unless thinking is off. Asked ten times for three codes hidden in its context, in each of two wordings, it gave all three:
+
+| Context | Pack | Left to itself | Made to think |
+|---|---|---|---|
+| 125k | Compact | 20 of 20 | 20 of 20 |
+| 240k | Compact | 15 of 20 | 20 of 20 |
+| 240k | Ultra | 16 of 20 | 20 of 20 |
+| 500k | Compact | 9 of 20 | 16 of 20 |
 
 ## The installation
 
-It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`, version 0.2.44:
+It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`: version 0.2.44 with two changes for NemoChonk, from the
+branch `nemochonk-fixes` of [our fork](https://github.com/j-gavran/Strata):
 
 - `engines/`: the engines, with the CUDA and C++ libraries they load
 - `terminal/`: Strata's server, from its source
@@ -58,17 +70,20 @@ It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`, version 0.2.44:
 The engines are built from source for the 4090s, on a pc with the CUDA toolkit in `/opt/cuda`, on local disk:
 
 ```bash
-git clone --depth 1 --branch v0.2.44 https://github.com/Niko1221/Strata.git /data0/$USER/strata-src
+git clone --depth 3 --branch nemochonk-fixes https://github.com/j-gavran/Strata.git /data0/$USER/strata-src
 cmake -S /data0/$USER/strata-src/engine/src/nemochonk -B /data0/$USER/strata-nemochonk -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
   -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
 cmake --build /data0/$USER/strata-nemochonk -j 12
 ```
 
-The engine of another family is built the same way from its folder in `engine/src`. Before the build, apply the patches
-of the installation's `patches/` with `git apply`. There is one: Strata opens NemoChonk's pack for reading from end to
-end, but reads its experts in order of use, so that from ceph four fifths of what arrived was read ahead in vain. With
-the patch the engine tells the system so, and reads its experts about three times as fast.
+The engine of another family is built the same way from its folder in `engine/src`. The changes of the fork:
+
+- **The engine reads the pack's experts without read-ahead.** Strata opens NemoChonk's pack for reading from end to end,
+  but reads its experts in order of use, so that from ceph four fifths of what arrived was read ahead in vain. Told so,
+  the system reads them about three times as fast.
+- **`STRATA_NEMOCHONK_THINK_FIRST=1` makes the server open [NemoChonk's thinking](#nemochonk)**. Without it the server
+  works as Strata's own.
 
 A new version of Strata goes into a folder of its own next to this one, and is tried with a copy of `config.yaml` that
 points there, before it takes this one's place.

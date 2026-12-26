@@ -489,7 +489,7 @@ models:
     # needs more hangs there as it loads.
     hosts: [pc04, pc18, pc14, pc16, pc17, pc12]
     vram_mib: 20500
-    ram_mib: 24600
+    ram_mib: 25000
     # Mistral's NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview, 2026-12): a mixture of 512 experts, 10 used for
     # each token, 95B parameters of which 6.7B work on a token. Text alone here. Its chat template keeps the thinking of
     # earlier turns and takes reasoning_effort: low, high or max, and no thinking off. The sampling is its model card's,
@@ -503,7 +503,7 @@ models:
     args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
            --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "262144", --parallel, "1",
            --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
-           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --env, NCX_RAM_KEEP_GIB=14, --env, STRATA_NEMOCHONK_THINK_FIRST=1, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
            --ram-gib, "20", --conversation-cache-mib, "2048"]
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, high, max]
@@ -514,14 +514,14 @@ models:
     port: 8107
     hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-Compact-256k-strata's
     vram_mib: 20500
-    ram_mib: 31800
+    ram_mib: 32500
     # LONG
     binary: /ceph/grid/home/atlas/jang/local_llm/f9-ai/f9_ai/compute/strata_server.py
     gpu_process: /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk
     args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
            --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "1048576", --parallel, "1",
            --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
-           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --env, NCX_RAM_KEEP_GIB=14, --env, STRATA_NEMOCHONK_THINK_FIRST=1, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
            --ram-gib, "27", --conversation-cache-mib, "2048"]
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, high, max]
@@ -532,7 +532,7 @@ models:
     port: 8106
     hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-Compact-256k-strata's
     vram_mib: 20500
-    ram_mib: 36800
+    ram_mib: 37300
     # The larger pack, 51 GB, close to the original: 98.3%. Measured on pc17: 95 to 112 tok/s, 93 at 244k, prompts read
     # at 4,100 tok/s, in 23.9 GB of the GPU and 42.4 GB of RAM.
     binary: /ceph/grid/home/atlas/jang/local_llm/f9-ai/f9_ai/compute/strata_server.py
@@ -540,7 +540,7 @@ models:
     args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
            --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "262144", --parallel, "1",
            --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
-           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --env, NCX_RAM_KEEP_GIB=14, --env, STRATA_NEMOCHONK_THINK_FIRST=1, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
            --ram-gib, "32", --conversation-cache-mib, "2048"]
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, high, max]
@@ -551,14 +551,14 @@ models:
     port: 8108
     hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-Compact-256k-strata's
     vram_mib: 20500
-    ram_mib: 42000
+    ram_mib: 43000
     # LONG
     binary: /ceph/grid/home/atlas/jang/local_llm/f9-ai/f9_ai/compute/strata_server.py
     gpu_process: /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk
     args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
            --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "1048576", --parallel, "1",
            --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
-           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --env, NCX_RAM_KEEP_GIB=14, --env, STRATA_NEMOCHONK_THINK_FIRST=1, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
            --ram-gib, "37", --conversation-cache-mib, "2048"]
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, high, max]

@@ -32,7 +32,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--ctx-size", "-c", type=int, required=True, help="tokens of context of each request")
     parser.add_argument("--parallel", "-np", type=int, default=1, help="requests at once, for an engine that can")
-    parser.add_argument("--env", action="append", default=[], help="NAME=VALUE for the engine, which may be repeated")
+    parser.add_argument("--env", action="append", default=[], help="NAME=VALUE for the server and engine, repeatable")
     options = parser.parse_args(argv[:end])
     options.engine_args = argv[end + 1 :]
     return options
@@ -71,6 +71,9 @@ def main(argv: list[str]) -> None:
     config = folder / f"strata-{options.port}.json"
     config.write_text(json.dumps(run_config(options, folder), indent=2))
     engine_log(options.port, folder).write_text("")  # Strata's server appends to it
+    for setting in options.env:
+        name, value = setting.split("=", 1)
+        os.environ[name] = value  # the server's own settings are read from its environment, not from the run config
     home = options.engine.resolve().parent.parent
     python = str(home / "venv/bin/python")
     # --offline: it fetches no picture of an address and starts no tool of its own.
