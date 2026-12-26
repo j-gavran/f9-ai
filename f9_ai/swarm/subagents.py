@@ -93,8 +93,13 @@ class Subagent:
     ending: str = ""  # who asked for its report and why, once the lead of its review stopped it
     reminded: int = 0  # its turns when it was last reminded of the forum of its review
     part: str = ""  # its role there, from the lead of its review or claimed by itself
-    checks: list[int] | None = None  # the findings of others it checks before it reports, once it wanted to
-    held: int = 0  # times its report was held back for them
+    partner: tuple[str, str] = ("", "")  # an agent there, and what it settles with that one, both from the lead
+    checks: list[int] = field(default_factory=list)  # the findings of others that it was given to check
+    owed: list[str] = field(default_factory=list)  # what the others waited for from it when it was last held up
+    held: int = 0  # times it was held up for just that
+    offers: int = 0  # times it was offered the files that nobody has before it reports
+    leaving: bool = False  # whether it wanted to report
+    said: int = 0  # its posts and messages when it was last reminded
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
     def shown(self) -> dict[str, Any]:
