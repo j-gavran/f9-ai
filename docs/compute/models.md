@@ -84,8 +84,9 @@ calls (`tool_call_format: xml`).
 Measured with [`f9-ai benchmark`](../start/commands.md#f9-ai-benchmark) on llama.cpp b13512 and pc18's 4090, of 24 GB,
 unless noted, and NemoChonk-Nano-95B-A7B on master 80d05b1e. On 80d05b1e every model was measured again, on pc04, pc13
 and pc14: each called its tools right, at the speeds below, in less GPU memory than its `vram_mib`. On the build in use,
-9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots and Muse-Glimmer-1.5-30B-Q4-256k-3-slots call their tools
-right, and the embedding and reranking models give the answers they gave before. The speeds are those
+9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots, Muse-Glimmer-1.5-30B-Q4-256k-3-slots and both NemoChonk
+entries call their tools right, NemoChonk found the codes hidden in its full contexts, and the embedding and reranking
+models give the answers they gave before. The speeds are those
 of an agent's coding task at its start and with a 30k-token transcript, thinking included, and of two tasks sent at once
 to a server of two slots; the GPU memory is the most its server took meanwhile, or with its context filled where the
 speed says so. A model's `vram_mib` in `config.yaml` covers its whole context. With a draft, the speed of a single task
@@ -111,7 +112,7 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 87 tok/s alone, 89 with a 30k-token transcript, 29% of the drafts accepted; two at once 163 in all; 41 without the draft, on b13502 |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
 | `NemoChonk-Nano-95B-A7B-128k-2-slots` | 256k in two slots of 128k; K and V cache q8_0; experts of 23 layers in RAM, 42 GB | 23.2 GB | 64 tok/s alone, 62 with a 30k-token transcript; two at once 72 in all; prompts read at 1,800 tok/s, on llama.cpp master 80d05b1e; on 9835ebd0 72 alone, 70 with 30k, 80 for two at once |
-| `NemoChonk-Nano-95B-A7B-256k` | 256k, one slot; the same | 23.2 GB | 67 tok/s, 64 with a 30k-token transcript, 53 at 235k; prompts read at 1,300 tok/s, one of 235k at 1,100 |
+| `NemoChonk-Nano-95B-A7B-256k` | 256k, one slot; the same | 23.2 GB | 67 tok/s, 64 with a 30k-token transcript, 53 at 235k; prompts read at 1,300 tok/s, one of 235k at 1,100; on 9835ebd0 the same: 52 at 244k, read at 1,120 |
 | `qwen3-embedding-4b` (8 GB) | one slot of 4096, batches as large, flash attention | 4.1 GB, 6.1 GB of 8 with the reranker and Granite-Docling (5.4 GB at 8 bits, 6.0 GB for the 8B at 4 bits alone, which leaves the others no room) | 64 passages of 1,900 characters in 10.9 s, the 0.6B before it in 2.0 s; a search in 20 ms |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
