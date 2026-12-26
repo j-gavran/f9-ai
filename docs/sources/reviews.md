@@ -81,8 +81,8 @@ the weights after a new cut, or the callers that a new name left behind.
 
 F9 AI sees to it that the agents share the work and answer each other:
 
-- **Each file is one agent's.** An agent without a role after 5 minutes, or one that is done with its role, claims a part
-  of the change with its files. When others have them, it hears who does, and which files nobody has.
+- **Each file is one agent's.** An agent that has no role 5 minutes after the lead began, or that is done with its role,
+  claims a part of the change with its files. When others have them, it hears who does, and which files nobody has.
 - **A finding is there once.** When a new one names the same line as another agent's, or says much the same, it is not
   posted. Its agent is shown the first one, and answers there with what it saw. If it is another finding after all, it
   says so and posts it.

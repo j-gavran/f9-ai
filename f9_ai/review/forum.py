@@ -30,10 +30,10 @@ from f9_ai.swarm.subagents import Subagent, Subagents
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
 LINE = 120  # characters of what an agent does now, for its lead
-ROLE_SECONDS = 300.0  # from its start, in which an agent waits for a role from a lead at work before it claims a part
+ROLE_SECONDS = 300.0  # that a lead has from its first turn to give the roles: then the agents claim parts themselves
 SPARE = 2  # times that a report is held back beyond one for each finding to check: some models write it again and again
 # When a finding repeats another: it names the same line of a file, or this part of the words of the shorter one is in
-# both, and at least so many. Set on the 95 findings of five reviews: of 24 repeats it held 23, and 1 to 3 others.
+# both, and at least so many. Set on the 95 findings of five reviews: of 24 repeats it held 23, and 2 others.
 ALIKE, SHARED = 0.45, 5
 PLACE = re.compile(r"([\w-]+\.[A-Za-z]\w*):(\d+)")
 WORD = re.compile(r"[a-z_]{4,}")
@@ -259,10 +259,12 @@ class Forums:
         """Return whether `agent`, which has no role, is about to get one from the lead of its review: it leaves the
         parts of the change alone so long.
         """
-        if agent.part or time.time() - agent.started >= ROLE_SECONDS:
+        if agent.part:
             return False
-        others = self.daemon.subagents.active()
-        return any(other.leads and other.forum == agent.forum and other.status == "running" for other in others)
+        for other in self.daemon.subagents.active():
+            if other.leads and other.forum == agent.forum and other.status == "running":
+                return not other.began or time.time() - other.began < ROLE_SECONDS
+        return False
 
     def post(self, agent: Subagent, data: dict[str, Any]) -> dict[str, Any]:
         """Post `data` for `agent` on its forum, and return its `id`. A new finding needs a role, or a claimed part. One

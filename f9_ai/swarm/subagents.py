@@ -69,6 +69,7 @@ class Subagent:
     status: str = "waiting"  # waiting for its turn, running, done, failed or stopped
     created: float = field(default_factory=time.time)
     started: float = 0.0
+    began: float = 0.0  # when its model had answered it: a server may take minutes to load
     ended: float = 0.0
     runner: str = ""  # whose runner runs it, whose pledge gives its model
     result: dict[str, Any] = field(default_factory=dict)  # as `f9-ai run --json` has it
@@ -404,7 +405,7 @@ class Subagents:
             role="subagent", runner=agent.runner, client=agent.client, requests=counts[4] - last[4],
             extra_usd=counts[5] - last[5],
         )  # fmt: skip
-        agent.used = counts
+        agent.used, agent.began = counts, agent.began or time.time()
 
     def active(self) -> list[Subagent]:
         """Return the subagents of every user that wait for their turn or run, the oldest first."""

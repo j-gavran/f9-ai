@@ -1011,7 +1011,9 @@ def test_an_agent_waits_for_its_role_and_claims_a_part_when_none_comes(talking):
     claim = {"role": "The weights", "files": ["fit.py"]}
     assert "the lead reads the change, and gives you your role" in use(one, "claim", **claim)
     assert use(one, "post", type="finding", title="The weight is squared").startswith("Posted #")  # seen as it read
-    agents["agent-1"].started -= 301
+    talking.daemon.progress(agents["lead"].token, {"prompt_tokens": 1, "turns": 1})  # its first: its model has loaded
+    assert "Not yet" in use(one, "claim", **claim)
+    agents["lead"].began -= 301
     said = use(one, "post", type="finding", title="The bin edges are open on the wrong side")
     assert "You have no role yet: claim the part" in said
     assert use(one, "post", type="question", title="Who has the bins?").startswith("Posted #")
@@ -1030,8 +1032,7 @@ def test_an_agent_waits_for_its_role_and_claims_a_part_when_none_comes(talking):
 
 def test_each_file_is_one_agents_until_every_file_has_one(talking):
     files = [f"src/{name}.py" for name in "abcd"]
-    for agent in bare(talking, files).values():
-        agent.started -= 301
+    bare(talking, files)["lead"].began = 1.0
     one, two = talking.tools("agent-1"), talking.tools("agent-2")
     assert "Name the files" in use(one, "claim", role="Something", files=[]) and kept(talking)[0] == ("", [])
     use(one, "claim", role="The reader", files=["a.py", "./src/b.py"])  # by its last part too
