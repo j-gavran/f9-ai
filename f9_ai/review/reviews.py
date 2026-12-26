@@ -67,7 +67,6 @@ TRIES = 3  # times a review starts, when restarts of the daemon cut it
 DIFF_WAIT = 20.0  # seconds between two looks at a new merge request whose diff GitLab still prepares
 DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for that diff
 MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
-STOP_SECONDS = 300.0  # from the lead's stop of an agent at work to its end: it writes its report meanwhile
 CLEAN_SECONDS = 20.0  # from the stop of the agents to the end of their copies: their processes end meanwhile
 LOOK_SECONDS = 30.0  # between two looks for lists of merge requests to bring up to date
 SWEEP_SECONDS = 3600.0  # between two looks for copies of reviews that are over, such as after a restart of the daemon
@@ -392,17 +391,17 @@ class Reviews:
 
     # What the lead of a review whose agents talk does with them.
 
-    def _led_by(self, lead: Subagent) -> dict[str, Any]:
-        """Return the review that `lead` leads."""
+    def _review_of(self, agent: Subagent) -> dict[str, Any]:
+        """Return the review that `agent` works on."""
         for review in self.store.open_reviews():
             found = self.store.review(review)
-            if found is not None and found["forum"] == lead.forum and found["status"] in ("reviewing", "merging"):
+            if found is not None and found["forum"] == agent.forum and found["status"] in ("reviewing", "merging"):
                 return found
         raise BoardError("This review is over.")
 
-    def hire(self, lead: Subagent, data: dict[str, Any]) -> dict[str, Any]:
-        """Start another agent for `lead`, in the role and on the task that `data` gives, on a model of the review, and
-        return its name on their forum. Its copy is made at the next round.
+    def hire(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
+        """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, on a model
+        of the review, and return its name on their forum. Its copy is made at the next round.
         """
         role, task, model = (str(data.get(key) or "").strip() for key in ("role", "task", "model"))
         if role not in ROLES:
@@ -410,11 +409,11 @@ class Reviews:
         if not task or len(task) > FOCUS_CHARS:
             raise BoardError(f"Say what it does, in at most {FOCUS_CHARS} characters.")
         with self._crew:
-            found = self._led_by(lead)
+            found = self._review_of(by)
             plan = Plan(**found["plan"])
             if plan.more_agents and len(found["agents"]) > len(plan.agents) + plan.more_agents:  # its lead is one
                 raise BoardError(f"This review lets you start {plan.more_agents} agents, and no more.")
-            if self.forums.closes(lead.forum):
+            if self.forums.closes(by.forum):
                 raise BoardError("The time of this review runs out: no agent starts any more.")
             first = plan.agents[0]
             effort = data.get("effort") or ("" if model else first["effort"])
@@ -422,25 +421,34 @@ class Reviews:
             chosen = member(given, self.config, True, "this agent")  # its user may take the models of the review
             if chosen["model"] not in plan.models():
                 raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
-            self._check_room(found, chosen["model"])
+            self._check_room(found, chosen["model"], by)
             position = self.store.add_agent(found["id"], {"role": role, "focus": task, **chosen})
             found = self.store.review(found["id"]) or found
             name = names_of(found)[position]
-            self.forums.enter(lead.forum, name, found["agents"][position])
-            self.forums.tell(lead.forum, lead.actor, f"{name} joins, on {chosen['model']}", task)
+            self.forums.enter(by.forum, name, found["agents"][position])
+            self.forums.tell(by.forum, by.actor, f"{name} joins, on {chosen['model']}", task)
             # The others may have reported all: with a new one, the lead has somebody to wait for again.
             self.store.change_review(found["id"], was="merging", status="reviewing")
         return {"name": name}
 
-    def _check_room(self, found: dict[str, Any], model: str) -> None:
-        """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once."""
+    def _check_room(self, found: dict[str, Any], model: str, by: Subagent) -> None:
+        """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once, or when no
+        place on it is free now for the one that `by` wants, unless `by` leads the review: its lead's may wait for one.
+        """
+        if by.ending:
+            raise BoardError("You were asked for your report: write it, and leave the rest to the others.")
         busy = [agent for agent in found["agents"] if agent["model"] == model and agent["status"] in OPEN_AGENT]
-        most = self.pool.supply().get(model, {}).get("agents")
+        supply = self.pool.supply().get(model, {})
+        most = supply.get("agents")
         if most is not None and len(busy) >= most:
             raise BoardError(
                 f"F9 AI runs at most {most} agents at once on {model}, and this review has {len(busy)}: start one on "
                 "another of its models, or wait until one has ended."
             )
+        lives = [self.subagents.agents.get(agent["agent"]) for agent in busy]
+        coming = [live for live in lives if live is None or live.status == "waiting"]  # they take the next free ones
+        if not by.leads and len(coming) >= supply.get("free", 0):
+            raise BoardError(f"No place is free on {model} now: do it yourself, or say in a post what is left to do.")
 
     @staticmethod
     def _named(found: dict[str, Any], name: str) -> dict[str, Any]:
@@ -451,13 +459,13 @@ class Reviews:
             raise BoardError(f"This review has no agent {name}: it has {', '.join(others)}.")
         return others[name]
 
-    def wake(self, lead: Subagent, name: str, task: str) -> dict[str, Any]:
-        """Have agent `name` of the review of `lead`, whose report is in, go on with `task`: it knows all it did."""
+    def wake(self, by: Subagent, name: str, task: str) -> dict[str, Any]:
+        """Have agent `name` of the review of `by`, whose report is in, go on with `task`: it knows all it did."""
         task = task.strip()
         if not task or len(task) > FOCUS_CHARS:
             raise BoardError(f"Say what you ask of it, in at most {FOCUS_CHARS} characters.")
         with self._crew:
-            found = self._led_by(lead)
+            found = self._review_of(by)
             agent = self._named(found, name)
             if agent["status"] in OPEN_AGENT:
                 raise BoardError(f"{name} works still: ask it with message.")
@@ -466,44 +474,44 @@ class Reviews:
                 why = "F9 AI restarted since" if live is None else f"it runs on {agent['model']}"
                 why = why if agent["status"] == "done" else "it ended without a report"
                 raise BoardError(f"{name} cannot go on, as {why}: start another agent.")
-            if self.forums.closes(lead.forum):
+            if self.forums.closes(by.forum):
                 raise BoardError("The time of this review runs out: no agent goes on any more.")
-            self._check_room(found, agent["model"])
-            self.forums.enter(lead.forum, name, agent)
-            self.forums.tell(lead.forum, lead.actor, f"{name} goes on", task)
-            self.subagents.wake(live, again(lead.actor, task, self.forums.due(lead.forum, False)))
+            self._check_room(found, agent["model"], by)
+            self.forums.enter(by.forum, name, agent)
+            self.forums.tell(by.forum, by.actor, f"{name} goes on", task)
+            asks = f"{by.actor}, who {'leads it' if by.leads else 'reviews it too'},"
+            self.subagents.wake(live, again(asks, task, self.forums.due(by.forum, False)))
             self.store.change_agent(found["id"], agent["position"], status="running", why="", ended=0.0)
             self.store.change_review(found["id"], was="merging", status="reviewing")  # its lead has it to wait for
         return {"name": name}
 
     def dismiss(self, lead: Subagent, name: str, reason: str) -> dict[str, Any]:
-        """Stop agent `name` of the review of `lead` for `reason`: one at work has STOP_SECONDS for its report, one that
-        did nothing yet ends at once. Return the minutes it has.
+        """Stop agent `name` of the review of `lead` for `reason`: one at work is asked for its report, and reminded
+        until it is in, and one that did nothing yet ends at once. Return whether it reports.
         """
         if not reason.strip():
             raise BoardError("Say why it stops: all of them read it.")
         with self._crew:
-            found = self._led_by(lead)
+            found = self._review_of(lead)
             agent = self._named(found, name)
             live = self.subagents.agents.get(agent["agent"])
             if agent["status"] not in OPEN_AGENT or (live is not None and live.status not in OPEN_AGENT):
                 raise BoardError(f"{name} has ended already.")
-            if live is not None and live.until:
-                raise BoardError(f"{name} writes its report already: wait for it.")
+            if live is not None and live.ending:
+                raise BoardError(f"{name} was asked for its report, and is reminded until it is in: wait for it.")
             why = f"{lead.actor} stopped it: {reason.strip()}"
             if live is not None and live.status == "running" and live.used[4]:  # it took turns
                 self.store.change_agent(found["id"], agent["position"], why=why)
                 self.forums.tell(lead.forum, lead.actor, f"{name} writes its report now", reason.strip())
-                live.ending = f"{lead.actor} ends your part of this review: {reason.strip().rstrip('.')}."
-                live.until = time.time() + STOP_SECONDS
-                return {"name": name, "minutes": STOP_SECONDS / 60}
+                live.ending = f"{lead.actor} asks for your report: {reason.strip().rstrip('.')}."
+                return {"name": name, "reports": True}
             if live is not None:
                 self.subagents.stop(found["user"], live.id)
                 self._take(found, agent, "stopped", "", why, live)
             else:  # its copy is not made yet
                 self.store.change_agent(found["id"], agent["position"], status="stopped", why=why, ended=time.time())
                 self.forums.leave(lead.forum, name, "", "", why)
-        return {"name": name, "minutes": 0}
+        return {"name": name, "reports": False}
 
     def _end(self, found: dict[str, Any], status: str, why: str) -> bool:
         """End review `found` as `status`, stop its agents that still run and remove its copies; return whether it
@@ -746,7 +754,7 @@ class Reviews:
                 told = (
                     leading(name, crew, found["user"], due, more, plan.models())
                     if leads
-                    else together(name, crew, found["user"], due)
+                    else together(name, crew, found["user"], due, more, plan.models())
                 )
             if leads:
                 task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said, pc)
@@ -809,10 +817,6 @@ class Reviews:
                 if late:
                     self.subagents.stop(found["user"], live.id)
                     self._take(found, agent, "stopped", "", f"Stopped after {plan.time_minutes:g} minutes.", live)
-                elif live.until and now >= live.until:
-                    self.subagents.stop(found["user"], live.id)
-                    why = f"{agent['why']} It gave no report within {STOP_SECONDS / 60:g} minutes."
-                    self._take(found, agent, "stopped", "", why, live)
                 continue
             if agent["role"] == LEAD and not merging and not late and self._wrote_in_time(found):
                 continue  # it ended since this round began: the next one takes its review, and stops the others

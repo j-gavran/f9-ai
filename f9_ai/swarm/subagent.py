@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from f9_ai.agents.agent import Agent, Directive, system_prompt
-from f9_ai.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
+from f9_ai.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit, note_hook
 from f9_ai.agents.model import ChatModel
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
@@ -154,7 +154,10 @@ def work(
         settings = None
         if writable is not None:
             writable = [*writable, str(scratch)]
-            settings = write_settings(scratch / "settings.json", folder, writable)
+        notes = scratch / f"note-{run.id}.json" if issubclass(kind, TalkTools) else None
+        if writable is not None or notes is not None:
+            hooks = note_hook(notes) if notes is not None else None
+            settings = write_settings(scratch / "settings.json", folder, writable, hooks)
         said = SessionOptions().instructions
         options = SessionOptions(
             instructions=f"{said}\n\n{BASH_GUIDE}" if shell == "bash" else said,
@@ -165,6 +168,7 @@ def work(
             sandbox=writable,
             extra_usd=allowance(),
             leave=["Bash"] if shell == "bash" else [],
+            notes=notes,
         )
         session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
         try:

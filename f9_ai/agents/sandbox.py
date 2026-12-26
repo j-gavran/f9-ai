@@ -156,9 +156,12 @@ def claude_settings(workdir: Path, writable: list[str]) -> dict[str, Any]:
     }
 
 
-def write_settings(path: Path, workdir: Path, writable: list[str]) -> Path:
-    """Write the settings of `claude_settings` to `path`, for `--settings`, and return it."""
+def write_settings(path: Path, workdir: Path, writable: list[str] | None, hooks: dict[str, Any] | None = None) -> Path:
+    """Write the settings of `claude_settings`, unless `writable` is None, and `hooks` to `path`, for `--settings`, and
+    return it.
+    """
     path.unlink(missing_ok=True)  # an earlier attempt's, of another runner's user
-    path.write_text(json.dumps(claude_settings(workdir, writable)))
+    confined = claude_settings(workdir, writable) if writable is not None else {}
+    path.write_text(json.dumps({**confined, **(hooks or {})}))
     path.chmod(0o600)
     return path

@@ -38,7 +38,8 @@ class Plan:
     submodules: bool = True
     post: bool = True
     discuss: bool = False  # the agents, of several, talk in a subforum of the review and organize themselves
-    more_agents: int = 0  # the most that the lead may start then, on the models of the review; 0: any number
+    more_agents: int = 0  # the most that they may start then, on the models of the review; 0: any number
+    remind_every: int = 5  # turns of an agent between two reminders to use that subforum; 0: none
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     gpu: bool = False  # the agents on their user's own runner may use the GPU of its pc
@@ -82,6 +83,7 @@ def defaults(config: Config) -> dict[str, Any]:
         command_minutes=config.review.command_minutes,
         time_minutes=config.review.time_minutes,
         more_agents=config.review.more_agents,
+        remind_every=config.review.remind_every,
     )
     return asdict(plan)
 
@@ -156,6 +158,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         post=bool(given["post"]),
         discuss=bool(given["discuss"]) and len(checked) > 1,
         more_agents=int(number(given, "more_agents", 0, 1_000_000)),
+        remind_every=int(number(given, "remind_every", 0, MAX_TURNS)),
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
         gpu=bool(given["gpu"]),

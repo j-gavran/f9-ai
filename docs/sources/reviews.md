@@ -104,16 +104,22 @@ The lead works with them from the start, as their Admin:
 - It checks each finding as it comes, by running the code where it can, and answers in its thread, while who found it is
   still there. In between it waits for the next.
 - It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
-- It starts more agents, for what the others cannot take on or in place of one that failed, and stops those that go in
-  circles. One that it stops has 5 minutes to report what it has. While nothing new comes, the lead sees what each agent
-  does, so that it leaves those that work slowly to finish. Everyone reads whom it starts or stops, and why. It starts as many as the work needs, on the models that you
-  chose for the review, up to the number that run at once on each. **Agents the lead may add when they talk**, under **Limits**, sets a limit, such as for a review
-  on a Claude model.
-- It can ask an agent that has reported to go on, with a question or a task. The agent still knows all it did, and its
-  copy of the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the
-  first. This works for local and CERN models, not for Claude ones.
+- It stops an agent that goes in circles, or does what another does already. That one is asked for its report first, and
+  reminded until it is in. While nothing new comes, the lead sees what each agent does, so that it leaves those that work
+  slowly to finish.
 - Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
   the reports.
+
+Every agent, and the lead, may add to the review:
+
+- It starts another agent, for what the others cannot take on or in place of one that failed, on the models that you
+  chose for the review. An agent does so only when a place is free on the model, the lead also when its agent has to wait
+  for one. **Agents they may add when they talk**, under **Limits**, sets a limit for all of them together, such as for a
+  review on a Claude model.
+- It has an agent that has reported go on, with a question or a task. That agent still knows all it did, and its copy of
+  the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the first.
+  This works for local and CERN models, not for Claude ones.
+- Everyone reads whom it starts, wakes or stops, and why.
 
 Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents
 read each other's posts, and the lead runs all the time, so it uses more tokens than agents that work apart.
@@ -124,6 +130,9 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
   model, when it ran, its posts and its report, the answers to a post and the messages between them.
 - The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, at 90% they
   must report, and at 95% the lead must write the review.
+- Each agent starts with a look at the forum, also after a restart or when it goes on after its report.
+- Every 5 turns each agent is reminded to read the forum, answer the others, and post what it found and what it does
+  now. **Turns between reminders**, under **Limits**, sets another number, or 0 for none.
 - An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
 - The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
 

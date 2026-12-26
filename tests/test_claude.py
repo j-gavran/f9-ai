@@ -1,5 +1,6 @@
 import json
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from f9_ai.agents.claude import (
     ClaudeSession,
     SessionOptions,
     UsageLimit,
+    note_hook,
     session_command,
 )
 from f9_ai.agents.runs import Run, RunStore
@@ -211,6 +213,25 @@ def test_the_hub_can_stop_a_session(claude, tmp_path):
     assert run.status == "stopped"
     assert final == "Stopped: Your budget is spent.\n\nLooking."
     assert turns == [1]
+
+
+def test_a_session_reads_what_it_is_told_after_its_next_tool_once(claude, tmp_path):
+    config, _ = claude
+    notes = tmp_path / "it's a note.json"
+    options = SessionOptions(notes=notes)
+    told = [["Read the forum."], ["Read it now."]]  # the first not read yet: the second takes its place
+    session = ClaudeSession(config, MODEL, None, options, lambda run: Directive(messages=told.pop(0) if told else []))
+    session.execute(new_run(tmp_path), RunStore(tmp_path / "runs"))
+    assert told == []
+    [hook] = note_hook(notes)["hooks"]["PostToolUse"]
+    [command] = hook["hooks"]
+
+    def after_a_tool() -> str:
+        return subprocess.run(["sh", "-c", command["command"]], capture_output=True, text=True, check=True).stdout
+
+    said = {"hookEventName": "PostToolUse", "additionalContext": "Read it now."}
+    assert json.loads(after_a_tool()) == {"hookSpecificOutput": said}
+    assert after_a_tool() == ""  # and nothing after the next
 
 
 PRICED = ClaudeModel(name="haiku", family="claude", id="claude-test", input_usd=1.0, output_usd=5.0, cache_read_usd=0.1)

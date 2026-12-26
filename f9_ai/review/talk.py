@@ -55,13 +55,10 @@ TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         {"seconds": {"type": "number"}},
         ["seconds"],
     ),
-}
-LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
-    **TALK_SPECS,
     "start_agent": (
-        "Start another agent of your review, on a copy of the repository of its own. It gets the change, what was said "
-        "in the forum so far, and your task, which everyone reads there. It has started when it posts: that takes a "
-        "minute or more.",
+        "Start another agent of your review, on a copy of the repository of its own, for what nobody there can take on. "
+        "It gets the change, what was said in the forum so far, and your task, which everyone reads there. It has "
+        "started when it posts: that takes a minute or more.",
         {
             "role": {
                 "type": "string",
@@ -84,9 +81,12 @@ LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         },
         ["name", "task"],
     ),
+}
+LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    **TALK_SPECS,
     "stop_agent": (
-        "Stop an agent of your review: it writes its report from what it has, within a few minutes, and ends. That it "
-        "is quiet is no reason: wait says what each does. Everyone reads the reason.",
+        "Stop an agent of your review: it finishes the step it is on, writes its report from what it has, and ends. "
+        "That it is quiet is no reason: wait says what each does. Everyone reads the reason.",
         {"name": {"type": "string"}, "reason": {"type": "string"}},
         ["name", "reason"],
     ),
@@ -158,13 +158,6 @@ class TalkTools(ResourceTools):
                 return "\n".join([said, *(found.get("crew") or [])])
             time.sleep(min(WAIT_POLL, left))
 
-
-class LeadTools(TalkTools):
-    """The tools of the lead of a review whose agents talk."""
-
-    forum = LEAD_SPECS
-    upfront = (*ResourceTools.upfront, *LEAD_SPECS)
-
     def _start_agent(self, role: str, task: str, model: str = "", effort: str = "") -> str:
         data = {"role": role, "task": task, "model": model, "effort": effort}
         name = self.client.post("/api/subagents/crew", data)["name"]
@@ -174,11 +167,17 @@ class LeadTools(TalkTools):
         self.client.post("/api/subagents/crew", {"wake": name, "task": task})
         return f"{name} goes on, and answers in the forum."
 
+
+class LeadTools(TalkTools):
+    """The tools of the lead of a review whose agents talk: it stops others too."""
+
+    forum = LEAD_SPECS
+    upfront = (*ResourceTools.upfront, *LEAD_SPECS)
+
     def _stop_agent(self, name: str, reason: str) -> str:
-        minutes = self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})["minutes"]
-        if not minutes:
-            return f"{name} is stopped."
-        return f"{name} writes its report now, and ends within {minutes:g} minutes: wait for it."
+        if self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})["reports"]:
+            return f"{name} was asked for its report, and is reminded until it is in: wait for it."
+        return f"{name} is stopped."
 
 
 def tools_here() -> type[ResourceTools]:
