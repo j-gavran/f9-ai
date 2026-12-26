@@ -28,6 +28,7 @@ a pc that loads one model is not started on for another. The context of each is 
 | `inkling-2-mini-64k-2-slots` | Inkling 2 Mini | Unsloth UD-IQ4_XS, 15.7 GB, with Unsloth's DSpark draft, 0.5 GB, both in [upstream llama.cpp's layout](llama.md#inkling-2-minis-files) | 24 GB | for crews that pick it: two agents at once, 64k each |
 | `inkling-2-mini-192k` | Inkling 2 Mini | the same | 24 GB | one agent with 192k |
 | `Muse-Glimmer-1.5-30B-Q4-256k-2-slots` | Muse Glimmer 1.5 30B | Unsloth UD-Q4_K_XL, 15.7 GB, from Meta's 4-bit build, with Unsloth's DFlash-2 draft, 1.9 GB | 24 GB | for crews that pick it: two agents at once, 256k each |
+| `Muse-Glimmer-1.5-30B-Q4-256k-3-slots` | Muse Glimmer 1.5 30B | the same | 24 GB | for work with more agents than places, such as a large review: three agents at once, 256k each |
 | `Muse-Glimmer-1.5-30B-Q4-1M` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 1M |
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | Muse Glimmer 1.5 30B | Unsloth UD-Q5_K_XL, 21.8 GB, from Meta's 16-bit weights, with the same draft and build | 24 GB | for crews that pick it: two agents at once, 96k each |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
@@ -103,6 +104,7 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `inkling-2-mini-64k-2-slots` | 128k in two slots of 64k; f16 cache; DSpark drafts three tokens at a time | 20.8 GB | 137 tok/s alone, 138 with a 30k-token transcript, 49% of the drafts accepted; two at once 181 in all |
 | `inkling-2-mini-192k` | 192k, one slot; f16 cache; DSpark drafts three tokens at a time | 23.1 GB | 141 tok/s, 132 with a 30k-token transcript, 105 at 177k, 46% of the drafts accepted; prompts read at 2,750 tok/s, one of 177k at 1,400, against 2,200 on Unsloth's build |
 | `Muse-Glimmer-1.5-30B-Q4-256k-2-slots` | 512k in two slots of 256k; K and V cache q8_0; DFlash-2 drafts seven tokens at a time | 21.4 GB | 119 tok/s alone, 116 with a 30k-token transcript, 31% of the drafts accepted; two at once 186 in all |
+| `Muse-Glimmer-1.5-30B-Q4-256k-3-slots` | 768k in three slots of 256k; the same caches and draft | 23.6 GB | 127 tok/s alone, two at once 151 in all, three 212, and 131 with 220k to 244k read by each |
 | `Muse-Glimmer-1.5-30B-Q4-1M` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 126 tok/s, 107 with a 30k-token transcript, 30% of the drafts accepted; prompts read at 3,100 tok/s; on b13502, 54 tok/s at 943k, 54 and 50 without the draft, and 1,060 tok/s read on average over 943k |
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 87 tok/s alone, 89 with a 30k-token transcript, 29% of the drafts accepted; two at once 163 in all; 41 without the draft, on b13502 |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
@@ -114,8 +116,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 - Each context is the longest a clean GPU holds with room to load. A GPU with less free, such as one next to another
   user's small job or one a desktop shares, gets one of the model's `fallbacks` instead: both entries of Qwen3.8-27B
   128k, 112k or 96k in all, both of Qwen4-35B-A3B 160k or 128k, both of nemotron-3.5-bolt-74b-a9b 192k or 128k,
-  nanbeige4.3-33b 48k or 40k, `inkling-2-mini-192k` 160k or 128k, `Muse-Glimmer-1.5-30B-Q4-256k-2-slots` 192k or 128k
-  in each slot, `Muse-Glimmer-1.5-30B-Q4-1M` 768k or 512k, `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` 64k or 48k in each
+  nanbeige4.3-33b 48k or 40k, `inkling-2-mini-192k` 160k or 128k, `Muse-Glimmer-1.5-30B-Q4-256k-2-slots` and
+  `Muse-Glimmer-1.5-30B-Q4-256k-3-slots` 192k or 128k in each slot, `Muse-Glimmer-1.5-30B-Q4-1M` 768k or 512k, `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` 64k or 48k in each
   slot, `Muse-Glimmer-1.5-30B-Q5-256k` 192k or 128k. A server starts with the largest context the free memory holds,
   and tries the next when it runs out of memory while loading; agents read the context from their server.
   On b13512, `Qwen3.8-27B-144k`, filled to 133k, read it at 1,900 tok/s and found three codes hidden at 10%, 50% and
@@ -126,7 +128,7 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   `NemoChonk-Nano-95B-A7B-256k` found them at 235k, read in 3.6 minutes. NemoChonk's model card gives it 1M, but past
   about 300k it loses the task: in a slot of 512k, asked for the codes at 310k to 475k, it gave wrong ones, or stopped
   thinking and answered nonsense, with a cache of 16 bits as of 8. So it has no entry of more than 256k.
-- **One slot** on the servers of every entry whose name does not end in `-2-slots`: an agent gets the whole context,
+- **One slot** on the servers of every entry whose name does not end in `-2-slots` or `-3-slots`: an agent gets the whole context,
   and a second agent's request waits for the first's.
 - **Two slots** on the servers of every `-2-slots` entry, each with the context its name says (`--parallel 2`). Two
   agents generate at once, each slower than one alone, but 1.3 to 1.6 times as much in all, and each slot keeps its own
@@ -135,6 +137,10 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   agents did not fit together, llama.cpp failed every request in progress with "Context size has been exceeded" and
   dropped both caches: in one swarm, 13 tasks lost their agent that way. With fixed slots an agent hands its work off
   at 90% of its own slot instead; in the swarms so far, 7% of the tasks of Qwen3.8-27B grew past 80k.
+- **Three slots** on `Muse-Glimmer-1.5-30B-Q4-256k-3-slots`, for work with more agents than places. In agents' turns,
+  1,500 tokens read and 500 written after 30k of transcript, three agents did 16.8 turns a minute in all, against 14.9
+  of two agents on `Muse-Glimmer-1.5-30B-Q4-256k-2-slots`: 13% more in all, each agent a quarter slower. With only two
+  agents at work, its server did 12.0, so that entry is the better one then.
 - Every server keeps up to 16 GiB of prompt caches in RAM (`--cache-ram 16384`), Qwen4-35B-A3B's 8 GiB: when an agent's
   turn comes after another agent's, and its slot served the other one, its transcript comes back from RAM instead of
   being read again. With `--slot-prompt-similarity 0.9`, as Inkling's and Muse Glimmer's servers have it, a switch

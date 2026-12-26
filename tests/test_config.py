@@ -33,6 +33,7 @@ def test_repo_config_loads():
         "inkling-2-mini-64k-2-slots",
         "inkling-2-mini-192k",
         "Muse-Glimmer-1.5-30B-Q4-256k-2-slots",
+        "Muse-Glimmer-1.5-30B-Q4-256k-3-slots",
         "Muse-Glimmer-1.5-30B-Q4-1M",
         "Muse-Glimmer-1.5-30B-Q5-96k-2-slots",
         "Muse-Glimmer-1.5-30B-Q5-256k",
@@ -41,13 +42,13 @@ def test_repo_config_loads():
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
-    for name in big:  # a name says the context of an agent, and -2-slots for two agents at once
+    for name in big:  # a name says the context of an agent, and -2-slots or -3-slots for as many agents at once
         model = config.models[name]
         assert isinstance(model, LocalModel) and model.agents_per_slot == 1, name
         slots = int(model.args[model.args.index("--parallel") + 1])
         tokens = int(model.args[model.args.index("-c") + 1]) // slots // 1024
         context = f"{tokens // 1024}M" if tokens % 1024 == 0 else f"{tokens}k"
-        assert name.endswith(f"-{context}-2-slots" if slots == 2 else f"-{context}") and slots in (1, 2), name
+        assert name.endswith(f"-{context}-{slots}-slots" if slots > 1 else f"-{context}") and slots in (1, 2, 3), name
     # NemoChonk: two agents at once, or one with 256k: past about 300k it loses the task
     chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
     assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1"]
