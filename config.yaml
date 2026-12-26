@@ -373,6 +373,29 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, medium, high, xhigh]
     effort: xhigh
+  Muse-Glimmer-1.5-30B-Q4-256k-3-slots:
+    family: muse
+    file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
+    port: 8104
+    hosts: [pc16, pc18, pc13, pc14, pc04, pc17, pc12]   # as Muse-Glimmer-1.5-30B-Q4-256k-2-slots'
+    vram_mib: 24000            # measured 23.6 GB, as much with 220k to 244k read in each of its three slots
+    fallbacks:
+      - {context: 589824, vram_mib: 22450}   # measured 22.0 GB
+      - {context: 393216, vram_mib: 20900}   # measured 20.4 GB
+    # The same for three agents at once, for work with more agents than places. In turns of 1,500 tokens read and 500
+    # written, after 30k of transcript, three did 16.8 turns a minute in all, two on the two slots of the entry above
+    # 14.9, but two on these three slots 12.0. Drafts of 4 tokens instead of 7 were no faster. Its server takes 18.7 GB
+    # of RAM, most of it --cache-ram.
+    args: [--model, "{model}", --alias, "{name}", --host, 127.0.0.1, --port, "{port}", --metrics,
+           --jinja, -ngl, "99", -c, "786432", --parallel, "3", --cache-ram, "16384", --slot-prompt-similarity, "0.9",
+           -ub, "512", --fit, "off",
+           --cache-type-k, q8_0, --cache-type-v, q8_0,
+           --spec-type, draft-dflash2, -ngld, "99", --spec-draft-n-max, "7",
+           -md, /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf,
+           --temp, "1.0", --top-p, "0.95", --top-k, "64", --min-p, "0.0"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, medium, high, xhigh]
+    effort: xhigh
   Muse-Glimmer-1.5-30B-Q4-1M:
     family: muse
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
