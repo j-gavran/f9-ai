@@ -79,17 +79,15 @@ OPTIONS = """
 const options = {
   models: [{name: "m", backend: "local", efforts: [], effort: null}, {name: "c", backend: "cern", efforts: ["low", "high"], effort: "low"},
            {name: "claude", backend: "claude", efforts: ["low", "high", "max"], effort: null}],
-  roles: [{name: "general", title: "Whole review", about: "Everything", group: "Any code"},
-          {name: "physics", title: "Physics", about: "Weights", group: "Physics analysis"}],
-  defaults: {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
-             max_tokens: 8192, remind_every: 5, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
+  defaults: {agents: [{model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
+             max_tokens: 8192, remind_every: 5, checks: 3, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
              confine: false, gpu: false, guidance: ""},
   claude: true, account: "f9ai", poll_minutes: 3, pc_share: 0.5};
 """
 
 
 @needs_node
-def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(tmp_path):
+def test_the_form_gives_each_agent_a_model_and_an_effort_and_every_limit(tmp_path):
     found = run_page(
         tmp_path,
         OPTIONS
@@ -115,7 +113,7 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
       done({one, first, html, two, both, last: now()});
     """,
     )
-    assert found["first"]["agents"] == [{"role": "general", "model": "m", "effort": "", "focus": ""}]
+    assert found["first"]["agents"] == [{"model": "m", "effort": "", "focus": ""}]
     assert found["first"]["lead"] is None and "data-drop" not in found["one"]
     for key in (
         "max_turns",
@@ -125,26 +123,24 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
         "max_compactions",
         "max_tokens",
         "remind_every",
+        "checks",
     ):
         assert f'data-key="{key}"' in found["html"]
     for key in ("run_code", "submodules", "post", "on_lines", "confine", "gpu"):
         assert f'type="checkbox" data-key="{key}"' in found["html"]
-    assert (
-        '<optgroup label="Any code"><option value="general" selected>Whole review</option></optgroup>' in found["one"]
-    )
-    assert '<optgroup label="Physics analysis"><option value="physics">Physics</option></optgroup>' in found["one"]
+    assert "Role" not in found["one"] and "<b>Agent</b>" in found["one"]  # the lead gives them
     assert "data-drop" in found["two"] and "<b>Lead</b>" in found["two"]
     both = found["both"]
     assert both["agents"] == [
-        {"role": "general", "model": "c", "effort": "high", "focus": "The fit"},
-        {"role": "physics", "model": "m", "effort": "", "focus": ""},  # the next role; its model's own effort
+        {"model": "c", "effort": "high", "focus": "The fit"},
+        {"model": "m", "effort": "", "focus": ""},  # its model's own effort
     ]
     assert both["lead"] == {"model": "claude", "effort": "max"} and both["max_turns"] == "40" and not both["post"]
     assert (
         'data-key="discuss"' in found["two"] and 'data-key="discuss"' not in found["one"]
     )  # one has nobody to talk to
     assert both["discuss"] is True
-    assert [agent["role"] for agent in found["last"]["agents"]] == ["physics"] and found["last"]["lead"] is None
+    assert [agent["model"] for agent in found["last"]["agents"]] == ["m"] and found["last"]["lead"] is None
 
 
 @needs_node
@@ -153,7 +149,7 @@ def test_the_form_takes_any_number_of_the_same_agent(tmp_path):
         tmp_path,
         OPTIONS
         + """
-      const same = {role: "general", model: "c", effort: "high", focus: ""}, other = {role: "physics", model: "m", effort: "", focus: ""};
+      const same = {model: "c", effort: "high", focus: ""}, other = {model: "m", effort: "", focus: ""};
       const root = stage(), rows = () => root.parts["[data-part=agents]"].innerHTML;
       const form = ReviewForm.mount(root, options, {agents: [same, other, same, same], lead: {model: "m", effort: ""}});
       const now = () => JSON.parse(JSON.stringify(form.value()));
@@ -169,12 +165,13 @@ def test_the_form_takes_any_number_of_the_same_agent(tmp_path):
       done({like, again, said, many, typed, one, alone, two: now(), several: rows()});
     """,
     )
-    same = {"role": "general", "model": "c", "effort": "high", "focus": ""}
+    same = {"model": "c", "effort": "high", "focus": ""}
     assert (
-        found["like"].count('data-field="role"') == 2
+        found["like"].count('data-field="focus"') == 2
         and 'data-field="count" min="1" step="1" value="3"' in found["like"]
     )
-    assert [agent["role"] for agent in found["again"]] == ["general"] * 3 + ["physics"] and found["said"] == "4 agents"
+    assert "<b>Agents</b>" in found["like"] and "<b>Agent</b>" in found["like"]
+    assert [agent["model"] for agent in found["again"]] == ["c"] * 3 + ["m"] and found["said"] == "4 agents"
     assert found["many"][:40] == [same] * 40 and len(found["many"]) == 41 and found["typed"] == 2
     assert found["one"]["agents"] == [same] and found["one"]["lead"] is None and "<b>Lead</b>" not in found["alone"]
     assert found["two"]["agents"] == [same] * 2 and found["two"]["lead"] == {"model": "m", "effort": ""}
@@ -189,7 +186,7 @@ def test_the_form_takes_no_more_agents_of_a_model_than_run_at_once(tmp_path):
         + """
       const supply = {m: {agents: 0}, c: {agents: 3}, claude: {agents: 1}};
       const root = stage(), part = (name) => root.parts[`[data-part=${name}]`];
-      const like = {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null};  // the masters took m away
+      const like = {agents: [{model: "m", effort: "", focus: ""}], lead: null};  // the masters took m away
       const form = ReviewForm.mount(root, {...options, supply}, like);
       const now = () => JSON.parse(JSON.stringify(form.value())).agents.map((agent) => agent.model);
       const first = now(), rows = part("agents").innerHTML;
@@ -219,14 +216,14 @@ def test_without_a_pledge_the_form_offers_no_claude_model(tmp_path):
         OPTIONS
         + """
       const root = stage();
-      const like = {agents: [{role: "general", model: "claude", effort: "max", focus: ""}], lead: null};  // another's review
+      const like = {agents: [{model: "claude", effort: "max", focus: ""}], lead: null};  // another's review
       const form = ReviewForm.mount(root, {...options, claude: false}, like);
       done({rows: root.parts["[data-part=agents]"].innerHTML, html: root.innerHTML, value: form.value()});
     """,
     )
     assert '<optgroup label="Claude: you pledge 0% of Claude"><option value="claude" disabled>' in found["rows"]
     assert '<option value="c">c</option>' in found["rows"] and "your pledge</a> is 0%" in found["html"]
-    assert found["value"]["agents"][0] == {"role": "general", "model": "m", "effort": "", "focus": ""}
+    assert found["value"]["agents"][0] == {"model": "m", "effort": "", "focus": ""}
 
 
 @needs_node
@@ -310,7 +307,7 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
         tmp_path,
         """
       const now = Date.now() / 1000;
-      const agent = {agent: "a1", position: 0, role: "general", title: "Whole review", model: "m", effort: "", focus: "", status: "running", report: "", why: "", usd: 0,
+      const agent = {agent: "a1", position: 0, role: "agent", title: "Agent", model: "m", effort: "", focus: "", status: "running", report: "", why: "", usd: 0,
         runner: "f9pc18", events: 0, steps: [], now: {line: "Waiting for m to load on pc16", draft: "", since: now},
         stats: {turns: 0, tools: 0, prompt: 0, cached: 0, completion: 0, read_s: 0, write_s: 0, compactions: 0, seconds: 0}};
       const item = {id: "r1", project: "grp/proj", iid: 7, title: "Fix <it>", url: "https://gitlab.cern.ch/x", status: "reviewing", user: "bob", auto: 0, created: now, ended: 0,

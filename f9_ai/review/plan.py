@@ -1,5 +1,5 @@
-"""What a user sets for a review: its agents, each with a role, a model and an effort, the lead who merges their
-reports, their limits, and what happens with the result.
+"""What a user sets for a review: its agents, each with a model and an effort, the lead who merges their reports, their
+limits, and what happens with the result.
 """
 
 import dataclasses
@@ -9,10 +9,12 @@ from typing import Any
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, check_effort
-from f9_ai.review.prompts import GENERAL, ROLES
 from f9_ai.swarm.board import BoardError
 
+AGENT, LEAD = "agent", "lead"  # the roles of the agents of a review: the lead merges the reports
 FOCUS_CHARS = 2000  # of what a user tells one agent to look at
+PART_CHARS = 120  # of the role of an agent, as the others read it
+LISTED = 40  # files of a change named in an answer to an agent
 GUIDANCE_CHARS = 10_000  # of what a user tells every agent of a review, or of every review of a repository
 MAX_TURNS = 2000  # of the turns a user may give an agent
 MAX_COMMAND_MINUTES = 240.0
@@ -26,7 +28,7 @@ NO_CLAUDE = (
 class Plan:
     """The settings of a review, checked."""
 
-    agents: list[dict[str, str]]  # each its role, model, effort and focus, "" for none
+    agents: list[dict[str, str]]  # each its model, effort and focus, "" for none
     lead: dict[str, str] | None  # who merges the reports of several: its model and effort
     max_turns: int
     max_compactions: int
@@ -37,9 +39,10 @@ class Plan:
     run_code: bool = True
     submodules: bool = True
     post: bool = True
-    discuss: bool = False  # the agents, of several, talk in a subforum of the review and organize themselves
+    discuss: bool = False  # the agents, of several, talk in a subforum of the review, where the lead gives them roles
     more_agents: int = 0  # the most that they may start then, on the models of the review; 0: any number
     remind_every: int = 5  # turns of an agent between two reminders to use that subforum; 0: none
+    checks: int = 3  # findings of others that an agent checks there before it reports; 0: none
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     gpu: bool = False  # the agents on their user's own runner may use the GPU of its pc
@@ -74,7 +77,7 @@ def defaults(config: Config) -> dict[str, Any]:
     chat = [model.name for model in config.local_models() if model.kind == "chat"]
     model = [*config.agent.models, *chat, ""][0]
     plan = Plan(
-        agents=[{"role": GENERAL, "model": model, "effort": "", "focus": ""}],
+        agents=[{"model": model, "effort": "", "focus": ""}],
         lead=None,
         max_turns=config.review.max_turns,
         max_compactions=config.review.max_compactions,
@@ -84,6 +87,7 @@ def defaults(config: Config) -> dict[str, Any]:
         time_minutes=config.review.time_minutes,
         more_agents=config.review.more_agents,
         remind_every=config.review.remind_every,
+        checks=config.review.checks,
     )
     return asdict(plan)
 
@@ -102,6 +106,34 @@ def member(found: Any, config: Config, claude: bool, where: str) -> dict[str, st
     except ValueError as e:
         raise BoardError(str(e)) from None
     return {"model": name, "effort": effort}
+
+
+def part_of(data: dict[str, Any]) -> str:
+    """Return the role that `data` gives an agent, a few words on one line, checked."""
+    part = " ".join(str(data.get("role") or "").split())
+    if not part or len(part) > PART_CHARS:
+        raise BoardError(f"Say in a few words, at most {PART_CHARS} characters, what the agent is to find out.")
+    return part
+
+
+def covered(names: Any, files: list[str]) -> list[str]:
+    """Return those of `files`, which a change has, that `names` name: each a file, its last part, or a folder for all
+    of them in it.
+    """
+    found = []
+    for name in names if isinstance(names, list) else []:
+        path = str(name).strip().removeprefix("./").rstrip("/")
+        these = [file for file in files if file == path or file.startswith(f"{path}/") or file.endswith(f"/{path}")]
+        if not these and files:
+            raise BoardError(f"The change has no file {name}: it changes {listed(files)}.")
+        found += these
+    return list(dict.fromkeys(found))
+
+
+def listed(files: list[str]) -> str:
+    """Return `files` as a text, the first LISTED of many."""
+    more = f" and {len(files) - LISTED} more" if len(files) > LISTED else ""
+    return ", ".join(files[:LISTED]) + more
 
 
 def number(data: dict[str, Any], key: str, least: float, most: float) -> float:
@@ -131,13 +163,11 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         raise BoardError("A review has one agent or more.")
     checked = []
     for found in agents:
-        role = str(found.get("role") or GENERAL) if isinstance(found, dict) else ""
-        if role not in ROLES:
-            raise BoardError(f"The role of an agent is one of {', '.join(ROLES)}, not {role or 'none'}.")
+        chosen = member(found, config, claude, "an agent")
         focus = str(found.get("focus") or "").strip()
         if len(focus) > FOCUS_CHARS:
             raise BoardError(f"What an agent looks at above all is at most {FOCUS_CHARS} characters.")
-        checked.append({"role": role, **member(found, config, claude, f"the agent {role}"), "focus": focus})
+        checked.append({**chosen, "focus": focus})
     lead = None
     if len(checked) > 1:  # one agent's report is the review
         lead = member(given["lead"] or checked[0], config, claude, "the lead")
@@ -159,6 +189,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         discuss=bool(given["discuss"]) and len(checked) > 1,
         more_agents=int(number(given, "more_agents", 0, 1_000_000)),
         remind_every=int(number(given, "remind_every", 0, MAX_TURNS)),
+        checks=int(number(given, "checks", 0, 100)),
         on_lines=bool(given["on_lines"]),
         confine=bool(given["confine"]),
         gpu=bool(given["gpu"]),

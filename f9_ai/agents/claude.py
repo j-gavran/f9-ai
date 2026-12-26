@@ -132,11 +132,14 @@ class SessionOptions:
     notes: Path | None = None  # where it finds what it is told as it works, with the settings of `note_hook`
 
 
-def note_hook(notes: Path) -> dict[str, Any]:
-    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool."""
+def note_hook(notes: Path, before_end: str) -> dict[str, Any]:
+    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool, and
+    runs the command `before_end` each time it is about to end, which may have it go on.
+    """
     taken = shlex.quote(f"{notes}.read")
     command = f"mv {shlex.quote(str(notes))} {taken} 2>/dev/null && cat {taken} || true"
-    return {"hooks": {"PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}}
+    after = {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
+    return {"hooks": {"PostToolUse": [after], "Stop": [{"hooks": [{"type": "command", "command": before_end}]}]}}
 
 
 def leave_note(notes: Path, messages: list[str]) -> None:

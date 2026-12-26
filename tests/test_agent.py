@@ -221,6 +221,25 @@ def test_a_report_written_as_text_is_asked_for_once_more_with_the_report_tool(tm
     assert (final, run.status) == ("The whole report.", "done")
 
 
+def test_a_report_waits_for_what_comes_first(tmp_path, store):
+    work = Reply(tool_calls=[ToolCall("w0", "list_dir", "{}")])
+    model = FakeModel(
+        [Reply(content="Early."), work, Reply(content="Early again."), Reply(content="The whole report.")]
+    )
+    first = [["Check #3."], ["Check #3 still."], []]
+    run = new_run(tmp_path)
+    agent = Agent(run, model, Tools(tmp_path, "read"), store, AgentConfig(max_turns=9), None, lambda: first.pop(0))
+    assert (agent.execute(), run.status, run.turns, first) == ("The whole report.", "done", 4, [])
+    assert [message["content"] for message in run.messages if message["role"] == "user"][1:] == [
+        "Check #3.", "Check #3 still.",
+    ]  # fmt: skip
+    model = FakeModel([Reply(content=f"Report {number}.") for number in range(4)])
+    run = new_run(tmp_path)  # at its turn limit it ends whatever comes first
+    limits = AgentConfig(max_turns=3)
+    final = Agent(run, model, Tools(tmp_path, "read"), store, limits, None, lambda: ["Check #3."]).execute()
+    assert (final, run.status) == ("Report 3.", "max_turns")
+
+
 def test_a_cancelled_run_ends_at_once_without_a_report(tmp_path, store):
     def before_turn(run: Run) -> Directive:
         if run.turns == 1:

@@ -248,6 +248,7 @@ class Agent:
         store: RunStore,
         config: AgentConfig,
         before_turn: Callable[[Run], Directive] | None = None,
+        before_end: Callable[[], list[str]] | None = None,
     ) -> None:
         self.run = run
         self.model = model
@@ -258,6 +259,7 @@ class Agent:
         self.max_compactions = config.max_compactions
         self.context = 0  # tokens of the transcript at the last turn, 0 when unknown
         self.before_turn = before_turn  # asked before every turn, by the swarm
+        self.before_end = before_end  # asked with every final report: what comes first, nothing when it may end
         self.written: str | None = None  # a report written as text, kept while the model is asked to hand it in
 
     def execute(self) -> str:
@@ -330,6 +332,11 @@ class Agent:
                     handed = True
                     self.written = reply.content
                     self._tell(HAND_IN.format(tool=self._handing()))
+                    continue
+                first = self.before_end() if self.before_end is not None else []
+                if first:
+                    logger.info("Its report has to wait: something comes first")
+                    self._tell("\n\n".join(first))
                     continue
                 self.run.status = "done"
                 break

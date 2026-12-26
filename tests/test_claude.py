@@ -223,7 +223,9 @@ def test_a_session_reads_what_it_is_told_after_its_next_tool_once(claude, tmp_pa
     session = ClaudeSession(config, MODEL, None, options, lambda run: Directive(messages=told.pop(0) if told else []))
     session.execute(new_run(tmp_path), RunStore(tmp_path / "runs"))
     assert told == []
-    [hook] = note_hook(notes)["hooks"]["PostToolUse"]
+    hooks = note_hook(notes, "ask the daemon")["hooks"]
+    assert hooks["Stop"] == [{"hooks": [{"type": "command", "command": "ask the daemon"}]}]
+    [hook] = hooks["PostToolUse"]
     [command] = hook["hooks"]
 
     def after_a_tool() -> str:

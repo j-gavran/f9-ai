@@ -3,7 +3,6 @@
 from typing import Any
 
 from f9_ai.review.plan import defaults
-from f9_ai.review.prompts import ROLES
 from f9_ai.review.reviews import Reviews
 from f9_ai.swarm.hub import NotFound, crew_options
 
@@ -68,10 +67,6 @@ def options(reviews: Reviews, user: str) -> dict[str, Any]:
     """Return what the form of a new review offers `user`."""
     return {
         **crew_options(reviews.config, reviews.pool.supply()), "defaults": defaults(reviews.config),
-        "roles": [
-            {"name": name, "title": role.title, "about": role.about, "group": role.group}
-            for name, role in ROLES.items()
-        ],
         "claude": reviews.pledges_claude(user),
         "account": account(reviews), "poll_minutes": reviews.settings.poll_minutes,
         "pc_share": reviews.settings.pc_share,

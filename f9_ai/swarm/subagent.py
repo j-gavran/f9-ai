@@ -17,9 +17,11 @@ environments on local disk, see f9_ai.review.packages, and leaves no transcript.
 
 import atexit
 import dataclasses
+import functools
 import json
 import logging
 import os
+import shlex
 import signal
 import socket
 import sys
@@ -64,6 +66,8 @@ BASH_GUIDE = (
     "builds, tests, environments, containers and the GPU. What must last between two calls goes to your working "
     "directory or $TMPDIR. Your Bash tool runs single read-only git commands alone, and refuses all others."
 )
+# What a Claude session of a review runs as it is about to end. -P: never the f9_ai of the folder under review.
+HOLD = shlex.join([sys.executable, "-P", "-c", "from f9_ai.swarm.subagent import hold; hold()"])
 PROGRESS_SECONDS = 30.0  # the daemon hears what a subagent used at most this often, and at its end
 
 
@@ -120,6 +124,22 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
     return beat
 
 
+def before_end(client: HubClient) -> list[str]:
+    """Return what the daemon has an agent of a review do before its report counts, nothing when it may end."""
+    try:
+        return list(client.post("/api/subagents/crew", {"leave": True})["first"])
+    except HubError as e:
+        logger.info(f"The daemon did not say whether something comes before the report: {e}")
+        return []
+
+
+def hold() -> None:
+    """Have a Claude session that is about to end go on when something comes before its report: its Stop hook."""
+    first = before_end(HubClient(0, os.environ["F9_AI_TOKEN"], base=os.environ[API_VARIABLE]))
+    if first:
+        sys.stdout.write(json.dumps({"decision": "block", "reason": "\n\n".join(first)}))
+
+
 def work(
     config: Config, client: HubClient, model_name: str, mode: str, folder: Path, effort: str | None, task: str,
     before: Path | None, store: RunStore,
@@ -156,7 +176,7 @@ def work(
             writable = [*writable, str(scratch)]
         notes = scratch / f"note-{run.id}.json" if issubclass(kind, TalkTools) else None
         if writable is not None or notes is not None:
-            hooks = note_hook(notes) if notes is not None else None
+            hooks = note_hook(notes, HOLD) if notes is not None else None
             settings = write_settings(scratch / "settings.json", folder, writable, hooks)
         said = SessionOptions().instructions
         options = SessionOptions(
@@ -197,7 +217,8 @@ def work(
     tools.cds = cds
     limits = dataclasses.replace(config.agent, **given)
     limits.max_compactions += run.compactions  # one that goes on may write as many anew, as it takes as many turns
-    return run, Agent(run, chat, tools, store, limits, before_turn=progress(client)).execute(), None
+    end = functools.partial(before_end, client) if issubclass(kind, TalkTools) else None
+    return run, Agent(run, chat, tools, store, limits, progress(client), end).execute(), None
 
 
 def going_on(before: Path, new: Run) -> Run:

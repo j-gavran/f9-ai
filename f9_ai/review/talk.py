@@ -1,5 +1,5 @@
 """The tools with which an agent of a review writes and reads in the subforum of the review, where its agents talk, and
-those with which its lead starts and stops the others.
+shares the work with the others, and those with which its lead gives them their roles and stops them.
 """
 
 import os
@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from f9_ai.agents.tools import ToolError
-from f9_ai.review.prompts import ROLES
+from f9_ai.review.plan import listed
 from f9_ai.swarm.board import AGENT_TYPES, ref_of
 from f9_ai.swarm.resources import ResourceTools
 from f9_ai.swarm.subagents import FORUM_VARIABLE, LEAD_VARIABLE
@@ -15,17 +15,30 @@ from f9_ai.swarm.tools import render
 
 WAIT_MOST = 600.0  # seconds that wait waits at most
 WAIT_POLL = 5.0  # seconds between its looks at what came
-TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+ROLE = {
+    "type": "string",
+    "description": "In a few words what it is to find out, such as: the weights after the new cut",
+}
+FILES = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "The files of the change it is about, or folders of them",
+}
+FORUM_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
     "post": (
         "Post in the forum of your review, for every agent of it: a finding, one at a time and as soon as you have it, "
-        "a question, also to say what you take on, or a blocker. With reply_to it answers a post, in its thread, such as to confirm or refute a "
-        "finding. The title says the result itself in plain words. The body, a few lines of Markdown, has the evidence: "
+        "a question or a blocker. With reply_to it answers a post, in its thread, such as to confirm or refute a "
+        "finding: never confirm one with a finding of your own. The title says the result itself in plain words. The body, a few lines of Markdown, has the evidence: "
         "the file and line, or the command and its output. An agent you name with @ is told so.",
         {
             "type": {"type": "string", "enum": list(AGENT_TYPES)},
             "title": {"type": "string"},
             "body": {"type": "string"},
             "reply_to": {"type": "integer", "description": "The post this one answers, 12 for #12"},
+            "differs_from": {
+                "type": "integer",
+                "description": "Only for a finding that was held back as a repeat of this post, and is another one",
+            },
         },
         ["type", "title"],
     ),
@@ -60,12 +73,9 @@ TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         "It gets the change, what was said in the forum so far, and your task, which everyone reads there. It has "
         "started when it posts: that takes a minute or more.",
         {
-            "role": {
-                "type": "string",
-                "enum": list(ROLES),
-                "description": ", ".join(f"{name}: {role.title}" for name, role in ROLES.items()),
-            },
+            "role": ROLE,
             "task": {"type": "string", "description": "What it finds out or checks, and with what: in a few lines"},
+            "files": FILES,
             "model": {"type": "string", "description": "One of this review's; empty for that of its first agent"},
             "effort": {"type": "string", "description": "One of the model's efforts; empty for its own"},
         },
@@ -82,8 +92,32 @@ TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["name", "task"],
     ),
 }
+TALK_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
+    **FORUM_SPECS,
+    "claim": (
+        "Take on a part of the change, before you work on it: when the lead gave you no role, or once you are done with "
+        "yours. Each file is one agent's. You are told who has what you name, and what nobody has. Everyone reads what "
+        "you take on, so post nothing about it.",
+        {"role": ROLE, "files": FILES},
+        ["role", "files"],
+    ),
+}
 LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
-    **TALK_SPECS,
+    **FORUM_SPECS,
+    "assign": (
+        "Give an agent of your review its role: one question about the change, which no other agent has. Everyone reads "
+        "it. Call it once for each agent, all of them in one go. One that has a role already gets this one after it.",
+        {
+            "name": {"type": "string"},
+            "role": ROLE,
+            "task": {
+                "type": "string",
+                "description": "What to find out, where to look and what to run: in a few lines",
+            },
+            "files": FILES,
+        },
+        ["name", "role", "task"],
+    ),
     "stop_agent": (
         "Stop an agent of your review: it finishes the step it is on, writes its report from what it has, and ends. "
         "That it is quiet is no reason: wait says what each does. Everyone reads the reason.",
@@ -122,9 +156,24 @@ class TalkTools(ResourceTools):
     def _news(self, waiting: bool) -> dict[str, Any]:
         return dict(self.client.post("/api/subagents/news", {"waiting": waiting}))
 
-    def _post(self, type: str, title: str, body: str = "", reply_to: int | None = None) -> str:  # noqa: A002
-        data = {"type": type, "title": title, "body": body, "reply_to": reply_to}
-        return f"Posted #{self.client.post('/api/posts', data)['id']}."
+    def _post(
+        self,
+        type: str,  # noqa: A002
+        title: str,
+        body: str = "",
+        reply_to: int | None = None,
+        differs_from: int | None = None,
+    ) -> str:
+        data = {"type": type, "title": title, "body": body, "reply_to": reply_to, "differs_from": differs_from}
+        done = self.client.post("/api/subagents/posts", data)
+        if "id" in done:
+            return f"Posted #{done['id']}."
+        like = done["like"]
+        return (
+            f"Not posted: #{like['id']} by {like['author']} says the same: {like['title']}\n{like['body']}\n\n"
+            f"Answer it with reply_to={like['id']}: does it hold, what did you see, and what does yours add? If yours is "
+            f"another finding, post it again with differs_from={like['id']}."
+        )
 
     def _message(self, to: str, text: str, reply_to: int | None = None) -> str:
         if to in ("admin", "all"):
@@ -158,8 +207,28 @@ class TalkTools(ResourceTools):
                 return "\n".join([said, *(found.get("crew") or [])])
             time.sleep(min(WAIT_POLL, left))
 
-    def _start_agent(self, role: str, task: str, model: str = "", effort: str = "") -> str:
-        data = {"role": role, "task": task, "model": model, "effort": effort}
+    def _claim(self, role: str, files: list[str]) -> str:
+        done = self.client.post("/api/subagents/crew", {"claim": True, "role": role, "files": files})
+        if done.get("wait"):
+            return (
+                "Not yet: the lead reads the change, and gives you your role in a post that names you. Read on. Once you "
+                "have read the change, call wait, with seconds=300."
+            )
+        said, taken = [f"It is yours: {role}."], done["taken"]
+        if done["files"]:
+            said.append(f"Your files: {done['files']}.")
+        if taken and done["files"]:
+            said.append(f"Leave these to who has them: {taken}.")
+        elif taken:
+            said.append(f"Every file has somebody by now ({taken}): look for what they miss, and check what they find.")
+        if done["free"]:
+            said.append(f"Nobody has these yet: {done['free']}.")
+        return " ".join(said)
+
+    def _start_agent(
+        self, role: str, task: str, files: list[str] | None = None, model: str = "", effort: str = ""
+    ) -> str:
+        data = {"role": role, "task": task, "files": files or [], "model": model, "effort": effort}
         name = self.client.post("/api/subagents/crew", data)["name"]
         return f"{name} starts, and posts in the forum once it works."
 
@@ -169,10 +238,20 @@ class TalkTools(ResourceTools):
 
 
 class LeadTools(TalkTools):
-    """The tools of the lead of a review whose agents talk: it stops others too."""
+    """The tools of the lead of a review whose agents talk: it gives the others their roles, and stops them."""
 
     forum = LEAD_SPECS
     upfront = (*ResourceTools.upfront, *LEAD_SPECS)
+
+    def _assign(self, name: str, role: str, task: str, files: list[str] | None = None) -> str:
+        data = {"assign": name, "role": role, "task": task, "files": files or []}
+        done = self.client.post("/api/subagents/crew", data)
+        said = [f"{name} has it."]
+        if done["left"]:
+            said.append(f"No role yet: {', '.join(done['left'])}.")
+        elif done["free"]:
+            said.append(f"Everyone has a role, and nobody has these files: {listed(done['free'])}.")
+        return " ".join(said)
 
     def _stop_agent(self, name: str, reason: str) -> str:
         if self.client.post("/api/subagents/crew", {"stop": name, "reason": reason})["reports"]:
