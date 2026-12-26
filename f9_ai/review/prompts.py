@@ -1,13 +1,13 @@
-"""What the agents of a review are told: the task of each role, the task of the lead who merges their reports, and the
-review as GitLab gets it.
+"""What the agents of a review are told: the task of each, the task of the lead who merges their reports, and the review
+as GitLab gets it.
 """
 
 import re
 import time
-from dataclasses import dataclass
 from typing import Any
 
 from f9_ai.review.copies import BEFORE, DIFF, WORK
+from f9_ai.review.plan import LEAD
 
 COUNTS = ("turns", "tools", "prompt", "cached", "completion", "compactions")  # of what an agent used
 TASK_BYTES = 95_000  # of a task: it goes to the agent in one variable of its environment, which holds 128 KiB
@@ -15,226 +15,7 @@ SAID_BYTES = 25_000  # of what the agents of a review said to each other, in a t
 CONTAINER = "/ceph/grid/home/atlas/tadej/containers/alma9-batch.sif"  # AlmaLinux 9, for the software of ATLAS
 
 
-@dataclass(frozen=True)
-class Role:
-    """What an agent of a review looks for."""
-
-    title: str
-    about: str  # a line, for the website
-    focus: str  # for the agent
-    group: str = "Any code"  # of the website's list
-
-
-GENERAL = "general"
-LEARNING = "Machine learning"
-ANALYSIS = "Physics analysis"
-ROLES = {
-    GENERAL: Role(
-        "Whole review",
-        "Everything: correctness first, then tests, design and docs",
-        "Review the whole change: correctness first, then its tests, its design and its documentation.",
-    ),
-    "correctness": Role(
-        "Correctness",
-        "Bugs, edge cases, and callers the change left behind",
-        "Look for bugs: wrong conditions, indices, types and units, edge cases such as empty, missing or huge input, "
-        "errors that are hidden, races, resources never released, and callers, subclasses, configs and scripts that "
-        "the change left behind. Search for every use of what it renamed, removed or gave another meaning.",
-    ),
-    "physics": Role(
-        "Physics and statistics",
-        "Selections, weights, units, systematics and statistics",
-        "Look at the physics and the statistics: selections and their order, object definitions, overlaps of regions, "
-        "event weights and their products, cross sections, luminosities and k-factors, units, the sign and "
-        "correlation of systematic variations, normalizations, negative weights, empty bins and blinding. Check "
-        "formulas against the paper, note or manual they come from: the knowledge base and ATLAS's sources have them.",
-        ANALYSIS,
-    ),
-    "run": Role(
-        "Run the code",
-        "Runs the changed code and tries to break it",
-        "Run the changed code. Set up its environment, call what changed with ordinary input and with the input most "
-        "likely to break it, and run the tests that cover it. Run the version before the change on the same input too, "
-        "compare what both write, such as cutflows, branches, yields or scores, and explain every difference. Report "
-        "what failed with the command and its output. Say what you could not run and why.",
-    ),
-    "build": Role(
-        "C++ and build",
-        "Compiles it, reads the warnings, checks memory and threads",
-        "Look at the C++ and the build. Compile what changed, in the project's own release or container, with warnings "
-        "on, and read them. Check ownership and lifetime, copies in hot loops, integer and floating point "
-        "conversions, uninitialized values, thread safety, the interfaces of the framework it uses, and the CMake "
-        "files. Use clang-tidy or a sanitizer where it settles a doubt.",
-    ),
-    "performance": Role(
-        "Performance",
-        "Time, memory and input/output at full size",
-        "Look at time, memory and input or output at the size this code meets in production: work repeated in a loop, "
-        "columns read and never used, whole datasets kept in memory, transfers to and from a GPU and waits for it, "
-        "models compiled again for each new shape, quadratic searches, and small files on a network disk. Measure "
-        "before you claim: give the numbers before and after.",
-    ),
-    "security": Role(
-        "Security",
-        "Secrets, injection, unsafe input and permissions",
-        "Look for secrets in code, logs or history, commands and queries built from input, unsafe loading such as "
-        "pickle or yaml without a safe loader, paths that leave their folder, permissions that are too open, and new "
-        "dependencies and what they may do.",
-    ),
-    "quality": Role(
-        "Design and code quality",
-        "Duplication, naming, complexity and tests",
-        "Look at the design: logic that the repository has already, dead code, names that mislead, functions that do "
-        "too much, options nobody uses, errors swallowed, and behaviour with no test. Report what costs the next "
-        "reader time, never formatting.",
-    ),
-    "docs": Role(
-        "Documentation",
-        "Docs, comments, configs and examples that no longer match",
-        "Compare the documentation, comments, help texts, example configs and changelog with what the code does now: "
-        "what the change made wrong, and what a user must know that is written nowhere.",
-    ),
-    "versions": Role(
-        "Configs and versions",
-        "Settings, submodules, packages and releases that moved",
-        "Look at settings and versions. For each submodule, package, release or container that moved, read what "
-        "changed between the old and the new version, with git or the code_ tools, and find the uses here that it "
-        "breaks or whose meaning it changes. For each setting, find the code that reads it: options that nothing "
-        "reads, misspelled or moved ones, defaults that changed, and values that differ between channels, years or "
-        "campaigns for no reason. Load every changed config with the code that uses it.",
-    ),
-    "jobs": Role(
-        "Jobs and submission",
-        "Grid and batch jobs, retries, merging, containers and CI",
-        "Look at how the work is split, submitted and put together again, on the grid, a batch system or in CI: inputs "
-        "that no job or two jobs take, a job that fails and exits with 0, partial output taken for whole, a retry that "
-        "adds the same events twice, merges that miss a file, names that collide; paths, environments and versions "
-        "that differ between the submitting machine and the worker; stale tarballs and images; memory, time and disk "
-        "asked for; and credentials in job files or logs. Run what runs here without submitting: never submit a job.",
-    ),
-    "training": Role(
-        "Models and training",
-        "Losses, weights, folds, leakage, masks and checkpoints",
-        "Look at the machine learning: what the loss and the metrics compute, with event weights, negative ones too, "
-        "their normalization and the balance of the classes; leakage between training, validation and test, such as "
-        "folds that do not follow the event number, or a scaling or a cut derived from all the data; padding and "
-        "masks in attention, pooling and losses; shapes that broadcast by accident; training and evaluation mode, "
-        "gradients cut or kept by mistake, accumulation, mixed precision, and what a compiled or a distributed run "
-        "changes; the schedule, averaged weights, and what a checkpoint keeps for a run that resumes; and settings "
-        "that no code reads. Settle a doubt with a few steps on a small made-up batch.",
-        LEARNING,
-    ),
-    "inference": Role(
-        "Models in use",
-        "Exported models, their inputs and their scores in an analysis",
-        "Look at how trained models are exported and used: the order, units, scaling and missing values of the inputs "
-        "against those of the training; object caps, padding and masks; the order of the output classes; that the "
-        "model of a fold scores the events it did not train on; the version of the model against that of its config; "
-        "and what the scores, cuts and bins after it expect. Compare the exported model with the original on the same "
-        "events, and the scores before and after the change. When a model's file is not here, say so, do not guess.",
-        LEARNING,
-    ),
-    "data": Role(
-        "Data pipeline",
-        "Reading, skimming and conversion: what happens to every event",
-        "Follow the events from the files to the output: each of them once, none lost at the end of a chunk, a file or "
-        "a worker, and none read twice by distributed ones; columns that stay aligned after a mask, a sort or a "
-        "shuffle; jagged arrays, missing and padded values, types and their precision; weights and labels that stay "
-        "with their event; sums of weights taken before any cut; trees, files and campaigns put together; and files "
-        "of before that the new code still reads. Run it on a small file, made up if none is here, and compare the "
-        "counts and the sums of weights at each step.",
-        LEARNING,
-    ),
-    "fits": Role(
-        "Fits and systematics",
-        "Regions, nuisance parameters, binning, smoothing and blinding",
-        "Look at the statistical model: regions that overlap, free and constrained normalizations, and the name of "
-        "each nuisance parameter, which correlates it across samples, regions, channels and campaigns; systematics "
-        "that a sample lacks, or has twice, or in one direction alone; their symmetrization, smoothing and pruning; "
-        "variations that may change the shape alone; the statistical uncertainty of the simulation, empty and negative "
-        "bins, the binning, the blinding, and the parameter of interest with its range. Compare the configs of sister "
-        "regions and channels: what differs for no reason is often the mistake. Look up an option of TRExFitter, "
-        "WSMaker or pyhf in its documentation or source, for which the code base has them. Build a small workspace "
-        "where the software and the inputs are here.",
-        ANALYSIS,
-    ),
-    "systematics": Role(
-        "Systematic uncertainties",
-        "Calibration and theory variations, from the ntuple to the fit's inputs",
-        "Follow each systematic variation from the ntuple to the histogram: that it changes everything it should, such "
-        "as scale factors taken at the varied momentum, selections, categories and the score of a model, and nothing "
-        "else; theory weights, each normalized by its own sum of weights, with the right convention for scales, PDF "
-        "sets and the strong coupling; up and down not swapped, variations of one side alone, and relative ones "
-        "applied to another sample; samples, years and simulation types that lack one; data, which has none; negative "
-        "yields after it; and names that must agree between the ntuple, the histograms and the export to the fit.",
-        ANALYSIS,
-    ),
-    "backgrounds": Role(
-        "Background estimates",
-        "Fake factors, charge flips, control regions and closure",
-        "Look at the backgrounds estimated from data: fake factors, charge flips, transfer factors and normalizations "
-        "from control regions. Check that the regions where they are derived, applied and tested do not overlap, and "
-        "are defined alike but for the requirement they invert; the subtraction of prompt events, with its weights and "
-        "negative results; events with several loose objects, and the sign of each term; the binning, and values "
-        "outside its range; which uncertainties follow, and how they correlate; and that a closure test covers the "
-        "change. Work one event or one bin through by hand.",
-        ANALYSIS,
-    ),
-    "objects": Role(
-        "Objects and recommendations",
-        "Working points, calibrations, scale factors, overlaps and truth",
-        "Look at the objects and the production of ntuples: working points, calibrations, scale factors and their "
-        "systematics against the recommendations of ATLAS's combined performance groups, which ATLAS's sources have; "
-        "that a scale factor belongs to the working point that is selected; the overlap removal and its order; truth "
-        "matching and classification, and what they do with a sample that lacks a truth record; data, full and fast "
-        "simulation, and each campaign with its own settings; and branches that later steps read by name. After a new "
-        "release or derivation, look for what changed in it that this code uses.",
-        ANALYSIS,
-    ),
-    "triggers": Role(
-        "Triggers",
-        "Chains by year, matching, prescales, scale factors and luminosity",
-        "Look at the triggers: the chains of each year and period, with their run ranges, and what differs between data "
-        "and simulation; offline thresholds above the online ones; the logic when several fire, and events counted in "
-        "two streams; matching of each leg to its own object, also for symmetric and mixed chains; prescales, and the "
-        "luminosity and good-run list that go with a chain; and scale factors that belong to the chain, the working "
-        "point and the combination that is used, with their systematics. Check chains and thresholds against ATLAS's "
-        "sources, and try each year with a made-up event.",
-        ANALYSIS,
-    ),
-    "samples": Role(
-        "Samples and cross sections",
-        "Lists of datasets, cross sections, k-factors and overlaps",
-        "Look at the lists of samples and their numbers: datasets listed twice, or missing for a campaign; wrong tags; "
-        "full and fast simulation mixed up; samples that overlap, such as an inclusive and a filtered one, and slices "
-        "with a gap; alternative samples set against the wrong nominal one; cross sections, k-factors, filter "
-        "efficiencies and branching ratios, each applied once and in the right unit; and luminosities and good-run "
-        "lists. Compare the lists with a script, never by eye, and the numbers with ATLAS's sources. Name each entry "
-        "that is wrong.",
-        ANALYSIS,
-    ),
-    "plots": Role(
-        "Plots and tables",
-        "What figures and tables show, and whether it is right",
-        "Look at the figures and tables that the code makes: yields and ratios computed from what the legend says, "
-        "normalizations and bin widths, overflow bins, error bars and bands and what they include, the data that "
-        "blinding hides, in every panel and table; zero, negative and missing bins; axis ranges, units, labels, "
-        "luminosity and the experiment's label; rounding; and samples dropped without a word. Make the figure or the "
-        "table before and after the change, from made-up histograms where no input is here, and compare its numbers.",
-        ANALYSIS,
-    ),
-    "note": Role(
-        "Note or paper",
-        "Numbers, tables, figures and references of a text",
-        "Review the text as an editorial board does: numbers in the text against those of its tables, figures and "
-        "abstract; selections and definitions that differ between sections; captions that do not describe their "
-        "figure; yields and uncertainties that do not add up; claims that the results do not show; symbols and "
-        "acronyms never defined; missing or wrong references; and placeholders left in. Compare it with the code and "
-        "configs of the analysis when the code base has them. Build it where LaTeX is, and report the references and "
-        "citations it does not find. Report wording only where it misleads.",
-        ANALYSIS,
-    ),
-}
+WHOLE = "Review the whole change: correctness first, then its tests, its design and its documentation."
 
 INTRO = """You review merge request !{iid} of {project} on CERN's GitLab, as a senior engineer who knows scientific \
 software. Your working directory is a copy of the repository, made for you alone and deleted after the review, on a \
@@ -335,27 +116,34 @@ HEAD` shows: best the changed line that is wrong. For a line the change removed,
 - Write each so that it stands alone, for who reads that line and nothing else: no "see above", no "as in finding 2".
 - Under Code quality, give each line that is worth a remark a bullet, at most ten."""
 
-LEAD = """You lead this review: {count} agents reviewed the change, each from its own side, and their reports are below. \
+MERGING = """You lead this review: {count} agents reviewed the change, each on its own, and their reports are below. \
 They may be wrong, overlap or contradict each other. Write the one review that is posted:
 1. Check every finding yourself, in the code or by running it, before you keep it. Drop what does not hold, what is not \
 about this change, and what the comments on it settled.
 2. Merge findings that say the same, and set each severity by what you saw.
 3. Look for what all of them missed, above all where two reports touch.
-Do not mention the agents, their roles or their reports."""
+Do not mention the agents or their reports."""
 
 
-LEADING = """You lead this review, as {name}, and are its Admin. Others review the change at this moment, each from its \
-own side, and all of you read and write one forum:
+LEADING = """You lead this review, as {name}, and are its Admin. Others review the change at this moment, and all of you \
+read and write one forum:
 {crew}
-They organize themselves, and you step in where that is not enough. You do not repeat their review. You check what they \
-find, and write the one review that is posted. So work like this, in place of the steps above:
+You give each of them its role, check what they find, and write the one review that is posted. You do not repeat their \
+review. So work like this, in place of the steps above:
 1. Before anything else, call board_read: it lists what was said in the forum so far. Then read the diff in its file, \
-and as much around it as you need to follow them. Run nothing yet.
-2. Call wait, with seconds=600: it returns as soon as something is new.
+enough to know what each part of it is for. Run nothing yet: the others wait for you.
+2. Give every agent that has no role one, with assign, all of them in one go. A role is one question about this change \
+that takes work to answer, with the files it is in: what a changed formula, cut, weight or loss computes now; the new \
+code against the code before, run on the same input; callers and configs that the change left behind; the build; time \
+and memory at full size; how events, their order and their weights get through a new step; what happens when a job fails \
+halfway; what the tests miss; what the docs say that is wrong now. Take what this change asks for. Give no two agents \
+the same role, cover every file, and give the hardest to the strongest models. Several may look at one file, each for \
+another question. Then call wait, with seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
 proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
 reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
-4. See that every part of the change is looked at. Give an agent a task with message: what you ask comes first for it. One whose report is in reads no message: \
+4. See that every part of the change is looked at. Give an agent that is done with its role another one with assign, and \
+ask it something with message: what you ask comes first for it. One whose report is in reads neither: \
 wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
 Stop one with stop_agent when it goes in circles, or does what another does already: it writes its report first. \
 Never stop one because it is quiet. A slow model takes minutes for a turn, and wait tells you what each does when \
@@ -380,14 +168,17 @@ what you are asked, and does not repeat the one before, which all have.{end}"""
 
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
-You are {name}. Nobody hands out the work: organize yourselves. A role says where its agent starts, \
-not where it stops.
-- Before anything else, call board_read: it lists what the others took on and found, and what was asked. Read the posts \
-that matter to you whole.
-- Then read the change, look at the forum again, and post in a few lines what you take on: two who do the same waste one.
-- Post each thing you establish as you establish it, as a finding of its own.
-- Check what the others find, above all what is serious: run it yourself, and answer in its thread with what you saw, for \
-or against. Settle a disagreement with evidence.
+You are {name}. Work like this:
+- Before anything else, call board_read: it lists who does what, what was found, and what was asked. Read the posts that \
+matter to you whole.
+- Then read the change. {role}
+- Your role is yours alone: go deep there, and leave the others theirs. Once you are done with it, take on what nobody \
+has, with claim.
+- Post each thing you establish as you establish it, as a finding of its own. If another has posted it already, you are \
+shown that post: answer there with what you saw.
+- Check what the others find, above all what is serious: run it yourself, and answer in its thread, with post and \
+reply_to, for or against. Settle a disagreement with evidence. Before you report, you are given findings that nobody \
+has checked yet.
 - Ask the others what they know better, and answer what they ask you before you report. One whose report is in reads \
 no message: wake_agent has it go on with your question, and it knows all it did.{more}
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
@@ -399,6 +190,10 @@ review: do what they say.
 found and checked, also with the others, and says what stayed disputed. The lead reads along, checks what you find, and \
 writes the review from the reports and from what was said in the forum.{end}"""
 
+NO_ROLE = """The lead reads it too, and then gives each of you a role in a post that names you. When you have read the \
+change and have none, call wait, with seconds=300. If none comes, claim a part of the change yourself, with claim: each \
+file is one agent's, and you are told who has it and what nobody has."""
+HAS_ROLE = "Your role: {part}."
 MORE_TOGETHER = """
 - For a part that none of you can take on, start_agent starts another agent, on {models}, when a place is free there: \
 {number}. It reads the whole change first, so do yourself what takes you a few minutes, and look in the forum first \
@@ -463,14 +258,18 @@ def form(on_lines: bool) -> list[str]:
 
 
 def crew_lines(name: str, crew: list[tuple[str, dict[str, Any]]]) -> str:
-    """Return the lines in which agent `name` of a review reads who is in `crew`, each its name and its agent."""
+    """Return the lines in which agent `name` of a review reads who is in `crew`, each its name and its agent: its role,
+    or what its user has it look at while it has none.
+    """
     lines = []
     for other, agent in crew:
         gone = ", whose report is in" if agent["status"] == "done" else ""
         if agent["status"] in ("failed", "stopped"):
             gone = ", who ended without a report"
-        title = ROLES[agent["role"]].title if agent["role"] in ROLES else "Lead"
-        lines.append(f"- {other}{' (you)' if other == name else ''}: {title}, on {agent['model']}{gone}")
+        role = "the lead" if agent["role"] == LEAD else agent["part"] or "no role yet"
+        if agent["focus"] and not agent["part"]:
+            role += f", asked by its user to look above all at: {agent['focus']}"
+        lines.append(f"- {other}{' (you)' if other == name else ''}, on {agent['model']}: {role}{gone}")
     return "\n".join(lines)
 
 
@@ -478,14 +277,16 @@ def together(
     name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, models: list[str]
 ) -> str:
     """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
-    its agent; of `user`, whose review it is; that its report is due at `due`, if it is not 0; and that all of them may
-    start `number` more on `models`, None for any number.
+    its agent; of its own role, or how it gets one; of `user`, whose review it is; that its report is due at `due`, if
+    it is not 0; and that all of them may start `number` more on `models`, None for any number.
     """
+    part = dict(crew)[name]["part"]
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\n- Report by {by}: `date` tells the time." if due else ""
     return TOGETHER.format(
-        crew=crew_lines(name, crew), name=name, user=user, more=more_of(MORE_TOGETHER, number, models), end=end
-    )
+        crew=crew_lines(name, crew), name=name, role=HAS_ROLE.format(part=part) if part else NO_ROLE, user=user,
+        more=more_of(MORE_TOGETHER, number, models), end=end,
+    )  # fmt: skip
 
 
 def more_of(text: str, number: int | None, models: list[str]) -> str:
@@ -527,21 +328,16 @@ def said_part(posts: list[str], why: str, room: int) -> str:
 
 
 def review_task(
-    project: str, request: dict[str, Any], change: dict[str, Any], role: str, focus: str, runs: bool, seconds: int,
-    guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None, pc: str = "",
+    project: str, request: dict[str, Any], change: dict[str, Any], focus: str, runs: bool, seconds: int, guidance: list[str],
+    on_lines: bool = False, forum: str = "", said: list[str] | None = None, pc: str = "",
 ) -> str:  # fmt: skip
-    """Return the task of the agent of `role` in the review of `request` of `project`, with its user's own `focus`;
-    `on_lines` when its report is the review, and goes on the lines of the change; with `forum`, what `together` tells
-    it, when the agents talk, and what was `said` there before it came.
+    """Return the task of an agent in the review of `request` of `project`, with `focus`, what its user or who started
+    it has it look at; `on_lines` when its report is the review, and goes on the lines of the change; with `forum`, what
+    `together` tells it, when the agents talk, and what was `said` there before it came.
     """
-    side = ROLES[role].focus
-    if role != GENERAL and not forum:
-        side += " Others review the rest of this change: stay with your side, and go deep."
-    parts = [*rules(project, request, runs, seconds, guidance, pc), f"Your part: {side}"]
+    parts = [*rules(project, request, runs, seconds, guidance, pc), forum or WHOLE]
     if focus.strip():
         parts.append(f"Look at this above all: {focus.strip()}")
-    if forum:
-        parts.append(forum)
     parts += [*form(on_lines), *about(request, change)]
     if said:
         parts.append(said_part(said, BEFORE_YOU, SAID_BYTES))
@@ -566,12 +362,12 @@ def lead_task(
     seconds: int, guidance: list[str], on_lines: bool = False, forum: str = "", said: list[str] | None = None,
     pc: str = "",
 ) -> str:  # fmt: skip
-    """Return the task of the lead of a review, who checks `reports`, each with its role's title, and merges them;
+    """Return the task of the lead of a review, who checks `reports`, each with its agent's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
     One that works with them from the start has `forum`, what `leading` tells it; and `reports` and what was `said` only
     after a restart.
     """
-    leads = forum or LEAD.format(count=len(reports))
+    leads = forum or MERGING.format(count=len(reports))
     parts = [*rules(project, request, runs, seconds, guidance, pc), leads, *form(on_lines), *about(request, change)]
     if said:
         why = "The agents talked as they worked: what one found, another may have confirmed or refuted here."
@@ -589,7 +385,7 @@ def lead_task(
 
 
 def joined(reports: list[tuple[str, str]]) -> str:
-    """Return `reports`, each with its role's title, as one text: a review whose lead gave none."""
+    """Return `reports`, each with its agent's title, as one text: a review whose lead gave none."""
     return "\n\n---\n\n".join(f"## {title}\n\n{report}" for title, report in reports)
 
 

@@ -225,7 +225,7 @@ def test_an_agent_goes_on_from_its_transcript_after_its_report(agent, tmp_path, 
     monkeypatch.setattr(
         subagent_module,
         "Agent",
-        lambda run, chat, tools, store, limits, before_turn: given.append(limits.max_compactions),
+        lambda run, chat, tools, store, limits, *_: given.append(limits.max_compactions),
     )
     kept.unlink()
     assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 2  # with no transcript, it says so

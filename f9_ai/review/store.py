@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS agents (
     focus TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', copy TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'waiting', report TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
     ended REAL NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, stats TEXT NOT NULL DEFAULT '{}',
+    part TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '[]',
     PRIMARY KEY (review, position)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -68,7 +69,7 @@ FIELDS = {  # that `change_review` and `change_agent` may set
         "tries",
         "forum",
     },
-    "agents": {"agent", "copy", "status", "report", "why", "ended", "usd", "stats"},
+    "agents": {"agent", "copy", "status", "report", "why", "ended", "usd", "stats", "part", "files"},
 }
 
 
@@ -84,6 +85,9 @@ class ReviewStore:
         self._db.executescript(SCHEMA)
         if "forum" not in [row["name"] for row in self._db.execute("PRAGMA table_info(reviews)")]:  # from before it
             self._db.execute("ALTER TABLE reviews ADD COLUMN forum TEXT NOT NULL DEFAULT ''")
+        if "part" not in [row["name"] for row in self._db.execute("PRAGMA table_info(agents)")]:
+            self._db.execute("ALTER TABLE agents ADD COLUMN part TEXT NOT NULL DEFAULT ''")
+            self._db.execute("ALTER TABLE agents ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
 
     def _all(self, sql: str, *values: Any) -> list[dict[str, Any]]:
         with self._lock:
@@ -208,7 +212,7 @@ class ReviewStore:
             found[key] = json.loads(found[key])
         found["agents"] = self._all("SELECT * FROM agents WHERE review = ? ORDER BY position", review)
         for agent in found["agents"]:
-            agent["stats"] = json.loads(agent["stats"])
+            agent["stats"], agent["files"] = json.loads(agent["stats"]), json.loads(agent["files"])
         return found
 
     def open_reviews(self) -> list[str]:
@@ -241,7 +245,7 @@ class ReviewStore:
         if unknown:
             raise ValueError(f"No column {', '.join(sorted(unknown))} of {table} may change.")
         names = ", ".join(f"{name} = ?" for name in values)
-        kept = [json.dumps(value) if isinstance(value, dict) else value for value in values.values()]
+        kept = [json.dumps(value) if isinstance(value, dict | list) else value for value in values.values()]
         return self._do(f"UPDATE {table} SET {names} WHERE {where}", *kept, *keys)  # noqa: S608  names of ours
 
     def change_review(self, review: str, was: str = "", **values: Any) -> bool:

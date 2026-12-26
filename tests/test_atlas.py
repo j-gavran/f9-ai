@@ -310,7 +310,7 @@ def test_a_subagent_gets_atlas_search_as_its_user_sees_it_and_never_a_token(conf
     carried = []
 
     class Loop:  # the agent's loop on a local model, with the tools it gets
-        def __init__(self, run, chat, tools, store, settings, before_turn=None):
+        def __init__(self, run, chat, tools, store, settings, before_turn=None, before_end=None):
             carried.extend(schema["function"]["name"] for schema in tools.schemas())
 
         def execute(self):

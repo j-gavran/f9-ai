@@ -1458,9 +1458,17 @@ class Swarm:
             raise Forbidden("Only the agents of a review that talk have news.")
         return self.reviews.forums.look(agent, waiting)
 
+    def review_post(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Post `data` in the subforum of its review for the subagent of `token`, unless another's finding says it."""
+        agent = self.subagents.of_token(token)
+        if agent is None or not agent.forum or self.reviews is None:
+            raise Forbidden("Only the agents of a review that talk post in its subforum.")
+        return self.reviews.forums.post(agent, data)
+
     def review_crew(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Start an agent for the subagent of `token`, of a review whose agents talk, or have the one that `data` names
-        go on after its report, or, for the lead alone, stop it.
+        """Start an agent for the subagent of `token`, of a review whose agents talk, or do what else `data` asks: have
+        the one it names go on after its report, claim a part of the change, say what comes before its report, or, for
+        the lead alone, give the one it names a role or stop it.
         """
         agent = self.subagents.of_token(token)
         if agent is None or not agent.forum or self.reviews is None:
@@ -1469,6 +1477,14 @@ class Swarm:
             if not agent.leads:
                 raise Forbidden("Only the lead of a review stops its agents.")
             return self.reviews.dismiss(agent, str(data["stop"]), str(data.get("reason") or ""))
+        if data.get("assign"):
+            if not agent.leads:
+                raise Forbidden("Only the lead of a review gives its agents their roles.")
+            return self.reviews.assign(agent, str(data["assign"]), data)
+        if data.get("claim"):
+            return self.reviews.claim(agent, data)
+        if data.get("leave"):
+            return {"first": self.reviews.forums.first(agent)}
         if data.get("wake"):
             return self.reviews.wake(agent, str(data["wake"]), str(data.get("task") or ""))
         return self.reviews.hire(agent, data)
@@ -2177,6 +2193,9 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 return
             if parts == ["api", "subagents", "news"] and method == "POST":
                 self._json(200, swarm.review_news(token, bool(data.get("waiting"))))
+                return
+            if parts == ["api", "subagents", "posts"] and method == "POST":
+                self._json(200, swarm.review_post(token, data))
                 return
             if parts == ["api", "subagents", "crew"] and method == "POST":
                 self._json(200, swarm.review_crew(token, data))

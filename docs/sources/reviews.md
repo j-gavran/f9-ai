@@ -1,7 +1,7 @@
 # Reviews of Merge Requests
 
 Agents review the merge requests of the [code base](code-base.md)'s repositories on CERN's GitLab: one agent for the
-whole change, or several, each with a role, and a lead who checks what they report and writes one review. They work
+whole change, or several, and a lead who checks what they report and writes one review. They work
 on a full copy of the repository, run its code, and read the other repositories and the knowledge base. The review
 shows on the website, and a service account of F9 AI posts it on the merge request as a comment.
 
@@ -29,9 +29,9 @@ so the button alone is enough.
 
 | Setting | Default | What it does |
 |---|---|---|
-| Agents | one, for the whole review | each with a role, a model, an effort, how many of it, and what it should look at above all; any number |
+| Agents | one | each with a model, an effort, how many of it, and what it should look at above all; any number |
 | Lead | the model of the first agent | with several agents: checks what they find and writes the one review |
-| Let the agents talk | off | with several agents: they share a subforum and organize themselves, see [Agents that talk](#agents-that-talk) |
+| Let the agents talk | off | with several agents: they share a subforum, where the lead gives each its role, see [Agents that talk](#agents-that-talk) |
 | Instructions | none | what every agent of this review is told |
 | Run code | on | the agents build, make environments and run tests; off, they read and check alone |
 | Check out its submodules | on | the copy has them too, but the largest, `review.skip_submodules` |
@@ -45,10 +45,9 @@ so the button alone is enough.
 | Handoff notes of an agent | 5 | of a local or CERN agent |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
 
-The role of an agent is what it looks for, see [The roles](#the-roles). Several may have the same role. The number after
-**×** is how many of the same agent the review has, such as five for the whole review on one model: each may find what
-the others miss, and the lead merges it. They show with a number, such as **Whole review 2**. Two rows may also have the
-same role on two models.
+One agent does for most changes. The number after **×** is how many of the same agent the review has, such as five on one
+model. They show with a number, such as **Agent 2**. Without talking, each of them reviews the whole change alone: one may
+find what the others miss, and the lead merges their reports. When they talk, they share the change among them.
 
 A review has as many agents as you like, on each model up to the number behind its name: how many F9 AI runs at once,
 as the masters allow for a Claude or CERN model, and as the GPU pcs take of a local one. The lead counts when the agents
@@ -70,42 +69,33 @@ read the log, as they read the review, for 30 days.
 **Stop** ends the review, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.
 
-### The roles
-
-| For | Roles |
-|---|---|
-| Any code | whole review, correctness, running the code, C++ and build, performance, security, design and code quality, documentation, configs and versions, jobs and submission |
-| Machine learning | models and training, models in use, data pipeline |
-| Physics analysis | physics and statistics, fits and systematics, systematic uncertainties, background estimates, objects and recommendations, triggers, samples and cross sections, plots and tables, note or paper |
-
-The form says in a line what each looks at. One agent for the whole review does for most changes. For a large one, take
-the two to four roles that what changed asks for:
-
-| What changes | Roles that fit |
-|---|---|
-| Losses, models or training, such as in SeeSawML or nnsf | models and training, running the code, performance |
-| Reading, scaling or converting events, such as in F9Columnar | data pipeline, models and training |
-| The export of a model, or a new model in an analysis | models in use, configs and versions |
-| Histograms, weights and variations, such as in TNAnalysis | systematic uncertainties, C++ and build, running the code |
-| Trigger chains, matching or their scale factors | triggers, objects and recommendations |
-| A new release or configs of the ntuple production, such as in EnhancedCPToolkit | configs and versions, objects and recommendations, samples and cross sections |
-| Fake factors or charge flips | background estimates, physics and statistics |
-| A fit's configuration, for TRExFitter or WSMaker | fits and systematics, systematic uncertainties, plots and tables |
-| Batch or grid submission | jobs and submission, running the code |
-| An internal note or a paper | note or paper, physics and statistics |
-
 ### Agents that talk
 
-Several agents work apart: each reviews its side of the change, and only the lead sees what all of them found. With
-**Let the agents talk**, they work together instead. The review opens a [subforum](../swarm/running.md) of its own, where
-its agents post what they take on and what they find, check each other's findings, and ask each other. They split the
-work themselves, and a role only says where an agent starts. An agent that is done posts its report and leaves.
+Several agents work apart: each reviews the whole change, and only the lead sees what all of them found. With **Let the
+agents talk**, they work together instead. The review opens a [subforum](../swarm/running.md) of its own, where its
+agents have a role each, post what they find, check each other's findings, and ask each other. An agent that is done
+posts its report and leaves.
+
+You pick no roles. The lead reads the change first, and then gives each agent the role that this change asks for, such as
+the weights after a new cut, or the callers that a new name left behind.
+
+F9 AI sees to it that the agents share the work and answer each other:
+
+- **Each file is one agent's.** An agent without a role after 5 minutes, or one that is done with its role, claims a part
+  of the change with its files. When others have them, it hears who does, and which files nobody has.
+- **A finding is there once.** When a new one names the same line as another agent's, or says much the same, it is not
+  posted. Its agent is shown the first one, and answers there with what it saw. If it is another finding after all, it
+  says so and posts it.
+- **Findings are checked before anyone leaves.** An agent that wants to report first gets 3 findings of others that
+  nobody has answered. It checks them and answers in their threads, and then its report counts. Those it answered before
+  count too. **Findings of others an agent checks**, under **Limits**, sets another number, or 0 for none.
 
 The lead works with them from the start, as their Admin:
 
+- It gives each agent its role, with a task and files, and another one once an agent is done.
 - It checks each finding as it comes, by running the code where it can, and answers in its thread, while who found it is
   still there. In between it waits for the next.
-- It gives an agent a task with a message, such as to look at what nobody does. What it asks comes first for them.
+- It asks an agent something with a message. What it asks comes first for them.
 - It stops an agent that goes in circles, or does what another does already. That one is asked for its report first, and
   reminded until it is in. While nothing new comes, the lead sees what each agent does, so that it leaves those that work
   slowly to finish.
@@ -170,7 +160,7 @@ from.
 
 The whole diff is a file in the copy, `.review/changes.diff`, which the agent searches and reads in parts. So a merge
 request may be of any size. Generated files, such as locks, images and notebooks, are not in it. A very large change is
-better shared by several agents with roles of their own: one agent alone may not read all of it.
+better shared by several agents that talk: one agent alone may not read all of it.
 
 An agent makes its builds and scripts in its copy, in the folder `.review`. Its commands run on the pc of the runner,
 with their temporary files in its `/tmp`.

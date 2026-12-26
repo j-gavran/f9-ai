@@ -4,9 +4,9 @@ The daemon keeps a list of the merge requests of every project of the code base 
 brought up to date once a day and when a user asks. A user picks one, the agents that review it and their limits. A
 runner then makes a copy of the repository for each agent, at the merge request's last commit, and the pool places
 the agents as it places those that users hire, on the pledges, in the fair share of the user. One agent's report is
-the review; of several, each with a role, a lead checks the reports and writes one review. When their user wants it, the
-agents and their lead talk in a subforum of the review as they work, and organize themselves. The service account of
-F9 AI posts the review on the merge request, and the copies are deleted.
+the review; of several, a lead checks the reports and writes one review. When their user wants it, the agents and their
+lead talk in a subforum of the review as they work: the lead gives each its role, and they check each other. The service
+account of F9 AI posts the review on the merge request, and the copies are deleted.
 
 A user may also have the new merge requests of a project reviewed by themselves, with settings they keep: the daemon
 asks GitLab for new ones every few minutes.
@@ -32,9 +32,19 @@ from f9_ai.log import logger
 from f9_ai.review.copies import ACTION
 from f9_ai.review.forum import Forums, names_of
 from f9_ai.review.lines import left_of, parts_of, place_of, shown
-from f9_ai.review.plan import FOCUS_CHARS, GUIDANCE_CHARS, Plan, member, plan_of
+from f9_ai.review.plan import (
+    AGENT,
+    FOCUS_CHARS,
+    GUIDANCE_CHARS,
+    LEAD,
+    Plan,
+    covered,
+    listed,
+    member,
+    part_of,
+    plan_of,
+)
 from f9_ai.review.prompts import (
-    ROLES,
     again,
     comment,
     joined,
@@ -58,7 +68,6 @@ from f9_ai.swarm.powers import Forbidden
 from f9_ai.swarm.subagents import LASTING, Subagent, Subagents
 
 KIND = "review"  # the kind of the board's events that keep who set up, posted and stopped what
-LEAD = "lead"  # the role of the agent that merges the reports
 OPEN_AGENT = ("waiting", "running")  # the states of an agent that is not over
 CLIENT = "Reviews"  # what started the agents, in the books
 FULL, READ = "full", "read"  # the modes of the agents: with the shell that changes their copy, or reading
@@ -83,17 +92,13 @@ def moment(when: float) -> str:
 
 
 def titles_of(found: dict[str, Any]) -> dict[int, str]:
-    """Return the title of each agent of review `found`, by its position: its role's, with a number from the second of a
-    role on.
-    """
-    titles, counts = {}, dict.fromkeys(ROLES, 0)
+    """Return the title of each agent of review `found`, by its position: its name in the forum, with its role."""
+    if len(found["agents"]) == 1:
+        return {found["agents"][0]["position"]: "Agent"}
+    titles, names = {}, names_of(found)
     for agent in found["agents"]:
-        if agent["role"] == LEAD:
-            titles[agent["position"]] = "Lead"
-            continue
-        counts[agent["role"]] += 1
-        number = f" {counts[agent['role']]}" if counts[agent["role"]] > 1 else ""
-        titles[agent["position"]] = f"{ROLES[agent['role']].title}{number}"
+        name = names[agent["position"]].replace("-", " ").capitalize()
+        titles[agent["position"]] = f"{name}: {agent['part']}" if agent["part"] else name
     return titles
 
 
@@ -103,6 +108,18 @@ def lead_of(found: dict[str, Any]) -> dict[str, Any] | None:
         if agent["role"] == LEAD:
             return dict(agent)
     return None
+
+
+def holders(found: dict[str, Any], but: int = -1) -> dict[str, list[str]]:
+    """Return who has each file of the change of review `found` that somebody has, but the agent at position `but`: not
+    who ended without a report.
+    """
+    names, held = names_of(found), dict[str, list[str]]()
+    for agent in found["agents"]:
+        if agent["position"] != but and (agent["status"] in OPEN_AGENT or agent["report"]):
+            for file in agent["files"]:
+                held.setdefault(file, []).append(names[agent["position"]])
+    return held
 
 
 def joining(found: dict[str, Any]) -> list[dict[str, Any]]:
@@ -315,7 +332,7 @@ class Reviews:
             "url": request["url"], "user": user, "auto": int(auto), "status": "waiting",
             "plan": json.dumps(asdict(plan)), "created": time.time(),
         }  # fmt: skip
-        agents = list(plan.agents)
+        agents = [{"role": AGENT, **agent} for agent in plan.agents]
         if plan.lead is not None:
             agents.append({"role": LEAD, "focus": "", **plan.lead})
         self.store.add(review, agents)
@@ -406,9 +423,7 @@ class Reviews:
         """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, on a model
         of the review, and return its name on their forum. Its copy is made at the next round.
         """
-        role, task, model = (str(data.get(key) or "").strip() for key in ("role", "task", "model"))
-        if role not in ROLES:
-            raise BoardError(f"The role of an agent is one of {', '.join(ROLES)}, not {role or 'none'}.")
+        part, task, model = part_of(data), str(data.get("task") or "").strip(), str(data.get("model") or "").strip()
         if not task or len(task) > FOCUS_CHARS:
             raise BoardError(f"Say what it does, in at most {FOCUS_CHARS} characters.")
         with self._crew:
@@ -425,14 +440,89 @@ class Reviews:
             if chosen["model"] not in plan.models():
                 raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
             self._check_room(found, chosen["model"], by)
-            position = self.store.add_agent(found["id"], {"role": role, "focus": task, **chosen})
+            self._check_new(found, part)
+            files = covered(data.get("files"), found["change"].get("files") or [])
+            position = self.store.add_agent(found["id"], {"role": AGENT, "focus": task, **chosen})
+            self.store.change_agent(found["id"], position, part=part, files=files)
             found = self.store.review(found["id"]) or found
             name = names_of(found)[position]
             self.forums.enter(by.forum, name, found["agents"][position])
-            self.forums.tell(by.forum, by.actor, f"{name} joins, on {chosen['model']}", task)
+            self.forums.tell(by.forum, by.actor, f"{name} joins, on {chosen['model']}: {part}", task)
             # The others may have reported all: with a new one, the lead has somebody to wait for again.
             self.store.change_review(found["id"], was="merging", status="reviewing")
         return {"name": name}
+
+    def assign(self, lead: Subagent, name: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Give agent `name` of the review of `lead` the role, the task and the files that `data` has, which all of them
+        read, and return which agents have no role yet and which files of the change are nobody's.
+        """
+        part, task = part_of(data), str(data.get("task") or "").strip()
+        if not task or len(task) > FOCUS_CHARS:
+            raise BoardError(f"Say what it finds out, in at most {FOCUS_CHARS} characters.")
+        with self._crew:
+            found = self._review_of(lead)
+            agent = self._named(found, name)
+            if agent["status"] not in OPEN_AGENT:
+                raise BoardError(f"{name} has ended: have it go on with wake_agent, or start another.")
+            self._check_new(found, part)
+            files = covered(data.get("files"), found["change"].get("files") or [])
+            self._give(found, agent, part, files)
+            where = f"\n\nIts files: {listed(files)}" if files else ""
+            self.forums.tell(lead.forum, lead.actor, f"@{name}: {part}", f"{task}{where}")
+            now = self._review_of(lead)
+        names, left = names_of(now), []
+        for other in now["agents"]:
+            if other["role"] != LEAD and other["status"] in OPEN_AGENT and not other["part"]:
+                left.append(names[other["position"]])
+        held = holders(now)
+        return {"left": left, "free": [file for file in now["change"].get("files") or [] if file not in held]}
+
+    def claim(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
+        """Give `by`, an agent of a review, the part of the change that it names in `data`, in a few words and with its
+        files, and return which are its own, who has the others, and which nobody has. Each file is one agent's: who
+        names only what others have is refused, while there are files that nobody has. One whose lead is about to give
+        it a role is told to wait for that.
+        """
+        part = part_of(data)
+        if by.leads:
+            raise BoardError("You lead this review: give the others their roles, with assign.")
+        if self.forums.role_comes(by):
+            return {"wait": True}
+        with self._crew:
+            found = self._review_of(by)
+            files, names = found["change"].get("files") or [], names_of(found)
+            [agent] = [agent for agent in found["agents"] if names[agent["position"]] == by.actor]
+            held = holders(found, but=agent["position"])
+            wanted = covered(data.get("files"), files)
+            free = [file for file in files if file not in held and file not in agent["files"]]
+            if files and not wanted:
+                raise BoardError(f"Name the files of the change that it is about. Nobody has {listed(free) or 'none'}.")
+            mine = [file for file in wanted if file not in held]
+            taken = "; ".join(f"{file}: {', '.join(held[file])}" for file in wanted if file in held)[:FOCUS_CHARS]
+            if taken and not mine and free:
+                raise BoardError(f"Others have that ({taken}). Claim what nobody has: {listed(free)}.")
+            self._give(found, agent, part, mine or wanted)
+            self.forums.tell(by.forum, by.actor, f"{by.actor} takes on: {part}", listed(mine or wanted))
+        return {"files": listed(mine), "taken": taken, "free": listed([file for file in free if file not in mine])}
+
+    def _give(self, found: dict[str, Any], agent: dict[str, Any], part: str, files: list[str]) -> None:
+        """Keep that `agent` of review `found` has the role `part`, after those it had, and `files` of the change."""
+        parts = "; ".join(dict.fromkeys([*filter(None, agent["part"].split("; ")), part]))
+        every = list(dict.fromkeys([*agent["files"], *files]))
+        self.store.change_agent(found["id"], agent["position"], part=parts, files=every)
+        live = self.subagents.agents.get(agent["agent"])
+        if live is not None:
+            live.part = parts
+
+    @staticmethod
+    def _check_new(found: dict[str, Any], part: str) -> None:
+        """Raise BoardError when an agent of review `found` that works or has reported has the role `part`."""
+        names = names_of(found)
+        for agent in found["agents"]:
+            if agent["status"] not in OPEN_AGENT and not agent["report"]:
+                continue
+            if part.lower() in agent["part"].lower().split("; "):
+                raise BoardError(f"{names[agent['position']]} has that role already: give another.")
 
     def _check_room(self, found: dict[str, Any], model: str, by: Subagent) -> None:
         """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once, or when no
@@ -763,9 +853,7 @@ class Reviews:
                 task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said, pc)
             else:
                 on_lines = plan.on_lines and plan.lead is None  # with a lead, the lead's report is the review
-                task = review_task(
-                    project, request, change, agent["role"], agent["focus"], *common, on_lines, told, said, pc
-                )
+                task = review_task(project, request, change, agent["focus"], *common, on_lines, told, said, pc)
             copy = copies_of(Path(self.config.daemon.subagents), found["user"]) / agent["copy"]
             asked = {
                 "task": task, "model": agent["model"], "effort": agent["effort"], "copy": str(copy), "client": CLIENT,
@@ -775,6 +863,7 @@ class Reviews:
             try:
                 room, actor = (forum, name) if joins else ("", "")
                 started = self.subagents.start(found["user"], asked, room, actor, joins and leads, True, plan.gpu)
+                self.subagents.agents[started["id"]].part = agent["part"]
             except BoardError as e:
                 self.store.change_agent(found["id"], agent["position"], status="failed", why=str(e), ended=time.time())
                 self.forums.leave(forum, name, "", "", str(e))

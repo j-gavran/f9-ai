@@ -91,6 +91,9 @@ class Subagent:
     warned: bool = False  # whether it heard that the time of its review runs out
     ending: str = ""  # who asked for its report and why, once the lead of its review stopped it
     reminded: int = 0  # its turns when it was last reminded of the forum of its review
+    part: str = ""  # its role there, from the lead of its review or claimed by itself
+    checks: list[int] | None = None  # the findings of others it checks before it reports, once it wanted to
+    held: int = 0  # times its report was held back for them
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
     def shown(self) -> dict[str, Any]:

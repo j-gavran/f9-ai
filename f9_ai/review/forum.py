@@ -1,29 +1,47 @@
 """The subforum of a review whose agents talk: a freehand swarm, whose Admin is the lead of the review, one of them.
 
 The daemon opens it as the agents of the review start, for the review's user, and closes it as the review ends. Each
-agent is there under the name of its role. It writes with the token it has as an agent of its user, which stands for
-that name on this board alone. What the others write reaches it with the answers of its tools and, on a local or CERN
-model, between its turns.
+agent writes there with the token it has as an agent of its user, which stands for its name on this board alone. What
+the others write reaches it with the answers of its tools and, on a local or CERN model, between its turns.
+
+Asked to work together, the agents all took the same part of the change, repeated each other's findings and answered
+none. So F9 AI sees to it: each has a role, a finding that is there already is answered and not posted again, and an
+agent checks some that nobody checked before it reports.
 """
 
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Protocol
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.config import Config
+from f9_ai.review.plan import AGENT
 from f9_ai.swarm.board import Board, BoardError, mentioned
 from f9_ai.swarm.crew import clipped, message_line
 from f9_ai.swarm.forums import SHARED_DIR
 from f9_ai.swarm.hub import Hub
 from f9_ai.swarm.lifecycle import time_left
+from f9_ai.swarm.powers import Actor
 from f9_ai.swarm.specs import RESERVED
 from f9_ai.swarm.subagents import Subagent, Subagents
 
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
 LINE = 120  # characters of what an agent does now, for its lead
+ROLE_SECONDS = 300.0  # from its start, in which an agent waits for a role from a lead at work before it claims a part
+SPARE = 2  # times that a report is held back beyond one for each finding to check: some models write it again and again
+# When a finding repeats another: it names the same line of a file, or this part of the words of the shorter one is in
+# both, and at least so many. Set on the 95 findings of five reviews: of 24 repeats it held 23, and 1 to 3 others.
+ALIKE, SHARED = 0.45, 5
+PLACE = re.compile(r"([\w-]+\.[A-Za-z]\w*):(\d+)")
+WORD = re.compile(r"[a-z_]{4,}")
+COMMON = frozenset(
+    "after also base because before both code confirmed confirms does file files from general have head independently "
+    "into lead line lines more only review same test tests than that their them then there they this verified what "
+    "when where which with".split()
+)
 REMINDER = (
     "[forum] {turns} turns since the last reminder: the others know only what you post. Read what is new with "
     "board_read. Answer the posts you can say more about, for or against, with post and reply_to, and who asks you, with "
@@ -35,11 +53,18 @@ LEAD_REMINDER = (
     "that have no answer yet, with post and reply_to. Ask those who posted nothing what they do and what they found, "
     "with message, and say in a post what is still to be looked at. Then go on."
 )
+CLAIM_ONE = " You have no role yet: claim a part of the change, with claim."
+NO_ROLES = "[forum] These have no role yet: {names}. Give each of them one now, with assign."
+CHECK_FIRST = """[forum] Not yet: nobody has checked these findings of others. Check each of them before you report:
+{findings}
+
+Read the code it names, run what settles it, and answer in its thread, with post and reply_to: does it hold, and what \
+did you see? Then give your report again, whole, with what you checked: the one you just wrote is not kept."""
 OVER = "[time] Your time is over: write now, from what you have."
 GOAL = (
-    "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves, and may start "
-    "others. Their lead is the Admin: it checks what they find, may give them tasks and stop them, and writes the "
-    "review once each has left with a report."
+    "Review merge request !{iid} of {project}: {url}\n\nThe lead of this review is its Admin: it gives each agent its "
+    "role, checks what they find, may stop them, and writes the review once each has left with a report. The agents "
+    "check each other's findings, and may start others."
 )
 
 
@@ -55,12 +80,10 @@ class Daemon(Protocol):
 
 
 def names_of(found: dict[str, Any]) -> dict[int, str]:
-    """Return the name of each agent of review `found` in its subforum, by its position: its role, with a number from
-    the second of a role on.
-    """
+    """Return the name of each agent of review `found` in its subforum, by its position, such as agent-1 or lead."""
     taken, names = {*RESERVED, "user", found["user"]}, {}
     for agent in found["agents"]:
-        name, number = agent["role"], 2
+        name, number = f"{AGENT}-1" if agent["role"] == AGENT else agent["role"], 2
         while name in taken:
             name, number = f"{agent['role']}-{number}", number + 1
         taken.add(name)
@@ -83,7 +106,19 @@ def doing(agent: Subagent) -> str:
     else:
         does = "starts"
     asked = ", and was asked for its report" if agent.ending else ""
-    return f"- {agent.actor}, on {agent.model}, {agent.used[4]} turns: {does}{asked}"
+    return f"- {agent.actor} ({agent.part or 'no role yet'}), on {agent.model}, {agent.used[4]} turns: {does}{asked}"
+
+
+def shared(finding: dict[str, Any], other: dict[str, Any]) -> float:
+    """Return how much of `finding` is in `other`, from 0 to 1: all of it when both name the same line of a file, else
+    the part of the words of the shorter one that both have.
+    """
+    texts = [f"{post.get('title') or ''} {post.get('body') or ''}" for post in (finding, other)]
+    if set(PLACE.findall(texts[0])) & set(PLACE.findall(texts[1])):
+        return 1.0
+    first, second = (set(WORD.findall(text.lower())) - COMMON for text in texts)
+    both = len(first & second)
+    return both / min(len(first), len(second)) if both >= SHARED else 0.0
 
 
 def last_words(agent: Subagent) -> str:
@@ -97,6 +132,7 @@ class Forums:
     def __init__(self, daemon: Daemon) -> None:
         self.daemon = daemon
         self._begun: set[tuple[str, float]] = set()  # the agents' starts that are on their boards, for the timelines
+        self._handing = threading.Lock()  # one agent at a time gets findings to check, so that no two get the same
 
     def open(self, found: dict[str, Any]) -> str:
         """Open the subforum of review `found`, which ends when the review does, and return its name."""
@@ -112,6 +148,7 @@ class Forums:
         board = self.board(name)
         board.set("time_limit_minutes", str(left))
         board.set("remind_every", str(found["plan"]["remind_every"]))
+        board.set("checks", str(found["plan"]["checks"]))
         board.set("review", found["id"])
         return name
 
@@ -216,11 +253,78 @@ class Forums:
         due = self.due(agent.forum, agent.leads)
         return due > 0 and time.time() >= due
 
+    # How the agents share the work.
+
+    def role_comes(self, agent: Subagent) -> bool:
+        """Return whether `agent`, which has no role, is about to get one from the lead of its review: it leaves the
+        parts of the change alone so long.
+        """
+        if agent.part or time.time() - agent.started >= ROLE_SECONDS:
+            return False
+        others = self.daemon.subagents.active()
+        return any(other.leads and other.forum == agent.forum and other.status == "running" for other in others)
+
+    def post(self, agent: Subagent, data: dict[str, Any]) -> dict[str, Any]:
+        """Post `data` for `agent` on its forum, and return its `id`. A new finding needs a role, or a claimed part. One
+        that repeats another's is not posted, unless `data` names a post that it `differs_from`: the other is returned,
+        as what it is `like`, for `agent` to answer.
+        """
+        board = self.board(agent.forum)
+        if data.get("type") == "finding" and data.get("reply_to") is None:
+            if not agent.leads and not agent.part and not self.role_comes(agent):
+                raise BoardError("You have no role yet: claim the part of the change that this is about first.")
+            if data.get("differs_from") is None:
+                like, most = None, ALIKE
+                for post in board.latest_posts("finding", limit=1000):
+                    much = shared(data, post)
+                    if much >= most and post["parent"] is None and post["author"] != agent.actor:
+                        like, most = post, much  # of several, the first there
+                if like is not None:
+                    return {"like": {key: like[key] for key in ("id", "author", "title", "body")}}
+        return {"id": self.daemon.hubs[agent.forum].post(Actor(agent.actor, "agent"), data)}
+
+    def first(self, agent: Subagent) -> list[str]:
+        """Return what `agent`, which is about to report, is to do first, nothing when it may go: to check findings of
+        others that nobody answered, so many that it has checked as many as its review asks for. It is asked until it
+        answered each, SPARE times more than it has to at most, and not once the review runs out of time or its lead
+        asked for its report.
+        """
+        board = self.board(agent.forum)
+        if agent.leads or agent.ending or self.closes(agent.forum):
+            return []
+        with self._handing:
+            posts = board.latest_posts(limit=1000)
+            mine = {post["thread"] for post in posts if post["author"] == agent.actor}
+            if agent.checks is None:
+                agent.checks = self._unchecked(agent, posts, mine, int(board.get("checks") or 0))
+        lines = []
+        for post in reversed(posts):
+            if post["id"] in agent.checks and post["id"] not in mine:
+                lines.append(f"- #{post['id']} by {post['author']}: {post['title']}: {clipped(post['body'], EXCERPT)}")
+        if not lines or agent.held >= len(agent.checks) + SPARE:
+            return []
+        agent.held += 1
+        return [CHECK_FIRST.format(findings="\n".join(lines))]
+
+    def _unchecked(self, agent: Subagent, posts: list[dict[str, Any]], mine: set[int], most: int) -> list[int]:
+        """Return the findings among `posts` that `agent`, which wrote in the threads `mine`, is to check so that it has
+        checked `most`: the oldest that nobody but its author wrote about, and that no other agent has to check.
+        """
+        authors = {}
+        for post in posts:
+            if post["type"] == "finding" and post["parent"] is None and post["author"] != agent.actor:
+                authors[post["id"]] = post["author"]
+        taken = {post["thread"] for post in posts if post["author"] != authors.get(post["thread"])}
+        for other in self.daemon.subagents.active():
+            if other.forum == agent.forum and other is not agent:
+                taken.update(other.checks or [])
+        return sorted(set(authors) - taken)[: max(0, most - len(mine & set(authors)))]
+
     # What an agent hears.
 
     def news(self, agent: Subagent) -> list[str]:
-        """Return what `agent` has not heard yet: the messages to it, the posts of the others, which the lead has whole,
-        and once that the time of the review runs out.
+        """Return what `agent` has not heard yet: the messages to it, the posts of the others, whole for the lead and
+        when they name it, such as with its role, and once that the time of the review runs out.
         """
         board = self.board(agent.forum)
         messages, posts = board.unseen(agent.actor)
@@ -229,14 +333,15 @@ class Forums:
         for post in posts:
             if post["type"] == "goal":
                 continue
-            by, body = str(post["author"]), post["body"] if agent.leads else clipped(post["body"], EXCERPT)
+            names = agent.actor in mentioned(f"{post['title']} {post['body']}")
+            by, body = str(post["author"]), post["body"] if agent.leads or names else clipped(post["body"], EXCERPT)
             if post["type"] == "conclusion":
                 lines.append(f"[{by} reported in #{post['id']}, and is gone] {body}")
                 continue
             how = f" to your #{post['parent']}" if post["parent"] in mine else ""
             if post["parent"] and not how:
                 how = f" to #{post['parent']}"
-            if agent.actor in mentioned(f"{post['title']} {post['body']}"):
+            if names:
                 how += ", which names you"
             if by == board.get("owner"):
                 by += ", who asked for this review"
@@ -302,10 +407,13 @@ class Forums:
             )
         elif self.is_over(agent):
             lines.append(OVER)
-        agent.waited = time.time() if waiting and not lines else 0.0
         others = [
             other for other in self.daemon.subagents.active() if other.forum == agent.forum and other is not agent
         ]
+        bare = [other.actor for other in others if not other.part]
+        if bare and waiting:
+            lines.append(NO_ROLES.format(names=", ".join(bare)))
+        agent.waited = time.time() if waiting and not lines else 0.0
         return {"messages": lines, "idle": "", "working": len(left), "crew": [doing(other) for other in others]}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
@@ -323,5 +431,6 @@ class Forums:
             messages.append(last_words(agent))
         elif every and turns >= every:
             agent.reminded = agent.used[4]
-            messages.append((LEAD_REMINDER if agent.leads else REMINDER).format(turns=turns))
+            reminder = (LEAD_REMINDER if agent.leads else REMINDER).format(turns=turns)
+            messages.append(reminder if agent.leads or agent.part or self.role_comes(agent) else reminder + CLAIM_ONE)
         return {**answer, "messages": messages}

@@ -93,7 +93,7 @@ def sha_of(text: Any) -> str:
 def checkout(source: Path, folder: Path, remote: str, job: dict[str, Any]) -> dict[str, Any]:
     """Make the copy `folder` of the code base's clone `source` at the merge request of `job`: its last commit on a
     branch of its own, BEFORE at the commit it starts from, and the diff between them in DIFF. Return the files it
-    changes.
+    changes: with how much of each, and the paths of those in DIFF.
     """
     head, base = sha_of(job["head"]), sha_of(job["base"])
     # From this machine's folder, which GUARDS refuses elsewhere: a path of ours, checked above. The clone of the code
@@ -120,7 +120,8 @@ def checkout(source: Path, folder: Path, remote: str, job: dict[str, Any]) -> di
     stat = git(folder, ["diff", "--no-color", "--stat=160", f"--stat-count={STAT_FILES}", BEFORE, "HEAD"], GIT_SECONDS)
     quiet = [f":(exclude,glob)**/{pattern}" for pattern in QUIET]
     git(folder, ["diff", "--no-color", f"--output={folder / DIFF}", BEFORE, "HEAD", "--", ".", *quiet], GIT_SECONDS)
-    return {"stat": stat.rstrip()}
+    names = git(folder, ["diff", "--name-only", BEFORE, "HEAD", "--", ".", *quiet], GIT_SECONDS)
+    return {"stat": stat.rstrip(), "files": names.splitlines()}
 
 
 def has(folder: Path, commit: str) -> bool:
