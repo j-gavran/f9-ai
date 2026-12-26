@@ -157,7 +157,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   request asks for none: it would wait for that slot, or swap transcripts with the other conversation at every turn.
   llama.cpp chooses then, and the conversation keeps the slot it chose. On a pc whose owner needs its RAM, the caches
   can be off (`server.cache_ram_mib: 0` in its entry of `hosts`): a server there takes about 16 GB less, and reads a
-  transcript again when its slot served another agent.
+  transcript again when its slot served another agent. On pc13, which gives each user 25 GB of RAM in all, the cached
+  files of the model too, they are 4 GiB (`server.cache_ram_mib: 4096`): a server there takes at most 16 GB.
 - Qwen4-35B-A3B's servers keep its engram in RAM, 10.7 GiB, read whole from ceph at the start (`--load-mode none
   --lazy-mode off`): by default llama.cpp would map the file and read the rows the model needs from ceph as it goes.
   A server holds 12 GB of RAM once loaded and up to 20 GB with its prompt caches (`ram_mib`): it starts on a pc

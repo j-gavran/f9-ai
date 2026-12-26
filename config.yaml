@@ -36,7 +36,7 @@ ssh:
 # The 24 GB pcs serve Qwen3.8-27B, Qwen4-35B-A3B, Gemma 4 31B and 26B-A4B, GLM-4.7-Flash, Nemotron 3.5 Bolt, Inkling 2
 # Mini, Muse Glimmer 1.5, in a 4-bit and a 5-bit build (Q5), and NemoChonk-Nano-95B-A7B (nanbeige4.3-33b is commented
 # out below). The name of an entry says the context of an agent, and ends in -2-slots when its server serves two agents
-# at once, each in a slot of its own that shares the GPU: Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling, both builds of
+# at once, each in a slot of its own that shares the GPU, or in -3-slots for three: Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling, both builds of
 # Muse Glimmer and NemoChonk come both ways, two agents at once or one with the longest context the GPU holds. Of the
 # 8 GB cards, pc02, pc10 and pc11 serve the embedding model, the reranking model and granite-docling-258m, which reads
 # PDFs, alone
@@ -377,7 +377,8 @@ models:
     family: muse
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
     port: 8104
-    hosts: [pc16, pc18, pc13, pc14, pc04, pc17, pc12]   # as Muse-Glimmer-1.5-30B-Q4-256k-2-slots'
+    hosts: [pc16, pc18, pc14, pc04, pc17, pc12]   # not pc13: Muse's servers crash on its GPU within minutes, "CUDA
+                                                  # error: an illegal memory access was encountered" (2026-12-26)
     vram_mib: 24000            # measured 23.6 GB, as much with 220k to 244k read in each of its three slots
     fallbacks:
       - {context: 589824, vram_mib: 22450}   # measured 22.0 GB
@@ -716,6 +717,8 @@ hosts:
     ssh: f9pc12.ijs.si
   - name: pc13
     ssh: f9pc13.ijs.si
+    server: {cache_ram_mib: 4096}   # not the models' own 8 or 16 GiB: pc13 gives each user 25 GB of RAM in all, the
+                                    # cached files of the model too; at most 16 GB for a server then, Qwen4's
   - name: pc14
     ssh: f9pc14.ijs.si
   - name: pc16
