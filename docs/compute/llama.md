@@ -18,7 +18,7 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-Every model runs on one build of llama.cpp's `master`, at commit **80d05b1e** (build 13546, 20 December 2026), not
+Every model runs on one build of llama.cpp's `master`, at commit **9835ebd0** (build 13721, 26 December 2026), not
 on a release: F9 AI follows master, and moves to its newest commit when its maintainers decide to. A new model can
 need a newer llama.cpp: Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, NVIDIA's 24 GB build of Nemotron
 3.5 Bolt keeps a number of experts for each layer, which b10455 could not read

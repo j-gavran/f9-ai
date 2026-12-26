@@ -4,8 +4,8 @@
 
 # How model servers run on the GPU hosts, shared by every local model. A host can override any of these.
 server:
-  # llama.cpp b13512, a portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and the 2060s
-  # (sm_75). Every model runs on it (docs/compute/llama.md).
+  # llama.cpp's master 9835ebd0, a portable build: CPU code for AVX2 (every pc), CUDA code for the 4090s (sm_89) and
+  # the 2060s (sm_75). Every model runs on it (docs/compute/llama.md).
   binary: /ceph/grid/home/atlas/jang/local_llm/llama.cpp/portable/llama-server
   env: {}                    # extra environment variables for the servers
   idle_timeout: 600          # seconds without a connected client, or a run that keeps it, before a server stops
@@ -55,7 +55,7 @@ ssh:
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort a subforum's crew fixes, or the Admin starts an agent at, wins over it, and `run --effort` over both.
 # The comments say how each model's settings were chosen, measured on the llama.cpp build of their day: every
-# model runs on b13512 now, and docs/compute/models.md#measured has what each takes and how fast it is there.
+# model runs on one build of master now, and docs/compute/models.md#measured has what each takes and how fast it is.
 models:
   Qwen3.8-27B-72k-2-slots:
     family: qwen
@@ -356,7 +356,8 @@ models:
     file: /ceph/grid/home/atlas/jang/local_llm/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
     port: 8101                 # not 8095, daemon.endpoint_port: a runner's endpoint holds that on its pc
     hosts: [pc16, pc18, pc14, pc04, pc17, pc12]   # not pc13: Muse's servers crash on its GPU within minutes, "CUDA
-                                                  # error: an illegal memory access was encountered" (2026-12-26)
+                                                  # error: an illegal memory access was encountered" (2026-12-26),
+                                                  # on master 9835ebd0 too
     vram_mib: 21900            # measured 21.4 GB with 256k in each of its two slots
     fallbacks:
       - {context: 393216, vram_mib: 20850}   # measured 20.3 GB
