@@ -55,7 +55,7 @@ ssh:
 # Every model sets its `effort`, its reasoning effort, explicitly: null where it has none. The
 # effort a subforum's crew fixes, or the Admin starts an agent at, wins over it, and `run --effort` over both.
 # The comments say how each model's settings were chosen, measured on the llama.cpp build of their day: every
-# model runs on b13512 now, and docs/compute/models.md#measured has what each takes and how fast it is there.
+# model runs on one build of master now, and docs/compute/models.md#measured has what each takes and how fast it is.
 models:
   Qwen3.8-27B-72k-2-slots:
     family: qwen
