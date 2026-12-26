@@ -447,6 +447,7 @@ def test_the_review_settings_are_checked():
     for wrong in (
         {"poll_minutes": -1},
         {"more_agents": -1},
+        {"remind_every": -1},
         {"command_minutes": 0},
         {"skip_submodules": "x"},
         {"pc_share": 0},

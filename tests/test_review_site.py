@@ -82,7 +82,7 @@ const options = {
   roles: [{name: "general", title: "Whole review", about: "Everything", group: "Any code"},
           {name: "physics", title: "Physics", about: "Weights", group: "Physics analysis"}],
   defaults: {agents: [{role: "general", model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
-             max_tokens: 8192, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
+             max_tokens: 8192, remind_every: 5, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
              confine: false, gpu: false, guidance: ""},
   claude: true, account: "f9ai", poll_minutes: 3, pc_share: 0.5};
 """
@@ -117,7 +117,15 @@ def test_the_form_gives_each_agent_a_role_a_model_and_an_effort_and_every_limit(
     )
     assert found["first"]["agents"] == [{"role": "general", "model": "m", "effort": "", "focus": ""}]
     assert found["first"]["lead"] is None and "data-drop" not in found["one"]
-    for key in ("max_turns", "time_minutes", "command_minutes", "compact_at", "max_compactions", "max_tokens"):
+    for key in (
+        "max_turns",
+        "time_minutes",
+        "command_minutes",
+        "compact_at",
+        "max_compactions",
+        "max_tokens",
+        "remind_every",
+    ):
         assert f'data-key="{key}"' in found["html"]
     for key in ("run_code", "submodules", "post", "on_lines", "confine", "gpu"):
         assert f'type="checkbox" data-key="{key}"' in found["html"]

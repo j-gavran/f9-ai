@@ -8,6 +8,7 @@ files or MCP servers, and anything that would need a permission prompt is refuse
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -128,6 +129,22 @@ class SessionOptions:
     # key of Anthropic's API, where every token is paid; it stops itself there. None for no cap: its user's own.
     extra_usd: float | None = None
     leave: list[str] = field(default_factory=list)  # Claude Code's tools of its mode it goes without, such as WebSearch
+    notes: Path | None = None  # where it finds what it is told as it works, with the settings of `note_hook`
+
+
+def note_hook(notes: Path) -> dict[str, Any]:
+    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool."""
+    taken = shlex.quote(f"{notes}.read")
+    command = f"mv {shlex.quote(str(notes))} {taken} 2>/dev/null && cat {taken} || true"
+    return {"hooks": {"PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}}
+
+
+def leave_note(notes: Path, messages: list[str]) -> None:
+    """Write `messages` to `notes` for a session, in place of what it has not read yet."""
+    said = {"hookEventName": "PostToolUse", "additionalContext": "\n\n".join(messages)}
+    new = notes.with_suffix(".new")
+    new.write_text(json.dumps({"hookSpecificOutput": said}))
+    new.replace(notes)
 
 
 def price(model: ClaudeModel, usage: dict[str, Any]) -> float:
@@ -300,7 +317,10 @@ class ClaudeSession:
                     self._record(run, event)
                     store.save(run)
                     if self.before_turn is not None and run.turns > turns:
-                        stopped = self.before_turn(run).stop
+                        directive = self.before_turn(run)
+                        if directive.messages and self.options.notes is not None:
+                            leave_note(self.options.notes, directive.messages)
+                        stopped = directive.stop
                         if stopped is not None:
                             logger.info(f"Stopping: {stopped}")
                             os.killpg(process.pid, signal.SIGTERM)

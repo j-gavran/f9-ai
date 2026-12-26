@@ -24,14 +24,22 @@ from f9_ai.swarm.subagents import Subagent, Subagents
 WAITS = 15.0  # seconds after its last look that an agent in its tool wait still counts as waiting
 EXCERPT = 300  # characters of a post in the news
 LINE = 120  # characters of what an agent does now, for its lead
-# Before the end of an agent that its lead stops, when a Claude session is stopped with its last text as its report: it
-# hears that it is to write one only as it uses the forum.
-LAST_SECONDS = 90.0
+REMINDER = (
+    "[forum] {turns} turns since the last reminder: the others know only what you post. Read what is new with "
+    "board_read. Answer the posts you can say more about, for or against, with post and reply_to, and who asks you, with "
+    "message. Post what you found since your last post, each thing as a finding, and in a line what you do now. Then go "
+    "on."
+)
+LEAD_REMINDER = (
+    "[forum] {turns} turns since the last reminder: read what is new with board_read. Answer the findings and questions "
+    "that have no answer yet, with post and reply_to. Ask those who posted nothing what they do and what they found, "
+    "with message, and say in a post what is still to be looked at. Then go on."
+)
 OVER = "[time] Your time is over: write now, from what you have."
 GOAL = (
-    "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves. Their lead is "
-    "the Admin: it checks what they find, may give them tasks, start more of them and stop them, and writes the review "
-    "once each has left with a report."
+    "Review merge request !{iid} of {project}: {url}\n\nThe agents of this review organize themselves, and may start "
+    "others. Their lead is the Admin: it checks what they find, may give them tasks and stop them, and writes the "
+    "review once each has left with a report."
 )
 
 
@@ -74,8 +82,13 @@ def doing(agent: Subagent) -> str:
         does = f"its last step was {max(0.0, now - agent.now['since']):.0f} s ago{f': {line}' if line else ''}"
     else:
         does = "starts"
-    ends = f", and ends within {max(0.0, agent.until - now) / 60:.0f} minutes, with its report" if agent.until else ""
-    return f"- {agent.actor}, on {agent.model}, {agent.used[4]} turns: {does}{ends}"
+    asked = ", and was asked for its report" if agent.ending else ""
+    return f"- {agent.actor}, on {agent.model}, {agent.used[4]} turns: {does}{asked}"
+
+
+def last_words(agent: Subagent) -> str:
+    """Return what `agent` hears, until its report is in, once its lead stopped it."""
+    return f"[stop] {agent.ending} Finish the step you are on, and write it from what you have."
 
 
 class Forums:
@@ -98,6 +111,7 @@ class Forums:
         left = max(1.0, minutes - (time.time() - found["started"]) / 60) if minutes else 0.0
         board = self.board(name)
         board.set("time_limit_minutes", str(left))
+        board.set("remind_every", str(found["plan"]["remind_every"]))
         board.set("review", found["id"])
         return name
 
@@ -238,8 +252,8 @@ class Forums:
         if agent.leads:
             return self._look_of_lead(agent, waiting)
         lines, now = self.news(agent), time.time()
-        if agent.until:  # no wait goes on past either
-            lines.append(f"[stop] {agent.ending} Write your report now, from what you have.")
+        if agent.ending:  # no wait goes on past either
+            lines.append(last_words(agent))
         elif self.is_over(agent):
             lines.append(OVER)
         working, resting = 0, []
@@ -256,7 +270,10 @@ class Forums:
         if not working and resting:
             idle = f"Nobody else works now: {', '.join(resting)}. Nothing comes until you go on: take up what is open, or report."
         elif not working:
-            idle = "Every other agent has reported: nobody answers any more. Finish your part, and report."
+            idle = (
+                "Every other agent has reported: nobody answers any more, unless you have one go on with wake_agent. "
+                "Finish your part, and report."
+            )
         agent.waited = now if waiting and not lines and not idle else 0.0
         return {"messages": lines, "idle": idle, "working": working}
 
@@ -284,15 +301,19 @@ class Forums:
         return {"messages": lines, "idle": "", "working": len(left), "crew": [doing(other) for other in others]}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
-        """Return `answer`, to what `agent` used so far, with its news, which a Claude session hears from its tools
-        alone, and with a stop once its report is due, or its lead stopped it.
+        """Return `answer`, to what `agent` used so far, with its news, a reminder when one is due, and a stop once its
+        time to write is over. A Claude session hears the news from its tools alone: one that waits there would miss
+        what it is told here until its wait is over.
         """
+        if self.is_over(agent) and not answer["stop"]:
+            answer = {**answer, "stop": "The time to write in this review is over."}
         claude = isinstance(self.daemon.config.models[agent.model], ClaudeModel)
-        if not answer["stop"]:
-            if agent.until and (not claude or time.time() >= agent.until - LAST_SECONDS):
-                answer = {**answer, "stop": agent.ending}
-            elif self.is_over(agent):
-                answer = {**answer, "stop": "The time to write in this review is over."}
-        if claude:
-            return answer
-        return {**answer, "messages": self.news(agent)}
+        messages = [] if claude else self.news(agent)
+        every = int(self.board(agent.forum).get("remind_every") or 0)
+        turns = agent.used[4] - agent.reminded
+        if agent.ending:
+            messages.append(last_words(agent))
+        elif every and turns >= every:
+            agent.reminded = agent.used[4]
+            messages.append((LEAD_REMINDER if agent.leads else REMINDER).format(turns=turns))
+        return {**answer, "messages": messages}

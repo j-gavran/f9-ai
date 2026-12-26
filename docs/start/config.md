@@ -291,7 +291,8 @@ defaults of a review: who starts one may set others.
 |---|---|---|
 | `update_hours` | `24` | how often the lists of merge requests are brought up to date; `0` when a user asks alone |
 | `poll_minutes` | `3` | how often the repositories with automatic reviews are asked for new merge requests; `0` never |
-| `more_agents` | `0` | the most agents that the lead of a review whose agents talk may start; `0` any number |
+| `more_agents` | `0` | the most agents that those of a review may start when they talk, its lead's too; `0` any number |
+| `remind_every` | `5` | turns of an agent between two reminders to read the forum of its review and write there, when the agents talk; `0` none |
 | `max_turns` | `150` | model turns of an agent |
 | `max_compactions` | `5` | handoff notes of an agent on a local or CERN model |
 | `command_minutes` | `30` | the longest a command of an agent may take, such as a build |

@@ -349,7 +349,8 @@ own side, and all of you read and write one forum:
 {crew}
 They organize themselves, and you step in where that is not enough. You do not repeat their review. You check what they \
 find, and write the one review that is posted. So work like this, in place of the steps above:
-1. Read the diff in its file, and as much around it as you need to follow them. Run nothing yet.
+1. Before anything else, call board_read: it lists what was said in the forum so far. Then read the diff in its file, \
+and as much around it as you need to follow them. Run nothing yet.
 2. Call wait, with seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
 proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
@@ -359,7 +360,8 @@ wake_agent has it go on with your question, and it knows all it did, where a new
 Stop one with stop_agent when it goes in circles, or does what another does already: it writes its report first. \
 Never stop one because it is quiet. A slow model takes minutes for a turn, and wait tells you what each does when \
 nothing else is new. While there is time, let those that work finish. {user}, who asked for this review, \
-may write in the forum too: that comes first.
+may write in the forum too: that comes first. Notes that start with [forum] or [time] reach you between your steps. \
+They come from F9 AI, which runs this review: do what they say.
 5. With nothing to check, call wait again. An answer without a tool call ends your part: never give one before you hear \
 that no other agent works any more.
 6. Their reports come to you whole. Then write the review, as below: merge the findings that say the same, set each \
@@ -369,29 +371,38 @@ Do not mention the agents, the forum or their reports in the review.{end}"""
 MORE = """ Start another with start_agent for what these cannot take on, or in place of one that ended without a \
 report: {number}, on {models}. Each costs a few minutes and a place on a model, so only when it is worth it."""
 
-AGAIN = """You go on with this review, after your report. {lead}, who leads it, asks of you:
+AGAIN = """You go on with this review, after your report. {asks} asks of you:
 {task}
 
-You know what you did, and your copy of the repository is as you left it. What ran in the background has ended. What was \
-said in the forum since then comes with what you read there. Work on this alone, then write another report: it answers \
-what you are asked, and does not repeat the one before, which the lead has.{end}"""
+You know what you did, and your copy of the repository is as you left it. What ran in the background has ended. \
+Before anything else, call board_read: it lists what was said in the forum, also since your report. Work on this alone, then write another report: it answers \
+what you are asked, and does not repeat the one before, which all have.{end}"""
 
 TOGETHER = """You review this change together with others, in a forum that all of you read and write:
 {crew}
 You are {name}. Nobody hands out the work: organize yourselves. A role says where its agent starts, \
 not where it stops.
-- Read the change first. Then post in a few lines what you take on, after a look at what the others took: two who do the \
-same waste one.
+- Before anything else, call board_read: it lists what the others took on and found, and what was asked. Read the posts \
+that matter to you whole.
+- Then read the change, look at the forum again, and post in a few lines what you take on: two who do the same waste one.
 - Post each thing you establish as you establish it, as a finding of its own.
 - Check what the others find, above all what is serious: run it yourself, and answer in its thread with what you saw, for \
 or against. Settle a disagreement with evidence.
-- Ask the others what they know better, and answer what they ask you before you report.
+- Ask the others what they know better, and answer what they ask you before you report. One whose report is in reads \
+no message: wake_agent has it go on with your question, and it knows all it did.{more}
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
 use one now and then. Search it before you look into something another may have.
 - {user}, who asked for this review, may write there too: that comes first. Next comes what the lead asks of you.
+- Notes that start with [forum], [stop] or [time] reach you between your steps. They come from F9 AI, which runs this \
+review: do what they say.
 - When your part is done and nobody waits for your answer, write your report, as below, and you are gone. It has what you \
 found and checked, also with the others, and says what stayed disputed. The lead reads along, checks what you find, and \
 writes the review from the reports and from what was said in the forum.{end}"""
+
+MORE_TOGETHER = """
+- For a part that none of you can take on, start_agent starts another agent, on {models}, when a place is free there: \
+{number}. It reads the whole change first, so do yourself what takes you a few minutes, and look in the forum first \
+whether somebody has it."""
 
 BEFORE_YOU = (
     "This was said before you came. What is under your own name is yours, from before a restart: go on from there."
@@ -463,19 +474,34 @@ def crew_lines(name: str, crew: list[tuple[str, dict[str, Any]]]) -> str:
     return "\n".join(lines)
 
 
-def together(name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float) -> str:
+def together(
+    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, models: list[str]
+) -> str:
     """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
-    its agent; of `user`, whose review it is; and that its report is due at `due`, if it is not 0.
+    its agent; of `user`, whose review it is; that its report is due at `due`, if it is not 0; and that all of them may
+    start `number` more on `models`, None for any number.
     """
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\n- Report by {by}: `date` tells the time." if due else ""
-    return TOGETHER.format(crew=crew_lines(name, crew), name=name, user=user, end=end)
+    return TOGETHER.format(
+        crew=crew_lines(name, crew), name=name, user=user, more=more_of(MORE_TOGETHER, number, models), end=end
+    )
 
 
-def again(lead: str, task: str, due: float) -> str:
-    """Return what an agent of a review is told that goes on with `task` for `lead` after its report, by `due`."""
+def more_of(text: str, number: int | None, models: list[str]) -> str:
+    """Return `text`, that says that an agent may start `number` more on `models`, None for any number: "" for 0."""
+    if number is not None and number <= 0:
+        return ""
+    most = "as many as the work needs" if number is None else f"{number} at most"
+    return text.format(number=most, models=" or ".join(models))
+
+
+def again(asks: str, task: str, due: float) -> str:
+    """Return what an agent of a review is told that goes on with `task` after its report, by `due`: `asks` says who
+    asks it.
+    """
     end = f"\nReport by {time.strftime('%H:%M', time.localtime(due))}: `date` tells the time." if due else ""
-    return AGAIN.format(lead=lead, task=task, end=end)
+    return AGAIN.format(asks=asks, task=task, end=end)
 
 
 def leading(
@@ -486,8 +512,7 @@ def leading(
     """
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
-    most = "as many as the work needs" if number is None else f"{number} at most"
-    more = MORE.format(number=most, models=" or ".join(models)) if number is None or number > 0 else ""
+    more = more_of(MORE, number, models)
     return LEADING.format(crew=crew_lines(name, crew), name=name, user=user, more=more, end=end)
 
 
