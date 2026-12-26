@@ -33,7 +33,9 @@ a pc that loads one model is not started on for another. The context of each is 
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | Muse Glimmer 1.5 30B | Unsloth UD-Q5_K_XL, 21.8 GB, from Meta's 16-bit weights, with the same draft and build | 24 GB | for crews that pick it: two agents at once, 96k each |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
 | `NemoChonk-Nano-95B-A7B-Compact-256k-strata` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Strata's Compact pack, 38.2 GB, with Strata's DMTP5 draft, 1.1 GB, [on Strata](strata.md) | 24 GB, and 33 GB of RAM | for crews that pick it: one agent with 256k |
+| `NemoChonk-Nano-95B-A7B-Compact-512k-strata` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 36 GB of RAM | one agent with 512k |
 | `NemoChonk-Nano-95B-A7B-Ultra-256k-strata` | NemoChonk-Nano-95B-A7B-Preview | Strata's Ultra pack, 50.7 GB, with the same draft, [on Strata](strata.md) | 24 GB, and 45 GB of RAM | one agent with 256k, slower than Compact but closer to the original model |
+| `NemoChonk-Nano-95B-A7B-Ultra-512k-strata` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 48 GB of RAM | one agent with 512k |
 | `qwen3-embedding-4b` | Qwen3-Embedding-4B | Q5_K_M, 2.9 GB; the first 1024 of its 2560 numbers | 8 GB, the 4090s but those of pc17 and pc18 too for a backlog | no agent: the board's posts and tasks and the knowledge base's passages by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
@@ -110,8 +112,10 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `Muse-Glimmer-1.5-30B-Q4-1M` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 126 tok/s, 107 with a 30k-token transcript, 30% of the drafts accepted; prompts read at 3,100 tok/s; on b13502, 54 tok/s at 943k, 54 and 50 without the draft, and 1,060 tok/s read on average over 943k |
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 87 tok/s alone, 89 with a 30k-token transcript, 29% of the drafts accepted; two at once 163 in all; 41 without the draft, on b13502 |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
-| `NemoChonk-Nano-95B-A7B-Compact-256k-strata` | 256k, one slot; experts in RAM, 28 GB; Strata's DMTP5 drafts up to five tokens at a time | 23.9 GB | 161 to 182 tok/s, 141 to 159 with a 30k-token transcript, 189 at 244k, 53% of the drafts accepted; prompts read at 4,400 tok/s |
+| `NemoChonk-Nano-95B-A7B-Compact-256k-strata` | 256k, one slot; experts in RAM, 28 GB; Strata's DMTP5 drafts up to five tokens at a time | 23.9 GB | 161 to 182 tok/s, 141 to 159 with a 30k-token transcript, 189 at 244k, 53% of the drafts accepted; prompts read at 6,100 tok/s |
+| `NemoChonk-Nano-95B-A7B-Compact-512k-strata` | 512k, one slot; the same, with more experts pinned in RAM | 23.9 GB | 166 to 195 tok/s, 151 to 176 with a 30k-token transcript, 47% of the drafts accepted; 500k read at 3,000 tok/s |
 | `NemoChonk-Nano-95B-A7B-Ultra-256k-strata` | the same; experts in RAM, 42 GB; the same draft | 23.9 GB | 95 to 112 tok/s, 99 to 111 with a 30k-token transcript, 93 at 244k, 63% of the drafts accepted; prompts read at 4,100 tok/s |
+| `NemoChonk-Nano-95B-A7B-Ultra-512k-strata` | 512k, one slot; the same, with more experts pinned in RAM | 23.9 GB | 97 to 122 tok/s, 102 to 119 with a 30k-token transcript, 58% of the drafts accepted |
 | `qwen3-embedding-4b` (8 GB) | one slot of 4096, batches as large, flash attention | 4.1 GB, 6.1 GB of 8 with the reranker and Granite-Docling (5.4 GB at 8 bits, 6.0 GB for the 8B at 4 bits alone, which leaves the others no room) | 64 passages of 1,900 characters in 10.9 s, the 0.6B before it in 2.0 s; a search in 20 ms |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
@@ -126,8 +130,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   90% of it; `Qwen4-35B-A3B-192k` did the same at 177k, read at 6,100 tok/s, `nemotron-3.5-bolt-74b-a9b-256k` at
   235k, read at 1,900 tok/s, and `inkling-2-mini-192k` at 177k, read at 1,400 tok/s. Nanbeige4.3-33B recalled a fact
   from the first line of 48k, read in 27 s, and on b13502 `Muse-Glimmer-1.5-30B-Q4-1M`, filled to 943k, found the three
-  codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. Both NemoChonk
-  entries of 256k found them at 244k, read in a minute.
+  codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. How often
+  the NemoChonk entries find such codes at 240k and 500k is [on their page](strata.md#nemochonk).
 - **One slot** on the servers of every entry whose name does not end in `-2-slots` or `-3-slots`: an agent gets the whole context,
   and a second agent's request waits for the first's.
 - **Two slots** on the servers of every `-2-slots` entry, each with the context its name says (`--parallel 2`). Two

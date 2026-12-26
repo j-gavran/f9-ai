@@ -43,16 +43,16 @@ def test_repo_config_loads():
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
     strata = [
         "NemoChonk-Nano-95B-A7B-Compact-256k-strata",
-        "NemoChonk-Nano-95B-A7B-Compact-1M-strata",
+        "NemoChonk-Nano-95B-A7B-Compact-512k-strata",
         "NemoChonk-Nano-95B-A7B-Ultra-256k-strata",
-        "NemoChonk-Nano-95B-A7B-Ultra-1M-strata",
+        "NemoChonk-Nano-95B-A7B-Ultra-512k-strata",
     ]
     assert [name for name in config.models if name.endswith("-strata")] == strata
     # Strata's server, started by our launcher: on the pcs whose 64 GB of RAM a user may take, so not on pc13, which
     # gives each 25 GB, and pc04 first
     for name in strata:
         model = config.models[name]
-        context = 1048576 if name.endswith("-1M-strata") else 262144
+        context = 524032 if name.endswith("-512k-strata") else 261888  # below the limits at which Strata reads slower
         assert isinstance(model, LocalModel) and model.context == context and model.ram_mib
         assert model.binary and model.binary.endswith("/f9_ai/compute/strata_server.py")
         assert model.gpu_process == model.args[model.args.index("--engine") + 1]

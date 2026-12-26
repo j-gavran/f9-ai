@@ -29,14 +29,18 @@ user 25 GB: a server that needs more hangs there as it loads. Each entry says wi
 NemoChonk's engine takes RAM in two parts. It pins `--ram-gib` of experts, those that are not on the GPU first, and
 then fills the RAM that is free with more of them, down to `NCX_RAM_KEEP_GIB`. The entries set that to 14, so that the
 server stays clear of the `min_ram_available_mib` at which F9 AI stops it for the pc's owner. The context lies on the
-GPU and grows as it fills, up to 9 GB for 1M, and moves as many experts to RAM. So an entry of 1M pins more: with too
+GPU and grows as it fills, to 5 GB at 500k, and moves as many experts to RAM. So an entry of 512k pins more: with too
 little, the engine reads experts from ceph again and again.
+
+The contexts are 256 tokens short of 256k and 512k. From 262,144 tokens on, and again from 524,288, the engine searches
+the context in smaller steps, whatever is in it, and reads prompts slower: 4,600 tok/s instead of 6,100 at 240k, and
+1,200 instead of 3,000 at 500k.
 
 ## NemoChonk
 
 Mistral's NemoChonk-Nano-95B-A7B-Preview has 95B parameters, far more than a GPU of 24 GB holds. But each of its 28
 MoE layers has 512 experts, of which 10 work on a token: 6.7B parameters, so most of the model sits idle at any one
-token. Strata has two packs of it, and each has an entry with 256k and one with 1M:
+token. Strata has two packs of it, and each has an entry with 256k and one with 512k:
 
 | Pack | Size | Its next word is the original model's | Writes |
 |---|---|---|---|
@@ -49,14 +53,18 @@ instead of six to eight.
 
 The model decides with its first token whether to think, and the longer its context, the more often it answers without,
 and wrongly. So the entries set `STRATA_NEMOCHONK_THINK_FIRST=1`, a switch of [our fork](#the-installation): Strata's
-server then ends each prompt in `[THINK]`, unless thinking is off. Asked ten times for three codes hidden in its context, in each of two wordings, it gave all three:
+server then ends each prompt in `[THINK]`, unless thinking is off. Asked ten times in each of three wordings for three
+codes hidden in its context, it gave all three:
 
 | Context | Pack | Left to itself | Made to think |
 |---|---|---|---|
-| 125k | Compact | 20 of 20 | 20 of 20 |
-| 240k | Compact | 15 of 20 | 20 of 20 |
-| 240k | Ultra | 16 of 20 | 20 of 20 |
-| 500k | Compact | 9 of 20 | 16 of 20 |
+| 240k | Compact | 24 of 30 | 30 of 30 |
+| 240k | Ultra | 28 of 30 | 29 of 30 |
+| 500k | Compact | 14 of 30 | 28 of 30 |
+| 500k | Ultra | 20 of 30 | 23 of 30 |
+
+At 125k it was right every time either way. A miss at 500k mostly names one of the codes, and takes numbers of the text
+for the others: for work that needs all of so long a context, have the agent write down what it finds as it reads.
 
 ## The installation
 
