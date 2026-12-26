@@ -65,7 +65,7 @@ tools run here, on local files               binary and models read from /ceph
   No server starts on a GPU where a server of another model of yours still loads, or where a run of yours is
   about to start one: the memory it will take is not all in use yet.
 - **Servers of their own kind.** A model may start another program than the configured llama-server (`binary`):
-  another build of llama.cpp, or a launcher of another engine, with the
+  another build of llama.cpp, or a launcher of another engine, as the models [on Strata](strata.md) do, with the
   program its server then runs on the GPU (`gpu_process`), which F9 AI takes for one of its servers. It may
   need RAM available on the pc too (`ram_mib`).
 - **Stopping.** A supervisor stops its server after `idle_timeout` seconds without a connected client, or
