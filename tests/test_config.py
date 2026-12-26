@@ -55,8 +55,7 @@ def test_repo_config_loads():
     assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
     for model in chonk:  # not pc13, which gives each user 25 GB of RAM: the server hung there
         assert model.hosts[0] == "pc04" and "pc13" not in model.hosts
-    three = "Muse-Glimmer-1.5-30B-Q4-256k-3-slots"  # its server crashes on pc13's GPU
-    fits = [name for name in big if not name.startswith("NemoChonk") and name != three]
+    fits = [name for name in big if not name.startswith(("NemoChonk", "Muse"))]  # Muse crashes on pc13's GPU
     small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": fits, "pc14": big,
