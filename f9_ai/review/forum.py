@@ -143,6 +143,14 @@ class Forums:
             self._begun.add(start)
             hub.board.log("run", "hub", name, f"{name} runs on {agent.model}.")
 
+    def compacted(self, forum: str, name: str) -> None:
+        """Mark on `forum`, if the review has one, that the context of its agent `name` was full and it went on from its
+        notes.
+        """
+        hub = self.daemon.hubs.get(forum)
+        if hub is not None:
+            hub.board.log("compact", "hub", name, f"{name}'s context was full: it went on from its notes.")
+
     def tell(self, forum: str, author: str, title: str, body: str) -> None:
         """Post on `forum`, for all its agents, what `author` decided."""
         self.board(forum).post(author, "guidance", title, body)

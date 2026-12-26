@@ -62,6 +62,7 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
             "effort": (actor["effort"] if actor is not None else None) or "", "tier": tier(config, model),
             "created": task["created"], "runs": started, "end": task["updated"] if task["status"] in OVER else None,
             "status": task["status"], "report": int(task["result"]) if reported else None, "outcome": "",
+            "compactions": [],  # no agent of a swarm says when
         })  # fmt: skip
         if task["assignee"]:
             agents[str(task["assignee"])] = task["id"]
@@ -116,15 +117,14 @@ def timeline(board: Board, config: Config, awake: bool) -> dict[str, Any]:
 
 def review_lanes(board: Board, config: Config, closed: float | None) -> list[dict[str, Any]]:
     """Return a lane per agent of the review of `board`, its lead's too, in the order they came: from when it came to
-    its report, else to when it left without one, else to when the board `closed`.
+    its report, else to when it left without one, else to when the board `closed`, with when its context was full.
     """
     runs: dict[str, list[float]] = {}
     left: dict[str, list[float]] = {}  # more than once, when its lead had it go on after its report
-    for event in sorted(board.events_of(("run", "retire"), EVENTS), key=lambda event: event["id"]):
-        if event["kind"] == "run":
-            runs.setdefault(event["subject"], []).append(event["created"])
-        else:
-            left.setdefault(event["subject"], []).append(event["created"])
+    full: dict[str, list[float]] = {}
+    times = {"run": runs, "retire": left, "compact": full}
+    for event in sorted(board.events_of(tuple(times), EVENTS), key=lambda event: event["id"]):
+        times[event["kind"]].setdefault(event["subject"], []).append(event["created"])
     lanes: list[dict[str, Any]] = []
     for actor in board.agents():
         name, gone = str(actor["name"]), actor["status"] == "retired"
@@ -136,7 +136,7 @@ def review_lanes(board: Board, config: Config, closed: float | None) -> list[dic
             "task": None, "title": name, "agent": name, "model": actor["model"], "effort": actor["effort"] or "",
             "tier": tier(config, actor["model"]), "created": actor["created"], "runs": started,
             "end": closed if not gone else ends[-1] if ends else None, "status": status, "report": reports[0] if reports else None,
-            "outcome": "", "left": ends,
+            "outcome": "", "left": ends, "compactions": full.get(name, []),
         })  # fmt: skip
     return lanes
 

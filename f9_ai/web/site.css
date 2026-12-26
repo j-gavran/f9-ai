@@ -351,6 +351,7 @@ svg.chart rect[data-heat]:hover { stroke: var(--text); stroke-width: 1; }
 svg.timeline .tl-wait { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 4; opacity: .7; }
 svg.timeline .tl-start { stroke: var(--muted); stroke-width: 1.5; }
 svg.timeline .tl-post { fill: var(--card); stroke: var(--text); stroke-width: 1.5; }
+svg.timeline .tl-compact { fill: var(--text); stroke: var(--card); stroke-width: 1.5; }
 svg.timeline .tl-end { fill: var(--text); font-size: 13px; font-weight: 700; }
 svg.timeline .tl-link { fill: none; stroke: var(--muted); stroke-width: 1.2; opacity: .5; }
 svg.timeline .tl-message line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
@@ -368,6 +369,7 @@ svg.chart .tl-cross { stroke: var(--muted); stroke-width: 1; pointer-events: non
 .tl-meter-name { color: var(--text); font-size: 14px; margin: 18px 0 4px; }
 .legend i.tl-key-wait { width: 14px; height: 0; border-top: 2px dashed var(--muted); border-radius: 0; }
 .legend i.tl-key-post { width: 8px; height: 8px; background: var(--card); border: 1.5px solid var(--text); }
+.legend i.tl-key-compact { width: 8px; height: 8px; background: var(--text); border-radius: 0; transform: rotate(45deg); }
 .legend .tl-show { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
 .tl-spend-key { background: var(--viz-claude); }
 /* Each measure of the history, and each breakdown, on a card of its own, with room around it: its title larger than

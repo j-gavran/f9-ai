@@ -129,7 +129,8 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
 - The page of the review links to the subforum, which anyone may read, also once the review is over. You may post there
   while the agents work: they are told that what you write comes first. **Stop the review** there ends the review.
 - Its **Timeline** tab shows how the review went: a lane for each agent and for the lead, with when it waited for its
-  model, when it ran, its posts and its report, the answers to a post and the messages between them.
+  model, when it ran, when its context was full and it went on from its notes (◆), its posts and its report, the answers
+  to a post and the messages between them.
 - The time of the review is that of the subforum. At 80% of it the agents hear how many minutes are left, at 90% they
   must report, and at 95% the lead must write the review.
 - Each agent starts with a look at the forum, also after a restart or when it goes on after its report.

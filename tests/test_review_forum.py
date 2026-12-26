@@ -892,6 +892,12 @@ def test_the_agents_of_a_review_alone_tell_what_they_do_and_every_user_reads_it(
     event = {"kind": "user", "text": "Review it."}
     told = {"from": 0, "events": [event], "now": {"line": "Waiting for m to load on pc16", "draft": "", "since": 1.0}}
     HubClient(0, physics.token, base=url).post("/api/subagents/events", told)
+    assert lanes_of(talking)["physics"]["compactions"] == []
+    told["now"]["compactions"] = 1
+    for _ in range(2):  # it says so each time, and is marked once
+        HubClient(0, physics.token, base=url).post("/api/subagents/events", told)
+    lanes = lanes_of(talking)
+    assert len(lanes["physics"]["compactions"]) == 1 and lanes["correctness"]["compactions"] == []
     user = {"params": {"token": talking.user}}
     [mine, other, _] = httpx.get(f"{url}/api/reviews/{talking.review}", **user).json()["agents"]
     assert mine["now"]["line"] == "Waiting for m to load on pc16" and mine["steps"][0]["text"] == "Review it."

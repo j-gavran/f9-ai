@@ -509,7 +509,8 @@ def test_the_subforum_of_a_review_shows_no_admin_crew_or_tasks(tmp_path):
 def test_the_timeline_of_a_review_draws_a_lane_per_agent_and_no_admin_or_dollars(tmp_path):
     def lane(agent: str, created: int, runs: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
         found = {"task": None, "title": agent, "agent": agent, "model": "m", "effort": "high", "tier": "local"}
-        return {**found, "created": created, "runs": runs, "end": None, "report": None, "outcome": "", **more}
+        ends: dict[str, Any] = {"end": None, "report": None, "outcome": "", "compactions": []}
+        return {**found, "created": created, "runs": runs, **ends, **more}
 
     def post(number: int, author: str, title: str, created: int) -> dict[str, Any]:
         return {"id": number, "author": author, "type": "finding", "title": title, "created": created, "verdict": ""}
@@ -517,7 +518,7 @@ def test_the_timeline_of_a_review_draws_a_lane_per_agent_and_no_admin_or_dollars
     data = {
         "review": True, "start": 0, "now": 3600, "closed": None, "usd_cap": 0, "sessions": [], "spend": [[0, 0.0]],
         "lanes": [
-            lane("physics", 10, [{"start": 60, "end": 1200}], end=1200, report=4, outcome="done"),
+            lane("physics", 10, [{"start": 60, "end": 1200}], end=1200, report=4, outcome="done", compactions=[600, 900]),
             lane("running", 10, [{"start": 70, "end": 900}], end=900, outcome="failed"),
             lane("correctness-2", 10, []),
         ],
@@ -549,6 +550,8 @@ const api = async () => given.shift();
         ("0", "#/u/physics"), ("1", "#/u/running"), ("2", "#/u/correctness-2"),
     ]  # fmt: skip
     assert html.count('<rect class="tier-local"') == 2 and html.count('class="tl-end"') == 2
+    assert html.count('class="tl-compact"') == 2 and html.count("physics compacted its context at") == 2
+    assert "tl-key-compact" in html  # the legend says what the mark is
     assert "ended without a report" in html and "correctness-2 waits for its model" in html
     assert html.count('class="tl-link" data-a="0" data-b="1"') == 1 and "answered by #3 I see it" in html
     assert html.count('class="tl-message" data-a="1" data-b="0"') == 1 and "<too>" not in html

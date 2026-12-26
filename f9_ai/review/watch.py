@@ -29,9 +29,10 @@ class WatchedStore(RunStore):
         self.client = client
         self.events: list[dict[str, Any]] = []  # of the run, as last saved
         self.lines: list[list[Any]] = []  # of the log, as the run keeps them
-        self.now: dict[str, Any] = {"line": "", "draft": "", "since": time.time()}
+        self.now: dict[str, Any] = {"line": "", "draft": "", "since": time.time(), "compactions": 0}
         self.run: Run | None = None
         self._told: list[dict[str, Any]] = []  # the steps as the daemon has them
+        self._before = 0  # the compactions of the run before it went on in this process
         self._heard: dict[str, Any] = {}  # what it heard of now
         self._lock = threading.Lock()
         self._telling = threading.Lock()
@@ -43,10 +44,12 @@ class WatchedStore(RunStore):
         events = run_events(run)
         with self._lock:
             self.events = events
-            self.now = {**self.now, "draft": "", "since": time.time()}
+            count = run.compactions - self._before
+            self.now = {**self.now, "draft": "", "since": time.time(), "compactions": count}
 
     def go_on(self, run: Run) -> None:
         """Take `run`, which goes on: the daemon has its events but for its new task, the last one."""
+        self._before = run.compactions
         self.events = run_events(run)
         self._told = with_lines(self.events[:-1], run.lines)
         self.lines = [*run.lines, *([len(self.events), text] for _, text in self.lines)]

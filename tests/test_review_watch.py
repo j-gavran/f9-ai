@@ -106,9 +106,12 @@ def test_the_daemon_hears_each_step_once_and_what_the_model_writes_now(tmp_path,
     assert hub.told[-1]["from"] == 4 and hub.told[-1]["events"] == [
         {"kind": "harness", "text": "Context full, 236k of 262k tokens: asking for handoff notes"}
     ]
+    assert hub.told[-1]["now"]["compactions"] == 0
     run.messages[-1]["content"] = "Report now."  # a step before that line
+    run.compactions = 1
     store.save(run)
     store.tell()
+    assert hub.told[-1]["now"]["compactions"] == 1
     assert hub.told[-1]["from"] == 3 and [event["kind"] for event in hub.told[-1]["events"]] == ["user", "harness"]
 
     before = Run(**json.loads(json.dumps(dataclasses.asdict(run))))  # it goes on after its report, in another process
@@ -123,6 +126,7 @@ def test_the_daemon_hears_each_step_once_and_what_the_model_writes_now(tmp_path,
         "One more question.",
         "Starting m on pc17",
     ]
+    assert hub.told[-1]["now"]["compactions"] == 0  # those of before were told
     store.forget()
     assert not list((tmp_path / "runs").glob("*.json"))
 

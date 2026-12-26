@@ -1038,7 +1038,8 @@ def test_the_page_shows_what_an_agent_does_and_its_log_stays_a_month(reviews, mo
             "calls": [{"name": "bash", "preview": "command='pytest'", "arguments": '{"command": "pytest"}'}]}  # fmt: skip
     reviews.it.hear(agent, {"from": 0, "events": [task, turn], "now": {"line": "-> bash", "draft": "", "since": 5.0}})
     shown = reviews.it.shown(review)["agents"][0]
-    assert shown["events"] == 2 and shown["now"] == {"line": "-> bash", "draft": "", "since": 5.0}
+    assert shown["events"] == 2
+    assert shown["now"] == {"line": "-> bash", "draft": "", "since": 5.0, "compactions": 0}
     assert [step["position"] for step in shown["steps"]] == [0, 1] and len(shown["steps"][0]["text"]) < 800
     assert shown["steps"][1]["calls"][0]["arguments"] == ""  # its log has it whole
     output = {"kind": "tool", "name": "bash", "output": "3 passed", "length": 8}

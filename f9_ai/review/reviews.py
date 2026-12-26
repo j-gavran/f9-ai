@@ -366,10 +366,13 @@ class Reviews:
             raise BoardError(f"An event is one of {', '.join(KINDS)}.")
         if events:
             self.store.hear(agent.id, start, events)
-        since = now.get("since")
+        since, count = now.get("since"), now.get("compactions")
+        count = count if isinstance(count, int) else 0
+        if count > agent.now.get("compactions", 0):
+            self.forums.compacted(agent.forum, agent.actor)
         agent.now = {
             "line": str(now.get("line") or "")[:STEP_CHARS], "draft": str(now.get("draft") or "")[-DRAFT_CHARS:],
-            "since": float(since) if isinstance(since, int | float) else time.time(),
+            "since": float(since) if isinstance(since, int | float) else time.time(), "compactions": count,
         }  # fmt: skip
 
     def _own(self, user: str, master: bool, review: str) -> dict[str, Any]:
