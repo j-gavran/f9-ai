@@ -83,7 +83,9 @@ calls (`tool_call_format: xml`).
 
 Measured with [`f9-ai benchmark`](../start/commands.md#f9-ai-benchmark) on llama.cpp b13512 and pc18's 4090, of 24 GB,
 unless noted, and NemoChonk-Nano-95B-A7B on master 80d05b1e. On 80d05b1e every model was measured again, on pc04, pc13
-and pc14: each called its tools right, at the speeds below, in less GPU memory than its `vram_mib`. The speeds are those
+and pc14: each called its tools right, at the speeds below, in less GPU memory than its `vram_mib`. On the build in use,
+9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots and Muse-Glimmer-1.5-30B-Q4-256k-3-slots call their tools
+right, and the embedding and reranking models give the answers they gave before. The speeds are those
 of an agent's coding task at its start and with a 30k-token transcript, thinking included, and of two tasks sent at once
 to a server of two slots; the GPU memory is the most its server took meanwhile, or with its context filled where the
 speed says so. A model's `vram_mib` in `config.yaml` covers its whole context. With a draft, the speed of a single task
@@ -160,8 +162,10 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   transcript again when its slot served another agent. On pc13, which gives each user 25 GB of RAM in all, the cached
   files of the model too, they are 4 GiB (`server.cache_ram_mib: 4096`): a server there takes at most 16 GB.
 - Muse Glimmer's servers do not run on pc13: there they crash within minutes, with "CUDA error: an illegal memory
-  access was encountered", with two slots or three, and without reaching that limit of RAM. The cause is open. The
-  other pcs of 24 GB run them without it.
+  access was encountered", with two slots or three, and without reaching that limit of RAM. On master 9835ebd0 they
+  still do, after 27 seconds to 4 minutes of work of three agents, once with "an illegal instruction was encountered",
+  and with an 8-bit cache of the draft model as with its own of 16 bits. The other pcs of 24 GB run them without it, so
+  the graphics card of pc13 is the likely cause; it is not proven.
 - Qwen4-35B-A3B's servers keep its engram in RAM, 10.7 GiB, read whole from ceph at the start (`--load-mode none
   --lazy-mode off`): by default llama.cpp would map the file and read the rows the model needs from ceph as it goes.
   A server holds 12 GB of RAM once loaded and up to 20 GB with its prompt caches (`ram_mib`): it starts on a pc
