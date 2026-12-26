@@ -70,6 +70,29 @@ class Answer(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class StrataAnswer(Answer):
+    """Strata's server: JSON at /metrics, and llama.cpp's names at an address of their own."""
+
+    def do_GET(self) -> None:
+        if self.path == "/metrics/prometheus":
+            super().do_GET()
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"live": {"state": "idle"}}')
+
+
+def test_strata_s_metrics_are_read_where_it_gives_llamacpp_s_names():
+    server = http.server.HTTPServer(("127.0.0.1", 0), StrataAnswer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        found = remote.metrics(server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert found is not None and found["tokens_predicted_total"] == 4000
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_server_without_metrics_gives_none(enabled):
     handler = type("Handler", (Answer,), {"enabled": enabled})

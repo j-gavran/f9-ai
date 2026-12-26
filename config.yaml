@@ -530,6 +530,42 @@ models:
     template_kwargs: {reasoning_effort: "{effort}"}
     efforts: [low, high, max]
     effort: high
+  NemoChonk-Nano-95B-A7B-Compact-256k-strata:
+    family: mistral
+    file: /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-Compact.strata
+    port: 8105
+    hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-256k's: 64 GB of RAM, which a user may take
+    vram_mib: 20500
+    ram_mib: 23980
+    # COMPACT
+    binary: /ceph/grid/home/atlas/jang/local_llm/f9-ai/f9_ai/compute/strata_server.py
+    gpu_process: /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk
+    args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
+           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "262144", --parallel, "1",
+           --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
+           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --ram-gib, "20", --conversation-cache-mib, "2048"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, high, max]
+    effort: high
+  NemoChonk-Nano-95B-A7B-Ultra-256k-strata:
+    family: mistral
+    file: /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-Ultra.strata
+    port: 8106
+    hosts: [pc04, pc18, pc14, pc16, pc17, pc12]   # as NemoChonk-Nano-95B-A7B-256k's: 64 GB of RAM, which a user may take
+    vram_mib: 20500
+    ram_mib: 36268
+    # ULTRA
+    binary: /ceph/grid/home/atlas/jang/local_llm/f9-ai/f9_ai/compute/strata_server.py
+    gpu_process: /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk
+    args: [--engine, /ceph/grid/home/atlas/jang/local_llm/strata/engines/strata-nemochonk,
+           --alias, "{name}", --host, 127.0.0.1, --port, "{port}", -c, "262144", --parallel, "1",
+           --tokenizer, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/tokenizer-serve,
+           --env, NCX_RAM_KEEP_GIB=14, --, --model, "{model}", --ctx, "{context}", --dmtp5, /ceph/grid/home/atlas/jang/local_llm/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata/NemoChonk-Nano-95B-A7B-DMTP5.strata,
+           --ram-gib, "32", --conversation-cache-mib, "2048"]
+    template_kwargs: {reasoning_effort: "{effort}"}
+    efforts: [low, high, max]
+    effort: high
   # qwen3.5-9b is out: the 8 GB cards serve the embedding model and the model that reads PDFs alone.
   # qwen3.5-9b:
   #   family: qwen

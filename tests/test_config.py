@@ -6,6 +6,7 @@ from conftest import BASE
 
 from f9_ai.agents.claude import ClaudeModel
 from f9_ai.cli.benchmark import PORT as BENCHMARK_PORT
+from f9_ai.compute import strata_server
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import DEFAULT_PATH, check_effort, load_config, nearest_effort
 from f9_ai.swarm.crew import efforts_of
@@ -42,6 +43,17 @@ def test_repo_config_loads():
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
+    strata = ["NemoChonk-Nano-95B-A7B-Compact-256k-strata", "NemoChonk-Nano-95B-A7B-Ultra-256k-strata"]
+    assert [name for name in config.models if name.endswith("-strata")] == strata
+    for name in strata:  # Strata's server, started by our launcher: on the pcs whose 64 GB of RAM a user may take
+        model = config.models[name]
+        assert isinstance(model, LocalModel) and model.context == 262144 and model.ram_mib
+        assert model.binary and model.binary.endswith("/f9_ai/compute/strata_server.py")
+        assert model.gpu_process == model.args[model.args.index("--engine") + 1]
+        assert set(model.hosts) == {"pc04", "pc12", "pc14", "pc16", "pc17", "pc18"}
+        options = strata_server.parse(model.command("/opt/llama-server")[1:])
+        assert (options.port, options.alias, options.ctx_size) == (model.port, name, 262144)
+        assert options.engine_args[:4] == ["--model", model.file, "--ctx", "{context}"]  # for the launcher to fill in
     for name in big:  # a name says the context of an agent, and -2-slots or -3-slots for as many agents at once
         model = config.models[name]
         assert isinstance(model, LocalModel) and model.agents_per_slot == 1, name
@@ -56,10 +68,11 @@ def test_repo_config_loads():
     for model in chonk:  # not pc13, which gives each user 25 GB of RAM: the server hung there
         assert model.hosts[0] == "pc04" and "pc13" not in model.hosts
     fits = [name for name in big if not name.startswith(("NemoChonk", "Muse"))]  # Muse crashes on pc13's GPU
+    large = big + strata
     small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
-        "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": fits, "pc14": big,
-        "pc16": big, "pc17": big, "pc18": big,
+        "pc02": small, "pc04": large, "pc10": small, "pc11": small, "pc12": large, "pc13": fits, "pc14": large,
+        "pc16": large, "pc17": large, "pc18": large,
     }  # fmt: skip  # the 8 GB cards embed, rerank and read PDFs alone
     assert config.models["qwen3-embedding-4b"].hosts == ["pc11", "pc10", "pc02"] and "qwen3.5-9b" not in config.models
     caches = {}

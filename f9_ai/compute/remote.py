@@ -241,17 +241,19 @@ def parse_metrics(text: str) -> dict[str, float] | None:
 
 
 def metrics(port: int) -> dict[str, float] | None:
-    """Return the counters of the server on `port`, with the `time` they were read, or None when it serves no
-    `/metrics`, as llama.cpp's server does without --metrics.
+    """Return the counters of the server on `port`, with the `time` they were read, or None when it serves none, as
+    llama.cpp's server without --metrics. Strata's gives those of llama.cpp's names at an address of their own.
     """
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=3) as response:
-            found = parse_metrics(response.read().decode(errors="replace"))
-    except (OSError, http.client.HTTPException):
-        return None
-    if found is not None:
-        found["time"] = time.time()
-    return found
+    for path in ("/metrics", "/metrics/prometheus"):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3) as response:
+                found = parse_metrics(response.read().decode(errors="replace"))
+        except (OSError, http.client.HTTPException):
+            return None
+        if found is not None:
+            found["time"] = time.time()
+            return found
+    return None
 
 
 def _get(port: int, path: str) -> Any:
