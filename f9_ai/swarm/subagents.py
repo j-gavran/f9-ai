@@ -100,6 +100,7 @@ class Subagent:
     offers: int = 0  # times it was offered the files that nobody has before it reports
     leaving: bool = False  # whether it wanted to report
     rested: list[str] = field(default_factory=list)  # who reported and can go on, as the lead of its review was told
+    waits: int = 0  # of the lead: those that brought it something, which are no turns of its limit
     said: int = 0  # its posts and messages when it was last reminded
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
@@ -375,14 +376,16 @@ class Subagents:
 
     def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take what the subagent whose token is `token` used so far, and tell it whether to stop: once a Claude
-        session took the turns its hirer gave it.
+        session, or the lead of a review, took the turns its hirer gave it. The waits of a lead for the others do not
+        count, up to as many again.
         """
         agent = self.of_token(token)
         if agent is None:
             raise Forbidden("No subagent has this token.")
         self.meter(agent, data)
-        turns = int(agent.limits.get("max_turns") or 0)  # a Claude session's, which counts no turns of its own
-        if turns and int(data.get("turns") or 0) >= turns and isinstance(self.config.models[agent.model], ClaudeModel):
+        turns = int(agent.limits.get("max_turns") or 0)
+        counted = agent.leads or isinstance(self.config.models[agent.model], ClaudeModel)  # not by its own loop
+        if turns and counted and int(data.get("turns") or 0) - min(agent.waits, turns) >= turns:
             return {"stop": f"You took {turns} turns, as many as you were given: write what you have."}
         return {"stop": None}
 

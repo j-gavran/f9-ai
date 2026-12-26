@@ -539,6 +539,7 @@ class Forums:
             agent.rested += rested
             lines.append(RESTED.format(names=", ".join(rested), work="\n".join(crew) or "nobody"))
         agent.waited = time.time() if waiting and not lines else 0.0
+        agent.waits += bool(waiting and lines)
         return {"messages": lines, "idle": "", "working": len(left), "crew": crew}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:

@@ -740,6 +740,33 @@ def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_bet
     assert beat("agent-2")["messages"] == []
 
 
+def test_the_waits_of_the_lead_are_no_turns_of_its_limit(talking):
+    daemon = talking.daemon
+    agents = {agent.actor: agent for agent in daemon.subagents.active()}
+    lead, other = agents["lead"], agents["agent-1"]
+
+    def stops(agent: Any, turns: int) -> bool:
+        """Return whether `agent` is told to stop after `turns` turns."""
+        return "as many as you were given" in (daemon.progress(agent.token, {"turns": turns})["stop"] or "")
+
+    for agent in (lead, other):
+        agent.limits["max_turns"] = 3
+    assert stops(lead, 3) and stops(other, 3)
+    for name in ("agent-1", "agent-2"):
+        use(talking.tools(name), "post", type="question", title=f"{name} asks", body="@lead @agent-1 @agent-2 Why?")
+    for name in ("lead", "agent-1"):
+        assert "agent-2 asks" in use(talking.tools(name), "wait", seconds=5)
+    assert (lead.waits, other.waits) == (1, 0)
+    assert not stops(lead, 3) and stops(lead, 4) and stops(other, 3)  # the others' waits are turns of theirs
+    use(talking.tools("agent-1"), "post", type="question", title="More", body="@lead And why that?")
+    assert "And why that?" in use(talking.tools("lead"), "board_read")  # news that come with its work
+    assert lead.waits == 1
+    lead.waits = 50
+    assert not stops(lead, 5) and stops(lead, 6)  # at most as many again: one that only waits ends too
+    lead.model = other.model = "m"
+    assert stops(lead, 6) and not stops(other, 6)  # the loop of a local agent counts, but for the waits of a lead
+
+
 def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
     board = talking.daemon.hubs[talking.forum].board
     due, last = (Forums(talking.daemon).due(talking.forum, leads) for leads in (False, True))
@@ -972,6 +999,30 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     run = SimpleNamespace(**dict.fromkeys(("prompt_tokens", "cached_tokens", "completion_tokens", "turns", "usd"), 0))
     monkeypatch.setattr(subagent_module, "used", lambda run: {})
     assert subagent_module.progress(HubClient(0, "t"))(run).messages == ["News"]  # told between the turns
+
+
+def test_a_local_lead_ends_when_the_daemon_says_so_and_not_by_its_own_count(config_file, tmp_path, monkeypatch):
+    given: list[int] = []
+
+    class Loop:
+        def __init__(self, run: Any, chat: Any, tools: Any, store: Any, limits: Any, *hooks: Any) -> None:
+            given.append(limits.max_turns)
+
+        def execute(self) -> str:
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "Agent", Loop)
+    monkeypatch.setattr(subagent_module, "local_client", lambda *args: None)
+    monkeypatch.setattr(subagent_module, "relayed", lambda client: (None, None, None, None))
+    monkeypatch.setattr(HubClient, "post", lambda self, path, data, timeout=60.0: {})
+    for name, value in (("F9_AI_CONFIG", str(config_file())), ("F9_AI_TOKEN", "t"), ("F9_AI_API", "http://127.0.0.1:1"),
+                        (TASK_VARIABLE, "Review."), ("TMPDIR", str(tmp_path)), (FORUM_VARIABLE, "agent-1"),
+                        ("F9_AI_SUBAGENT_LIMITS", '{"max_turns": 30}')):  # fmt: skip
+        monkeypatch.setenv(name, value)
+    subagent_module.main(["a1", "m", "none", "-", "-", "."])
+    monkeypatch.setenv(LEAD_VARIABLE, "1")
+    subagent_module.main(["a2", "m", "none", "-", "-", "."])
+    assert given == [30, 60]
 
 
 def test_the_agents_of_a_review_alone_tell_what_they_do_and_every_user_reads_it(talking):

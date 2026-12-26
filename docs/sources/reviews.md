@@ -38,7 +38,7 @@ so the button alone is enough.
 | Post the review on GitLab | on | the service account posts it once it is done; off, it stays on the website, where **Post on GitLab** posts it later |
 | Full review: comment on the lines | off | each finding goes on its line of the change, see [Full reviews](#full-reviews) |
 | Hide my home folder and keys | off | see [What the agents may do](#what-the-agents-may-do) |
-| Model turns of an agent | 150 | after which it must report |
+| Model turns of an agent | 150 | after which it must report; the lead's waits for the others do not count, up to as many again |
 | Minutes in all | 180 | the agents stop then, and what they reported is used; 0 for no end |
 | Minutes a command may take | 30 | such as a build |
 | Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |

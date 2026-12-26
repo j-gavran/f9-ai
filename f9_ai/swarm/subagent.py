@@ -217,6 +217,8 @@ def work(
     tools.cds = cds
     limits = dataclasses.replace(config.agent, **given)
     limits.max_compactions += run.compactions  # one that goes on may write as many anew, as it takes as many turns
+    if LEAD_VARIABLE in os.environ:
+        limits.max_turns *= 2  # the daemon ends it before: it knows which turns were waits for the others
     end = functools.partial(before_end, client) if issubclass(kind, TalkTools) else None
     return run, Agent(run, chat, tools, store, limits, progress(client), end).execute(), None
 
