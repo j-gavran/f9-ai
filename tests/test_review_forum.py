@@ -1089,6 +1089,8 @@ def test_what_repeats_a_finding():
     )
     assert shared(one, finding("Something else", "at names.py:44")) == 1.0
     assert shared(one, finding("Something else", "at names.py:45")) < ALIKE
+    other = "The help text of the new option names a default that argparse never sets, see also names.py:44"
+    assert shared(one, finding(other)) < ALIKE  # it names the line in passing
     assert (
         shared(one, finding("flat_names() walks past symlinked folders", "followlinks is off, without a word")) > ALIKE
     )
@@ -1105,7 +1107,7 @@ def test_an_agent_checks_three_findings_of_others_before_it_leaves(talking):
     number = {}
     for title in titles:
         number[title] = int(use(two, "post", type="finding", title=title).split("#")[1].split(".")[0])
-    use(lead, "post", type="finding", title="It holds", reply_to=number["Bins overlap"])  # that one is checked
+    use(lead, "post", type="finding", title="It holds", reply_to=number["Bins overlap"])  # that one comes last
     use(two, "post", type="finding", title="More on it", reply_to=number["Cuts differ"])  # by its author: not so
     [first] = before_end(one.client)
     assert first.startswith("[forum] Not yet") and "Then give your report again, whole" in first
@@ -1128,10 +1130,23 @@ def test_what_an_agent_checked_before_counts_and_no_two_get_the_same(talking):
     for title in ("Bins overlap", "Cuts differ", "Seeds repeat", "Files leak", "Names clash"):
         number.append(int(use(lead, "post", type="finding", title=title).split("#")[1].split(".")[0]))
     use(one, "post", type="finding", title="I see it too", reply_to=number[0])
+    use(talking.tools("agent-2"), "post", type="finding", title="So do I", reply_to=number[0])
     [first] = before_end(one.client)
     assert agents["agent-1"].checks == number[1:3] and "Seeds repeat" in first and "Files leak" not in first
     [other] = before_end(two.client)
     assert agents["agent-2"].checks == number[3:] and "Names clash" in other  # what is left
+
+
+def test_the_answers_of_the_lead_leave_the_agents_something_to_check(talking):
+    agents = {agent.actor: agent for agent in talking.daemon.subagents.active()}
+    lead, one, two = (talking.tools(name) for name in ("lead", "agent-1", "agent-2"))
+    number = []
+    for title in ("Bins overlap", "Cuts differ", "Seeds repeat", "Files leak"):
+        number.append(int(use(two, "post", type="finding", title=title).split("#")[1].split(".")[0]))
+    for answered in number[:3]:
+        use(lead, "post", type="finding", title="It holds", reply_to=answered)
+    [first] = before_end(one.client)
+    assert agents["agent-1"].checks == [number[3], number[0], number[1]] and "Seeds repeat" not in first
 
 
 def test_when_an_agent_may_leave_without_a_check(talking):

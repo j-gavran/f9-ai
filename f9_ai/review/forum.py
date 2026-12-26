@@ -32,9 +32,10 @@ EXCERPT = 300  # characters of a post in the news
 LINE = 120  # characters of what an agent does now, for its lead
 ROLE_SECONDS = 300.0  # that a lead has from its first turn to give the roles: then the agents claim parts themselves
 SPARE = 2  # times that a report is held back beyond one for each finding to check: some models write it again and again
-# When a finding repeats another: it names the same line of a file, or this part of the words of the shorter one is in
-# both, and at least so many. Set on the 95 findings of five reviews: of 24 repeats it held 23, and 2 others.
-ALIKE, SHARED = 0.45, 5
+# When a finding repeats another: this part of the words of the shorter one is in both, and at least so many, or a
+# smaller part when they name the same line of a file. Set on the 95 findings of five reviews: of 24 repeats it held 22,
+# and one other.
+ALIKE, SHARED, SAME_LINE = 0.45, 5, 0.25
 PLACE = re.compile(r"([\w-]+\.[A-Za-z]\w*):(\d+)")
 WORD = re.compile(r"[a-z_]{4,}")
 COMMON = frozenset(
@@ -55,7 +56,7 @@ LEAD_REMINDER = (
 )
 CLAIM_ONE = " You have no role yet: claim a part of the change, with claim."
 NO_ROLES = "[forum] These have no role yet: {names}. Give each of them one now, with assign."
-CHECK_FIRST = """[forum] Not yet: nobody has checked these findings of others. Check each of them before you report:
+CHECK_FIRST = """[forum] Not yet: no other agent has checked these findings. Check each of them before you report:
 {findings}
 
 Read the code it names, run what settles it, and answer in its thread, with post and reply_to: does it hold, and what \
@@ -110,15 +111,16 @@ def doing(agent: Subagent) -> str:
 
 
 def shared(finding: dict[str, Any], other: dict[str, Any]) -> float:
-    """Return how much of `finding` is in `other`, from 0 to 1: all of it when both name the same line of a file, else
-    the part of the words of the shorter one that both have.
+    """Return how much of `finding` is in `other`, from 0 to 1: the part of the words of the shorter one that both have,
+    and all of it when that is SAME_LINE or more and both name the same line of a file.
     """
     texts = [f"{post.get('title') or ''} {post.get('body') or ''}" for post in (finding, other)]
-    if set(PLACE.findall(texts[0])) & set(PLACE.findall(texts[1])):
-        return 1.0
     first, second = (set(WORD.findall(text.lower())) - COMMON for text in texts)
     both = len(first & second)
-    return both / min(len(first), len(second)) if both >= SHARED else 0.0
+    part = both / min(len(first), len(second)) if both else 0.0
+    if part >= SAME_LINE and set(PLACE.findall(texts[0])) & set(PLACE.findall(texts[1])):
+        return 1.0
+    return part if both >= SHARED else 0.0
 
 
 def last_words(agent: Subagent) -> str:
@@ -286,8 +288,8 @@ class Forums:
         return {"id": self.daemon.hubs[agent.forum].post(Actor(agent.actor, "agent"), data)}
 
     def first(self, agent: Subagent) -> list[str]:
-        """Return what `agent`, which is about to report, is to do first, nothing when it may go: to check findings of
-        others that nobody answered, so many that it has checked as many as its review asks for. It is asked until it
+        """Return what `agent`, which is about to report, is to do first, nothing when it may go: to check findings that
+        no other agent has, so many that it has checked as many as its review asks for. It is asked until it
         answered each, SPARE times more than it has to at most, and not once the review runs out of time or its lead
         asked for its report.
         """
@@ -310,17 +312,22 @@ class Forums:
 
     def _unchecked(self, agent: Subagent, posts: list[dict[str, Any]], mine: set[int], most: int) -> list[int]:
         """Return the findings among `posts` that `agent`, which wrote in the threads `mine`, is to check so that it has
-        checked `most`: the oldest that nobody but its author wrote about, and that no other agent has to check.
+        checked `most`: the oldest that no agent but its author wrote about or has to check, those last that the lead
+        answered. The lead answers most of them, which would leave the agents nothing to say to each other.
         """
-        authors = {}
+        others = [other for other in self.daemon.subagents.active() if other.forum == agent.forum]
+        leads, authors = {other.actor for other in others if other.leads}, {}
         for post in posts:
             if post["type"] == "finding" and post["parent"] is None and post["author"] != agent.actor:
                 authors[post["id"]] = post["author"]
-        taken = {post["thread"] for post in posts if post["author"] != authors.get(post["thread"])}
-        for other in self.daemon.subagents.active():
-            if other.forum == agent.forum and other is not agent:
-                taken.update(other.checks or [])
-        return sorted(set(authors) - taken)[: max(0, most - len(mine & set(authors)))]
+        answered, taken = set[int](), set[int]()
+        for post in posts:
+            if post["author"] != authors.get(post["thread"]):
+                (answered if post["author"] in leads else taken).add(post["thread"])
+        for other in others:
+            taken.update(other.checks or [])
+        free = sorted(set(authors) - taken, key=lambda number: (number in answered, number))
+        return free[: max(0, most - len(mine & set(authors)))]
 
     # What an agent hears.
 

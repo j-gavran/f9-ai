@@ -83,18 +83,18 @@ F9 AI sees to it that the agents share the work and answer each other:
 
 - **Each file is one agent's.** An agent that has no role 5 minutes after the lead began, or that is done with its role,
   claims a part of the change with its files. When others have them, it hears who does, and which files nobody has.
-- **A finding is there once.** When a new one names the same line as another agent's, or says much the same, it is not
-  posted. Its agent is shown the first one, and answers there with what it saw. If it is another finding after all, it
-  says so and posts it.
-- **Findings are checked before anyone leaves.** An agent that wants to report first gets 3 findings of others that
-  nobody has answered. It checks them and answers in their threads, and then its report counts. Those it answered before
-  count too. **Findings of others an agent checks**, under **Limits**, sets another number, or 0 for none.
+- **A finding is there once.** When a new one says much the same as another agent's, above all about the same line, it
+  is not posted. Its agent is shown the first one, and answers there with what it saw. If it is another finding after
+  all, it says so and posts it.
+- **Findings are checked before anyone leaves.** An agent that wants to report first gets 3 findings that no other
+  agent has answered: an answer of the lead does not count. It checks them and answers in their threads, and then its
+  report counts. Those it answered before count too. **Findings of others an agent checks**, under **Limits**, sets another number, or 0 for none.
 
 The lead works with them from the start, as their Admin:
 
 - It gives each agent its role, with a task and files, and another one once an agent is done.
-- It checks each finding as it comes, by running the code where it can, and answers in its thread, while who found it is
-  still there. In between it waits for the next.
+- It checks each finding as it comes, by running the code where it can. When one does not hold, or it saw more, it
+  answers in the thread, while who found it is still there. In between it waits for the next.
 - It asks an agent something with a message. What it asks comes first for them.
 - It stops an agent that goes in circles, or does what another does already. That one is asked for its report first, and
   reminded until it is in. While nothing new comes, the lead sees what each agent does, so that it leaves those that work

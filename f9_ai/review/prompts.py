@@ -140,8 +140,9 @@ halfway; what the tests miss; what the docs say that is wrong now. Take what thi
 the same role, cover every file, and give the hardest to the strongest models. Several may look at one file, each for \
 another question. Then call wait, with seconds=600: it returns as soon as something is new.
 3. Check each finding that comes, what is serious first: read the code it names, and run the shortest script that \
-proves or refutes it. They may be wrong, also when they agree with each other. Then answer in its thread, with post and \
-reply_to: whether it holds, and what you saw. They work on from your answer, so give it at once, one finding at a time.
+proves or refutes it. They may be wrong, also when they agree with each other. Answer in its thread, with post and \
+reply_to, when it does not hold, or when you saw more than it says: they work on from your answer, so give it at once. \
+That it holds needs no answer of yours: the others check each other's findings, and see better what you have not said.
 4. See that every part of the change is looked at. Give an agent that is done with its role another one with assign, and \
 ask it something with message: what you ask comes first for it. One whose report is in reads neither: \
 wake_agent has it go on with your question, and it knows all it did, where a new agent reads everything again.{more} \
@@ -177,8 +178,8 @@ has, with claim.
 - Post each thing you establish as you establish it, as a finding of its own. If another has posted it already, you are \
 shown that post: answer there with what you saw.
 - Check what the others find, above all what is serious: run it yourself, and answer in its thread, with post and \
-reply_to, for or against. Settle a disagreement with evidence. Before you report, you are given findings that nobody \
-has checked yet.
+reply_to, for or against. Settle a disagreement with evidence. Before you report, you are given findings that no \
+other agent has checked yet.
 - Ask the others what they know better, and answer what they ask you before you report. One whose report is in reads \
 no message: wake_agent has it go on with your question, and it knows all it did.{more}
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
