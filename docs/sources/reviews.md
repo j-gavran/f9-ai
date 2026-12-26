@@ -38,7 +38,7 @@ so the button alone is enough.
 | Post the review on GitLab | on | the service account posts it once it is done; off, it stays on the website, where **Post on GitLab** posts it later |
 | Full review: comment on the lines | off | each finding goes on its line of the change, see [Full reviews](#full-reviews) |
 | Hide my home folder and keys | off | see [What the agents may do](#what-the-agents-may-do) |
-| Model turns of an agent | 150 | after which it must report |
+| Model turns of an agent | 150 | after which it must report; the lead's waits for the others do not count, up to as many again |
 | Minutes in all | 180 | the agents stop then, and what they reported is used; 0 for no end |
 | Minutes a command may take | 30 | such as a build |
 | Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |
@@ -118,6 +118,8 @@ Every agent, and the lead, may add to the review:
 - It has an agent that has reported go on, with a question or a task. That agent still knows all it did, and its copy of
   the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the first.
   This works for local and CERN models, not for Claude ones.
+- When an agent reports and can go on, the lead is told so once, with what the others still work on. It then gives it
+  what is open, such as a part that a slow agent has not got to.
 - Everyone reads whom it starts, wakes or stops, and why.
 
 Take it for a change whose parts depend on each other, or when a wrong finding would cost its author time. The agents

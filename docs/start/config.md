@@ -294,7 +294,7 @@ defaults of a review: who starts one may set others.
 | `more_agents` | `0` | the most agents that those of a review may start when they talk, its lead's too; `0` any number |
 | `remind_every` | `5` | turns of an agent between two reminders to read the forum of its review and write there, when the agents talk; `0` none |
 | `checks` | `3` | findings of others that an agent checks and answers before it reports, when the agents talk; `0` none |
-| `max_turns` | `150` | model turns of an agent |
+| `max_turns` | `150` | model turns of an agent; of the lead of agents that talk, its waits that brought it something do not count, up to as many again |
 | `max_compactions` | `5` | handoff notes of an agent on a local or CERN model |
 | `command_minutes` | `30` | the longest a command of an agent may take, such as a build |
 | `time_minutes` | `180` | the agents of a review stop after this long, and what they reported is used; `0` never |

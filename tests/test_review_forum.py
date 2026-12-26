@@ -400,6 +400,39 @@ def processes(name: str) -> list[FakeProcess]:
     return [found for found in FakeProcess.started if found.env.get(FORUM_VARIABLE) == name]
 
 
+def test_the_lead_hears_once_of_each_agent_that_reported_and_can_go_on(talking, monkeypatch):
+    daemon, lead = talking.daemon, talking.tools("lead")
+    assert "can go on" not in use(lead, "wait", seconds=0.1)
+    monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)  # as on a model not Claude's
+    talking.end("agent-1", "**Verdict:** Squared.")
+    board = daemon.hubs[talking.forum].board
+    wait_for(lambda: board.actor("agent-1")["status"] == "retired")
+    said = use(lead, "wait", seconds=60)
+    assert "**Verdict:** Squared." in said and "[forum] agent-1 reported, and can go on" in said
+    assert "At work now:\n- agent-2 (The callers), on claude, 0 turns: starts\nBefore you wait on" in said
+    assert "can go on" not in use(lead, "wait", seconds=0.1)  # once
+    assert "agent-1 goes on" in use(lead, "wake_agent", name="agent-1", task="Also for a < 0?")
+    wait_for(lambda: [found for found in daemon.subagents.active() if found.actor == "agent-1"])
+    assert "can go on" not in use(lead, "wait", seconds=0.1)
+    talking.end("agent-1", "**Verdict:** Also then.")
+    wait_for(lambda: board.actor("agent-1")["status"] == "retired")
+    said = use(lead, "wait", seconds=5)
+    assert "Also then." in said and "can go on" not in said  # not for ever
+    board.set("started", str(time.time() - 85 * 60))  # no agent goes on any more
+    talking.end("agent-2", "**Verdict:** Fine.")
+    wait_for(lambda: board.actor("agent-2")["status"] == "retired")
+    assert "can go on" not in use(lead, "wait", seconds=5)
+
+
+def test_the_lead_is_not_told_to_have_one_go_on_that_cannot(talking, monkeypatch):
+    lead, board = talking.tools("lead"), talking.daemon.hubs[talking.forum].board
+    monkeypatch.setattr(talking.daemon.subagents, "lasts", lambda agent: agent.actor == "agent-2")
+    talking.end("agent-1", "**Verdict:** Squared.")  # as on a model of Claude's
+    talking.end("agent-2", "")  # no report
+    wait_for(lambda: all(board.actor(name)["status"] == "retired" for name in ("agent-1", "agent-2")))
+    assert "can go on" not in use(lead, "wait", seconds=5)
+
+
 def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     daemon, lead = talking.daemon, talking.tools("lead")
     monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)  # as on a model not Claude's
@@ -448,6 +481,20 @@ def test_the_lead_has_an_agent_go_on_after_its_report(talking, monkeypatch):
     talking.end("lead", "**Verdict:** Squared, always.")
     wait_for(lambda: talking.state()["status"] == "done")
     wait_for(lambda: {"kind": "drop", "copies": copies} in dropped)  # which its runner kept until now
+
+
+def test_an_agent_that_goes_on_at_once_starts_when_its_old_process_is_gone(talking, monkeypatch):
+    daemon, lead = talking.daemon, talking.tools("lead")
+    monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)
+    [live] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+    wait_for(lambda: len(processes("agent-1")) == 1)
+    talking.end("agent-1", "**Verdict:** Squared.")  # its report is in, while its process still ends
+    wait_for(lambda: daemon.hubs[talking.forum].board.actor("agent-1")["status"] == "retired")
+    assert "agent-1 goes on" in use(lead, "wake_agent", name="agent-1", task="Also for a < 0?")
+    time.sleep(1.0)
+    assert live.status == "waiting" and len(processes("agent-1")) == 1
+    processes("agent-1")[0].code = 0
+    wait_for(lambda: len(processes("agent-1")) == 2 and live.status == "running")
 
 
 def test_what_an_agent_said_before_stands_when_it_does_not_answer(talking, monkeypatch):
@@ -617,7 +664,7 @@ def test_the_lead_starts_any_number_of_agents_unless_its_user_sets_a_limit(talki
     assert "start_agent" not in leading("lead", [], ME, 0, 0, ["m"])
     alone = [("agent-1", {"role": "agent", "part": "", "focus": "", "model": "m", "status": "running"})]
     said = together("agent-1", alone, ME, 0, 3, ["m", "n"])
-    assert "start_agent starts another agent, on m or n, when a place is free there: 3 at most." in said
+    assert "start_agent to another agent, on m or n, when a place is free there: 3 at most." in said
     for start in (said, leading("lead", [], ME, 0, 3, ["m"]), again("lead, who leads it,", "Is it so?", 0)):
         assert "Before anything else, call board_read" in start  # at its first start, after a restart and once woken
     none = together("agent-1", alone, ME, 0, 0, ["m"])
@@ -691,6 +738,33 @@ def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_bet
     news, check = beat("agent-2")["messages"]
     assert "for you to check] Bin 3" in news and check.startswith("Check what is for you to check now")
     assert beat("agent-2")["messages"] == []
+
+
+def test_the_waits_of_the_lead_are_no_turns_of_its_limit(talking):
+    daemon = talking.daemon
+    agents = {agent.actor: agent for agent in daemon.subagents.active()}
+    lead, other = agents["lead"], agents["agent-1"]
+
+    def stops(agent: Any, turns: int) -> bool:
+        """Return whether `agent` is told to stop after `turns` turns."""
+        return "as many as you were given" in (daemon.progress(agent.token, {"turns": turns})["stop"] or "")
+
+    for agent in (lead, other):
+        agent.limits["max_turns"] = 3
+    assert stops(lead, 3) and stops(other, 3)
+    for name in ("agent-1", "agent-2"):
+        use(talking.tools(name), "post", type="question", title=f"{name} asks", body="@lead @agent-1 @agent-2 Why?")
+    for name in ("lead", "agent-1"):
+        assert "agent-2 asks" in use(talking.tools(name), "wait", seconds=5)
+    assert (lead.waits, other.waits) == (1, 0)
+    assert not stops(lead, 3) and stops(lead, 4) and stops(other, 3)  # the others' waits are turns of theirs
+    use(talking.tools("agent-1"), "post", type="question", title="More", body="@lead And why that?")
+    assert "And why that?" in use(talking.tools("lead"), "board_read")  # news that come with its work
+    assert lead.waits == 1
+    lead.waits = 50
+    assert not stops(lead, 5) and stops(lead, 6)  # at most as many again: one that only waits ends too
+    lead.model = other.model = "m"
+    assert stops(lead, 6) and not stops(other, 6)  # the loop of a local agent counts, but for the waits of a lead
 
 
 def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
@@ -925,6 +999,30 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     run = SimpleNamespace(**dict.fromkeys(("prompt_tokens", "cached_tokens", "completion_tokens", "turns", "usd"), 0))
     monkeypatch.setattr(subagent_module, "used", lambda run: {})
     assert subagent_module.progress(HubClient(0, "t"))(run).messages == ["News"]  # told between the turns
+
+
+def test_a_local_lead_ends_when_the_daemon_says_so_and_not_by_its_own_count(config_file, tmp_path, monkeypatch):
+    given: list[int] = []
+
+    class Loop:
+        def __init__(self, run: Any, chat: Any, tools: Any, store: Any, limits: Any, *hooks: Any) -> None:
+            given.append(limits.max_turns)
+
+        def execute(self) -> str:
+            return "Done."
+
+    monkeypatch.setattr(subagent_module, "Agent", Loop)
+    monkeypatch.setattr(subagent_module, "local_client", lambda *args: None)
+    monkeypatch.setattr(subagent_module, "relayed", lambda client: (None, None, None, None))
+    monkeypatch.setattr(HubClient, "post", lambda self, path, data, timeout=60.0: {})
+    for name, value in (("F9_AI_CONFIG", str(config_file())), ("F9_AI_TOKEN", "t"), ("F9_AI_API", "http://127.0.0.1:1"),
+                        (TASK_VARIABLE, "Review."), ("TMPDIR", str(tmp_path)), (FORUM_VARIABLE, "agent-1"),
+                        ("F9_AI_SUBAGENT_LIMITS", '{"max_turns": 30}')):  # fmt: skip
+        monkeypatch.setenv(name, value)
+    subagent_module.main(["a1", "m", "none", "-", "-", "."])
+    monkeypatch.setenv(LEAD_VARIABLE, "1")
+    subagent_module.main(["a2", "m", "none", "-", "-", "."])
+    assert given == [30, 60]
 
 
 def test_the_agents_of_a_review_alone_tell_what_they_do_and_every_user_reads_it(talking):
