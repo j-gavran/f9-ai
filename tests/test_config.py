@@ -43,16 +43,22 @@ def test_repo_config_loads():
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
-    strata = ["NemoChonk-Nano-95B-A7B-Compact-256k-strata", "NemoChonk-Nano-95B-A7B-Ultra-256k-strata"]
+    strata = [
+        "NemoChonk-Nano-95B-A7B-Compact-256k-strata",
+        "NemoChonk-Nano-95B-A7B-Compact-1M-strata",
+        "NemoChonk-Nano-95B-A7B-Ultra-256k-strata",
+        "NemoChonk-Nano-95B-A7B-Ultra-1M-strata",
+    ]
     assert [name for name in config.models if name.endswith("-strata")] == strata
     for name in strata:  # Strata's server, started by our launcher: on the pcs whose 64 GB of RAM a user may take
         model = config.models[name]
-        assert isinstance(model, LocalModel) and model.context == 262144 and model.ram_mib
+        context = 1048576 if name.endswith("-1M-strata") else 262144
+        assert isinstance(model, LocalModel) and model.context == context and model.ram_mib
         assert model.binary and model.binary.endswith("/f9_ai/compute/strata_server.py")
         assert model.gpu_process == model.args[model.args.index("--engine") + 1]
         assert set(model.hosts) == {"pc04", "pc12", "pc14", "pc16", "pc17", "pc18"}
         options = strata_server.parse(model.command("/opt/llama-server")[1:])
-        assert (options.port, options.alias, options.ctx_size) == (model.port, name, 262144)
+        assert (options.port, options.alias, options.ctx_size) == (model.port, name, context)
         assert options.engine_args[:4] == ["--model", model.file, "--ctx", "{context}"]  # for the launcher to fill in
     for name in big:  # a name says the context of an agent, and -2-slots or -3-slots for as many agents at once
         model = config.models[name]

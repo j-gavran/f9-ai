@@ -26,6 +26,12 @@ The server's log is `server-PORT.log` in F9 AI's folder on the pc, as for every 
 Strata's models run only on the pcs with 64 GB of RAM that let a user take most of it, as
 [NemoChonk on llama.cpp](models.md#experts-in-ram) does, and each entry says with `ram_mib` how much its server needs.
 
+NemoChonk's engine takes RAM in two parts. It pins `--ram-gib` of experts, those that are not on the GPU first, and
+then fills the RAM that is free with more of them, down to `NCX_RAM_KEEP_GIB`. The entries set that to 14, so that the
+server stays clear of the `min_ram_available_mib` at which F9 AI stops it for the pc's owner. The context lies on the
+GPU and grows as it fills, up to 9 GB for 1M, and moves as many experts to RAM. So an entry of 1M pins more: with too
+little, the engine reads experts from ceph again and again.
+
 ## The installation
 
 It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`, version 0.2.44:
@@ -44,10 +50,10 @@ cmake -S /data0/$USER/strata-src/engine/src/nemochonk -B /data0/$USER/strata-nem
 cmake --build /data0/$USER/strata-nemochonk -j 12
 ```
 
-The DeepSeek engine is built the same way from `engine/src/dsv41`. Before the build, apply the patches of the
-installation's `patches/` with `git apply`. There is one: Strata opens NemoChonk's pack for reading from end to end, but
-reads its experts in order of use, so that from ceph four fifths of what arrived was read ahead in vain. With the patch
-the engine tells the system so, and reads its experts at about 120 MB/s instead of 40.
+The engine of another family is built the same way from its folder in `engine/src`. Before the build, apply the patches
+of the installation's `patches/` with `git apply`. There is one: Strata opens NemoChonk's pack for reading from end to
+end, but reads its experts in order of use, so that from ceph four fifths of what arrived was read ahead in vain. With
+the patch the engine tells the system so, and reads its experts about three times as fast.
 
 A new version of Strata goes into a folder of its own next to this one, and is tried with a copy of `config.yaml` that
 points there, before it takes this one's place.
