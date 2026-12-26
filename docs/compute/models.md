@@ -32,8 +32,8 @@ a pc that loads one model is not started on for another. The context of each is 
 | `Muse-Glimmer-1.5-30B-Q4-1M` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 1M |
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | Muse Glimmer 1.5 30B | Unsloth UD-Q5_K_XL, 21.8 GB, from Meta's 16-bit weights, with the same draft and build | 24 GB | for crews that pick it: two agents at once, 96k each |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | Muse Glimmer 1.5 30B | the same | 24 GB | one agent with 256k |
-| `NemoChonk-Nano-95B-A7B-128k-2-slots` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Unsloth UD-Q4_K_XL, 53.4 GB: the experts of 23 of its 28 MoE layers in RAM, 38.4 GB, [the most used of them cached on the GPU](#experts-in-ram) | 24 GB, and 44 GB of RAM | for crews that pick it: two agents at once, 128k each |
-| `NemoChonk-Nano-95B-A7B-256k` | NemoChonk-Nano-95B-A7B-Preview | the same | 24 GB, and 44 GB of RAM | one agent with 256k |
+| `NemoChonk-Nano-95B-A7B-Compact-256k-strata` | NemoChonk-Nano-95B-A7B-Preview (Mistral 5 Nano Preview) | Strata's Compact pack, 38.2 GB, with Strata's DMTP5 draft, 1.1 GB, [on Strata](strata.md) | 24 GB, and 33 GB of RAM | for crews that pick it: one agent with 256k |
+| `NemoChonk-Nano-95B-A7B-Ultra-256k-strata` | NemoChonk-Nano-95B-A7B-Preview | Strata's Ultra pack, 50.7 GB, with the same draft, [on Strata](strata.md) | 24 GB, and 45 GB of RAM | one agent with 256k, slower than Compact but closer to the original model |
 | `qwen3-embedding-4b` | Qwen3-Embedding-4B | Q5_K_M, 2.9 GB; the first 1024 of its 2560 numbers | 8 GB, the 4090s but those of pc17 and pc18 too for a backlog | no agent: the board's posts and tasks and the knowledge base's passages by meaning |
 | `qwen3-reranker-0.6b` | Qwen3-Reranker-0.6B | Q8_0, 0.6 GB, converted by llama.cpp | 8 GB | no agent: the order of what a search of the knowledge base finds |
 | `granite-docling-258m` | Granite-Docling-258M | ggml-org F16, 0.5 GB with its vision encoder | 8 GB | no agent: the pages of the knowledge base's PDFs without a TeX source |
@@ -66,8 +66,8 @@ service or earns more than a billion dollars a year: commercial use allowed for 
 
 The name of an entry says the context of an agent on it, and ends in `-2-slots` when its server serves two agents at
 once on a GPU, each in a slot of its own with half of the context the GPU holds: `Qwen4-35B-A3B-96k-2-slots` serves two
-agents with 96k each, `Qwen4-35B-A3B-192k` one agent with 192k. Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling, both
-builds of Muse Glimmer and NemoChonk each come both ways, as two entries of the same model, so that a crew picks what
+agents with 96k each, `Qwen4-35B-A3B-192k` one agent with 192k. Qwen3.8-27B, Qwen4-35B-A3B, Nemotron, Inkling and both
+builds of Muse Glimmer each come both ways, as two entries of the same model, so that a crew picks what
 its tasks need. On a GPU with less free memory a server gets a smaller context, of its `fallbacks`. Agents spend a third
 to half of their time in tools, while their GPU waits: in two slots the other agent uses it meanwhile, so two agents
 together do more on one GPU than one does. An agent hands its work off when its slot is nearly full, so a task whose
@@ -82,11 +82,10 @@ calls (`tool_call_format: xml`).
 ## Measured
 
 Measured with [`f9-ai benchmark`](../start/commands.md#f9-ai-benchmark) on llama.cpp b13512 and pc18's 4090, of 24 GB,
-unless noted, and NemoChonk-Nano-95B-A7B on master 80d05b1e. On 80d05b1e every model was measured again, on pc04, pc13
+unless noted, and NemoChonk-Nano-95B-A7B on Strata 0.2.44, on pc16 and pc17. On 80d05b1e every model of llama.cpp was measured again, on pc04, pc13
 and pc14: each called its tools right, at the speeds below, in less GPU memory than its `vram_mib`. On the build in use,
-9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots, Muse-Glimmer-1.5-30B-Q4-256k-3-slots and both NemoChonk
-entries call their tools right, NemoChonk found the codes hidden in its full contexts, and the embedding and reranking
-models give the answers they gave before. The speeds are those
+9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots and Muse-Glimmer-1.5-30B-Q4-256k-3-slots call their tools
+right, and the embedding and reranking models give the answers they gave before. The speeds are those
 of an agent's coding task at its start and with a 30k-token transcript, thinking included, and of two tasks sent at once
 to a server of two slots; the GPU memory is the most its server took meanwhile, or with its context filled where the
 speed says so. A model's `vram_mib` in `config.yaml` covers its whole context. With a draft, the speed of a single task
@@ -111,8 +110,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 | `Muse-Glimmer-1.5-30B-Q4-1M` | 1M, one slot; K cache q8_0, V q4_0; the same draft | 23.9 GB | 126 tok/s, 107 with a 30k-token transcript, 30% of the drafts accepted; prompts read at 3,100 tok/s; on b13502, 54 tok/s at 943k, 54 and 50 without the draft, and 1,060 tok/s read on average over 943k |
 | `Muse-Glimmer-1.5-30B-Q5-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; the same draft | 23.6 GB | 87 tok/s alone, 89 with a 30k-token transcript, 29% of the drafts accepted; two at once 163 in all; 41 without the draft, on b13502 |
 | `Muse-Glimmer-1.5-30B-Q5-256k` | 256k, one slot; the same caches and draft | 23.8 GB | 94 tok/s, 89 with a 30k-token transcript, 29% of the drafts accepted; prompts read at 2,900 tok/s |
-| `NemoChonk-Nano-95B-A7B-128k-2-slots` | 256k in two slots of 128k; K and V cache q8_0; experts of 23 layers in RAM, 42 GB | 23.2 GB | 64 tok/s alone, 62 with a 30k-token transcript; two at once 72 in all; prompts read at 1,800 tok/s, on llama.cpp master 80d05b1e; on 9835ebd0 72 alone, 70 with 30k, 80 for two at once |
-| `NemoChonk-Nano-95B-A7B-256k` | 256k, one slot; the same | 23.2 GB | 67 tok/s, 64 with a 30k-token transcript, 53 at 235k; prompts read at 1,300 tok/s, one of 235k at 1,100; on 9835ebd0 the same: 52 at 244k, read at 1,120 |
+| `NemoChonk-Nano-95B-A7B-Compact-256k-strata` | 256k, one slot; experts in RAM, 28 GB; Strata's DMTP5 drafts up to five tokens at a time | 23.9 GB | 161 to 182 tok/s, 141 to 159 with a 30k-token transcript, 189 at 244k, 53% of the drafts accepted; prompts read at 4,400 tok/s |
+| `NemoChonk-Nano-95B-A7B-Ultra-256k-strata` | the same; experts in RAM, 42 GB; the same draft | 23.9 GB | 95 to 112 tok/s, 99 to 111 with a 30k-token transcript, 93 at 244k, 63% of the drafts accepted; prompts read at 4,100 tok/s |
 | `qwen3-embedding-4b` (8 GB) | one slot of 4096, batches as large, flash attention | 4.1 GB, 6.1 GB of 8 with the reranker and Granite-Docling (5.4 GB at 8 bits, 6.0 GB for the 8B at 4 bits alone, which leaves the others no room) | 64 passages of 1,900 characters in 10.9 s, the 0.6B before it in 2.0 s; a search in 20 ms |
 | `granite-docling-258m` (8 GB) | four slots of 6144: four pages at once | 1.0 GB | four dense pages in 15 s; a paper of 6 pages in 20 s on two GPUs, their start included |
 
@@ -127,10 +126,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   90% of it; `Qwen4-35B-A3B-192k` did the same at 177k, read at 6,100 tok/s, `nemotron-3.5-bolt-74b-a9b-256k` at
   235k, read at 1,900 tok/s, and `inkling-2-mini-192k` at 177k, read at 1,400 tok/s. Nanbeige4.3-33B recalled a fact
   from the first line of 48k, read in 27 s, and on b13502 `Muse-Glimmer-1.5-30B-Q4-1M`, filled to 943k, found the three
-  codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. On master 80d05b1e,
-  `NemoChonk-Nano-95B-A7B-256k` found them at 235k, read in 3.6 minutes. NemoChonk's model card gives it 1M, but past
-  about 300k it loses the task: in a slot of 512k, asked for the codes at 310k to 475k, it gave wrong ones, or stopped
-  thinking and answered nonsense, with a cache of 16 bits as of 8. So it has no entry of more than 256k.
+  codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. Both NemoChonk
+  entries of 256k found them at 244k, read in a minute.
 - **One slot** on the servers of every entry whose name does not end in `-2-slots` or `-3-slots`: an agent gets the whole context,
   and a second agent's request waits for the first's.
 - **Two slots** on the servers of every `-2-slots` entry, each with the context its name says (`--parallel 2`). Two
@@ -222,55 +219,6 @@ Most layers of the Qwen and Gemma models do not keep a cache that grows with the
   it ran out of memory at the start. Two slots hold 256k each at 8 bits, or 384k at 4; with 512k each, two requests at
   once ran out of memory. Unsloth's UD-Q5_K_XL, from the 16-bit weights, is 6 GB larger: next to it, 256k fit in one
   slot, or 96k in each of two, with the values at 4 bits, and it writes a little slower.
-
-## Experts in RAM
-
-NemoChonk-Nano-95B-A7B has 95B parameters, 53.4 GB in Unsloth's UD-Q4_K_XL, far more than a GPU of 24 GB holds. But
-each of its 28 MoE layers has 512 experts, of which 10 work on a token: 6.7B parameters, so most of the model sits idle
-at any one token. Its servers keep the experts of 23 of those layers in RAM, 38.4 GB, pinned (`-ncmoe 31`,
-`--load-mode dio`), and the rest of the model, with the experts of its last 5 MoE layers, on the GPU. llama.cpp's MoE
-cache keeps the experts used most on the GPU too: a batch of up to 8 tokens, as when it writes, finds them there, and
-the GPU uploads those it misses over PCIe within the same step; a larger batch, as when it reads a prompt, uploads
-every expert it uses once. `--moe-cache-fit` sizes the cache from the memory the GPU has free when the server starts,
-and picks the batch: a larger one reads prompts faster, but its scratch takes memory from the cache, which keeps
-experts in that scratch while the server writes. The CPU only drives the GPU, one core of it.
-
-Where the experts go trades speed against the pc's RAM. With one slot of 128k on pc18:
-
-| Experts in RAM | RAM | Writes | Reads | CPU |
-|---|---|---|---|---|
-| all 28 layers | 51.7 GB | 79 tok/s, 74 with a 30k-token transcript | 2,300 tok/s | 1 core |
-| 24 layers | 43.7 GB | 70, 69 | 1,850 | 1 core |
-| 23 layers, as configured | 42.0 GB | 68, 65 | 1,825 | 1 core |
-| 21 layers | 38.0 GB | 62, 61 | 1,335 | 1 core |
-| 19 layers, computed on the CPU, without the cache | 34.7 GB | 51, 50 | 1,330 | 13 cores |
-
-A server of this model needs its RAM available, and the 8 GiB more that a pc keeps for its owner
-(`server.min_ram_available_mib`): with all its experts in RAM about 61 GB, which the pcs of 64 GB have only while
-nothing else runs on them; with 23 layers, as configured, 52 GB. So it runs on the 4090 pcs, which have 64 GB, and
-needs most of their RAM: when the owner of the pc needs it back, the server stops and its agents go on elsewhere. Not
-on pc13, though: it gives each user 25 GB, and a server that needs more hangs there as it loads.
-
-The rest did not pay:
-
-- **Misses computed on the CPU** (`--moe-cache-cpu-share 0.5`): 73 tok/s instead of 62 with 21 layers in RAM, 81
-  instead of 79 with all, but on 10 of the CPU's cores, which belong to the pc's owner.
-- **Its MTP head as a draft**: 67 tok/s with 3 tokens drafted, 50% of them kept, and 72 with 1, 73% kept, against 79
-  without. A check of the drafts needs the experts of all its tokens at once, and the head took GPU memory from the
-  cache.
-- **Two slots**: two agents at once write 72 tok/s together, only 12% more than one alone, since each token of a step
-  needs experts of its own. The two-slot entry still lets one agent write while the other waits on a tool.
-- **Unsloth's UD-Q2_K_XL**, 38.3 GB: all its experts fit in 37.4 GB of RAM, and it writes 92 tok/s and reads 2,600.
-  But by Unsloth's measure its next token agrees with the 8-bit model's 91% of the time, against 98% for UD-Q4_K_XL.
-
-A longer context takes GPU memory from the cache, 5.4 KiB a token: only 8 of its 40 layers attend, with one key-value
-head of 256 dimensions, and the others are recurrent, with a state of fixed size. Its scratch grows with the batch times
-the context, so the fit picks smaller batches too. With 256k it writes 65 tok/s and reads 1,300, in batches of 2048; in
-tests with 512k it wrote 60 tok/s and read 800, in batches of 1024, and with 1M 47 and 470, in batches of 512, with a
-cache of 0.5 GB beside the scratch. Its attention layers pick the 2,048 entries of the context each token attends to (an
-indexer), but llama.cpp still attends to all of them with a mask: an open change (llama.cpp's PR #35176) would let it
-attend to those 2,048 alone, and read long prompts faster. It is left out until llama.cpp merges it: with it, the 256k
-entry missed the three codes of its fill, which it found without it.
 
 ## Adding a model
 

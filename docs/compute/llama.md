@@ -18,13 +18,12 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-Every model runs on one build of llama.cpp's `master`, at commit **9835ebd0** (build 13721, 26 December 2026), not
-on a release: F9 AI follows master, and moves to its newest commit when its maintainers decide to. A new model can
-need a newer llama.cpp: Qwen4-35B-A3B's architecture, `qwen4exp`, came in b12977, NVIDIA's 24 GB build of Nemotron
-3.5 Bolt keeps a number of experts for each layer, which b10455 could not read
-(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), Muse Glimmer 1.5's one slot
-of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there, and NemoChonk-Nano-95B-A7B's
-architecture, `nemochonk`, came on 17 December 2026 (build 13444).
+Every model but those [on Strata](strata.md) runs on one build of llama.cpp's `master`, at commit **9835ebd0**
+(build 13721, 26 December 2026), not on a release: F9 AI follows master, and moves to its newest commit when its
+maintainers decide to. A new model can need a newer llama.cpp: Qwen4-35B-A3B's architecture, `qwen4exp`, came in
+b12977, NVIDIA's 24 GB build of Nemotron 3.5 Bolt keeps a number of experts for each layer, which b10455 could not read
+(`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), and Muse Glimmer 1.5's one slot
+of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there.
 
 Build a commit of master from a worktree of the checkout on ceph, `/ceph/grid/home/atlas/jang/local_llm/llama.cpp`,
 on a pc with the CUDA toolkit in `/opt/cuda` (`ls /opt/cuda/bin/nvcc` tells), on local disk, with the

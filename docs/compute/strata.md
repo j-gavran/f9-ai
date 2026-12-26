@@ -23,14 +23,29 @@ F9 AI's folder on the pc, and becomes the server:
 The server's log is `server-PORT.log` in F9 AI's folder on the pc, as for every model, and the engine's own is
 `strata-PORT.log` next to it.
 
-Strata's models run only on the pcs with 64 GB of RAM that let a user take most of it, as
-[NemoChonk on llama.cpp](models.md#experts-in-ram) does, and each entry says with `ram_mib` how much its server needs.
+Strata's models run only on the pcs with 64 GB of RAM that let a user take most of it, so not on pc13, which gives each
+user 25 GB: a server that needs more hangs there as it loads. Each entry says with `ram_mib` how much its server needs.
 
 NemoChonk's engine takes RAM in two parts. It pins `--ram-gib` of experts, those that are not on the GPU first, and
 then fills the RAM that is free with more of them, down to `NCX_RAM_KEEP_GIB`. The entries set that to 14, so that the
 server stays clear of the `min_ram_available_mib` at which F9 AI stops it for the pc's owner. The context lies on the
 GPU and grows as it fills, up to 9 GB for 1M, and moves as many experts to RAM. So an entry of 1M pins more: with too
 little, the engine reads experts from ceph again and again.
+
+## NemoChonk
+
+Mistral's NemoChonk-Nano-95B-A7B-Preview has 95B parameters, far more than a GPU of 24 GB holds. But each of its 28
+MoE layers has 512 experts, of which 10 work on a token: 6.7B parameters, so most of the model sits idle at any one
+token. Strata has two packs of it, and each has an entry with 256k and one with 1M:
+
+| Pack | Size | Its next word is the original model's | Writes |
+|---|---|---|---|
+| Compact | 38.2 GB | 94.6% of the time | 161 to 182 tok/s |
+| Ultra | 50.7 GB | 98.3% | 95 to 112 tok/s |
+
+The agreement is from the packs' model card. Until December 2026 the model ran on llama.cpp, in Unsloth's UD-Q4_K_XL of
+53.4 GB, with the experts of 23 layers in RAM. There it wrote 64 to 75 tok/s, took 17 minutes to load from ceph instead
+of six to eight, and past about 300k of context gave wrong answers, which it does not on Strata.
 
 ## The installation
 

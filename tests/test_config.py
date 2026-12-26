@@ -38,8 +38,6 @@ def test_repo_config_loads():
         "Muse-Glimmer-1.5-30B-Q4-1M",
         "Muse-Glimmer-1.5-30B-Q5-96k-2-slots",
         "Muse-Glimmer-1.5-30B-Q5-256k",
-        "NemoChonk-Nano-95B-A7B-128k-2-slots",
-        "NemoChonk-Nano-95B-A7B-256k",
     ]  # one at a time
     assert "qwen3.8-27b-dynamic-v31" not in config.models  # now Qwen3.8-27B-72k-2-slots
     assert "nanbeige4.3-33b" not in config.models  # commented out, for now
@@ -50,13 +48,15 @@ def test_repo_config_loads():
         "NemoChonk-Nano-95B-A7B-Ultra-1M-strata",
     ]
     assert [name for name in config.models if name.endswith("-strata")] == strata
-    for name in strata:  # Strata's server, started by our launcher: on the pcs whose 64 GB of RAM a user may take
+    # Strata's server, started by our launcher: on the pcs whose 64 GB of RAM a user may take, so not on pc13, which
+    # gives each 25 GB, and pc04 first
+    for name in strata:
         model = config.models[name]
         context = 1048576 if name.endswith("-1M-strata") else 262144
         assert isinstance(model, LocalModel) and model.context == context and model.ram_mib
         assert model.binary and model.binary.endswith("/f9_ai/compute/strata_server.py")
         assert model.gpu_process == model.args[model.args.index("--engine") + 1]
-        assert set(model.hosts) == {"pc04", "pc12", "pc14", "pc16", "pc17", "pc18"}
+        assert model.hosts[0] == "pc04" and set(model.hosts) == {"pc04", "pc12", "pc14", "pc16", "pc17", "pc18"}
         options = strata_server.parse(model.command("/opt/llama-server")[1:])
         assert (options.port, options.alias, options.ctx_size) == (model.port, name, context)
         assert options.engine_args[:4] == ["--model", model.file, "--ctx", "{context}"]  # for the launcher to fill in
@@ -67,13 +67,7 @@ def test_repo_config_loads():
         tokens = int(model.args[model.args.index("-c") + 1]) // slots // 1024
         context = f"{tokens // 1024}M" if tokens % 1024 == 0 else f"{tokens}k"
         assert name.endswith(f"-{context}-{slots}-slots" if slots > 1 else f"-{context}") and slots in (1, 2, 3), name
-    # NemoChonk: two agents at once, or one with 256k: past about 300k it loses the task
-    chonk = [config.models[name] for name in big if name.startswith("NemoChonk")]
-    assert [model.args[model.args.index("--parallel") + 1] for model in chonk] == ["2", "1"]
-    assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
-    for model in chonk:  # not pc13, which gives each user 25 GB of RAM: the server hung there
-        assert model.hosts[0] == "pc04" and "pc13" not in model.hosts
-    fits = [name for name in big if not name.startswith(("NemoChonk", "Muse"))]  # Muse crashes on pc13's GPU
+    fits = [name for name in big if not name.startswith("Muse")]  # Muse crashes on pc13's GPU
     large = big + strata
     small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
