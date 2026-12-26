@@ -55,7 +55,7 @@ def test_repo_config_loads():
     assert len({model.file for model in chonk}) == 1 and all(model.ram_mib for model in chonk)
     for model in chonk:  # not pc13, which gives each user 25 GB of RAM: the server hung there
         assert model.hosts[0] == "pc04" and "pc13" not in model.hosts
-    fits = [name for name in big if not name.startswith("NemoChonk")]
+    fits = [name for name in big if not name.startswith(("NemoChonk", "Muse"))]  # Muse crashes on pc13's GPU
     small = ["granite-docling-258m", "qwen3-embedding-4b", "qwen3-reranker-0.6b"]
     assert served == {
         "pc02": small, "pc04": big, "pc10": small, "pc11": small, "pc12": big, "pc13": fits, "pc14": big,
@@ -68,7 +68,10 @@ def test_repo_config_loads():
         command = qwen.settings()["command"] if qwen is not None else []
         if "--cache-ram" in command:
             caches[host.name] = command[command.index("--cache-ram") + 1]
-    assert caches == dict.fromkeys(["pc04", "pc12", "pc13", "pc14", "pc16", "pc17", "pc18"], "16384")
+    assert caches == {
+        **dict.fromkeys(["pc04", "pc12", "pc14", "pc16", "pc17", "pc18"], "16384"),
+        "pc13": "4096",  # it gives each user 25 GB of RAM in all
+    }
     for host in config.make_hosts():  # a port of its own for each server of a pc
         ports = [server.model.port for server in host.servers.values()]
         assert len(ports) == len(set(ports)), host.name
