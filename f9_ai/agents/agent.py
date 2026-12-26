@@ -377,6 +377,9 @@ class Agent:
         if self.run.compactions >= self.max_compactions or left <= 1:
             return False
         request = {"role": "user", "content": NOTES}
+        logger.info(
+            f"Context full, {self._size() / 1000:.0f}k of {self.model.n_ctx / 1000:.0f}k tokens: asking for handoff notes"
+        )
         try:
             reply = self.model.chat([*self.run.messages, request], self.tools.schemas(), calls=False)
             self._count(reply)
@@ -400,7 +403,7 @@ class Agent:
         self.run.compactions += 1
         self.context = 0
         logger.info(
-            f"Context full: went on from {len(notes)} characters of notes "
+            f"Went on from {len(notes)} characters of notes, without the tool outputs before them "
             f"({self.run.compactions}/{self.max_compactions})"
         )
         self.store.save(self.run)

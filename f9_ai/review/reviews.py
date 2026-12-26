@@ -73,7 +73,7 @@ SWEEP_SECONDS = 3600.0  # between two looks for copies of reviews that are over,
 EVENT_SECONDS = 30 * 24 * 3600.0  # what an agent did is kept this long
 STEPS = 8  # events of an agent at work on the page of its review, each with no more than STEP_CHARS of a text
 STEP_CHARS = 700
-KINDS = ("user", "assistant", "tool")  # of the events of a transcript, see run_events
+KINDS = ("user", "assistant", "tool", "harness")  # of the events of a transcript, see run_events and with_lines
 RETRY_SECONDS = 1800.0  # after which a list that did not come, such as while no runner ran, is asked for again
 
 
@@ -366,10 +366,13 @@ class Reviews:
             raise BoardError(f"An event is one of {', '.join(KINDS)}.")
         if events:
             self.store.hear(agent.id, start, events)
-        since = now.get("since")
+        since, count = now.get("since"), now.get("compactions")
+        count = count if isinstance(count, int) else 0
+        if count > agent.now.get("compactions", 0):
+            self.forums.compacted(agent.forum, agent.actor)
         agent.now = {
             "line": str(now.get("line") or "")[:STEP_CHARS], "draft": str(now.get("draft") or "")[-DRAFT_CHARS:],
-            "since": float(since) if isinstance(since, int | float) else time.time(),
+            "since": float(since) if isinstance(since, int | float) else time.time(), "compactions": count,
         }  # fmt: skip
 
     def _own(self, user: str, master: bool, review: str) -> dict[str, Any]:

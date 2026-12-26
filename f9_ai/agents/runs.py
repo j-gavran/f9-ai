@@ -55,6 +55,7 @@ class Run:
     files_changed: list[str] = field(default_factory=list)
     earlier: list[dict[str, Any]] = field(default_factory=list)  # messages compactions took out of `messages`
     compactions: int = 0  # times the model wrote handoff notes and went on from them
+    lines: list[list[Any]] = field(default_factory=list)  # of its log, each after so many of its events
     final: str | None = None
     error: str | None = None
 

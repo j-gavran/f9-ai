@@ -1038,7 +1038,8 @@ def test_the_page_shows_what_an_agent_does_and_its_log_stays_a_month(reviews, mo
             "calls": [{"name": "bash", "preview": "command='pytest'", "arguments": '{"command": "pytest"}'}]}  # fmt: skip
     reviews.it.hear(agent, {"from": 0, "events": [task, turn], "now": {"line": "-> bash", "draft": "", "since": 5.0}})
     shown = reviews.it.shown(review)["agents"][0]
-    assert shown["events"] == 2 and shown["now"] == {"line": "-> bash", "draft": "", "since": 5.0}
+    assert shown["events"] == 2
+    assert shown["now"] == {"line": "-> bash", "draft": "", "since": 5.0, "compactions": 0}
     assert [step["position"] for step in shown["steps"]] == [0, 1] and len(shown["steps"][0]["text"]) < 800
     assert shown["steps"][1]["calls"][0]["arguments"] == ""  # its log has it whole
     output = {"kind": "tool", "name": "bash", "output": "3 passed", "length": 8}
@@ -1050,6 +1051,9 @@ def test_the_page_shows_what_an_agent_does_and_its_log_stays_a_month(reviews, mo
     assert log["events"][1]["calls"][0]["arguments"] == '{"command": "pytest"}'
     assert "report" not in log["agent"] and len(log["agent"]["now"]["draft"]) == 2000
     assert [event["position"] for event in reviews.it.log(review, 0, 2)["events"]] == [2]  # what is new alone
+    full = {"kind": "harness", "text": "Context full"}  # what F9 AI does is a step too
+    reviews.it.hear(agent, {"from": 3, "events": [full], "now": {}})
+    assert reviews.it.shown(review)["agents"][0]["steps"][-1]["text"] == "Context full"
     for told in ({}, {"from": -1, "events": [], "now": {}}, {"from": 0, "events": [{"kind": "x"}], "now": {}}):
         with pytest.raises(BoardError):
             reviews.it.hear(agent, told)

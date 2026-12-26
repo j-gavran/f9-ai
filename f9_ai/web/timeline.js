@@ -234,7 +234,7 @@ async function viewTimeline() {
     }
     parts.push("</g>");
   }
-  // An agent per lane: its wait for its model, its runs, its posts and how it ended.
+  // An agent per lane: its wait for its model, its runs, when its context was full, its posts and how it ended.
   visible.forEach((lane, index) => {
     const row = index + first;
     const to = lane.end ?? data.now;
@@ -248,6 +248,11 @@ async function viewTimeline() {
       const rows = [["", who, ""], ["", `run ${number + 1} of ${lane.runs.length}`, ""], ["", "lasted", tlLasted(stop - run.start)]];
       parts.push(bar(run.start, stop, lane.tier, row, tlTip(name, rows), pageOf(lane)));
     });
+    for (const time of lane.compactions) {
+      if (!seen(time, time)) continue;
+      const tip = tlTip(`${name} compacted its context at ${tlClock(time, withDay)}`, [["", "it was full: it went on from its notes", ""]]);
+      parts.push(`<path class="tl-compact" d="M${x(time)} ${y(row) - 6}l6 6l-6 6l-6 -6z"${tip}></path>`);
+    }
     for (const post of data.posts) {
       if (laneOf[post.author] === row && post.id !== lane.report && seen(post.created, post.created)) parts.push(dot(post, row));
     }
@@ -370,7 +375,7 @@ async function viewTimeline() {
     : "The Admin's sessions on top, and a lane for each agent it started, from its start to its report. Click a bar for the task, a dot for the post; a curve joins a post to the post or task that builds on it.";
   return `<div class="card chart-card tl-view${hidden}"><h3 class="home-sub">Timeline</h3>
     <div class="sub-note meta">${about}</div>
-    ${range}<div class="legend">${tiers}<span><i class="tl-key-wait"></i>waiting for its model</span><span><i class="dot tl-key-post"></i>a post</span>
+    ${range}<div class="legend">${tiers}<span><i class="tl-key-wait"></i>waiting for its model</span><span><i class="dot tl-key-post"></i>a post</span>${data.review ? '<span><i class="tl-key-compact"></i>compacted its context</span>' : ""}
       <span>✓ done · ! blocked · ✕ failed · – stopped</span>${show("links", "links")}${show("messages", "messages")}</div>
     ${lanes}${working}${data.review ? "" : dollars}</div>`;
 }

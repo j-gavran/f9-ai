@@ -261,7 +261,8 @@ def test_a_tool_call_while_the_report_is_due_is_refused_not_run(tmp_path, store)
     ]
 
 
-def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
+def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store, caplog):
+    caplog.set_level("INFO", logger="f9_ai")
     write_big(tmp_path)
     notes = "DONE: read big.txt\nFACTS: it holds 3000 x\nCHANGED: nothing\nNEXT: report"
     model = FakeModel([read_big("c1"), Reply(content=notes, prompt_tokens=1100), Reply(content="It is all x.")])
@@ -270,6 +271,9 @@ def test_a_full_context_hands_off_to_notes_and_goes_on(tmp_path, store):
     assert (final, run.status, run.compactions) == ("It is all x.", "done", 1)
     assert model.sent[1][-1] == {"role": "user", "content": NOTES}
     assert model.calls[1] == (True, False, True, None)  # the notes: as a turn, but no call
+    said = [line for line in caplog.messages if "notes" in line]  # as the log of a review shows it
+    assert said[0].startswith("Context full, ") and said[0].endswith(" tokens: asking for handoff notes")
+    assert said[1].startswith(f"Went on from {len(notes)} characters of notes") and said[1].endswith("(1/3)")
     assert [message["role"] for message in run.messages] == ["system", "user", "user", "assistant"]
     resumed = run.messages[2]["content"]
     assert resumed.startswith("Your notes from the earlier part of this task.") and notes in resumed

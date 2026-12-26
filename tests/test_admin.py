@@ -1163,10 +1163,10 @@ TIMELINE = {
          "effort": "high", "tier": "claude", "created": TIMELINE_AT + 60, "end": TIMELINE_AT + 1500,
          "runs": [{"start": TIMELINE_AT + 120, "end": TIMELINE_AT + 600},
                   {"start": TIMELINE_AT + 700, "end": TIMELINE_AT + 1500}],
-         "status": "done", "report": 5, "outcome": "done"},
+         "status": "done", "report": 5, "outcome": "done", "compactions": [TIMELINE_AT + 900]},
         {"task": 2, "title": "Clamp p", "agent": "worker-2", "model": "m", "effort": "", "tier": "local",
          "created": TIMELINE_AT + 1600, "runs": [{"start": TIMELINE_AT + 1700, "end": None}], "end": None,
-         "status": "working", "report": None, "outcome": ""},
+         "status": "working", "report": None, "outcome": "", "compactions": []},
     ],
     "posts": [
         {"id": 1, "author": "admin", "task": None, "type": "goal", "title": "Find the NaN", "created": TIMELINE_AT,
@@ -1240,6 +1240,7 @@ const api = async (path) => { if (path !== "/api/timeline") throw new Error(path
     assert html.count('<rect class="tier-local"') == 1
     assert html.count('class="tl-end"') == 1 and ">✓</text></a>" in html  # done, its report a link
     assert html.count('<circle class="tl-post"') == 2  # the goal and the finding: the report is its end
+    assert html.count('class="tl-compact"') == 1 and "compacted its context at" in html
     assert html.count('class="tl-link"') == 2 and html.count('class="tl-message"') == 2
     assert "<b>Batch 3</b>" not in html and "&lt;b&gt;Batch 3&lt;/b&gt; &amp; more" in html
     assert "<title>t1 Find where the loss turns NaN in batch 3</title>t1 Find where the loss turn…</text>" in html
@@ -1258,6 +1259,7 @@ const api = async (path) => { if (path !== "/api/timeline") throw new Error(path
     assert 'data-tl-window="900" class="on"' in last and 'data-tl-window="1800" class=""' in last
     assert last.count('<rect class="tier-claude"') == 1 and last.count('<rect class="tier-local"') == 1
     assert "t1 Find where" not in last and "t2 Clamp p" in last  # the first agent ended before them
+    assert 'class="tl-compact"' not in last
     assert 'class="tl-post"' not in last and 'class="tl-link"' not in last and 'class="tl-message"' not in last
     assert 'class="tl-now"' in last and 'title="Earlier">' in last and 'title="Later" disabled>' in last
     back = found["back"]  # 15 minutes ending just after the first agent's report

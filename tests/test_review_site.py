@@ -325,6 +325,8 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       const running = await show({...steps(2), now: {line: "-> bash(command='pytest')", draft: "", since: now}});
       const listens = (name, preview) => show({events: 1, steps: [{...events[1], calls: [{name, preview, arguments: ""}]}], now: {line: "-> wait()", draft: "", since: now}});
       const news = [await listens("wait", "seconds=240.0"), await listens("mcp__f9-ai__wait", "")];
+      const full = {kind: "harness", text: "Context full, 236k of <262k> tokens: asking for handoff notes", position: 2, at: now};
+      const compacting = await show({events: 3, steps: [...steps(2).steps, full], now: {line: "-> bash()", draft: "", since: now}});
       const thinking = await show({...steps(3), now: {line: "", draft: "So the <weight>", since: now}});
       const ended = await show({status: "done", steps: undefined, now: undefined, events: 3});
       const asked = [];
@@ -333,10 +335,14 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
       const first = await viewReviewPages(["r1", "log", "0"]);
       serve([{...events[1], text: "I **ran** it."}, events[2]], "a1");  // from the last one that the page has
       const grown = await viewReviewPages(["r1", "log", "0"]);
+      serve([events[2], {...full, position: 3}], "a1");
+      const noted = await viewReviewPages(["r1", "log", "0"]);
+      serve([{...events[2], output: "[exit code 0]\\n2 passed"}, {...full, position: 3}], "a1");  // the page asks from its last step on, not from that line
+      const later = await viewReviewPages(["r1", "log", "0"]);
       serve([{...events[0], text: "Again."}], "a2");  // a restart gave its place to another
       const other = await viewReviewPages(["r1", "log", "0"]);
       answers = {};
-      done({loading, waiting, running, news, thinking, ended, first, grown, other, missing: await viewReviewPages(["r1", "log", "7"])});
+      done({loading, waiting, running, news, compacting, thinking, ended, first, grown, noted, later, other, missing: await viewReviewPages(["r1", "log", "7"])});
     """,
     )
     assert "What it does now" in found["loading"] and "Waiting for m to load on pc16" in found["loading"]
@@ -345,6 +351,11 @@ def test_the_page_shows_what_a_running_agent_does_and_the_whole_log_of_each(tmp_
     assert "Runs 1 tool call" in running and "bash(command=&#39;pytest&#39;)" in running.replace("'", "&#39;")
     assert "Thought: First &lt;the&gt; tests" in running and "Review it." in running and "<details" not in running
     assert '<a href="#/reviews/r1/log/0">Its log</a>' in running and "The whole log" in running
+    told = "Context full, 236k of &lt;262k&gt; tokens: asking for handoff notes"
+    assert "<b>F9 AI</b>" in found["compacting"] and told in found["compacting"]
+    assert "Runs 1 tool call" in found["compacting"]  # what it does now follows its own last step
+    assert found["noted"].count(told) == 1 and "1 failed" in found["noted"]
+    assert found["later"].count(told) == 1 and "2 passed" in found["later"] and "1 failed" not in found["later"]
     assert "Waits for news from the other agents, 240 s at most <span" in found["news"][0]
     assert "Waits for news from the other agents <span" in found["news"][1] and "Runs 1 tool" not in "".join(
         found["news"]
@@ -498,7 +509,8 @@ def test_the_subforum_of_a_review_shows_no_admin_crew_or_tasks(tmp_path):
 def test_the_timeline_of_a_review_draws_a_lane_per_agent_and_no_admin_or_dollars(tmp_path):
     def lane(agent: str, created: int, runs: list[dict[str, Any]], **more: Any) -> dict[str, Any]:
         found = {"task": None, "title": agent, "agent": agent, "model": "m", "effort": "high", "tier": "local"}
-        return {**found, "created": created, "runs": runs, "end": None, "report": None, "outcome": "", **more}
+        ends: dict[str, Any] = {"end": None, "report": None, "outcome": "", "compactions": []}
+        return {**found, "created": created, "runs": runs, **ends, **more}
 
     def post(number: int, author: str, title: str, created: int) -> dict[str, Any]:
         return {"id": number, "author": author, "type": "finding", "title": title, "created": created, "verdict": ""}
@@ -506,7 +518,7 @@ def test_the_timeline_of_a_review_draws_a_lane_per_agent_and_no_admin_or_dollars
     data = {
         "review": True, "start": 0, "now": 3600, "closed": None, "usd_cap": 0, "sessions": [], "spend": [[0, 0.0]],
         "lanes": [
-            lane("physics", 10, [{"start": 60, "end": 1200}], end=1200, report=4, outcome="done"),
+            lane("physics", 10, [{"start": 60, "end": 1200}], end=1200, report=4, outcome="done", compactions=[600, 900]),
             lane("running", 10, [{"start": 70, "end": 900}], end=900, outcome="failed"),
             lane("correctness-2", 10, []),
         ],
@@ -538,6 +550,8 @@ const api = async () => given.shift();
         ("0", "#/u/physics"), ("1", "#/u/running"), ("2", "#/u/correctness-2"),
     ]  # fmt: skip
     assert html.count('<rect class="tier-local"') == 2 and html.count('class="tl-end"') == 2
+    assert html.count('class="tl-compact"') == 2 and html.count("physics compacted its context at") == 2
+    assert "tl-key-compact" in html  # the legend says what the mark is
     assert "ended without a report" in html and "correctness-2 waits for its model" in html
     assert html.count('class="tl-link" data-a="0" data-b="1"') == 1 and "answered by #3 I see it" in html
     assert html.count('class="tl-message" data-a="1" data-b="0"') == 1 and "<too>" not in html
