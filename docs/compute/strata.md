@@ -60,11 +60,12 @@ server then ends each prompt in `[THINK]`, unless thinking is off. Asked ten tim
 
 ## The installation
 
-It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`: version 0.2.44 with two changes for NemoChonk, from the
-branch `nemochonk-fixes` of [our fork](https://github.com/j-gavran/Strata):
+It is on ceph, in `/ceph/grid/home/atlas/jang/local_llm/strata`, a git checkout of the branch `nemochonk-fixes` of
+[our fork](https://github.com/j-gavran/Strata): version 0.2.44 with two changes for NemoChonk. `git log` there says
+which version runs. Of the source it holds only what the server needs, and next to it, outside git, what is built:
 
 - `engines/`: the engines, with the CUDA and C++ libraries they load
-- `terminal/`: Strata's server, from its source
+- `terminal/`: Strata's server
 - `venv/`: the Python that runs the server, with the packages it pins
 
 The engines are built from source for the 4090s, on a pc with the CUDA toolkit in `/opt/cuda`, on local disk:
@@ -74,8 +75,10 @@ git clone --depth 3 --branch nemochonk-fixes https://github.com/j-gavran/Strata.
 cmake -S /data0/$USER/strata-src/engine/src/nemochonk -B /data0/$USER/strata-nemochonk -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DCMAKE_CXX_FLAGS="-march=x86-64-v2" \
   -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
-cmake --build /data0/$USER/strata-nemochonk -j 12
+cmake --build /data0/$USER/strata-nemochonk -j 12 --target ncx
 ```
+
+The program it makes, `ncx`, goes to `engines/` as `strata-nemochonk`, the name by which Strata's server knows it.
 
 The engine of another family is built the same way from its folder in `engine/src`. The changes of the fork:
 
@@ -85,8 +88,8 @@ The engine of another family is built the same way from its folder in `engine/sr
 - **`STRATA_NEMOCHONK_THINK_FIRST=1` makes the server open [NemoChonk's thinking](#nemochonk)**. Without it the server
   works as Strata's own.
 
-A new version of Strata goes into a folder of its own next to this one, and is tried with a copy of `config.yaml` that
-points there, before it takes this one's place.
+A new version of Strata is merged into the fork's branch, and goes into a folder of its own next to this one, where it
+is tried with a copy of `config.yaml` that points there. Then `git pull` and the new engines bring this one up to it.
 
 ## Adding a model
 
