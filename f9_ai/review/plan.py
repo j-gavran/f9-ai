@@ -40,7 +40,7 @@ class Plan:
     submodules: bool = True
     post: bool = True
     discuss: bool = False  # the agents, of several, talk in a subforum of the review, where the lead gives them roles
-    more_agents: int = 0  # the most that they may start then, on the models of the review; 0: any number
+    more_agents: int = 0  # the most that they may start then, each in place of one that has ended; 0: any number
     remind_every: int = 5  # turns of an agent between two reminders to use that subforum; 0: none
     checks: int = 3  # findings of others that an agent checks there before it reports; 0: none
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
@@ -55,11 +55,18 @@ class Plan:
             found.append(self.lead["model"])
         return list(dict.fromkeys(found))
 
+    def crew(self) -> dict[str, int]:
+        """Return how many agents its user gave it on each model, without its lead: no more ever work at once."""
+        counts: dict[str, int] = {}
+        for agent in self.agents:
+            counts[agent["model"]] = counts.get(agent["model"], 0) + 1
+        return counts
+
     def at_once(self) -> dict[str, int]:
         """Return how many of its agents run at once on each model: its lead too when they talk, else it comes last."""
-        counts: dict[str, int] = {}
-        for agent in [*self.agents, *([self.lead] if self.lead is not None and self.discuss else [])]:
-            counts[agent["model"]] = counts.get(agent["model"], 0) + 1
+        counts = self.crew()
+        if self.lead is not None and self.discuss:
+            counts[self.lead["model"]] = counts.get(self.lead["model"], 0) + 1
         return counts
 
     def limits(self) -> dict[str, Any]:

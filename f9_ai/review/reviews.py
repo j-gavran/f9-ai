@@ -40,7 +40,6 @@ from f9_ai.review.plan import (
     Plan,
     covered,
     listed,
-    member,
     part_of,
     plan_of,
 )
@@ -430,8 +429,9 @@ class Reviews:
         return self.forums.post(by, data, holders(self._review_of(by)))
 
     def hire(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
-        """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, on a model
-        of the review, and return its name on their forum. Its copy is made at the next round.
+        """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, in place of
+        one that has ended: on a model that the user gave its agents, at the effort they chose there. Return its name on
+        their forum. Its copy is made at the next round.
         """
         part, task, model = part_of(data), str(data.get("task") or "").strip(), str(data.get("model") or "").strip()
         if not task or len(task) > FOCUS_CHARS:
@@ -443,12 +443,10 @@ class Reviews:
                 raise BoardError(f"This review lets you start {plan.more_agents} agents, and no more.")
             if self.forums.closes(by.forum):
                 raise BoardError("The time of this review runs out: no agent starts any more.")
-            first = plan.agents[0]
-            effort = data.get("effort") or ("" if model else first["effort"])
-            given = {"model": model or first["model"], "effort": effort}
-            chosen = member(given, self.config, True, "this agent")  # its user may take the models of the review
-            if chosen["model"] not in plan.models():
-                raise BoardError(f"The agents of this review run on {', '.join(plan.models())}, not {model}.")
+            given = [agent for agent in plan.agents if agent["model"] == (model or plan.agents[0]["model"])]
+            if not given:
+                raise BoardError(f"The agents of this review run on {', '.join(plan.crew())}, not {model}.")
+            chosen = {"model": given[0]["model"], "effort": given[0]["effort"]}
             self._check_room(found, chosen["model"], by)
             self._check_new(found, part)
             files = covered(data.get("files"), found["change"].get("files") or [])
@@ -551,12 +549,19 @@ class Reviews:
                 raise BoardError(f"{names[agent['position']]} has that role already: give another.")
 
     def _check_room(self, found: dict[str, Any], model: str, by: Subagent) -> None:
-        """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once, or when no
-        place on it is free now for the one that `by` wants, unless `by` leads the review: its lead's may wait for one.
+        """Raise BoardError when review `found` has as many agents at work on `model` as its user gave it, or as F9 AI
+        runs at once, or when no place on it is free now for the one that `by` wants, unless `by` leads the review: its
+        lead's may wait for one.
         """
         if by.ending:
             raise BoardError("You were asked for your report: write it, and leave the rest to the others.")
         busy = [agent for agent in found["agents"] if agent["model"] == model and agent["status"] in OPEN_AGENT]
+        given = Plan(**found["plan"]).crew().get(model, 0)
+        if len([agent for agent in busy if agent["role"] != LEAD]) >= given:
+            raise BoardError(
+                f"{found['user']} gave this review {given} agent{'s' * (given != 1)} on {model}, and no more work at "
+                "once: do it yourself, or wait until one of them has ended."
+            )
         supply = self.pool.supply().get(model, {})
         most = supply.get("agents")
         if most is not None and len(busy) >= most:
@@ -871,9 +876,9 @@ class Reviews:
                 due = self.forums.due(forum, leads)
                 more = len(plan.agents) + 1 + plan.more_agents - len(found["agents"]) if plan.more_agents else None
                 told = (
-                    leading(name, crew, found["user"], due, more, plan.models())
+                    leading(name, crew, found["user"], due, more, plan.crew())
                     if leads
-                    else together(name, crew, found["user"], due, more, plan.models())
+                    else together(name, crew, found["user"], due, more, plan.crew())
                 )
             if leads:
                 task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said, pc)

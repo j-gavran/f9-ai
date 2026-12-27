@@ -11,7 +11,7 @@ class ReviewConfig:
 
     update_hours: float = 24.0  # the lists of merge requests are brought up to date this often; 0: by a user alone
     poll_minutes: float = 3.0  # how often the repositories with automatic reviews are asked for new ones; 0: never
-    more_agents: int = 0  # the most that the agents of a review may start when they talk; 0: any number
+    more_agents: int = 0  # the most that talking agents may start, each in place of an ended one; 0: any number
     remind_every: int = 5  # turns of an agent between two reminders to read and write in their forum; 0: none
     checks: int = 3  # findings of others that an agent checks before it reports, when they talk; 0: none
     max_turns: int = 150  # model turns of an agent of a review

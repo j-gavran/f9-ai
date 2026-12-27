@@ -111,10 +111,10 @@ The lead works with them from the start, as their Admin:
 
 Every agent, and the lead, may add to the review:
 
-- It starts another agent, for what the others cannot take on or in place of one that failed, on the models that you
-  chose for the review. An agent does so only when a place is free on the model, the lead also when its agent has to wait
-  for one. **Agents they may add when they talk**, under **Limits**, sets a limit for all of them together, such as for a
-  review on a Claude model.
+- It starts another agent in place of one that has ended, on the same model and effort. **No more agents ever work at
+  once on a model than you gave the review**, and none on the model of the lead unless you gave it agents there. An
+  agent does so only when a place is free on the model, the lead also when its agent has to wait for one. **Agents they
+  may start in place of ended ones when they talk**, under **Limits**, sets how many in all.
 - It has an agent that has reported go on, with a question or a task. That agent still knows all it did, and its copy of
   the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the first.
   This works for local and CERN models, not for Claude ones.

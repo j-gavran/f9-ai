@@ -163,7 +163,7 @@ const ReviewForm = (() => {
     ["max_turns", "Model turns of an agent", "1", "1"], ["time_minutes", "Minutes in all, 0 for no end", "0", "1"],
     ["command_minutes", "Minutes a command may take", "1", "1"], ["compact_at", "Compact at this part of the context", "0.1", "0.05"],
     ["max_compactions", "Handoff notes of an agent", "0", "1"], ["max_tokens", "Tokens of a reply", "1024", "1024"],
-    ["more_agents", "Agents they may add when they talk, 0 for any number", "0", "1"],
+    ["more_agents", "Agents they may start in place of ended ones when they talk, 0 for any number", "0", "1"],
     ["remind_every", "Turns between reminders to use the forum when they talk, 0 for none", "0", "1"],
     ["checks", "Findings of others an agent checks before it reports when they talk, 0 for none", "0", "1"],
   ];

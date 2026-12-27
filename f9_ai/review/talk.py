@@ -68,15 +68,15 @@ FORUM_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["seconds"],
     ),
     "start_agent": (
-        "Start another agent of your review, on a copy of the repository of its own, for what nobody there can take on. "
+        "Start another agent of your review in place of one that has ended, on a copy of the repository of its own, for "
+        "what nobody there can take on: no more work at once on a model than the review was given. "
         "It gets the change, what was said in the forum so far, and your task, which everyone reads there. It has "
         "started when it posts: that takes a minute or more.",
         {
             "role": ROLE,
             "task": {"type": "string", "description": "What it finds out or checks, and with what: in a few lines"},
             "files": FILES,
-            "model": {"type": "string", "description": "One of this review's; empty for that of its first agent"},
-            "effort": {"type": "string", "description": "One of the model's efforts; empty for its own"},
+            "model": {"type": "string", "description": "One of its agents' models; empty for that of the first"},
         },
         ["role", "task"],
     ),
@@ -233,10 +233,8 @@ class TalkTools(ResourceTools):
             said.append(f"Nobody has these yet: {done['free']}.")
         return " ".join(said)
 
-    def _start_agent(
-        self, role: str, task: str, files: list[str] | None = None, model: str = "", effort: str = ""
-    ) -> str:
-        data = {"role": role, "task": task, "files": files or [], "model": model, "effort": effort}
+    def _start_agent(self, role: str, task: str, files: list[str] | None = None, model: str = "") -> str:
+        data = {"role": role, "task": task, "files": files or [], "model": model}
         name = self.client.post("/api/subagents/crew", data)["name"]
         return f"{name} starts, and posts in the forum once it works."
 

@@ -161,8 +161,9 @@ that no other agent works any more.
 severity by what you saw, drop what does not hold, what is not about this change, and what the comments on it settled, \
 and look for what all of them missed, above all where two reports touch.
 Do not mention the agents, the forum or their reports in the review.{end}"""
-MORE = """ Start another with start_agent when the change asks for more roles than there are agents, or in place of one \
-that ended without a report: {number}, on {models}. It reads the whole change first, so wake_agent is quicker."""
+MORE = """ With more roles than agents, keep the rest for those that report first. No more agents ever work at once than \
+this review was given, {models}: when one has ended and cannot go on, start another in its place with start_agent, \
+{number}. It reads the whole change first, so wake_agent is quicker."""
 
 AGAIN = """You go on with this review, after your report. {asks} asks of you:
 {task}
@@ -204,7 +205,8 @@ HAS_ROLE = "Your role: {part}."
 MORE_TOGETHER = """
 - When your role is more than you get through soon, or something you saw needs a look of its own, hand that part on, \
 with its files and what to run. wake_agent gives it to one whose report is in, which is quicker, and start_agent to \
-another agent, on {models}, when a place is free there: {number}. Look in the forum first whether somebody has it."""
+another agent, in place of one that has ended, {number}: no more work at once than this review was given, {models}. \
+Look in the forum first whether somebody has it."""
 
 BEFORE_YOU = (
     "This was said before you came. What is under your own name is yours, from before a restart: go on from there."
@@ -281,27 +283,30 @@ def crew_lines(name: str, crew: list[tuple[str, dict[str, Any]]]) -> str:
 
 
 def together(
-    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, models: list[str]
+    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, given: dict[str, int]
 ) -> str:
     """Return what agent `name` of a review is told of the forum it shares with the others of `crew`, each its name and
     its agent; of its own role, or how it gets one; of `user`, whose review it is; that its report is due at `due`, if
-    it is not 0; and that all of them may start `number` more on `models`, None for any number.
+    it is not 0; and that all of them may start `number` more, None for any number, in place of ones that have ended:
+    `given` has how many the review was given on each model.
     """
     part = dict(crew)[name]["part"]
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\n- Report by {by}: `date` tells the time." if due else ""
     return TOGETHER.format(
         crew=crew_lines(name, crew), name=name, role=HAS_ROLE.format(part=part) if part else NO_ROLE, user=user,
-        more=more_of(MORE_TOGETHER, number, models), end=end,
+        more=more_of(MORE_TOGETHER, number, given), end=end,
     )  # fmt: skip
 
 
-def more_of(text: str, number: int | None, models: list[str]) -> str:
-    """Return `text`, that says that an agent may start `number` more on `models`, None for any number: "" for 0."""
+def more_of(text: str, number: int | None, given: dict[str, int]) -> str:
+    """Return `text`, that says that an agent may start `number` more, None for any number, in place of one of those
+    that the review was `given` on each model: "" for 0.
+    """
     if number is not None and number <= 0:
         return ""
-    most = "as many as the work needs" if number is None else f"{number} at most"
-    return text.format(number=most, models=" or ".join(models))
+    most = "as often as the work needs" if number is None else f"{number} at most"
+    return text.format(number=most, models=" and ".join(f"{count} on {model}" for model, count in given.items()))
 
 
 def again(asks: str, task: str, due: float) -> str:
@@ -313,14 +318,14 @@ def again(asks: str, task: str, due: float) -> str:
 
 
 def leading(
-    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, models: list[str]
+    name: str, crew: list[tuple[str, dict[str, Any]]], user: str, due: float, number: int | None, given: dict[str, int]
 ) -> str:
     """Return what the lead `name` of a review is told, as `together` tells the others: how to follow them, and that it
-    may start `number` more on `models`, None for any number.
+    may start `number` more in place of ones that have ended.
     """
     by = time.strftime("%H:%M", time.localtime(due))
     end = f"\nWrite it by {by}, whatever is still open then: `date` tells the time." if due else ""
-    more = more_of(MORE, number, models)
+    more = more_of(MORE, number, given)
     return LEADING.format(crew=crew_lines(name, crew), name=name, user=user, more=more, end=end)
 
 
