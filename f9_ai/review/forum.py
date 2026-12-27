@@ -31,6 +31,7 @@ WAITS = 15.0  # seconds after its last look that an agent in its tool wait still
 EXCERPT = 300  # characters of a post in the news
 LINE = 120  # characters of what an agent does now, for its lead
 ROLE_SECONDS = 300.0  # that a lead has from its first turn to give the roles: then the agents claim parts themselves
+ASKED = 3  # reminders of a message without an answer, after which no other tool of who owes it works
 REPEATS = 3  # times that an agent is held up for the same: some models write their report again and again
 OFFERS = 2  # times that an agent is offered the files that nobody has before it reports
 # When a finding repeats another: this part of the words of the shorter one is in both, and at least so many, or a
@@ -68,6 +69,10 @@ Before you wait on or write the review, give the free ones what is open, each wi
 has not got to, and tell that one with message, a finding that two see differently, the fix of a serious finding tried \
 out, or a path that nobody ran. When nothing is open, go on."""
 OWED = "[forum] The others wait for this from you:\n{owed}\nDo it now, before you go on with anything else."
+GATE = """Answer first: until you have, no tool of yours works but message.
+{owed}
+Say in a few lines what you know so far, also when that is little, and what you still look into. You can write again \
+once you know more."""
 NOT_YET = """[forum] Not yet. Do this first:
 {owed}
 
@@ -221,7 +226,7 @@ class Forums:
         if report:
             hub.board.post(name, "conclusion", title[: hub.board.title_chars], report, whole=True)  # with all its roles
         else:
-            hub.board.post("hub", "guidance", f"{name} ended without a report", why)
+            hub.board.post("hub", "guidance", f"{name} ended without a report", why[: hub.board.body_chars])
         if actor["status"] != "retired":
             hub.retire("hub", name, "Its report is in." if report else "It ended without a report.")
 
@@ -327,6 +332,30 @@ class Forums:
             if free:
                 min(free, key=lambda other: (other.actor not in owners, len(other.checks))).checks.append(number)
 
+    def _waiting(self, agent: Subagent) -> list[dict[str, Any]]:
+        """Return the messages that wait for an answer of `agent`, the oldest first: not those of who is gone, whom no
+        answer reaches.
+        """
+        board, found = self.board(agent.forum), []
+        for message in board.waiting_messages(agent.actor):
+            asks = board.actor(message["sender"])
+            if asks is not None and asks["status"] != "retired":
+                found.append(message)
+        return found
+
+    def gate(self, agent: Subagent) -> str:
+        """Return what the tools of `agent`, all but message, say in place of their work: nothing, unless it was
+        reminded ASKED times of a message and did not answer. Nothing holds it once it is to write its report.
+        """
+        if not agent.asked or agent.ending or self.closes(agent.forum):
+            return ""
+        owed = []
+        for message in self._waiting(agent):
+            if agent.asked.get(message["id"], 0) >= ASKED:
+                by = message["sender"]
+                owed.append(f"- {by}, with message to {by} and reply_to={message['id']}: {message['body']}")
+        return GATE.format(owed="\n".join(owed)) if owed else ""
+
     def owed(self, agent: Subagent) -> list[str]:
         """Return what the others wait for from `agent`: its answers to messages and to questions that name it, its
         checks of the findings it was given, and what it settles with another; from the lead a role for each of them,
@@ -340,11 +369,8 @@ class Forums:
             if bare:
                 return [f"- Give each of these a role, with assign: {', '.join(bare)}"]
         board, owed, last = self.board(agent.forum), [], dict[int, int]()
-        for message in board.waiting_messages(agent.actor):
+        for message in self._waiting(agent):
             by, body = message["sender"], clipped(message["body"], EXCERPT)
-            asks = board.actor(by)
-            if asks is None or asks["status"] == "retired":  # its report is in, and no answer reaches it
-                continue
             owed.append(f"- Answer {by}, with message to {by} and reply_to={message['id']}: {body}")
         posts = board.latest_posts(limit=1000)
         for post in posts:
@@ -471,7 +497,7 @@ class Forums:
         nobody has.
         """
         if agent.leads:
-            return self._look_of_lead(agent, waiting, free)
+            return {**self._look_of_lead(agent, waiting, free), "gate": self.gate(agent)}
         lines, now = self.news(agent), time.time()
         if agent.ending:  # no wait goes on past either
             lines.append(last_words(agent))
@@ -496,7 +522,7 @@ class Forums:
                 "Finish your part, and report."
             )
         agent.waited = now if waiting and not lines and not idle else 0.0
-        return {"messages": lines, "idle": idle, "working": working}
+        return {"messages": lines, "idle": idle, "working": working, "gate": self.gate(agent)}
 
     def _look_of_lead(self, agent: Subagent, waiting: bool, free: list[str]) -> dict[str, Any]:
         """Return what `look` does for the lead `agent`, who waits until no other agent works any more, also while all
@@ -539,13 +565,12 @@ class Forums:
             agent.rested += rested
             lines.append(RESTED.format(names=", ".join(rested), work="\n".join(crew) or "nobody"))
         agent.waited = time.time() if waiting and not lines else 0.0
-        agent.waits += bool(waiting and lines)
         return {"messages": lines, "idle": "", "working": len(left), "crew": crew}
 
     def progress(self, agent: Subagent, answer: dict[str, Any]) -> dict[str, Any]:
         """Return `answer`, to what `agent` used so far, with its news, a reminder when one is due, and a stop once its
-        time to write is over. A Claude session hears the news from its tools alone: one that waits there would miss
-        what it is told here until its wait is over.
+        time to write is over; with what its tools say instead of their work while it owes an answer. A Claude session
+        hears the news from its tools alone: one that waits there would miss what it is told here until its wait is over.
         """
         if self.is_over(agent) and not answer["stop"]:
             answer = {**answer, "stop": "The time to write in this review is over."}
@@ -558,7 +583,12 @@ class Forums:
         elif every and turns >= every:
             agent.reminded = agent.used[4]
             owed, said = self.owed(agent), agent.tools.get("post", 0) + agent.tools.get("message", 0)
-            if owed:
+            for message in self._waiting(agent):
+                if any(f"reply_to={message['id']}:" in line for line in owed):  # a lead hears of the roles first
+                    agent.asked[message["id"]] = agent.asked.get(message["id"], 0) + 1
+            if first := self.gate(agent):
+                reminder = f"[forum] {first}"
+            elif owed:
                 reminder = OWED.format(owed="\n".join(owed))
             elif agent.leads:
                 reminder = LEAD_REMINDER.format(turns=turns)
@@ -566,4 +596,4 @@ class Forums:
                 reminder = (REMINDER if said > agent.said else SILENT).format(turns=turns)
             agent.said = said
             messages.append(reminder if agent.leads or agent.part or self.role_comes(agent) else reminder + CLAIM_ONE)
-        return {**answer, "messages": messages}
+        return {**answer, "messages": messages, "gate": self.gate(agent)}

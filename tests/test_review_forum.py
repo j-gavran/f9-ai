@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -20,10 +21,11 @@ from test_review import CHANGE, DETAILS, PROJECT, REQUEST, repo  # noqa: F401  t
 from f9_ai.agents.claude import note_hook
 from f9_ai.agents.tools import ToolsConfig
 from f9_ai.config import load_config
+from f9_ai.review import reviews as reviews_module
 from f9_ai.review import talk
 from f9_ai.review.copies import make_review
 from f9_ai.review.forum import ALIKE, Forums, doing, names_of, shared
-from f9_ai.review.plan import plan_of
+from f9_ai.review.plan import Plan, plan_of
 from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, again, lead_task, leading, review_task, together
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.store import ReviewStore
@@ -62,6 +64,8 @@ def talking(swarm, runner, repo, tmp_path, monkeypatch):  # noqa: F811  the fixt
     config.daemon.subagents = str(tmp_path / "copies")
     daemon.pool.set_budget({"claude": 4})
     monkeypatch.setattr(talk, "WAIT_POLL", 0.05)
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "scratch"))  # as its runner gives one to each agent
     daemon.code = CodeBase(repo.code, daemon.board, daemon.pool, None)
     remote = "ssh://git@gitlab.cern.ch:7999/grp/proj.git"
     daemon.code.repos[PROJECT] = Repo(PROJECT, f"https://gitlab.cern.ch/{PROJECT}", remote, "main", ME, time.time())
@@ -192,9 +196,9 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     assert "No other agent works any more" in use(lead, "wait", seconds=60)  # at once
     talking.end("lead", "**Verdict:** Wrong.")
     wait_for(lambda: talking.state()["status"] == "done")
-    wait_for(lambda: forum not in daemon.hubs)
     board = daemon.board.scope(forum)
-    assert board.get("status") == "stopped"
+    wait_for(lambda: board.get("closed"))
+    assert board.get("status") == "stopped" and forum not in daemon.hubs
     last = board.latest_posts(limit=1)[0]
     assert (last["author"], last["type"], last["body"]) == ("lead", "conclusion", "**Verdict:** Wrong.")
     drawn = timeline(board, talking.config, False)
@@ -288,7 +292,7 @@ def test_an_agent_at_work_that_the_lead_stops_is_asked_for_its_report_until_it_i
     for turns in (4, 5, 60):  # at each beat, and nothing ends it
         for name in ("agent-1", "agent-2"):
             beat = daemon.progress(agents[name].token, {"prompt_tokens": 10 * turns, "turns": turns})
-            assert beat == {"stop": None, "messages": [asked]}
+            assert beat == {"stop": None, "messages": [asked], "gate": ""}
     for name, report in (("agent-2", "**Verdict:** Fine."), ("agent-1", "**Verdict:** Squared.")):
         talking.end(name, report)
     wait_for(lambda: talking.state()["status"] == "merging")
@@ -323,10 +327,49 @@ def test_every_agent_is_reminded_of_the_forum_every_five_turns(talking):
     assert beat("agent-1", 90) == [] and beat("lead", 90) == []
 
 
-def test_a_lead_that_ends_too_early_writes_no_review_and_another_does_at_the_end(talking):
+def test_another_lead_takes_the_place_of_one_that_ends_too_early_at_once(talking):
     daemon = talking.daemon
-    talking.end("lead", "I wait for their findings.")
+    [first] = [agent for agent in daemon.subagents.active() if agent.leads]
+    use(talking.tools("lead"), "post", type="finding", title="The weight is squared")
+    daemon.progress(first.token, {"prompt_tokens": 100, "turns": 7, "usd": 4.0})
+    use(talking.tools("agent-1"), "message", to="lead", text="Is bin 3 mine?")
+    talking.end("lead", f"I took all my turns.{' And then?' * 200}")  # longer than a post may be
+    wait_for(lambda: [agent for agent in daemon.subagents.active() if agent.leads and agent is not first])
+    [lead] = [agent for agent in daemon.subagents.active() if agent.leads]
+    assert talking.state()["status"] == "reviewing" and len(daemon.subagents.active()) == 3
+    assert "You lead this review, as lead" in lead.task and "- agent-1, on claude: The weights" in lead.task
+    assert "or of who had your place before you" in lead.task and "The weight is squared" in lead.task
+    assert "Another lead takes its place. It said last: I took all my turns." in lead.task
+    board = daemon.hubs[talking.forum].board
+    assert board.actor("lead")["status"] == "active" and len(board.waiting_messages("lead")) == 1  # it answers now
+    wait_for(lambda: lead.status == "running")
+    daemon.progress(lead.token, {"prompt_tokens": 50, "turns": 2, "usd": 1.0})
+    for _ in range(2):  # while it works, and once its review is in
+        shown = talking.state()["agents"][-1]
+        assert (shown["usd"], shown["stats"]["turns"], shown["stats"]["prompt"]) == (5.0, 9, 150)
+        if lead.status == "running":
+            for name in ("agent-1", "agent-2"):
+                talking.end(name, "**Verdict:** Fine.")
+            wait_for(lambda: talking.state()["status"] == "merging")
+            assert lead.status == "running"  # the same one writes the review
+            talking.end("lead", "**Verdict:** Wrong.")
+            wait_for(lambda: talking.state()["status"] == "done")
+    assert talking.state()["final"] == "**Verdict:** Wrong."
+
+
+def test_leads_that_end_too_early_again_and_again_leave_the_review_to_one_at_the_end(talking, monkeypatch):
+    daemon, ended = talking.daemon, []
+    monkeypatch.setattr(reviews_module, "LEADS", 1)
+
+    def leads() -> list[Any]:
+        return [agent for agent in daemon.subagents.active() if agent.leads and agent.id not in ended]
+
+    for _ in range(2):
+        wait_for(lambda: [agent for agent in leads() if agent.status == "running"])
+        ended.append(leads()[0].id)
+        talking.end("lead", "I wait for their findings.")
     wait_for(lambda: talking.state()["agents"][-1]["status"] == "failed")
+    daemon.reviews.step()
     assert talking.state()["status"] == "reviewing" and len(daemon.subagents.active()) == 2
     use(talking.tools("agent-1"), "post", type="finding", title="The weight is squared")
     talking.end("agent-1", "**Verdict:** Squared.")
@@ -342,6 +385,60 @@ def test_a_lead_that_ends_too_early_writes_no_review_and_another_does_at_the_end
     daemon.subagents.report(lead.token, {"status": "done", "final": "**Verdict:** Wrong."})
     wait_for(lambda: talking.state()["status"] == "done")
     assert talking.state()["final"] == "**Verdict:** Wrong." and talking.state()["why"] == ""
+
+
+def test_an_agent_that_its_user_kills_is_gone_and_leaves_its_files_but_not_its_place(talking):
+    daemon, reviews = talking.daemon, talking.daemon.reviews
+    use(talking.tools("agent-2"), "message", to="agent-1", text="Is bin 3 yours?")
+    [agent] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+    daemon.progress(agent.token, {"turns": 3})
+    use(talking.tools("lead"), "stop_agent", name="agent-1", reason="Twice the same.")
+    assert agent.ending and agent.status == "running"  # asked for its report
+    reviews.kill(ME, False, talking.review, 0)
+    assert agent.status == "stopped" and talking.state()["agents"][0]["status"] == "killed"
+    heard = use(talking.tools("agent-2"), "board_read")
+    assert "agent-1 ended without a report" in heard and f"{ME} killed it." in heard
+    [other] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-2"]
+    assert reviews.free(other) == ["a.txt"]
+    lead = talking.tools("lead")
+    assert "ended without a report" in use(lead, "wake_agent", name="agent-1", task="Go on.")
+    assert Plan(**talking.state()["plan"]).left(reviews.store.review(talking.review)["agents"]) == []
+    daemon.reviews.step()
+    assert len(daemon.subagents.active()) == 2 and talking.state()["status"] == "reviewing"
+
+
+def test_no_other_lead_takes_the_place_of_one_that_its_user_kills(talking):
+    daemon = talking.daemon
+    daemon.reviews.kill(ME, False, talking.review, 2)
+    for _ in range(3):
+        daemon.reviews.step()
+    assert talking.state()["agents"][-1]["status"] == "killed" and len(daemon.subagents.active()) == 2
+    assert "No other lead takes its place." in use(talking.tools("agent-1"), "board_read")
+    talking.end("agent-1", "**Verdict:** Squared.")
+    talking.end("agent-2", "**Verdict:** Fine.")
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert "Squared." in talking.state()["final"] and "Fine." in talking.state()["final"]
+    assert "Its lead gave no review" in talking.state()["why"] and daemon.subagents.active() == []
+
+
+def test_a_user_kills_an_agent_that_waits_for_its_copy(talking, monkeypatch):
+    daemon, made, pool_git = talking.daemon, threading.Event(), talking.daemon.pool.git
+
+    def git(user: str, job: dict[str, Any], timeout: float) -> Any:
+        made.wait(20)
+        return pool_git(user, job, timeout)
+
+    monkeypatch.setattr(daemon.pool, "git", git)
+    talking.end("lead", "I took all my turns.")
+    wait_for(lambda: talking.state()["agents"][-1]["status"] == "waiting")  # another takes its place
+    daemon.reviews.kill(ME, False, talking.review, 2)
+    assert f"{ME} killed it." in use(talking.tools("agent-1"), "board_read")
+    made.set()
+    wait_for(lambda: not daemon.reviews._busy)
+    for _ in range(3):
+        daemon.reviews.step()
+    assert talking.state()["agents"][-1]["status"] == "killed"
+    assert [agent.actor for agent in daemon.subagents.active()] == ["agent-1", "agent-2"]
 
 
 def test_the_lead_writes_the_review_alone_when_the_others_fail(talking):
@@ -779,7 +876,11 @@ def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_bet
         headers = {"Authorization": f"Bearer {tokens[name]}"}
         return dict(httpx.post(f"{talking.url}/api/subagents/progress", json={"turns": 1}, headers=headers).json())
 
-    assert beat("agent-1") == {"stop": None, "messages": []}  # nothing reads them there: they stay for its next tool
+    assert beat("agent-1") == {
+        "stop": None,
+        "messages": [],
+        "gate": "",
+    }  # nothing reads them there: they stay for its next tool
     assert "The last one" in use(talking.tools("agent-1"), "board_search", query="last")
     use(talking.tools("agent-1"), "post", type="finding", title="Bin 3")
     news, check = beat("agent-2")["messages"]
@@ -787,7 +888,7 @@ def test_a_claude_session_hears_the_news_from_its_tools_alone_and_the_others_bet
     assert beat("agent-2")["messages"] == []
 
 
-def test_the_waits_of_the_lead_are_no_turns_of_its_limit(talking):
+def test_the_lead_has_no_turn_limit_while_another_agent_works(talking):
     daemon = talking.daemon
     agents = {agent.actor: agent for agent in daemon.subagents.active()}
     lead, other = agents["lead"], agents["agent-1"]
@@ -796,22 +897,90 @@ def test_the_waits_of_the_lead_are_no_turns_of_its_limit(talking):
         """Return whether `agent` is told to stop after `turns` turns."""
         return "as many as you were given" in (daemon.progress(agent.token, {"turns": turns})["stop"] or "")
 
+    assert lead.limits["compact_tokens"] == 256000 and "compact_tokens" not in other.limits  # the lead's alone
     for agent in (lead, other):
         agent.limits["max_turns"] = 3
-    assert stops(lead, 3) and stops(other, 3)
-    for name in ("agent-1", "agent-2"):
-        use(talking.tools(name), "post", type="question", title=f"{name} asks", body="@lead @agent-1 @agent-2 Why?")
-    for name in ("lead", "agent-1"):
-        assert "agent-2 asks" in use(talking.tools(name), "wait", seconds=5)
-    assert (lead.waits, other.waits) == (1, 0)
-    assert not stops(lead, 3) and stops(lead, 4) and stops(other, 3)  # the others' waits are turns of theirs
-    use(talking.tools("agent-1"), "post", type="question", title="More", body="@lead And why that?")
-    assert "And why that?" in use(talking.tools("lead"), "board_read")  # news that come with its work
-    assert lead.waits == 1
-    lead.waits = 50
-    assert not stops(lead, 5) and stops(lead, 6)  # at most as many again: one that only waits ends too
-    lead.model = other.model = "m"
-    assert stops(lead, 6) and not stops(other, 6)  # the loop of a local agent counts, but for the waits of a lead
+    assert not stops(other, 2) and stops(other, 3) and not stops(lead, 3) and not stops(lead, 500)
+    talking.end("agent-1", "**Verdict:** Squared.")
+    assert not stops(lead, 510)  # agent-2 works still
+    talking.end("agent-2", "**Verdict:** Fine.")
+    assert not stops(lead, 512) and stops(lead, 513)  # its limit starts once it is alone
+    lead.model = "m"
+    assert stops(lead, 513)  # a local one too: its own loop has no limit
+
+
+def test_an_agent_that_does_not_answer_has_no_other_tool_from_the_third_reminder_on(talking):
+    daemon, one = talking.daemon, talking.tools("agent-1")
+    [live] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+
+    def beat(turns: int) -> dict[str, Any]:
+        """Have agent-1 tell that it took `turns` turns, as its process does, and return what it hears."""
+        found = dict(daemon.progress(live.token, {"prompt_tokens": turns, "turns": turns}))
+        talk.gate(found["gate"])
+        return found
+
+    use(talking.tools("lead"), "message", to="agent-1", text="What does bin 3 hold?")
+    for turns in (5, 10):
+        found = beat(turns)
+        assert "Answer lead" in found["messages"][-1] and found["gate"] == ""
+        assert "Error" not in use(one, "board_read")
+    use(talking.tools("agent-2"), "message", to="agent-1", text="Is it squared?")
+    found = beat(15)
+    assert found["messages"][-1].startswith("[forum] Answer first") and "What does bin 3 hold?" in found["gate"]
+    assert "Is it squared?" not in found["gate"]  # reminded of that one once
+    for name, given in (("board_read", {}), ("post", {"type": "finding", "title": "Bin 3"}), ("wait", {"seconds": 5})):
+        said = use(one, name, **given)
+        assert said.startswith("Error: Answer first: until you have, no tool of yours works but message."), name
+        assert "with message to lead and reply_to=" in said
+    assert beat(16)["gate"] and beat(16)["messages"] == []  # it holds between the reminders
+    use(one, "message", to="agent-2", text="Yes, it is.")
+    assert use(one, "board_read").startswith("Error: Answer first")  # that answers another
+    use(one, "message", to="lead", text="Two of its three events so far.")
+    assert "Error" not in use(one, "board_read") and beat(17)["gate"] == ""  # at once
+
+
+def test_a_lead_that_has_roles_to_give_is_not_held_for_messages_it_was_not_reminded_of(talking):
+    daemon = talking.daemon
+    [lead] = [agent for agent in daemon.subagents.active() if agent.leads]
+    [one] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+    one.part = ""
+    use(talking.tools("agent-1"), "message", to="lead", text="Which part is mine?")
+
+    def heard(turns: int) -> dict[str, Any]:
+        return dict(daemon.progress(lead.token, {"prompt_tokens": turns, "turns": turns}))
+
+    for turns in (5, 10, 15, 20):
+        found = heard(turns)
+        assert "Give each of these a role" in found["messages"][-1] and found["gate"] == ""
+    one.part = "The weights"
+    assert [bool(heard(turns)["gate"]) for turns in (25, 30, 35)] == [False, False, True]
+
+
+def test_no_answer_is_waited_for_from_who_writes_its_report_or_by_who_is_gone(talking):
+    daemon, one = talking.daemon, talking.tools("agent-1")
+    [live] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+
+    def gate(turns: int) -> str:
+        return str(daemon.progress(live.token, {"prompt_tokens": turns, "turns": turns})["gate"])
+
+    use(talking.tools("agent-2"), "message", to="agent-1", text="Is it squared?")
+    assert [bool(gate(turns)) for turns in (5, 10, 15)] == [False, False, True]
+    live.ending = "lead asks for your report: It is enough."
+    assert gate(16) == ""
+    live.ending = ""
+    assert "Is it squared?" in gate(17)
+    board = daemon.hubs[talking.forum].board
+    started = str(board.get("started"))
+    board.set("started", str(time.time() - 91 * 60))  # of 100 minutes: it is to report
+    assert gate(17) == ""
+    board.set("started", started)
+    assert "Is it squared?" in gate(17)
+    talk.gate(gate(17))
+    talking.end("agent-2", "**Verdict:** Fine.")
+    wait_for(lambda: board.actor("agent-2")["status"] == "retired")
+    assert gate(18) == ""
+    talk.gate("")
+    assert "**Verdict:** Fine." in use(one, "board_read")
 
 
 def test_the_agents_report_before_the_time_of_the_review_is_over(talking):
@@ -1042,7 +1211,11 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     monkeypatch.setenv(LEAD_VARIABLE, "1")
     subagent_module.main(["a3", "claude", "none", "-", "-", "."])
     for notes, settings in told[1:]:
-        assert notes is not None and notes.parent == tmp_path and settings == note_hook(notes, subagent_module.HOLD)
+        assert (
+            notes is not None
+            and notes.parent == tmp_path
+            and settings == note_hook(notes, subagent_module.HOLD, talk.gate_file())
+        )
     own = {"mcp__f9-ai__stop_agent", "mcp__f9-ai__assign"}
     assert own <= set(seen[2][0]) and own.isdisjoint(seen[1][0]) and seen[2][1][LEAD_VARIABLE] == "1"
     assert {"start_agent", "stop_agent"} <= set(mcp_module.sources_of(client).upfront)
@@ -1056,6 +1229,13 @@ def test_the_process_of_an_agent_has_the_tools_of_the_forum_when_its_review_talk
     run = SimpleNamespace(**dict.fromkeys(("prompt_tokens", "cached_tokens", "completion_tokens", "turns", "usd"), 0))
     monkeypatch.setattr(subagent_module, "used", lambda run: {})
     assert subagent_module.progress(HubClient(0, "t"))(run).messages == ["News"]  # told between the turns
+    said = {"messages": [], "stop": None, "gate": "Answer first."}
+    monkeypatch.setattr(HubClient, "post", lambda self, path, data, timeout=60.0: said)
+    subagent_module.progress(HubClient(0, "t"))(run)
+    assert talk.gate_file().read_text() == "Answer first." and talk.gate_file().parent == tmp_path  # its scratch
+    said["gate"] = ""
+    subagent_module.progress(HubClient(0, "t"))(run)
+    assert not talk.gate_file().exists()
 
 
 def test_a_local_lead_ends_when_the_daemon_says_so_and_not_by_its_own_count(config_file, tmp_path, monkeypatch):
@@ -1079,7 +1259,7 @@ def test_a_local_lead_ends_when_the_daemon_says_so_and_not_by_its_own_count(conf
     subagent_module.main(["a1", "m", "none", "-", "-", "."])
     monkeypatch.setenv(LEAD_VARIABLE, "1")
     subagent_module.main(["a2", "m", "none", "-", "-", "."])
-    assert given == [30, 60]
+    assert given == [30, sys.maxsize]
 
 
 def test_the_agents_of_a_review_alone_tell_what_they_do_and_every_user_reads_it(talking):

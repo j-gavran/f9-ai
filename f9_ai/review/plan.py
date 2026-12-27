@@ -11,6 +11,7 @@ from f9_ai.agents.claude import ClaudeModel
 from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, check_effort
 from f9_ai.swarm.board import BoardError
+from f9_ai.swarm.lifecycle import COMPACT_LEAST
 
 AGENT, LEAD = "agent", "lead"  # the roles of the agents of a review: the lead merges the reports
 FOCUS_CHARS = 2000  # of what a user tells one agent to look at
@@ -44,6 +45,7 @@ class Plan:
     extra: list[dict[str, str]] = field(default_factory=list)  # for hire then: each starts when one of them asks
     remind_every: int = 5  # turns of an agent between two reminders to use that subforum; 0: none
     checks: int = 3  # findings of others that an agent checks there before it reports; 0: none
+    lead_compact_tokens: int = 256000  # of context at which the lead compacts, earlier on a model with less
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
     gpu: bool = False  # the agents on their user's own runner may use the GPU of its pc
     guidance: str = ""
@@ -66,7 +68,7 @@ class Plan:
 
     def left(self, agents: list[dict[str, Any]]) -> list[dict[str, str]]:
         """Return the model and effort of each agent that may still start, when the review has had `agents`: those for
-        hire that did not start yet, and one for each that ended without a report.
+        hire that did not start yet, and one for each that ended without a report, unless its user killed it.
         """
         left = [{"model": agent["model"], "effort": agent["effort"]} for agent in [*self.agents, *self.extra]]
         for agent in agents:
@@ -98,6 +100,7 @@ def defaults(config: Config) -> dict[str, Any]:
         max_tokens=config.agent.max_tokens,
         command_minutes=config.review.command_minutes,
         time_minutes=config.review.time_minutes,
+        lead_compact_tokens=config.review.lead_compact_tokens,
         remind_every=config.review.remind_every,
         checks=config.review.checks,
     )
@@ -212,6 +215,7 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         max_tokens=int(number(given, "max_tokens", 1024, 1_000_000)),
         command_minutes=number(given, "command_minutes", 1, MAX_COMMAND_MINUTES),
         time_minutes=number(given, "time_minutes", 0, 7 * 24 * 60),
+        lead_compact_tokens=int(number(given, "lead_compact_tokens", COMPACT_LEAST, 1_000_000)),
         run_code=bool(given["run_code"]),
         submodules=bool(given["submodules"]),
         post=bool(given["post"]),

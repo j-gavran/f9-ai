@@ -32,7 +32,15 @@ from pathlib import Path
 from typing import Any
 
 from f9_ai.agents.agent import Agent, Directive, system_prompt
-from f9_ai.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit, note_hook
+from f9_ai.agents.claude import (
+    COMPACT_ROOM,
+    COMPACT_VARIABLE,
+    ClaudeModel,
+    ClaudeSession,
+    SessionOptions,
+    UsageLimit,
+    note_hook,
+)
 from f9_ai.agents.model import ChatModel
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
@@ -42,7 +50,7 @@ from f9_ai.compute.hosts import LocalModel
 from f9_ai.config import Config, config_path, load_config
 from f9_ai.log import logger, setup_logging
 from f9_ai.review import packages, share
-from f9_ai.review.talk import TalkTools, tools_here
+from f9_ai.review.talk import TalkTools, gate, gate_file, tools_here
 from f9_ai.review.watch import WatchedStore
 from f9_ai.swarm.client import API_VARIABLE, HubClient, HubError
 from f9_ai.swarm.copies import REPO, TRANSCRIPT, CopyError, write_changes
@@ -106,7 +114,8 @@ def used(run: Run) -> dict[str, Any]:
 
 def progress(client: HubClient) -> Callable[[Run], Directive]:
     """Return the before-turn hook that tells the daemon what the subagent used so far, at most every
-    PROGRESS_SECONDS, and passes on whether to stop, and what the others in its review wrote, if they talk.
+    PROGRESS_SECONDS, and passes on whether to stop, and what the others in its review wrote, if they talk, or have
+    its tools say until it answers them.
     """
     last = [time.monotonic()]
 
@@ -119,6 +128,7 @@ def progress(client: HubClient) -> Callable[[Run], Directive]:
         except HubError as e:  # such as the daemon's restart: it hears all at the next beat, or at the end
             logger.info(f"The daemon did not hear what the subagent used: {e}")
             return Directive()
+        gate(answer.get("gate") or "")
         return Directive(messages=answer.get("messages") or [], stop=answer.get("stop"))
 
     return beat
@@ -159,6 +169,7 @@ def work(
     scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     given = json.loads(os.environ.get(LIMITS_VARIABLE) or "{}")  # its hirer's limits
     seconds = int(given.pop("command_seconds", None) or config.tools.max_bash_timeout)
+    compact = given.pop("compact_tokens", None)
     kind = tools_here()  # with the forum of its review, when its agents talk
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
@@ -176,7 +187,7 @@ def work(
             writable = [*writable, str(scratch)]
         notes = scratch / f"note-{run.id}.json" if issubclass(kind, TalkTools) else None
         if writable is not None or notes is not None:
-            hooks = note_hook(notes, HOLD) if notes is not None else None
+            hooks = note_hook(notes, HOLD, gate_file()) if notes is not None else None
             settings = write_settings(scratch / "settings.json", folder, writable, hooks)
         said = SessionOptions().instructions
         options = SessionOptions(
@@ -190,6 +201,8 @@ def work(
             leave=["Bash"] if shell == "bash" else [],
             notes=notes,
         )
+        if compact is not None:
+            os.environ[COMPACT_VARIABLE] = str(compact + COMPACT_ROOM)
         session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
         try:
             return run, session.execute(run, store), None
@@ -217,8 +230,10 @@ def work(
     tools.cds = cds
     limits = dataclasses.replace(config.agent, **given)
     limits.max_compactions += run.compactions  # one that goes on may write as many anew, as it takes as many turns
+    if compact is not None:
+        limits.compact_at = min(limits.compact_at, compact / chat.n_ctx)
     if LEAD_VARIABLE in os.environ:
-        limits.max_turns *= 2  # the daemon ends it before: it knows which turns were waits for the others
+        limits.max_turns = sys.maxsize  # the daemon ends it: its limit starts once no other agent works
     end = functools.partial(before_end, client) if issubclass(kind, TalkTools) else None
     return run, Agent(run, chat, tools, store, limits, progress(client), end).execute(), None
 

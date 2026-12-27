@@ -249,6 +249,7 @@ def test_another_crew_file_replaces_that_of_the_config_and_a_bad_one_names_itsel
         ({"swarm": {"agent_turns": 0}}, "swarm.agent_turns, agent_tokens and agent_minutes must be positive"),
         ({"swarm": {"agent_mode": "root"}}, "swarm.agent_mode is one of"),
         ({"swarm": {"compact_tokens": 1000}}, "swarm.compact_tokens must be at least"),
+        ({"review": {"lead_compact_tokens": 1000}}, "review.lead_compact_tokens must be at least"),
         ({"swarm": {"budget_usd": -1}}, "swarm.budget_usd must not be negative, 0 for no cap"),
         ({"swarm": {"news_similarity": 1.5}}, "swarm.news_similarity is a closeness in meaning, above 0 and at most 1"),
         ({"swarm": {"post_every": -1}}, "swarm.post_every must be 0, which turns it off, or more"),

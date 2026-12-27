@@ -40,6 +40,8 @@ READ_GIT = [
     for rest in ("", " *")
 ]  # fmt: skip
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
+COMPACT_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"  # the window of tokens within which Claude Code compacts
+COMPACT_ROOM = 33000  # it does so this many tokens before the end of it, measured: room for a reply and the summary
 # What Claude Code says of a usage limit its login met, in the result or the error of a session that ends at it.
 LIMIT_WORDS = re.compile(r"hit your limit|usage limit|limit reached", re.IGNORECASE)
 # Where the credential of a session comes from, as Claude Code's first event says, when it is a key of Anthropic's
@@ -132,14 +134,19 @@ class SessionOptions:
     notes: Path | None = None  # where it finds what it is told as it works, with the settings of `note_hook`
 
 
-def note_hook(notes: Path, before_end: str) -> dict[str, Any]:
-    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool, and
-    runs the command `before_end` each time it is about to end, which may have it go on.
+def note_hook(notes: Path, before_end: str, gate: Path) -> dict[str, Any]:
+    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool,
+    runs the command `before_end` each time it is about to end, which may have it go on, and uses no tool of Claude
+    Code's own while there is a file `gate`, but reads that instead: the MCP tools see to it themselves.
     """
     taken = shlex.quote(f"{notes}.read")
     command = f"mv {shlex.quote(str(notes))} {taken} 2>/dev/null && cat {taken} || true"
     after = {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
-    return {"hooks": {"PostToolUse": [after], "Stop": [{"hooks": [{"type": "command", "command": before_end}]}]}}
+    refuse = f"if [ -s {shlex.quote(str(gate))} ]; then cat {shlex.quote(str(gate))} >&2; exit 2; fi"
+    # ToolSearch finds the MCP tool that opens the gate, where Claude Code does not show it at once.
+    before = {"matcher": "^(?!mcp__|ToolSearch).*", "hooks": [{"type": "command", "command": refuse}]}
+    end = {"hooks": [{"type": "command", "command": before_end}]}
+    return {"hooks": {"PreToolUse": [before], "PostToolUse": [after], "Stop": [end]}}
 
 
 def leave_note(notes: Path, messages: list[str]) -> None:

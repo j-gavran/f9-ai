@@ -38,11 +38,12 @@ so the button alone is enough.
 | Check out its submodules | on | the copy has them too, but the largest, `review.skip_submodules` |
 | Post the review on GitLab | on | the service account posts it once it is done; off, it stays on the website, where **Post on GitLab** posts it later |
 | Full review: comment on the lines | off | each finding goes on its line of the change, see [Full reviews](#full-reviews) |
-| Model turns of an agent | 150 | after which it must report; the lead's waits for the others do not count, up to as many again |
+| Model turns of an agent | 150 | after which it must report; with agents that talk, the lead has no limit while another agent works, and this many after that |
 | Minutes in all | 180 | the agents stop then, and what they reported is used; 0 for no end |
 | Minutes an agent waits for a command | 3 | it is stopped then, whatever the agent asks for; a longer one, such as a build, runs in the background while the agent goes on |
 | Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |
 | Handoff notes of an agent | 5 | of a local or CERN agent |
+| Compact the lead at this many tokens of context | 256000 | the lead sums up what it knows and goes on from that, on a Claude model too, at least 100,000; less costs less and forgets more. On a model with a smaller context it does so earlier, as the other agents do |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
 
 One agent does for most changes. The number after **×** is how many of the same agent the review has, such as five on one
@@ -68,6 +69,11 @@ read the log, as they read the review, for 30 days.
 
 **Stop** ends the review, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.
+
+**Kill**, beside an agent that waits or works, stops that one alone, at once and without a report: such as one that goes
+in circles, or costs too much. It shows as **killed**, with who did it, and the others go on. What it reported before it
+was woken again counts. No agent takes its place, not even that of the lead: kill the lead, and the review is the reports of
+the others, one after the other. Whoever may stop the review may kill its agents.
 
 ### Agents that talk
 
@@ -106,8 +112,9 @@ The lead works with them from the start, as their Admin:
 - It stops an agent that goes in circles, or does what another does already. That one is asked for its report first, and
   reminded until it is in. While nothing new comes, the lead sees what each agent does, so that it leaves those that work
   slowly to finish.
-- Once no other agent works any more, it writes the review. If it ends too early, another lead writes the review from
-  the reports.
+- Once no other agent works any more, it writes the review. If it ends before that, for whatever reason, another lead
+  takes its place at once, up to five times. It reads what was said in the forum and goes on from there. What the leads
+  used is added up. If the last of them ends early too, one more writes the review from the reports.
 
 Every agent, and the lead, may add to the review:
 
@@ -136,6 +143,8 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
 - Every 5 turns each agent is told what the others wait for from it. One that owes them nothing is reminded to read the
   forum and to post what it found and what it does now, or, when it wrote nothing since the last time, asked for what it
   has so far. **Turns between reminders**, under **Limits**, sets another number, or 0 for none.
+- An agent that was reminded three times of a message and did not answer has no other tool until it does: each one tells
+  it to say first what it knows so far. This ends too when who asked is gone, or when it is time to write its report.
 - An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
 - The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
 
