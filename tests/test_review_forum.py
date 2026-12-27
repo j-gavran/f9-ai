@@ -397,9 +397,10 @@ def test_the_lead_starts_agents_and_stops_them(talking):
 
 
 def give_more(talking: SimpleNamespace, number: int) -> None:
-    """Have the user of the review have given it `number` agents more, which it has not started."""
+    """Have the user of the review have put `number` agents up for hire, as its first one."""
     plan = talking.daemon.reviews.store.review(talking.review)["plan"]
-    plan["agents"] += [dict(plan["agents"][0]) for _ in range(number)]
+    first = plan["agents"][0]
+    plan["extra"] += [{"model": first["model"], "effort": first["effort"]} for _ in range(number)]
     talking.daemon.reviews.store._do("UPDATE reviews SET plan = ? WHERE id = ?", json.dumps(plan), talking.review)
 
 
@@ -539,16 +540,13 @@ def test_whom_the_lead_cannot_have_go_on(talking, monkeypatch):
     def said(task: str = "Is it so?", name: str = "agent-1") -> str:
         return use(lead, "wake_agent", name=name, task=task)
 
-    assert "agent-1 cannot go on, as it runs on claude: start another agent" in said()
+    assert "agent-1 cannot go on, as it runs on claude: ask another agent" in said()
     monkeypatch.setattr(daemon.subagents, "lasts", lambda agent: not agent.leads)
     assert "Say what you ask of it" in said(" ") and "Say what you ask of it" in said("x" * 2001)
     assert "no agent lead" in said(name="lead") and "it has agent-1, agent-2" in said(name="x")
     daemon.pool.set_budget({"claude": 2})
     assert "at most 2 agents at once on claude, and this review has 2" in said()
     daemon.pool.set_budget({"claude": 4})
-    assert "agent-3 starts" in use(lead, "start_agent", role="run", task="Go.")  # in its place
-    assert "jang gave this review 2 agents on claude, and no more work at once" in said()
-    assert "agent-3 is stopped" in use(lead, "stop_agent", name="agent-3", reason="Enough.")
     monkeypatch.setattr(daemon.reviews.forums, "closes", lambda forum: True)
     assert "no agent goes on any more" in said()
     [one] = [agent for agent in daemon.subagents.agents.values() if agent.actor == "agent-1"]
@@ -590,8 +588,8 @@ def test_what_the_lead_may_not_do(talking):
         ({"role": "run", "task": "Go.", "files": ["b.txt"]}, "The change has no file b.txt: it changes a.txt"),
         ({"role": "run", "task": " "}, "Say what it does"),
         ({"role": "run", "task": "x" * 2001}, "Say what it does"),
-        ({"role": "run", "task": "Go.", "model": "nope"}, "run on claude, not nope"),
-        ({"role": "run", "task": "Go.", "model": "small"}, "run on claude, not small"),
+        ({"role": "run", "task": "Go.", "model": "nope"}, "You may start 1 on claude, not nope: jang chose"),
+        ({"role": "run", "task": "Go.", "model": "small"}, "You may start 1 on claude, not small"),
     ):
         assert said in use(lead, "start_agent", **wrong), wrong
     for name, reason, said in (("lead", "Me.", "no agent lead"), ("x", "It.", "it has agent-1, agent-2"),
@@ -645,6 +643,7 @@ def test_every_agent_starts_others_when_a_place_is_free_and_has_finished_ones_go
 
 def test_one_that_was_asked_for_its_report_starts_nobody(talking):
     talking.daemon.pool.set_budget({"claude": 9})
+    give_more(talking, 1)
     [agent] = [agent for agent in talking.daemon.subagents.active() if agent.actor == "agent-1"]
     talking.daemon.subagents.progress(agent.token, {"prompt_tokens": 10, "turns": 1})
     use(talking.tools("lead"), "stop_agent", name="agent-1", reason="Enough.")
@@ -652,31 +651,41 @@ def test_one_that_was_asked_for_its_report_starts_nobody(talking):
     assert "You were asked for your report: write it" in said and len(talking.state()["agents"]) == 3
 
 
-def test_no_more_agents_work_at_once_than_their_user_gave_the_review(talking):
+def test_no_agent_starts_that_its_user_did_not_pick(talking):
     talking.daemon.pool.set_budget({"claude": 9})
-    lead = talking.tools("lead")
-    for tools in (lead, talking.tools("agent-1")):
-        said = use(tools, "start_agent", role="run", task="Go.")
-        assert "jang gave this review 2 agents on claude, and no more work at once" in said
-    assert len(talking.state()["agents"]) == 3
+    lead, one = talking.tools("lead"), talking.tools("agent-1")
+    for tools in (lead, one):
+        assert "No agent is left to start: jang chose" in use(tools, "start_agent", role="run", task="Go.")
     talking.end("agent-2", "**Verdict:** Fine.")
-    wait_for(lambda: "agent-3 starts" in use(lead, "start_agent", role="run", task="Go."))  # in its place
-    assert "no more work at once" in use(lead, "start_agent", role="run once more", task="Go.")
+    wait_for(lambda: talking.state()["agents"][1]["ended"])
+    assert "No agent is left to start" in use(lead, "start_agent", role="run", task="Go.")  # it did its work
+    assert len(talking.state()["agents"]) == 3 and talking.state()["hire"] == ""
+
+
+def test_one_for_hire_starts_once_and_one_without_a_report_is_replaced(talking):
+    talking.daemon.pool.set_budget({"claude": 9})
+    give_more(talking, 1)
+    lead, one = talking.tools("lead"), talking.tools("agent-1")
+    assert talking.state()["hire"] == "1 on claude" and len(talking.state()["agents"]) == 3
+    assert "agent-3 starts" in use(one, "start_agent", role="run", task="Go.")
+    assert talking.state()["hire"] == ""
+    assert "No agent is left to start" in use(lead, "start_agent", role="run once more", task="Go.")
     talking.tools("agent-3")
     wait_for(lambda: talking.state()["agents"][2]["status"] == "running")
     use(lead, "stop_agent", name="agent-3", reason="Enough.")
     wait_for(lambda: "agent-4 starts" in use(lead, "start_agent", role="run once more", task="Go."))
+    assert "No agent is left to start" in use(lead, "start_agent", role="run a third time", task="Go.")
 
 
 def test_agents_start_on_the_models_and_efforts_their_user_chose_not_on_that_of_the_lead(talking):
     talking.daemon.pool.set_budget({"claude": 9})
     store = talking.daemon.reviews.store
     plan = store.review(talking.review)["plan"]
-    plan["agents"] = [{**agent, "effort": "high"} for agent in [*plan["agents"], plan["agents"][0]]]
-    plan["lead"] = {"model": "small", "effort": ""}
+    plan["extra"], plan["lead"] = [{"model": "claude", "effort": "high"}], {"model": "small", "effort": ""}
     store._do("UPDATE reviews SET plan = ? WHERE id = ?", json.dumps(plan), talking.review)
     lead = talking.tools("lead")
-    assert "run on claude, not small" in use(lead, "start_agent", role="run", task="Go.", model="small")
+    said = use(lead, "start_agent", role="run", task="Go.", model="small")
+    assert "You may start 1 on claude (high), not small" in said
     assert "agent-3 starts" in use(lead, "start_agent", role="run", task="Go.", model="claude")
     talking.tools("agent-3")
     [added] = [agent for agent in talking.daemon.subagents.active() if agent.actor == "agent-3"]
@@ -693,35 +702,17 @@ def test_the_lead_starts_no_more_agents_of_a_model_than_run_at_once(talking):
     wait_for(lambda: "starts" in use(lead, "start_agent", role="run once more", task="Go."))
 
 
-def test_the_lead_starts_any_number_of_agents_unless_its_user_sets_a_limit(talking):
-    lead, store = talking.tools("lead"), talking.daemon.reviews.store
-    [leader] = [agent for agent in talking.daemon.subagents.active() if agent.leads]
-    assert "than this review was given, 2 on claude:" in leader.task
-    assert "with start_agent, as often as the work needs." in leader.task
-    talking.end("agent-2", "**Verdict:** Fine.")
-    wait_for(lambda: talking.state()["agents"][1]["ended"])
-
-    def start(number: int) -> str:
-        """Have the lead start one more, once those it started before have ended."""
-        for agent in store.review(talking.review)["agents"][3:]:
-            store.change_agent(talking.review, agent["position"], status="failed", ended=time.time())
-        return use(lead, "start_agent", role=f"run {number}", task="Go.")
-
-    for number in range(25):
-        wait_for(lambda number=number: "starts" in start(number))
-    assert len(talking.state()["agents"]) == 28
-    store._do("UPDATE reviews SET plan = json_set(plan, '$.more_agents', ?) WHERE id = ?", 26, talking.review)
-    wait_for(lambda: "starts" in start(25))
-    assert "lets you start 26 agents, and no more" in start(26)
-    assert "was given, 2 on m and 1 on n:" in leading("lead", [], ME, 0, 3, {"m": 2, "n": 1})
-    assert "with start_agent, 3 at most." in leading("lead", [], ME, 0, 3, {"m": 1})
-    assert "start_agent" not in leading("lead", [], ME, 0, 0, {"m": 1})
+def test_all_are_told_who_is_for_hire_and_to_start_them_only_when_needed(talking):
+    for agent in talking.daemon.subagents.active():
+        assert "for hire" not in agent.task  # nobody is
     alone = [("agent-1", {"role": "agent", "part": "", "focus": "", "model": "m", "status": "running"})]
-    said = together("agent-1", alone, ME, 0, 3, {"m": 2, "n": 1})
-    assert "in place of one that has ended, 3 at most: no more work at once than this review was given, 2 on m" in said
-    for told in (said, leading("lead", [], ME, 0, 3, {"m": 1}), again("lead, who leads it,", "Is it so?", 0)):
+    led, said = leading("lead", [], ME, 0, "2 on m (high) and 1 on n"), together("agent-1", alone, ME, 0, "1 on n")
+    assert "jang also put agents up for hire: 2 on m (high) and 1 on n. Each starts once" in led
+    assert "only when it is needed" in led and "those that jang put up for hire, each once: 1 on n." in said
+    for told in (said, led, again("lead, who leads it,", "Is it so?", 0)):
         assert "Before anything else, call board_read" in told  # at its first start, after a restart and once woken
-    none = together("agent-1", alone, ME, 0, 0, {"m": 1})
+    assert "for hire" not in leading("lead", [], ME, 0, "")
+    none = together("agent-1", alone, ME, 0, "")
     assert "start_agent" not in none and "wake_agent" in none
 
 
@@ -734,6 +725,7 @@ def test_the_lead_starts_none_as_the_time_runs_out(talking):
 
 def test_an_agent_that_starts_once_all_have_reported_is_waited_for(talking):
     talking.daemon.pool.set_budget({"claude": 9})
+    give_more(talking, 1)
     lead = talking.tools("lead")
     for name in ("agent-1", "agent-2"):
         talking.end(name, "**Verdict:** Squared.")
@@ -973,7 +965,7 @@ def test_each_agent_has_a_name_of_its_own():
 def test_what_was_said_fits_in_a_task():
     said = [f"#{number} finding by agent-1: Long\n{'x' * 4000}" for number in range(40)]
     crew = [("agent-1", {"role": "agent", "part": "", "focus": "the bins", "model": "m", "status": "running"})]
-    told = together("agent-1", crew, "ann", 0.0, None, {"m": 1})
+    told = together("agent-1", crew, "ann", 0.0, "1 on m")
     assert "- agent-1 (you), on m: no role yet, asked by its user to look above all at: the bins" in told
     assert "Report by" not in told and "ann, who asked" in told
     change = {**CHANGE, "stat": "a.txt | 1 +\n" * 300}
@@ -1001,11 +993,21 @@ def test_the_reviews_of_before_get_the_new_column(tmp_path):
         db.execute(
             "INSERT INTO agents (review, position, role, model, effort, focus) VALUES ('old', 0, 'physics', 'm', '', '')"
         )
+        for project, minutes in (("long", 30), ("short", 2)):
+            plan = json.dumps({"checks": 3, "more_agents": 4, "confine": False, "command_minutes": minutes})
+            db.execute(
+                "INSERT INTO rules (project, user, plan, drafts, since) VALUES (?, 'ann', ?, 0, 0)", (project, plan)
+            )
+        since = json.dumps({"checks": 3, "command_minutes": 30})  # its user's own choice, made later
+        db.execute("INSERT INTO rules (project, user, plan, drafts, since) VALUES ('since', 'ann', ?, 0, 0)", (since,))
     for _ in range(2):  # once, and then it is there
         store = ReviewStore(path)
         assert store.open_reviews() == []
         store.change_review("nope", forum="f")
         store.change_agent("old", 0, part="The weights", files=["a.txt"])
+        plans = {rule["project"]: rule["plan"] for rule in store.rules()}
+        for project, minutes in (("long", 3), ("short", 2), ("since", 30)):
+            assert plans[project] == {"checks": 3, "command_minutes": minutes}
         store.close()
 
 
@@ -1217,6 +1219,7 @@ def test_an_agent_waits_for_its_role_and_claims_a_part_when_none_comes(talking):
 def test_each_file_is_one_agents_until_every_file_has_one(talking):
     files = [f"src/{name}.py" for name in "abcd"]
     bare(talking, files)["lead"].began = 1.0
+    give_more(talking, 1)
     one, two = talking.tools("agent-1"), talking.tools("agent-2")
     assert "Name the files" in use(one, "claim", role="Something", files=[]) and kept(talking)[0] == ("", [])
     use(one, "claim", role="The reader", files=["a.py", "./src/b.py"])  # by its last part too

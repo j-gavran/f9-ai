@@ -388,7 +388,7 @@ def test_a_review_has_sensible_settings_and_any_may_change(config):
     assert plain.models() == ["m"] and plain.lead is None and plain.max_turns == 150 and plain.run_code and plain.post
     assert plain.limits() == {
         "max_turns": 150, "max_compactions": 5, "compact_at": config.agent.compact_at,
-        "max_tokens": config.agent.max_tokens, "command_seconds": 1800,
+        "max_tokens": config.agent.max_tokens, "command_seconds": 180,
     }  # fmt: skip
     agents = [{"role": "physics", "model": "m"}, {"model": "m", "focus": " bins "}]  # the first of a plan of before
     changed = {"agents": agents, "max_turns": "20", "compact_at": 0.5, "command_minutes": 5, "run_code": False}
@@ -411,6 +411,9 @@ def test_a_review_has_sensible_settings_and_any_may_change(config):
         ({"compact_at": 2}, "from 0.1 to 1"),
         ({"compact_at": float("nan")}, "compact_at"),
         ({"speed": 3}, "no setting speed"),
+        ({"confine": False}, "no setting confine"),  # the sandbox is no choice
+        ({"extra": "m"}, "are a list"),
+        ({"extra": [{"model": "nothing"}]}, "no chat model nothing"),
         ({"guidance": "x" * 10_001}, "at most 10000"),
         ([], "its agents and their limits"),
     ],
@@ -418,6 +421,18 @@ def test_a_review_has_sensible_settings_and_any_may_change(config):
 def test_a_wrong_setting_is_refused(config, data, why):
     with pytest.raises(BoardError, match=why):
         plan_of(data, config, True)
+
+
+def test_those_for_hire_are_part_of_a_review_whose_agents_talk(config):
+    data = {"agents": [{"model": "m"}, {"model": "m"}], "lead": {"model": "m"}, "extra": [{"model": "claude"}]}
+    with pytest.raises(BoardError) as refused:
+        plan_of({**data, "discuss": True}, config, False)
+    assert str(refused.value) == NO_CLAUDE
+    plan = plan_of({**data, "discuss": True}, config, True)
+    assert plan.extra == [{"model": "claude", "effort": ""}] and plan.models() == ["m", "claude"]
+    assert plan.at_once() == {"m": 3, "claude": 1}
+    apart = plan_of(data, config, True)
+    assert apart.extra == [] and apart.at_once() == {"m": 2}  # nobody there hires
 
 
 def test_a_review_starts_on_a_local_chat_model_when_the_config_names_none(config_file):
@@ -437,7 +452,6 @@ def test_claude_reviews_need_a_claude_pledge(config):
 def test_the_review_settings_are_checked():
     for wrong in (
         {"poll_minutes": -1},
-        {"more_agents": -1},
         {"remind_every": -1},
         {"command_minutes": 0},
         {"skip_submodules": "x"},
@@ -582,6 +596,10 @@ def test_a_review_has_no_more_agents_of_a_model_than_run_at_once(reviews):
     two = {"agents": [{"model": "m"}] * 2, "lead": {"model": "m"}}
     with pytest.raises(BoardError, match="has 3, its lead too"):
         reviews.it.start(ME, PROJECT, 7, {**two, "discuss": True})
+    hired = {"agents": [{"model": "claude"}] * 2, "lead": {"model": "claude"}, "extra": [{"model": "m"}] * 3}
+    reviews.board.set_pledge(ME, 10.0, False)
+    with pytest.raises(BoardError, match="on m, and this review has 3, with those for hire"):
+        reviews.it.start(ME, PROJECT, 7, {**hired, "discuss": True})
     assert reviews.it.start(ME, PROJECT, 7, two)["status"] == "waiting"  # its lead starts once they have ended
     reviews.pool.supply = dict  # no number is known, so none is held against it
     assert len(reviews.it.start(ME, PROJECT, 7, three)["agents"]) == 4
@@ -610,8 +628,13 @@ def test_one_agent_reviews_and_the_service_account_posts(reviews):
     (agent,) = running["agents"]
     assert (agent["status"], agent["stats"]["tools"], agent["stats"]["turns"], agent["usd"]) == ("running", 2, 3, 0.5)
     asked = reviews.agents.agents["a1"].asked
-    assert asked["mode"] == "full" and asked["max_turns"] == 33 and asked["command_seconds"] == 1800
-    assert asked["client"] == "Reviews" and not asked["confine"] and ".review/changes.diff" in asked["task"]
+    assert asked["mode"] == "full" and asked["max_turns"] == 33 and asked["command_seconds"] == 180
+    assert asked["client"] == "Reviews" and ".review/changes.diff" in asked["task"]
+    assert asked["confine"] is True  # also on its user's own runner: their grid proxy and keys are there
+    assert (
+        "or sleep, for more than 3 minutes at a time" in asked["task"]
+        and "Never send a job to a cluster" in asked["task"]
+    )
     copy = Path(asked["copy"])
     assert (copy / "repo" / "a.txt").read_text() == "two\n"
     assert reviews.jobs[0]["remote"] == "ssh://git@gitlab.cern.ch:7999/grp/proj.git"
@@ -905,9 +928,6 @@ def test_new_merge_requests_are_reviewed_by_themselves_once(reviews):
     reviews.board.set_pledge(ME, 10.0, False)
     (project,) = reviews.it.set_rule(ME, False, PROJECT, {"on": True, "plan": plan})
     assert project["rule"]["user"] == ME and project["rule"]["plan"]["max_turns"] == 44
-    assert project["rule"]["plan"]["confine"] is True  # others' code, with nobody looking: unless told otherwise
-    (project,) = reviews.it.set_rule(ME, False, PROJECT, {"on": True, "plan": {**plan, "confine": False}})
-    assert project["rule"]["plan"]["confine"] is False
     with pytest.raises(Forbidden):
         reviews.it.set_rule("bob", False, PROJECT, {"on": False})
     new = {**REQUEST, "iid": 8, "title": "New", "created": time.time()}

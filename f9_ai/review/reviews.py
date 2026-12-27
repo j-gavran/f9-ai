@@ -38,6 +38,7 @@ from f9_ai.review.plan import (
     GUIDANCE_CHARS,
     LEAD,
     Plan,
+    counted,
     covered,
     listed,
     part_of,
@@ -315,8 +316,9 @@ class Reviews:
             most = supply.get(model, {}).get("agents", count)
             if count > most:
                 lead = ", its lead too" if plan.discuss and plan.lead and plan.lead["model"] == model else ""
+                hire = ", with those for hire" if model in [agent["model"] for agent in plan.extra] else ""
                 raise BoardError(
-                    f"F9 AI runs at most {most} agents at once on {model}, and this review has {count}{lead}."
+                    f"F9 AI runs at most {most} agents at once on {model}, and this review has {count}{lead}{hire}."
                 )
         return plan
 
@@ -345,6 +347,8 @@ class Reviews:
             raise NotFound(f"No review {review}.")
         found.pop("change")
         found["usd"] = sum(agent["usd"] for agent in found["agents"])
+        talks = found["forum"] and found["status"] == "reviewing"
+        found["hire"] = counted(Plan(**found["plan"]).left(found["agents"])) if talks else ""
         titles = titles_of(found)
         found["agents"].sort(key=lambda agent: agent["role"] == LEAD)  # last, after those it started
         for agent in found["agents"]:
@@ -429,8 +433,8 @@ class Reviews:
         return self.forums.post(by, data, holders(self._review_of(by)))
 
     def hire(self, by: Subagent, data: dict[str, Any]) -> dict[str, Any]:
-        """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives, in place of
-        one that has ended: on a model that the user gave its agents, at the effort they chose there. Return its name on
+        """Start another agent for `by`, an agent of a review, in the role and on the task that `data` gives: one of
+        those that its user put up for hire, or one in place of one that ended without a report. Return its name on
         their forum. Its copy is made at the next round.
         """
         part, task, model = part_of(data), str(data.get("task") or "").strip(), str(data.get("model") or "").strip()
@@ -439,14 +443,16 @@ class Reviews:
         with self._crew:
             found = self._review_of(by)
             plan = Plan(**found["plan"])
-            if plan.more_agents and len(found["agents"]) > len(plan.agents) + plan.more_agents:  # its lead is one
-                raise BoardError(f"This review lets you start {plan.more_agents} agents, and no more.")
             if self.forums.closes(by.forum):
                 raise BoardError("The time of this review runs out: no agent starts any more.")
-            given = [agent for agent in plan.agents if agent["model"] == (model or plan.agents[0]["model"])]
-            if not given:
-                raise BoardError(f"The agents of this review run on {', '.join(plan.crew())}, not {model}.")
-            chosen = {"model": given[0]["model"], "effort": given[0]["effort"]}
+            left = plan.left(found["agents"])
+            chosen = next((agent for agent in left if model in ("", agent["model"])), None)
+            if chosen is None:
+                which = f"You may start {counted(left)}, not {model}" if left else "No agent is left to start"
+                raise BoardError(
+                    f"{which}: {found['user']} chose the agents of this review. Have one whose report is in go on with "
+                    "wake_agent, or do it yourself."
+                )
             self._check_room(found, chosen["model"], by)
             self._check_new(found, part)
             files = covered(data.get("files"), found["change"].get("files") or [])
@@ -477,7 +483,7 @@ class Reviews:
             if partner:
                 self._named(found, partner)
             if agent["status"] not in OPEN_AGENT:
-                raise BoardError(f"{name} has ended: have it go on with wake_agent, or start another.")
+                raise BoardError(f"{name} has ended: have it go on with wake_agent, or ask another.")
             self._check_new(found, part)
             files = covered(data.get("files"), found["change"].get("files") or [])
             if not files and found["change"].get("files"):
@@ -549,19 +555,12 @@ class Reviews:
                 raise BoardError(f"{names[agent['position']]} has that role already: give another.")
 
     def _check_room(self, found: dict[str, Any], model: str, by: Subagent) -> None:
-        """Raise BoardError when review `found` has as many agents at work on `model` as its user gave it, or as F9 AI
-        runs at once, or when no place on it is free now for the one that `by` wants, unless `by` leads the review: its
-        lead's may wait for one.
+        """Raise BoardError when review `found` has as many agents at work on `model` as F9 AI runs at once, or when no
+        place on it is free now for the one that `by` wants, unless `by` leads the review: its lead's may wait for one.
         """
         if by.ending:
             raise BoardError("You were asked for your report: write it, and leave the rest to the others.")
         busy = [agent for agent in found["agents"] if agent["model"] == model and agent["status"] in OPEN_AGENT]
-        given = Plan(**found["plan"]).crew().get(model, 0)
-        if len([agent for agent in busy if agent["role"] != LEAD]) >= given:
-            raise BoardError(
-                f"{found['user']} gave this review {given} agent{'s' * (given != 1)} on {model}, and no more work at "
-                "once: do it yourself, or wait until one of them has ended."
-            )
         supply = self.pool.supply().get(model, {})
         most = supply.get("agents")
         if most is not None and len(busy) >= most:
@@ -597,7 +596,7 @@ class Reviews:
             if agent["status"] != "done" or live is None or not self.subagents.lasts(live):
                 why = "F9 AI restarted since" if live is None else f"it runs on {agent['model']}"
                 why = why if agent["status"] == "done" else "it ended without a report"
-                raise BoardError(f"{name} cannot go on, as {why}: start another agent.")
+                raise BoardError(f"{name} cannot go on, as {why}: ask another agent.")
             if self.forums.closes(by.forum):
                 raise BoardError("The time of this review runs out: no agent goes on any more.")
             self._check_room(found, agent["model"], by)
@@ -874,12 +873,8 @@ class Reviews:
             name, leads, told = names[agent["position"]], agent["role"] == LEAD, ""
             if joins:
                 due = self.forums.due(forum, leads)
-                more = len(plan.agents) + 1 + plan.more_agents - len(found["agents"]) if plan.more_agents else None
-                told = (
-                    leading(name, crew, found["user"], due, more, plan.crew())
-                    if leads
-                    else together(name, crew, found["user"], due, more, plan.crew())
-                )
+                hire = counted(plan.left(found["agents"]))
+                told = (leading if leads else together)(name, crew, found["user"], due, hire)
             if leads:
                 task = lead_task(project, request, change, self._reports(found), *common, plan.on_lines, told, said, pc)
             else:
@@ -889,7 +884,7 @@ class Reviews:
             asked = {
                 "task": task, "model": agent["model"], "effort": agent["effort"], "copy": str(copy), "client": CLIENT,
                 "mode": FULL if plan.run_code else READ, "workdir": f"{project}!{found['iid']}",
-                "confine": plan.confine, **plan.limits(),
+                "confine": True, **plan.limits(),  # it runs others' code, and reaches no cluster as its user
             }  # fmt: skip
             try:
                 room, actor = (forum, name) if joins else ("", "")
@@ -1076,8 +1071,7 @@ class Reviews:
 
     def set_rule(self, user: str, master: bool, project: str, data: dict[str, Any]) -> list[dict[str, Any]]:
         """Have the new merge requests of `project` reviewed by themselves for `user`, with the settings of `data`, or
-        no more; one who set it up, or a master, changes it. Their agents see neither the home nor the keys of `user`
-        unless the settings say so: whoever may open a merge request there has them run its code, with nobody looking.
+        no more; one who set it up, or a master, changes it.
         """
         self._project(project)
         old = next((rule for rule in self.store.rules() if rule["project"] == project), None)
@@ -1090,7 +1084,7 @@ class Reviews:
             self.board.log(KIND, user, project, f"{user} turned the automatic reviews of {project} off")
             return self.listing()
         owner = old["user"] if old is not None else user  # a master's change leaves them on the pledge they were on
-        plan = self.check(owner, {"confine": True, **(data.get("plan") or {})})
+        plan = self.check(owner, data.get("plan") or {})
         since = old["since"] if old is not None else time.time()
         self.store.set_rule(project, owner, asdict(plan), bool(data.get("drafts")), since)
         self.board.log(KIND, user, project, f"{user} set up the automatic reviews of {project}")

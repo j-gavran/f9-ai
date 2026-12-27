@@ -88,6 +88,12 @@ class ReviewStore:
         if "part" not in [row["name"] for row in self._db.execute("PRAGMA table_info(agents)")]:
             self._db.execute("ALTER TABLE agents ADD COLUMN part TEXT NOT NULL DEFAULT ''")
             self._db.execute("ALTER TABLE agents ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
+        for table in ("reviews", "rules"):  # plans of before, with settings that are gone and long waits for a command
+            self._db.execute(
+                f"UPDATE {table} SET plan = json_set(json_remove(plan, '$.more_agents', '$.confine'), "  # noqa: S608
+                "'$.command_minutes', min(3.0, json_extract(plan, '$.command_minutes'))) "
+                "WHERE json_type(plan, '$.confine') IS NOT NULL"
+            )
 
     def _all(self, sql: str, *values: Any) -> list[dict[str, Any]]:
         with self._lock:

@@ -159,6 +159,7 @@ def agent(config_file, tmp_path, monkeypatch, upstream):  # noqa: F811  the fixt
         monkeypatch.setenv(name, value)
     copy = tmp_path / "copies" / ME / "0123456789ab"
     (copy / "repo").mkdir(parents=True)
+    monkeypatch.setenv(SANDBOX_VARIABLE, str(copy))
     subprocess.run(["git", "init", "-q", str(copy / "repo")], check=True)
     monkeypatch.setattr(subagent_module, "write_changes", lambda copy: None)
     return SimpleNamespace(
@@ -181,7 +182,7 @@ def test_an_agent_of_a_review_tells_its_steps_before_its_report_and_keeps_no_rec
     assert os.environ["UV_CACHE_DIR"] == str(cache / "uv") and os.environ["XDG_CACHE_HOME"] == str(cache)
     mine = packages.ROOT / agent.copy.name
     assert os.environ["UV_PROJECT_ENVIRONMENT"] == str(mine / "venv") and os.environ["UV_COMPILE_BYTECODE"] == "1"
-    assert mine.is_dir() and packages.ROOT.stat().st_mode & 0o777 == 0o700 and SANDBOX_VARIABLE not in os.environ
+    assert mine.is_dir() and packages.ROOT.stat().st_mode & 0o777 == 0o700
     assert len(list(agent.runs.glob("*.json"))) == 1
     for forget in agent.at_exit:
         forget()
@@ -235,8 +236,7 @@ def test_an_agent_goes_on_from_its_transcript_after_its_report(agent, tmp_path, 
     assert given == [7 + load_config(Path(os.environ["F9_AI_CONFIG"])).agent.max_compactions]
 
 
-def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_one_reads(agent, monkeypatch):
-    monkeypatch.setenv(SANDBOX_VARIABLE, str(agent.copy))
+def test_the_sandbox_of_an_agent_has_its_environment_and_the_cache(agent, monkeypatch):
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     monkeypatch.setenv("OMP_NUM_THREADS", "4")
     given: list[dict[str, Any]] = []
@@ -248,7 +248,7 @@ def test_the_sandbox_of_an_agent_has_its_environment_and_a_cache_that_no_open_on
 
     monkeypatch.setattr(subagent_module, "work", work)
     subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."])
-    mine, cache = packages.ROOT / agent.copy.name, packages.ROOT / f"{packages.week()}-sandbox"
+    mine, cache = packages.ROOT / agent.copy.name, packages.ROOT / packages.week()
     assert os.environ[SANDBOX_VARIABLE] == f"{agent.copy}:{mine}:{cache}"
     assert os.environ["UV_CACHE_DIR"] == str(cache / "uv")
     # the bash of a Claude session is our MCP server's, which must hear of them

@@ -68,22 +68,22 @@ FORUM_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
         ["seconds"],
     ),
     "start_agent": (
-        "Start another agent of your review in place of one that has ended, on a copy of the repository of its own, for "
-        "what nobody there can take on: no more work at once on a model than the review was given. "
-        "It gets the change, what was said in the forum so far, and your task, which everyone reads there. It has "
-        "started when it posts: that takes a minute or more.",
+        "Start another agent of your review, on a copy of the repository of its own: one of those that its user put up "
+        "for hire, each of which starts once, or one in place of one that ended without a report. Only when it is "
+        "needed, for what nobody there can take on. It gets the change, what was said in the forum so far, and your "
+        "task, which everyone reads there. It has started when it posts: that takes a minute or more.",
         {
             "role": ROLE,
             "task": {"type": "string", "description": "What it finds out or checks, and with what: in a few lines"},
             "files": FILES,
-            "model": {"type": "string", "description": "One of its agents' models; empty for that of the first"},
+            "model": {"type": "string", "description": "Of one that may still start; empty for the first of them"},
         },
         ["role", "task"],
     ),
     "wake_agent": (
         "Have an agent that has reported go on, with a question or a task: it knows all it did, and its copy of the "
         "repository is as it left it. It answers in the forum with another report. Not one that ended without a "
-        "report, nor one on a Claude model: start another for those.",
+        "report, nor one on a Claude model.",
         {
             "name": {"type": "string"},
             "task": {"type": "string", "description": "What you ask of it, or what it checks next: in a few lines"},

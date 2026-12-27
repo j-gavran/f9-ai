@@ -3,7 +3,8 @@ limits, and what happens with the result.
 """
 
 import dataclasses
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from f9_ai.agents.claude import ClaudeModel
@@ -40,34 +41,39 @@ class Plan:
     submodules: bool = True
     post: bool = True
     discuss: bool = False  # the agents, of several, talk in a subforum of the review, where the lead gives them roles
-    more_agents: int = 0  # the most that they may start then, each in place of one that has ended; 0: any number
+    extra: list[dict[str, str]] = field(default_factory=list)  # for hire then: each starts when one of them asks
     remind_every: int = 5  # turns of an agent between two reminders to use that subforum; 0: none
     checks: int = 3  # findings of others that an agent checks there before it reports; 0: none
     on_lines: bool = False  # each finding a comment on its line of the change, as a person reviews, not one comment
-    confine: bool = False  # hide its user's home and keys from the agents on their own runner too, as on another's
     gpu: bool = False  # the agents on their user's own runner may use the GPU of its pc
     guidance: str = ""
 
     def models(self) -> list[str]:
-        """Return the models it runs on, each once, its lead's last."""
-        found = [agent["model"] for agent in self.agents]
+        """Return the models it may run on, each once, its lead's last."""
+        found = [agent["model"] for agent in [*self.agents, *self.extra]]
         if self.lead is not None:
             found.append(self.lead["model"])
         return list(dict.fromkeys(found))
 
-    def crew(self) -> dict[str, int]:
-        """Return how many agents its user gave it on each model, without its lead: no more ever work at once."""
+    def at_once(self) -> dict[str, int]:
+        """Return how many of its agents may run at once on each model, with those for hire: its lead too when they
+        talk, else it comes last.
+        """
         counts: dict[str, int] = {}
-        for agent in self.agents:
+        for agent in [*self.agents, *self.extra, *([self.lead] if self.lead is not None and self.discuss else [])]:
             counts[agent["model"]] = counts.get(agent["model"], 0) + 1
         return counts
 
-    def at_once(self) -> dict[str, int]:
-        """Return how many of its agents run at once on each model: its lead too when they talk, else it comes last."""
-        counts = self.crew()
-        if self.lead is not None and self.discuss:
-            counts[self.lead["model"]] = counts.get(self.lead["model"], 0) + 1
-        return counts
+    def left(self, agents: list[dict[str, Any]]) -> list[dict[str, str]]:
+        """Return the model and effort of each agent that may still start, when the review has had `agents`: those for
+        hire that did not start yet, and one for each that ended without a report.
+        """
+        left = [{"model": agent["model"], "effort": agent["effort"]} for agent in [*self.agents, *self.extra]]
+        for agent in agents:
+            given = {"model": agent["model"], "effort": agent["effort"]}
+            if agent["role"] != LEAD and agent["status"] not in ("failed", "stopped") and given in left:
+                left.remove(given)
+        return left
 
     def limits(self) -> dict[str, Any]:
         """Return the limits of each of its agents, as those of a subagent."""
@@ -92,7 +98,6 @@ def defaults(config: Config) -> dict[str, Any]:
         max_tokens=config.agent.max_tokens,
         command_minutes=config.review.command_minutes,
         time_minutes=config.review.time_minutes,
-        more_agents=config.review.more_agents,
         remind_every=config.review.remind_every,
         checks=config.review.checks,
     )
@@ -113,6 +118,12 @@ def member(found: Any, config: Config, claude: bool, where: str) -> dict[str, st
     except ValueError as e:
         raise BoardError(str(e)) from None
     return {"model": name, "effort": effort}
+
+
+def counted(agents: list[dict[str, str]]) -> str:
+    """Return `agents`, each its model and effort, as a text that says how many there are of each."""
+    kinds = Counter(f"{agent['model']} ({agent['effort']})" if agent["effort"] else agent["model"] for agent in agents)
+    return " and ".join(f"{count} on {kind}" for kind, count in kinds.items())
 
 
 def part_of(data: dict[str, Any]) -> str:
@@ -185,6 +196,10 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
     lead = None
     if len(checked) > 1:  # one agent's report is the review
         lead = member(given["lead"] or checked[0], config, claude, "the lead")
+    discuss = bool(given["discuss"]) and len(checked) > 1
+    if not isinstance(given["extra"], list):
+        raise BoardError("The agents for hire of a review are a list, as its agents are.")
+    extra = [member(found, config, claude, "an agent for hire") for found in given["extra"]]
     guidance = str(given["guidance"] or "").strip()
     if len(guidance) > GUIDANCE_CHARS:
         raise BoardError(f"The instructions of a review are at most {GUIDANCE_CHARS} characters.")
@@ -200,12 +215,11 @@ def plan_of(data: Any, config: Config, claude: bool) -> Plan:
         run_code=bool(given["run_code"]),
         submodules=bool(given["submodules"]),
         post=bool(given["post"]),
-        discuss=bool(given["discuss"]) and len(checked) > 1,
-        more_agents=int(number(given, "more_agents", 0, 1_000_000)),
+        discuss=discuss,
+        extra=extra if discuss else [],  # the others hire nobody
         remind_every=int(number(given, "remind_every", 0, MAX_TURNS)),
         checks=int(number(given, "checks", 0, 100)),
         on_lines=bool(given["on_lines"]),
-        confine=bool(given["confine"]),
         gpu=bool(given["gpu"]),
         guidance=guidance,
     )

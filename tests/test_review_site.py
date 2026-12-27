@@ -80,8 +80,8 @@ const options = {
   models: [{name: "m", backend: "local", efforts: [], effort: null}, {name: "c", backend: "cern", efforts: ["low", "high"], effort: "low"},
            {name: "claude", backend: "claude", efforts: ["low", "high", "max"], effort: null}],
   defaults: {agents: [{model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
-             max_tokens: 8192, remind_every: 5, checks: 3, command_minutes: 30, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
-             confine: false, gpu: false, guidance: ""},
+             max_tokens: 8192, remind_every: 5, checks: 3, command_minutes: 3, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
+             gpu: false, guidance: "", extra: []},
   claude: true, account: "f9ai", poll_minutes: 3, pc_share: 0.5};
 """
 
@@ -126,8 +126,9 @@ def test_the_form_gives_each_agent_a_model_and_an_effort_and_every_limit(tmp_pat
         "checks",
     ):
         assert f'data-key="{key}"' in found["html"]
-    for key in ("run_code", "submodules", "post", "on_lines", "confine", "gpu"):
+    for key in ("run_code", "submodules", "post", "on_lines", "gpu"):
         assert f'type="checkbox" data-key="{key}"' in found["html"]
+    assert "confine" not in found["html"]
     assert "Role" not in found["one"] and "<b>Agent</b>" in found["one"]  # the lead gives them
     assert "data-drop" in found["two"] and "<b>Lead</b>" in found["two"]
     both = found["both"]
@@ -207,6 +208,44 @@ def test_the_form_takes_no_more_agents_of_a_model_than_run_at_once(tmp_path):
     assert found["talking"] == ["c"] * 2 + ["claude"] and found["over"] == ""
     assert found["both"].startswith("claude: 1 at once, and you picked 2, the lead too.")
     assert "at most 50% of its memory and cores together" in found["html"]
+
+
+@needs_node
+def test_the_form_puts_agents_up_for_hire_once_the_others_talk(tmp_path):
+    found = run_page(
+        tmp_path,
+        OPTIONS
+        + """
+      const supply = {m: {agents: 9}, c: {agents: 3}, claude: {agents: 1}};
+      const root = stage(), rows = () => root.parts["[data-part=agents]"].innerHTML;
+      const two = {agents: [{model: "c", effort: "low", focus: ""}, {model: "m", effort: "", focus: ""}], lead: {model: "m", effort: ""}};
+      const form = ReviewForm.mount(root, {...options, supply}, two);
+      const now = () => JSON.parse(JSON.stringify(form.value()));
+      const apart = rows();
+      root.on.input(setting("discuss", true, "checkbox"));
+      const none = now().extra, talking = rows();
+      root.on.click(press("[data-hire]"));  // as the last agent
+      root.on.input(field("x0", "model", "c"));
+      root.on.input(field("x0", "effort", "high"));
+      root.on.input(field("x0", "count", "9"));  // c runs 3 at once, and one of them is an agent
+      const hired = now(), shown = rows();
+      const again = ReviewForm.mount(stage(), {...options, supply}, hired).value();
+      root.on.input(setting("discuss", false, "checkbox"));
+      const quiet = now().extra;
+      root.on.input(field("0", "count", "3"));
+      root.on.input(setting("discuss", true, "checkbox"));  // no room for 2 and 3 of c
+      const full = now();
+      root.on.click(press("[data-drop]", {drop: "x0"}));
+      done({apart, none, talking, hired, shown, again, quiet, full, dropped: now()});
+    """,
+    )
+    assert "data-hire" not in found["apart"] and "data-hire" in found["talking"] and found["none"] == []
+    assert found["hired"]["extra"] == [{"model": "c", "effort": "high"}] * 2
+    assert [agent["model"] for agent in found["hired"]["agents"]] == ["c", "m"]  # theirs are left alone
+    assert "<b>For hire</b>" in found["shown"] and found["shown"].count('data-field="focus"') == 2
+    assert found["again"]["extra"] == found["hired"]["extra"] and found["quiet"] == []
+    assert len(found["full"]["extra"]) == 1 and [agent["model"] for agent in found["full"]["agents"]] == ["c", "c", "m"]
+    assert found["dropped"]["extra"] == [] and len(found["dropped"]["agents"]) == 3
 
 
 @needs_node
