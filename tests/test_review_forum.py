@@ -25,7 +25,7 @@ from f9_ai.review import reviews as reviews_module
 from f9_ai.review import talk
 from f9_ai.review.copies import make_review
 from f9_ai.review.forum import ALIKE, Forums, doing, names_of, shared
-from f9_ai.review.plan import plan_of
+from f9_ai.review.plan import Plan, plan_of
 from f9_ai.review.prompts import SAID_BYTES, TASK_BYTES, again, lead_task, leading, review_task, together
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.store import ReviewStore
@@ -196,9 +196,9 @@ def test_the_agents_talk_in_a_subforum_until_the_lead_wrote_the_review(talking):
     assert "No other agent works any more" in use(lead, "wait", seconds=60)  # at once
     talking.end("lead", "**Verdict:** Wrong.")
     wait_for(lambda: talking.state()["status"] == "done")
-    wait_for(lambda: forum not in daemon.hubs)
     board = daemon.board.scope(forum)
-    assert board.get("status") == "stopped"
+    wait_for(lambda: board.get("closed"))
+    assert board.get("status") == "stopped" and forum not in daemon.hubs
     last = board.latest_posts(limit=1)[0]
     assert (last["author"], last["type"], last["body"]) == ("lead", "conclusion", "**Verdict:** Wrong.")
     drawn = timeline(board, talking.config, False)
@@ -385,6 +385,60 @@ def test_leads_that_end_too_early_again_and_again_leave_the_review_to_one_at_the
     daemon.subagents.report(lead.token, {"status": "done", "final": "**Verdict:** Wrong."})
     wait_for(lambda: talking.state()["status"] == "done")
     assert talking.state()["final"] == "**Verdict:** Wrong." and talking.state()["why"] == ""
+
+
+def test_an_agent_that_its_user_kills_is_gone_and_leaves_its_files_but_not_its_place(talking):
+    daemon, reviews = talking.daemon, talking.daemon.reviews
+    use(talking.tools("agent-2"), "message", to="agent-1", text="Is bin 3 yours?")
+    [agent] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-1"]
+    daemon.progress(agent.token, {"turns": 3})
+    use(talking.tools("lead"), "stop_agent", name="agent-1", reason="Twice the same.")
+    assert agent.ending and agent.status == "running"  # asked for its report
+    reviews.kill(ME, False, talking.review, 0)
+    assert agent.status == "stopped" and talking.state()["agents"][0]["status"] == "killed"
+    heard = use(talking.tools("agent-2"), "board_read")
+    assert "agent-1 ended without a report" in heard and f"{ME} killed it." in heard
+    [other] = [agent for agent in daemon.subagents.active() if agent.actor == "agent-2"]
+    assert reviews.free(other) == ["a.txt"]
+    lead = talking.tools("lead")
+    assert "ended without a report" in use(lead, "wake_agent", name="agent-1", task="Go on.")
+    assert Plan(**talking.state()["plan"]).left(reviews.store.review(talking.review)["agents"]) == []
+    daemon.reviews.step()
+    assert len(daemon.subagents.active()) == 2 and talking.state()["status"] == "reviewing"
+
+
+def test_no_other_lead_takes_the_place_of_one_that_its_user_kills(talking):
+    daemon = talking.daemon
+    daemon.reviews.kill(ME, False, talking.review, 2)
+    for _ in range(3):
+        daemon.reviews.step()
+    assert talking.state()["agents"][-1]["status"] == "killed" and len(daemon.subagents.active()) == 2
+    assert "No other lead takes its place." in use(talking.tools("agent-1"), "board_read")
+    talking.end("agent-1", "**Verdict:** Squared.")
+    talking.end("agent-2", "**Verdict:** Fine.")
+    wait_for(lambda: talking.state()["status"] == "done")
+    assert "Squared." in talking.state()["final"] and "Fine." in talking.state()["final"]
+    assert "Its lead gave no review" in talking.state()["why"] and daemon.subagents.active() == []
+
+
+def test_a_user_kills_an_agent_that_waits_for_its_copy(talking, monkeypatch):
+    daemon, made, pool_git = talking.daemon, threading.Event(), talking.daemon.pool.git
+
+    def git(user: str, job: dict[str, Any], timeout: float) -> Any:
+        made.wait(20)
+        return pool_git(user, job, timeout)
+
+    monkeypatch.setattr(daemon.pool, "git", git)
+    talking.end("lead", "I took all my turns.")
+    wait_for(lambda: talking.state()["agents"][-1]["status"] == "waiting")  # another takes its place
+    daemon.reviews.kill(ME, False, talking.review, 2)
+    assert f"{ME} killed it." in use(talking.tools("agent-1"), "board_read")
+    made.set()
+    wait_for(lambda: not daemon.reviews._busy)
+    for _ in range(3):
+        daemon.reviews.step()
+    assert talking.state()["agents"][-1]["status"] == "killed"
+    assert [agent.actor for agent in daemon.subagents.active()] == ["agent-1", "agent-2"]
 
 
 def test_the_lead_writes_the_review_alone_when_the_others_fail(talking):

@@ -70,6 +70,11 @@ read the log, as they read the review, for 30 days.
 **Stop** ends the review, for who asked for it or a master, and **Run it again** starts from its settings. If
 the lead fails, the reports are the review, one after the other.
 
+**Kill**, beside an agent that waits or works, stops that one alone, at once and without a report: such as one that goes
+in circles, or costs too much. It shows as **killed**, with who did it, and the others go on. What it reported before it
+was woken again counts. No agent takes its place, not even that of the lead: kill the lead, and the review is the reports of
+the others, one after the other. Whoever may stop the review may kill its agents.
+
 ### Agents that talk
 
 Several agents work apart: each reviews the whole change, and only the lead sees what all of them found. With **Let the

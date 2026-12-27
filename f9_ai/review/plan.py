@@ -68,7 +68,7 @@ class Plan:
 
     def left(self, agents: list[dict[str, Any]]) -> list[dict[str, str]]:
         """Return the model and effort of each agent that may still start, when the review has had `agents`: those for
-        hire that did not start yet, and one for each that ended without a report.
+        hire that did not start yet, and one for each that ended without a report, unless its user killed it.
         """
         left = [{"model": agent["model"], "effort": agent["effort"]} for agent in [*self.agents, *self.extra]]
         for agent in agents:

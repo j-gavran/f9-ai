@@ -317,7 +317,13 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
       front = {user: "carol", master: false};
       const others = await show({}), othersRunning = await show({status: "reviewing"});
       front = {user: "carol", master: true};
-      done({finished, running, posted, hidden, others, othersRunning, master: await show({status: "reviewing"}), missing: await viewReview("nope")});
+      const ended = {...agent, position: 0, status: "killed", why: "bob killed it."}, live = {...agent, position: 1, status: "running", report: ""};
+      const some = {status: "reviewing", agents: [ended, live, {...live, position: 2, status: "waiting", title: "Lead", role: "lead"}]};
+      const killing = await show(some), early = await show({...some, status: "preparing"});
+      front = {user: "carol", master: false};
+      const barred = await show(some);
+      front = {user: "carol", master: true};
+      done({finished, running, posted, hidden, others, othersRunning, killing, early, barred, master: await show({status: "reviewing"}), missing: await viewReview("nope")});
     """,
     )
     done = found["finished"]
@@ -339,6 +345,12 @@ def test_a_review_shows_its_agents_and_only_its_user_or_a_master_steers_it(tmp_p
     assert acts(found["others"]) == [] and acts(found["othersRunning"]) == [] and acts(found["master"]) == ["stop"]
     assert "Run it again" in found["others"] and "Run it again" not in found["running"]
     assert "No /api/reviews/nope" in found["missing"]
+
+    kills = re.findall(r"&quot;kill&quot;,(\d)\]\" data-ask=\"([^\"]*)\">Kill</button>", found["killing"])
+    assert [position for position, _ in kills] == ["1", "2"]  # not the one that ended
+    assert "Kill Physics?" in kills[0][1] and "No other lead" in kills[1][1] and "No other lead" not in kills[0][1]
+    assert '<span class="pill small bad">killed</span>' in found["killing"] and "bob killed it." in found["killing"]
+    assert "Kill</button>" not in found["early"] + found["barred"] + done
 
 
 @needs_node

@@ -28,7 +28,7 @@ function reviewUse(stats) {
 }
 
 function reviewPill(status) {
-  const kind = status === "done" ? "ok" : status === "failed" ? "bad" : REVIEW_OPEN.includes(status) || status === "running" ? "warn" : "";
+  const kind = status === "done" ? "ok" : ["failed", "killed"].includes(status) ? "bad" : REVIEW_OPEN.includes(status) || status === "running" ? "warn" : "";
   return `<span class="pill small ${kind}">${esc(status)}</span>`;
 }
 
@@ -491,12 +491,17 @@ async function viewReview(id) {
     item.status === "done" && !item.note && mine ? act("Post on GitLab", "post") : "",
     running ? "" : `<a href="${requestLink(item)}/${esc(item.id)}">Run it again</a>`,
   ].join("");
+  const kill = (agent) => {
+    if (!mine || !["reviewing", "merging"].includes(item.status) || !["waiting", "running"].includes(agent.status)) return "";
+    const ask = `Kill ${agent.title}? It stops at once, without a report.${agent.role === "lead" ? " No other lead takes its place: the review will be the reports of the others, one after another." : ""}`;
+    return ` <button type="button" class="pill small bad" data-review-act="${esc(JSON.stringify([item.id, "kill", agent.position]))}" data-ask="${esc(ask)}">Kill</button>`;
+  };
   const agents = item.agents.map((agent) => {
     const did = agent.stats.turns ? `${plural(agent.stats.turns, "turn")}, ${plural(agent.stats.tools, "tool call")}${agent.runner ? ` on ${esc(agent.runner)}` : ""}
       <div class="meta">${reviewUse(agent.stats)}</div>` : "";
     const log = agent.events ? `<div><a href="${logLink(item.id, agent.position)}">Its log</a></div>` : "";
     return `<tr><td>${esc(agent.title)}${agent.focus ? `<div class="meta">${esc(agent.focus)}</div>` : ""}</td><td>${esc(agent.model)}${agent.effort ? ` <span class="meta">${esc(agent.effort)}</span>` : ""}</td>
-      <td>${reviewPill(agent.status)}</td><td>${did}${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}${log}</td><td>${agent.usd ? reviewCost(agent.usd) : ""}</td></tr>`;
+      <td>${reviewPill(agent.status)}${kill(agent)}</td><td>${did}${agent.why ? `<div class="meta">${esc(agent.why)}</div>` : ""}${log}</td><td>${agent.usd ? reviewCost(agent.usd) : ""}</td></tr>`;
   }).join("");
   const live = item.agents.filter((agent) => agent.steps).map((agent) => `<div class="card"><h3>What ${item.agents.length > 1 ? `${esc(agent.title)} does` : "it does"} now</h3>
       ${agent.steps.map((event) => reviewStep(agent.agent, event, true)).join("")}${reviewNow(agent, agent.steps[lastStep(agent.steps)])}
@@ -520,10 +525,11 @@ document.addEventListener("click", async (event) => {
   const link = event.target.closest?.("[data-review-act]");
   if (!link) return;
   event.preventDefault();
-  const [id, action] = JSON.parse(link.dataset.reviewAct);
-  if (action === "post" && !confirm("Post this review on the merge request, for everyone who sees it?")) return;
+  const [id, action, agent] = JSON.parse(link.dataset.reviewAct);
+  const ask = action === "post" ? "Post this review on the merge request, for everyone who sees it?" : link.dataset.ask;
+  if (ask && !confirm(ask)) return;
   try {
-    await api(`/api/reviews/${id}/${action}`, {});
+    await api(`/api/reviews/${id}/${action}`, {agent});
   } catch (error) {
     alert(error.message);
   }

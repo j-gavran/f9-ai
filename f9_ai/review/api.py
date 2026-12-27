@@ -52,6 +52,8 @@ def review_api(
             return reviews.guide(user, project, str(data.get("text") or ""))
         if len(parts) == 2 and parts[1] == "stop":
             return reviews.stop(user, master, parts[0])
+        if len(parts) == 2 and parts[1] == "kill":
+            return reviews.kill(user, master, parts[0], int(data.get("agent", -1)))
         if len(parts) == 2 and parts[1] == "post":
             return reviews.post(user, master, parts[0])
     raise NotFound(f"No {method} /api/reviews/{action}.")

@@ -429,6 +429,35 @@ class Reviews:
             raise BoardError("This review is over.")
         return self.shown(review)
 
+    def kill(self, user: str, master: bool, review: str, position: int) -> dict[str, Any]:
+        """Stop the agent at `position` of review `review` for `user`, at once and without a report. The others go on,
+        and nobody takes its place, not even that of the lead: the review is then the reports of the others.
+        """
+        with self._crew:
+            found = self._own(user, master, review)
+            if found["status"] not in ("reviewing", "merging"):
+                raise BoardError("No agent of this review works now.")
+            if not 0 <= position < len(found["agents"]):
+                raise NotFound(f"This review has no agent {position}.")
+            agent = found["agents"][position]
+            live = self.subagents.agents.get(agent["agent"]) if agent["status"] == "running" else None
+            if agent["status"] not in OPEN_AGENT or (live is not None and live.status not in OPEN_AGENT):
+                raise BoardError(f"{titles_of(found)[position]} has ended already.")
+            why = f"{user} killed it."
+            if agent["role"] == LEAD:
+                why += " No other lead takes its place."
+            self._cut(found, agent, live, "killed", why)
+        return self.shown(review)
+
+    def _cut(self, found: dict[str, Any], agent: dict[str, Any], live: Subagent | None, status: str, why: str) -> None:
+        """Stop `agent` of review `found` at once, as `status` for `why`; `live` is its run, None before it has one."""
+        if live is not None:
+            self.subagents.stop(found["user"], live.id)
+            self._take(found, agent, status, "", why, live)
+        else:  # its copy is not made yet
+            self.store.change_agent(found["id"], agent["position"], status=status, why=why, ended=time.time())
+            self.forums.leave(found["forum"], names_of(found)[agent["position"]], "", "", why)
+
     # What the lead of a review whose agents talk does with them.
 
     def _review_of(self, agent: Subagent) -> dict[str, Any]:
@@ -645,12 +674,7 @@ class Reviews:
                 self.forums.tell(lead.forum, lead.actor, f"{name} writes its report now", reason.strip())
                 live.ending = f"{lead.actor} asks for your report: {reason.strip().rstrip('.')}."
                 return {"name": name, "reports": True}
-            if live is not None:
-                self.subagents.stop(found["user"], live.id)
-                self._take(found, agent, "stopped", "", why, live)
-            else:  # its copy is not made yet
-                self.store.change_agent(found["id"], agent["position"], status="stopped", why=why, ended=time.time())
-                self.forums.leave(lead.forum, name, "", "", why)
+            self._cut(found, agent, live, "stopped", why)
         return {"name": name, "reports": False}
 
     def _end(self, found: dict[str, Any], status: str, why: str) -> bool:
@@ -825,9 +849,11 @@ class Reviews:
         if not going:  # stopped meanwhile
             self._clean(user, copies)
             return
-        now = self.store.review(review)
-        if now is not None:
-            self._launch(now, [agent for agent in now["agents"] if plan.discuss or (agent["role"] == LEAD) == merging])
+        with self._crew:  # its user kills none meanwhile
+            now = self.store.review(review)
+            if now is not None:
+                ours = [agent for agent in now["agents"] if plan.discuss or (agent["role"] == LEAD) == merging]
+                self._launch(now, ours)
 
     def _copy(self, found: dict[str, Any], copies: list[str]) -> tuple[str, str]:
         """Have a runner make the `copies` of the repository for agents of review `found`; return how that ended, and

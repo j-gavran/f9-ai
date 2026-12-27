@@ -871,6 +871,59 @@ def test_a_review_is_stopped_by_its_user_or_a_master(reviews):
         reviews.it.stop(ME, False, review)
 
 
+def test_a_user_kills_one_agent_of_a_review_and_the_others_go_on(reviews):
+    review = reviews.it.start(ME, PROJECT, 7, TWO)["id"]
+
+    def kill(position: int, user: str = ME, master: bool = False) -> dict[str, Any]:
+        path = [review, "kill"]
+        return dict(review_api(reviews.it, user, master, "POST", path, {}, {"agent": position}))
+
+    with pytest.raises(BoardError, match="No agent of this review works now"):
+        kill(0)  # its agents have no copy yet
+    go(reviews, review, "reviewing")
+    with pytest.raises(Forbidden):
+        kill(0, "bob")
+    for missing in (3, -1):
+        with pytest.raises(NotFound, match="has no agent"):
+            kill(missing)
+    with pytest.raises(NotFound, match="has no agent"):  # one that names none kills none
+        review_api(reviews.it, ME, False, "POST", [review, "kill"], {}, {})
+    killed = kill(0, "bob", True)
+    assert reviews.agents.stopped == ["a1"] and killed["status"] == "reviewing"
+    assert [agent["status"] for agent in killed["agents"]] == ["killed", "running", "waiting"]
+    assert killed["agents"][0]["why"] == "bob killed it." and killed["agents"][0]["ended"]
+    with pytest.raises(BoardError, match="Agent 1 has ended already"):
+        kill(0)
+    reviews.agents.end("a2", "**Verdict:** Two.")
+    with pytest.raises(BoardError, match="Agent 2 has ended already"):
+        kill(1)  # its report is not taken in yet, and stays
+    go(reviews, review, "merging")
+    assert "1 agents reviewed" in list(reviews.agents.agents.values())[-1].asked["task"]
+    assert kill(2)["agents"][2]["status"] == "killed"
+    done = go(reviews, review, "done")
+    assert "Two." in done["final"] and f"{ME} killed it. No other lead takes its place." in done["why"]
+    wait_for(lambda: copies(reviews) == [])
+    with pytest.raises(BoardError, match="No agent of this review works now"):
+        kill(2)
+
+
+def test_a_lead_that_is_killed_before_it_starts_never_does(reviews):
+    review = reviews.it.start(ME, PROJECT, 7, TWO)["id"]
+    go(reviews, review, "reviewing")
+    assert reviews.it.kill(ME, False, review, 2)["agents"][2]["status"] == "killed"
+    for agent, final in (("a1", "**Verdict:** One."), ("a2", "**Verdict:** Two.")):
+        reviews.agents.end(agent, final)
+    done = go(reviews, review, "done")
+    assert "One." in done["final"] and "Two." in done["final"] and len(reviews.agents.agents) == 2
+
+
+def test_a_review_whose_only_agent_is_killed_has_no_report(reviews):
+    review = reviews.it.start(ME, PROJECT, 7, {})["id"]
+    go(reviews, review, "reviewing")
+    reviews.it.kill(ME, False, review, 0)
+    assert go(reviews, review, "failed")["why"] == f"No agent gave a report. {ME} killed it."
+
+
 def test_the_time_of_a_review_ends_it_with_what_there_is(reviews):
     review = reviews.it.start(ME, PROJECT, 7, {**TWO, "time_minutes": 1})["id"]
     go(reviews, review, "reviewing")

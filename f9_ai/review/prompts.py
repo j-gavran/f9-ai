@@ -279,7 +279,7 @@ def crew_lines(name: str, crew: list[tuple[str, dict[str, Any]]]) -> str:
     lines = []
     for other, agent in crew:
         gone = ", whose report is in" if agent["status"] == "done" else ""
-        if agent["status"] in ("failed", "stopped"):
+        if agent["status"] in ("failed", "stopped", "killed"):
             gone = ", who ended without a report"
         role = "the lead" if agent["role"] == LEAD else agent["part"] or "no role yet"
         if agent["focus"] and not agent["part"]:
