@@ -855,12 +855,11 @@ gitlab:
 review:
   update_hours: 24           # the lists of merge requests are brought up to date this often, 0: when a user asks
   poll_minutes: 3            # projects with automatic reviews are asked for new merge requests this often, 0: never
-  more_agents: 0             # the most that the agents of a review may start when they talk, 0: any number
   remind_every: 5            # turns of an agent between two reminders to read and write in their forum, 0: none
   checks: 3                  # findings of others that an agent checks before it reports, when they talk, 0: none
   max_turns: 150             # model turns of an agent, without the waits of the lead of agents that talk
   max_compactions: 5         # handoff notes of an agent on a local or CERN model
-  command_minutes: 30        # the longest a command of an agent may take, such as a build
+  command_minutes: 3         # the longest an agent waits for a command: a longer one runs in the background
   time_minutes: 180          # the agents stop after this long, and what they reported is used, 0: never
   pc_share: 0.5              # of the memory and cores of a pc, for all the agents of reviews on it together
   skip_submodules: [atlas/athena]   # too large to clone for a review

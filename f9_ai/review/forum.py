@@ -62,7 +62,7 @@ LEAD_REMINDER = (
 )
 CLAIM_ONE = " You have no role yet: claim a part of the change, with claim."
 FREE = "Nobody has these files of the change: {files}. A folder stands for all its files."
-RESTED = """[forum] {names} reported, and can go on: a place is free for each. At work now:
+RESTED = """[forum] {names} reported, and can go on, unless another agent has started in its place. At work now:
 {work}
 Before you wait on or write the review, give the free ones what is open, each with wake_agent: a part that one at work \
 has not got to, and tell that one with message, a finding that two see differently, the fix of a serious finding tried \

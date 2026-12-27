@@ -31,19 +31,17 @@ def week() -> str:
 
 def prepare(copy: str) -> None:
     """Have the commands of this process, an agent's on the copy `copy`, make their environment and keep their
-    packages in ROOT, and give its sandbox, if it has one, those two folders of it. The environment's programs stay
+    packages in ROOT, and give its sandbox those two folders of it. The environment's programs stay
     off the PATH: this process, outside the sandbox, would take a merge request's git for its own.
     """
-    confined = SANDBOX_VARIABLE in os.environ
-    mine, cache = ROOT / copy, ROOT / f"{week()}{'-sandbox' if confined else ''}"
+    mine, cache = ROOT / copy, ROOT / week()
     for folder in (ROOT, mine, cache):
         folder.mkdir(mode=0o700, exist_ok=True)
     for name, place in CACHES.items():
         os.environ[name] = str(cache / place)
     os.environ[ENVIRONMENT] = str(mine / "venv")
     os.environ["UV_COMPILE_BYTECODE"] = "1"  # once: each command is a process of its own, which would compile it again
-    if confined:
-        os.environ[SANDBOX_VARIABLE] += f":{mine}:{cache}"
+    os.environ[SANDBOX_VARIABLE] += f":{mine}:{cache}"
 
 
 def clean(running: set[str]) -> None:

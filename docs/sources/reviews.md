@@ -32,15 +32,15 @@ so the button alone is enough.
 | Agents | one | each with a model, an effort, how many of it, and what it should look at above all; any number |
 | Lead | the model of the first agent | with several agents: checks what they find and writes the one review |
 | Let the agents talk | off | with several agents: they share a subforum, where the lead gives each its role, see [Agents that talk](#agents-that-talk) |
+| Agents for hire | none | with agents that talk: more of them, which start only when the work needs it, see [Agents for hire](#agents-for-hire) |
 | Instructions | none | what every agent of this review is told |
 | Run code | on | the agents build, make environments and run tests; off, they read and check alone |
 | Check out its submodules | on | the copy has them too, but the largest, `review.skip_submodules` |
 | Post the review on GitLab | on | the service account posts it once it is done; off, it stays on the website, where **Post on GitLab** posts it later |
 | Full review: comment on the lines | off | each finding goes on its line of the change, see [Full reviews](#full-reviews) |
-| Hide my home folder and keys | off | see [What the agents may do](#what-the-agents-may-do) |
 | Model turns of an agent | 150 | after which it must report; the lead's waits for the others do not count, up to as many again |
 | Minutes in all | 180 | the agents stop then, and what they reported is used; 0 for no end |
-| Minutes a command may take | 30 | such as a build |
+| Minutes an agent waits for a command | 3 | it is stopped then, whatever the agent asks for; a longer one, such as a build, runs in the background while the agent goes on |
 | Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |
 | Handoff notes of an agent | 5 | of a local or CERN agent |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
@@ -51,7 +51,7 @@ find what the others miss, and the lead merges their reports. When they talk, th
 
 A review has as many agents as you like, on each model up to the number behind its name: how many F9 AI runs at once,
 as the masters allow for a Claude or CERN model, and as the GPU pcs take of a local one. The lead counts when the agents
-talk, as it works beside them. When others use the model, agents wait for their turn, and the time of the review goes
+talk, as it works beside them, and so do those for hire. When others use the model, agents wait for their turn, and the time of the review goes
 on.
 
 The models are those the masters' [agent budget](../masters.md#the-agent-budget) lets agents run on. **A Claude model
@@ -111,10 +111,10 @@ The lead works with them from the start, as their Admin:
 
 Every agent, and the lead, may add to the review:
 
-- It starts another agent, for what the others cannot take on or in place of one that failed, on the models that you
-  chose for the review. An agent does so only when a place is free on the model, the lead also when its agent has to wait
-  for one. **Agents they may add when they talk**, under **Limits**, sets a limit for all of them together, such as for a
-  review on a Claude model.
+- It starts one of the [agents for hire](#agents-for-hire), if you picked any, or another in place of one that ended
+  without a report, on the same model and effort. An agent does so only when a place is free on the model, the lead also
+  when its agent has to wait for one. **They start no other agents**: none on the model of the lead, for example, unless
+  you picked one there.
 - It has an agent that has reported go on, with a question or a task. That agent still knows all it did, and its copy of
   the repository is as it left it, so this is quicker than a new agent. Its answer is a second report, under the first.
   This works for local and CERN models, not for Claude ones.
@@ -138,6 +138,16 @@ read each other's posts, and the lead runs all the time, so it uses more tokens 
   has so far. **Turns between reminders**, under **Limits**, sets another number, or 0 for none.
 - An agent on a local or CERN model hears what is new between its turns, one on Claude when it next uses the forum.
 - The subforum closes with the review. Nothing said there goes to GitLab but what the lead takes into the review.
+
+### Agents for hire
+
+Pick them under **Let the agents talk**, with **Add an agent for hire**: a model, an effort and how many. They do not
+start with the review and cost nothing until then. The lead or an agent starts one when it is needed, for a part of the
+change that none of the others gets to in time, or a serious question that they cannot settle. It says why in the
+subforum. Each starts once. The page of the review lists those that have not started.
+
+Use them to start a review small and let it grow with the work: for example three local agents, and one on a Claude model
+for hire. Without any, the review has the agents that you gave it and no others.
 
 ## On GitLab
 
@@ -177,8 +187,7 @@ with their temporary files in its `/tmp`.
 
 Its Python environments are on the disk of that pc, in `/var/tmp/f9-ai-<user>-reviews`, as an environment on ceph takes
 up to a minute, and there seconds. What uv, pip and apptainer download is cached beside them for all reviews on that pc,
-so only the first review of a project downloads its packages. Reviews that hide your home folder and keys share a cache
-of their own. A cache begins anew every week.
+so only the first review of a project downloads its packages. The cache begins anew every week.
 
 When an agent ends, all of it is deleted: its copy with what is in it, its environments, its temporary files, and what
 it left running. Only the cached packages stay. When the agents talk, the copy and the environments of an agent stay
@@ -199,11 +208,13 @@ repository, **What every review is told**. Any user may write it.
 
 A review runs the code of who wrote the merge request, which may be anyone who can open one.
 
-- **On your own runner** the agents run as you, unconfined, as an agent you hire does. Tick **Hide my home folder and
-  keys** for a merge request you do not trust.
-- **On another user's runner** they always run in a [sandbox](../swarm/how-it-works.md#safety) that hides that user's
-  home, keys and folders.
-- **Automatic reviews** have that box ticked at first, since nobody looks at the code before it runs.
+- **They always run in a [sandbox](../swarm/how-it-works.md#safety)**, on your own runner too. It shows them the system,
+  cvmfs and ceph, and they write in their copy alone. The home, AFS, `/tmp` and the other folders of the user whose
+  runner it is are empty there. In it they build, run tests and use the network as anywhere else.
+- **They cannot submit jobs to a cluster or the grid**, such as Vega or Arnes, nor upload files there or log in to
+  another pc. The programs are there, such as `arcsub` and `ssh`, but the sandbox hides what they need: the grid proxy
+  and its certificate, the ssh keys and the Kerberos ticket. The agents are told to test such code with a dry run or a
+  stand-in. Do not keep a grid proxy or a key on ceph, where they could read it.
 
 All the agents of reviews on a pc, however many, have **half of it** together (`review.pc_share`), so that you can go on
 working there:
@@ -218,7 +229,7 @@ working there:
 A pc whose system cannot hold these limits runs no agent of a review.
 
 The sandbox hides files and limits no program: the agents reach the network, make environments with uv,
-and run containers with cvmfs in it, in either case. They cannot push, and nothing they write goes to GitLab but the
+and run containers with cvmfs in it. They cannot push, and nothing they write goes to GitLab but the
 review itself. In it, `/merge` and other quick actions of GitLab do nothing, and an `@name` calls nobody.
 
 ## Automatic reviews

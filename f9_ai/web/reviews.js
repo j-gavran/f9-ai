@@ -156,14 +156,13 @@ document.addEventListener("click", async (event) => {
 });
 
 // The settings of a review, in `root`: its agents, each row with a model, an effort and how many of them, the lead of
-// several, and under Settings its limits and what it may do. `plan` is where it starts from; return {value}, the
-// settings now.
+// several, those for hire when they talk, and under Settings its limits and what it may do. `plan` is where it starts
+// from; return {value}, the settings now.
 const ReviewForm = (() => {
   const LIMITS = [
     ["max_turns", "Model turns of an agent", "1", "1"], ["time_minutes", "Minutes in all, 0 for no end", "0", "1"],
-    ["command_minutes", "Minutes a command may take", "1", "1"], ["compact_at", "Compact at this part of the context", "0.1", "0.05"],
+    ["command_minutes", "Minutes an agent waits for a command", "1", "1"], ["compact_at", "Compact at this part of the context", "0.1", "0.05"],
     ["max_compactions", "Handoff notes of an agent", "0", "1"], ["max_tokens", "Tokens of a reply", "1024", "1024"],
-    ["more_agents", "Agents they may add when they talk, 0 for any number", "0", "1"],
     ["remind_every", "Turns between reminders to use the forum when they talk, 0 for none", "0", "1"],
     ["checks", "Findings of others an agent checks before it reports when they talk, 0 for none", "0", "1"],
   ];
@@ -172,7 +171,6 @@ const ReviewForm = (() => {
     ["submodules", "Check out its submodules"],
     ["post", "Post the review on GitLab when it is done"],
     ["on_lines", "Full review: comment on the lines of the change, each finding on its line, then the verdict in one comment"],
-    ["confine", "Hide my home folder and keys from the agents on my own runner too, as another user's runner always does"],
     ["gpu", "Let the agents use the GPU of my own runner's pc, all of it"],
   ];
 
@@ -212,36 +210,43 @@ const ReviewForm = (() => {
 
   const total = (rows) => rows.reduce((sum, row) => sum + row.count, 0);
 
+  // A row of the form: of the agents, or, with an `index` such as x0, of those for hire, whose task the lead gives.
   function agentRow(options, agent, index, several, room) {
-    return `<div class="review-row" data-index="${index}"><b>${agent.count > 1 ? "Agents" : "Agent"}</b>
+    const extra = String(index).startsWith("x");
+    return `<div class="review-row" data-index="${index}"><b>${extra ? "For hire" : agent.count > 1 ? "Agents" : "Agent"}</b>
       ${modelSelect(options, agent.model)}${effortSelect(options, agent.model, agent.effort)}
       <label class="count" title="How many of this agent">&times;<input type="number" data-field="count" min="1"${room < Infinity ? ` max="${room}"` : ""} step="1" value="${agent.count}" aria-label="How many"></label>
       ${several ? `<button type="button" class="drop" data-drop="${index}" title="Remove" aria-label="Remove">&times;</button>` : "<span></span>"}
-      <input data-field="focus" value="${esc(agent.focus)}" placeholder="Look at this above all (optional)" aria-label="Its focus"></div>`;
+      ${extra ? "" : `<input data-field="focus" value="${esc(agent.focus)}" placeholder="Look at this above all (optional)" aria-label="Its focus">`}</div>`;
   }
 
   function mount(root, options, plan) {
     const now = JSON.parse(JSON.stringify({...options.defaults, ...plan}));
     // A model that is gone from F9 AI, or that this user may not take, such as of another's review: the first they may.
     const usable = REVIEW_BACKENDS.flatMap(([backend]) => options.models.filter((item) => item.backend === backend && (backend !== "claude" || options.claude) && most(options, item.name)));
-    for (const agent of [...now.agents, ...(now.lead ? [now.lead] : [])]) {
+    for (const agent of [...now.agents, ...now.extra, ...(now.lead ? [now.lead] : [])]) {
       if (!usable.some((item) => item.name === agent.model)) Object.assign(agent, {model: usable.length ? usable[0].name : "", effort: ""});
     }
     now.agents = grouped(now.agents);
-    // How many run at once on model `name`, but those of row `but`: the lead too when they talk, else it comes last.
-    const taken = (name, but) => total(now.agents.filter((agent) => agent !== but && agent.model === name))
-      + (now.discuss && now.lead && total(now.agents) > 1 && now.lead.model === name ? 1 : 0);
+    now.extra = grouped(now.extra);
+    const talk = () => now.discuss && total(now.agents) > 1;
+    const rows = () => [...(talk() ? now.extra : []), ...now.agents];  // those for hire give way first
+    // How many may run at once on model `name`, but those of row `but`: the lead too when they talk, else it comes last.
+    const taken = (name, but) => total(rows().filter((agent) => agent !== but && agent.model === name))
+      + (talk() && now.lead && now.lead.model === name ? 1 : 0);
     const room = (agent) => Math.max(1, most(options, agent.model) - taken(agent.model, agent));
     const draw = () => {
-      for (const agent of now.agents) agent.count = Math.min(agent.count, room(agent));
+      for (const agent of rows()) agent.count = Math.min(agent.count, room(agent));
       const several = total(now.agents) > 1;
       if (several && !now.lead) now.lead = {model: now.agents[0].model, effort: now.agents[0].effort};
       root.querySelector("[data-part=agents]").innerHTML = now.agents.map((agent, index) => agentRow(options, agent, index, now.agents.length > 1, room(agent))).join("")
         + (several ? `<div class="review-row" data-index="lead"><b>Lead</b>${modelSelect(options, now.lead.model)}${effortSelect(options, now.lead.model, now.lead.effort)}<span></span><span></span>
-          <div class="hint">Checks what the others find, and writes the one review. When they talk, it is their Admin: it reads the change, gives each of them its role, stops them, and starts more of them if the work needs it, on the models chosen here.</div></div>
-          <label class="choice"><input type="checkbox" data-key="discuss"${now.discuss ? " checked" : ""}> Let the agents talk: they share a subforum as they work, the lead gives each a role, and they check each other's findings. Else each reviews the whole change alone</label>` : "");
+          <div class="hint">Checks what the others find, and writes the one review. When they talk, it is their Admin: it reads the change, gives each of them its role, and stops them.</div></div>
+          <label class="choice"><input type="checkbox" data-key="discuss"${now.discuss ? " checked" : ""}> Let the agents talk: they share a subforum as they work, the lead gives each a role, and they check each other's findings. Else each reviews the whole change alone</label>` : "")
+        + (talk() ? `${now.extra.map((agent, index) => agentRow(options, agent, `x${index}`, true, room(agent))).join("")}
+          <div><button type="button" data-hire>Add an agent for hire</button> <span class="hint">These do not start with the review. The lead or an agent starts one only when the work needs it, each once, and can start no others.</span></div>` : "");
       root.querySelector("[data-part=total]").textContent = plural(total(now.agents), "agent");
-      const over = [...new Set([...now.agents, ...(now.lead ? [now.lead] : [])].map((agent) => agent.model))].filter((name) => taken(name) > most(options, name));
+      const over = [...new Set([...rows(), ...(now.lead ? [now.lead] : [])].map((agent) => agent.model))].filter((name) => taken(name) > most(options, name));
       root.querySelector("[data-part=over]").textContent = over.map((name) => `${name}: ${most(options, name)} at once, and you picked ${taken(name)}${now.discuss && now.lead.model === name ? ", the lead too" : ""}. Pick another model for the others.`).join(" ");
     };
     root.innerHTML = `<div class="section"><h3>Agents</h3><div class="rows" data-part="agents"></div>
@@ -254,11 +259,14 @@ const ReviewForm = (() => {
         ${options.account ? "" : '<div class="hint">F9 AI has no service account on GitLab yet: the review stays here until a master adds one.</div>'}</div>
       <details><summary>Limits</summary><div class="review-limits">${LIMITS.map(([key, label, least, step]) => `<label>${label} <input type="number" data-key="${key}" min="${least}" step="${step}" value="${esc(now[key])}"></label>`).join("")}</div></details>`;
     draw();
+    // The list that has the row `index` of the form, and its place there.
+    const place = (index) => index.startsWith("x") ? [now.extra, Number(index.slice(1))] : [now.agents, Number(index)];
     root.addEventListener("input", (event) => {
       const row = event.target.closest(".review-row");
       const {field, key} = event.target.dataset;
       if (row && field) {
-        const agent = row.dataset.index === "lead" ? now.lead : now.agents[Number(row.dataset.index)];
+        const [list, at] = place(row.dataset.index);
+        const agent = row.dataset.index === "lead" ? now.lead : list[at];
         agent[field] = field === "count" ? Math.min(room(agent), Math.max(1, Math.floor(Number(event.target.value)) || 1)) : event.target.value;
         if (field === "model") agent.effort = "";  // of the model before
         if (field === "model") draw();
@@ -271,17 +279,20 @@ const ReviewForm = (() => {
       if (event.target.dataset.field === "count") draw();  // once typed: a second agent brings the lead
     });
     root.addEventListener("click", (event) => {
-      const drop = event.target.closest("[data-drop]");
-      if (drop) now.agents.splice(Number(drop.dataset.drop), 1);
-      else if (event.target.closest("[data-add]")) {
-        const last = now.agents[now.agents.length - 1];
+      const drop = event.target.closest("[data-drop]"), hire = event.target.closest("[data-hire]");
+      if (drop) {
+        const [list, at] = place(drop.dataset.drop);
+        list.splice(at, 1);
+      } else if (hire || event.target.closest("[data-add]")) {
+        const list = hire ? now.extra : now.agents;
+        const last = list[list.length - 1] || now.agents[now.agents.length - 1];
         const free = [{name: last.model}, ...usable].find((item) => taken(item.name) < most(options, item.name)) || {name: last.model};
-        now.agents.push({model: free.name, effort: free.name === last.model ? last.effort : "", focus: "", count: 1});
+        list.push({model: free.name, effort: free.name === last.model ? last.effort : "", ...(hire ? {} : {focus: ""}), count: 1});
       } else return;
       draw();
     });
-    const agents = () => now.agents.flatMap(({count, ...agent}) => Array.from({length: count}, () => ({...agent})));
-    return {value: () => ({...now, agents: agents(), lead: total(now.agents) > 1 ? now.lead : null})};
+    const each = (list) => list.flatMap(({count, ...agent}) => Array.from({length: count}, () => ({...agent})));
+    return {value: () => ({...now, agents: each(now.agents), extra: talk() ? each(now.extra) : [], lead: total(now.agents) > 1 ? now.lead : null})};
   }
 
   return {mount};
@@ -339,7 +350,7 @@ async function viewAutoReviews(project) {
     });
     const form = document.getElementById("review-rule");
     if (!form) return;
-    const settings = ReviewForm.mount(form.querySelector("[data-part=settings]"), options, rule ? rule.plan : {confine: true});  // others' code, with nobody looking
+    const settings = ReviewForm.mount(form.querySelector("[data-part=settings]"), options, rule ? rule.plan : {});
     const send = async (on) => {
       try {
         await api("/api/reviews/rule", {project, on, drafts: form.elements.namedItem("drafts").checked, plan: settings.value()});
@@ -498,7 +509,8 @@ async function viewReview(id) {
       ${item.forum ? `<div class="meta">Its agents ${running ? "talk" : "talked"} in <a href="${forumLink(item.forum)}">f/${esc(item.forum)}</a></div>` : ""}
       <div class="acts" style="margin-top:6px">${acts}</div></div>
     ${item.final ? `<div class="card"><h3>The review</h3>${reviewHtml(item.final)}</div>` : ""}
-    <div class="card"><h3>Its agents</h3><table><tr><th>Role</th><th>Model</th><th>State</th><th>Work</th><th>Cost</th></tr>${agents}</table></div>
+    <div class="card"><h3>Its agents</h3><table><tr><th>Role</th><th>Model</th><th>State</th><th>Work</th><th>Cost</th></tr>${agents}</table>
+      ${item.hire ? `<div class="meta">For hire, if the work needs it: ${esc(item.hire)}</div>` : ""}</div>
     ${live}
     ${reports ? `<div class="card"><h3>What each reported</h3>${reports}</div>` : ""}`;
 }
