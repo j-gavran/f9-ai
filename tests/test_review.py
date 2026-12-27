@@ -5,6 +5,7 @@ service account, the settings a user gives, and the way of a review from its sta
 import json
 import stat
 import time
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +24,7 @@ from f9_ai.review.api import review_api
 from f9_ai.review.copies import BEFORE, WORK, make_review
 from f9_ai.review.forum import Forums
 from f9_ai.review.lines import Part, left_of, parts_of, place_of, shown
-from f9_ai.review.plan import NO_CLAUDE, defaults, plan_of
+from f9_ai.review.plan import NO_CLAUDE, Plan, defaults, plan_of
 from f9_ai.review.prompts import TASK_BYTES, comment, lead_task, review_task, safe, share, tidy
 from f9_ai.review.reviews import Reviews
 from f9_ai.review.service_account import ServiceAccount
@@ -386,6 +387,11 @@ def config(config_file, tmp_path):
 def test_a_review_has_sensible_settings_and_any_may_change(config):
     plain = plan_of({}, config, False)
     assert plain.models() == ["m"] and plain.lead is None and plain.max_turns == 150 and plain.run_code and plain.post
+    assert plain.lead_compact_tokens == 256000 and plan_of({"lead_compact_tokens": "150000"}, config, False) == replace(
+        plain, lead_compact_tokens=150000
+    )
+    before = {key: value for key, value in asdict(plain).items() if key != "lead_compact_tokens"}
+    assert Plan(**before) == plain  # a review of before it had this setting
     assert plain.limits() == {
         "max_turns": 150, "max_compactions": 5, "compact_at": config.agent.compact_at,
         "max_tokens": config.agent.max_tokens, "command_seconds": 180,
@@ -409,6 +415,7 @@ def test_a_review_has_sensible_settings_and_any_may_change(config):
         ({"max_turns": 0}, "from 1 to"),
         ({"max_turns": "many"}, "is a number"),
         ({"compact_at": 2}, "from 0.1 to 1"),
+        ({"lead_compact_tokens": 256}, "from 100000 to"),
         ({"compact_at": float("nan")}, "compact_at"),
         ({"speed": 3}, "no setting speed"),
         ({"confine": False}, "no setting confine"),  # the sandbox is no choice

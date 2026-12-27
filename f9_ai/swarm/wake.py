@@ -27,7 +27,7 @@ from types import FrameType
 from typing import Any
 
 from f9_ai.agents.agent import Directive
-from f9_ai.agents.claude import EFFORTS, ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
+from f9_ai.agents.claude import COMPACT_VARIABLE, EFFORTS, ClaudeModel, ClaudeSession, SessionOptions, UsageLimit
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import sandbox_dirs, write_settings
 from f9_ai.config import Config, Model, can_be_admin, load_config
@@ -41,7 +41,6 @@ from f9_ai.swarm.lifecycle import files_of
 from f9_ai.swarm.quota import LIMIT_EXIT, allowance, tell
 
 USAGE_EVERY = 60.0  # seconds between the reports of a session's usage to the hub
-COMPACT_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"  # the tokens of context at which Claude Code compacts
 
 
 class Stopped(BaseException):

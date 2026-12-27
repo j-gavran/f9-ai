@@ -43,7 +43,10 @@ REVIEW_VARIABLE = "F9_AI_REVIEW"  # set for an agent of a review: its user watch
 KEEP_VARIABLE = "F9_AI_REVIEW_KEEP"  # set for one that may go on after its report: its copy stays for that
 WOKEN_VARIABLE = "F9_AI_REVIEW_WOKEN"  # set for one that goes on, from the transcript in its copy
 LOGS = "/tmp/f9-ai-{user}/subagents"  # noqa: S108  on its runner's machine, as its user
-LIMITS = {"max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int}
+LIMITS = {
+    "max_turns": int, "max_compactions": int, "compact_at": float, "max_tokens": int, "command_seconds": int,
+    "compact_tokens": int,  # of context at which it compacts, when compact_at does not have it do so before
+}  # fmt: skip
 KEEP_SECONDS = 24 * 3600.0  # an agent that ended is kept this long, for its report
 TASK_CHARS = 100_000  # the longest task
 SWEEP_SECONDS = 3600.0  # how often the daemon removes the copies that no subagent works on any more
@@ -222,7 +225,7 @@ class Subagents:
                 limits[key] = kind(data[key])
             except (TypeError, ValueError):
                 raise BoardError(f"The {key} of a subagent is a number, not {data[key]!r}.") from None
-        run = {key: value for key, value in limits.items() if key != "command_seconds"}
+        run = {key: value for key, value in limits.items() if key not in ("command_seconds", "compact_tokens")}
         try:
             dataclasses.replace(self.config.agent, **run)  # checked as the config's own
             if "command_seconds" in limits:

@@ -40,6 +40,8 @@ READ_GIT = [
     for rest in ("", " *")
 ]  # fmt: skip
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what `claude --effort` takes
+COMPACT_VARIABLE = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"  # the window of tokens within which Claude Code compacts
+COMPACT_ROOM = 33000  # it does so this many tokens before the end of it, measured: room for a reply and the summary
 # What Claude Code says of a usage limit its login met, in the result or the error of a session that ends at it.
 LIMIT_WORDS = re.compile(r"hit your limit|usage limit|limit reached", re.IGNORECASE)
 # Where the credential of a session comes from, as Claude Code's first event says, when it is a key of Anthropic's

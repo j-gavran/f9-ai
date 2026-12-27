@@ -859,6 +859,7 @@ review:
   checks: 3                  # findings of others that an agent checks before it reports, when they talk, 0: none
   max_turns: 150             # model turns of an agent; the lead of agents that talk has them once no other works
   max_compactions: 5         # handoff notes of an agent on a local or CERN model
+  lead_compact_tokens: 256000   # of context at which the lead compacts, earlier on a model with less, at least 100000
   command_minutes: 3         # the longest an agent waits for a command: a longer one runs in the background
   time_minutes: 180          # the agents stop after this long, and what they reported is used, 0: never
   pc_share: 0.5              # of the memory and cores of a pc, for all the agents of reviews on it together

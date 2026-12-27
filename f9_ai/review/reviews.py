@@ -903,6 +903,8 @@ class Reviews:
                 "mode": FULL if plan.run_code else READ, "workdir": f"{project}!{found['iid']}",
                 "confine": True, **plan.limits(),  # it runs others' code, and reaches no cluster as its user
             }  # fmt: skip
+            if leads:
+                asked["compact_tokens"] = plan.lead_compact_tokens
             try:
                 room, actor = (forum, name) if joins else ("", "")
                 started = self.subagents.start(found["user"], asked, room, actor, joins and leads, True, plan.gpu)

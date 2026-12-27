@@ -27,7 +27,7 @@ from conftest import BASE
 from test_crew import FakeProcess
 from test_daemon import ME, repository, runner, sign_in, swarm, wait_for  # noqa: F401  the fixtures
 
-from f9_ai.agents.claude import UsageLimit
+from f9_ai.agents.claude import COMPACT_VARIABLE, UsageLimit
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import BASH_VARIABLE, RUN_VARIABLE
 from f9_ai.agents.tools import ToolsConfig
@@ -2031,6 +2031,7 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert sandbox["enabled"] and not sandbox["allowUnsandboxedCommands"]
     assert str(copy) in sandbox["filesystem"]["allowWrite"]  # its copy, and no folder of that user's
     assert seen[-1].sandbox == [str(copy), str(tmp_path)]  # the whole session in the sandbox: its copy and scratch
+    monkeypatch.setenv(COMPACT_VARIABLE, "1")  # so that what follows is undone with it
     monkeypatch.setenv(LIMITS_VARIABLE, json.dumps({"command_seconds": 900}))
     assert subagent_module.main(["a5", "claude", "full", str(copy), "-", "."]) == 0
     server = json.loads(Path(seen[-1].mcp_config).read_text())["mcpServers"]["f9-ai"]
@@ -2039,7 +2040,10 @@ def test_a_claude_subagent_on_another_users_runner_is_sandboxed(config_file, tmp
     assert seen[-1].leave == ["Bash"]  # its commands go through ours, which reaches the network and containers
     assert server["env"][BASH_VARIABLE] == "900" and str(copy) in server["env"]["F9_AI_SANDBOX"]
     monkeypatch.delenv("F9_AI_SANDBOX")
+    assert os.environ[COMPACT_VARIABLE] == "1"  # Claude Code compacts it where its user has it
+    monkeypatch.setenv(LIMITS_VARIABLE, json.dumps({"command_seconds": 900, "compact_tokens": 256000}))
     assert subagent_module.main(["a6", "claude", "full", str(copy), "-", "."]) == 0
+    assert os.environ[COMPACT_VARIABLE] == "289000"  # it compacts 33k tokens before the end of its window
     assert "mcp__f9-ai__bash" not in seen[-1].instructions
     assert seen[-1].leave == [] and "mcp__f9-ai__bash" not in seen[-1].mcp_tools  # on its user's own: Claude Code's
     monkeypatch.setenv("F9_AI_SANDBOX", str(copy))

@@ -80,7 +80,7 @@ const options = {
   models: [{name: "m", backend: "local", efforts: [], effort: null}, {name: "c", backend: "cern", efforts: ["low", "high"], effort: "low"},
            {name: "claude", backend: "claude", efforts: ["low", "high", "max"], effort: null}],
   defaults: {agents: [{model: "m", effort: "", focus: ""}], lead: null, max_turns: 150, max_compactions: 5, compact_at: 0.8,
-             max_tokens: 8192, remind_every: 5, checks: 3, command_minutes: 3, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
+             max_tokens: 8192, remind_every: 5, checks: 3, lead_compact_tokens: 256000, command_minutes: 3, time_minutes: 180, run_code: true, submodules: true, post: true, on_lines: false,
              gpu: false, guidance: "", extra: []},
   claude: true, account: "f9ai", poll_minutes: 3, pc_share: 0.5};
 """
@@ -124,6 +124,7 @@ def test_the_form_gives_each_agent_a_model_and_an_effort_and_every_limit(tmp_pat
         "max_tokens",
         "remind_every",
         "checks",
+        "lead_compact_tokens",
     ):
         assert f'data-key="{key}"' in found["html"]
     for key in ("run_code", "submodules", "post", "on_lines", "gpu"):

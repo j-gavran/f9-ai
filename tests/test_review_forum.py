@@ -843,6 +843,7 @@ def test_the_lead_has_no_turn_limit_while_another_agent_works(talking):
         """Return whether `agent` is told to stop after `turns` turns."""
         return "as many as you were given" in (daemon.progress(agent.token, {"turns": turns})["stop"] or "")
 
+    assert lead.limits["compact_tokens"] == 256000 and "compact_tokens" not in other.limits  # the lead's alone
     for agent in (lead, other):
         agent.limits["max_turns"] = 3
     assert not stops(other, 2) and stops(other, 3) and not stops(lead, 3) and not stops(lead, 500)

@@ -43,6 +43,7 @@ so the button alone is enough.
 | Minutes an agent waits for a command | 3 | it is stopped then, whatever the agent asks for; a longer one, such as a build, runs in the background while the agent goes on |
 | Compact at this part of the context | as `agent.compact_at` | how full a local or CERN agent's context gets before it writes a handoff note |
 | Handoff notes of an agent | 5 | of a local or CERN agent |
+| Compact the lead at this many tokens of context | 256000 | the lead sums up what it knows and goes on from that, on a Claude model too, at least 100,000; less costs less and forgets more. On a model with a smaller context it does so earlier, as the other agents do |
 | Tokens of a reply | as `agent.max_tokens` | of a local or CERN agent |
 
 One agent does for most changes. The number after **×** is how many of the same agent the review has, such as five on one

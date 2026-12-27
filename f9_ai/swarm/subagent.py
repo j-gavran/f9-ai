@@ -32,7 +32,15 @@ from pathlib import Path
 from typing import Any
 
 from f9_ai.agents.agent import Agent, Directive, system_prompt
-from f9_ai.agents.claude import ClaudeModel, ClaudeSession, SessionOptions, UsageLimit, note_hook
+from f9_ai.agents.claude import (
+    COMPACT_ROOM,
+    COMPACT_VARIABLE,
+    ClaudeModel,
+    ClaudeSession,
+    SessionOptions,
+    UsageLimit,
+    note_hook,
+)
 from f9_ai.agents.model import ChatModel
 from f9_ai.agents.runs import Run, RunStore
 from f9_ai.agents.sandbox import run_env, sandbox_dirs, write_settings
@@ -161,6 +169,7 @@ def work(
     scratch = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
     given = json.loads(os.environ.get(LIMITS_VARIABLE) or "{}")  # its hirer's limits
     seconds = int(given.pop("command_seconds", None) or config.tools.max_bash_timeout)
+    compact = given.pop("compact_tokens", None)
     kind = tools_here()  # with the forum of its review, when its agents talk
     if isinstance(model, ClaudeModel):
         run.host, run.model = "claude", model.name
@@ -192,6 +201,8 @@ def work(
             leave=["Bash"] if shell == "bash" else [],
             notes=notes,
         )
+        if compact is not None:
+            os.environ[COMPACT_VARIABLE] = str(compact + COMPACT_ROOM)
         session = ClaudeSession(config.claude, model, effort or model.effort, options, before_turn=progress(client))
         try:
             return run, session.execute(run, store), None
@@ -219,6 +230,8 @@ def work(
     tools.cds = cds
     limits = dataclasses.replace(config.agent, **given)
     limits.max_compactions += run.compactions  # one that goes on may write as many anew, as it takes as many turns
+    if compact is not None:
+        limits.compact_at = min(limits.compact_at, compact / chat.n_ctx)
     if LEAD_VARIABLE in os.environ:
         limits.max_turns = sys.maxsize  # the daemon ends it: its limit starts once no other agent works
     end = functools.partial(before_end, client) if issubclass(kind, TalkTools) else None

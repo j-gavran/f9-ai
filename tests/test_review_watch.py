@@ -27,7 +27,7 @@ from f9_ai.swarm import runner as runner_module
 from f9_ai.swarm import subagent as subagent_module
 from f9_ai.swarm.client import HubError
 from f9_ai.swarm.runner import Runner
-from f9_ai.swarm.subagents import KEEP_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE, WOKEN_VARIABLE
+from f9_ai.swarm.subagents import KEEP_VARIABLE, LIMITS_VARIABLE, REVIEW_VARIABLE, TASK_VARIABLE, WOKEN_VARIABLE
 
 
 @pytest.fixture(autouse=True)
@@ -222,18 +222,27 @@ def test_an_agent_goes_on_from_its_transcript_after_its_report(agent, tmp_path, 
     assert now["turns"] == 2 * said["turns"] and now["mode"] == "full" and now["workdir"] == said["workdir"]
     assert now["id"] not in (said["id"], "../../x") and len(now["messages"]) == 5
     monkeypatch.setenv(TASK_VARIABLE, "And now?")
-    given: list[int] = []
+    given: list[tuple[int, float]] = []
     monkeypatch.setattr(
         subagent_module,
         "Agent",
-        lambda run, chat, tools, store, limits, *_: given.append(limits.max_compactions),
+        lambda run, chat, tools, store, limits, *_: given.append(
+            (limits.max_compactions, limits.compact_at * chat.n_ctx)
+        ),
     )
     kept.unlink()
     assert subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."]) == 2  # with no transcript, it says so
     assert "transcript.json" in agent.sent[-1][1]["final"]
     kept.write_text(json.dumps({**said, "compactions": 7}))
     subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."])
-    assert given == [7 + load_config(Path(os.environ["F9_AI_CONFIG"])).agent.max_compactions]
+    config = load_config(Path(os.environ["F9_AI_CONFIG"]))
+    window = config.models["glm"].context
+    own = config.agent.compact_at * window
+    for tokens in (int(own) - 100, window):  # below where it compacts by itself, and above it
+        monkeypatch.setenv(LIMITS_VARIABLE, json.dumps({"compact_tokens": tokens}))
+        subagent_module.main(["a1", "glm", "full", str(agent.copy), "-", "."])
+    assert [count for count, _ in given] == [7 + config.agent.max_compactions] * 3
+    assert [tokens for _, tokens in given] == pytest.approx([own, int(own) - 100, own])
 
 
 def test_the_sandbox_of_an_agent_has_its_environment_and_the_cache(agent, monkeypatch):
