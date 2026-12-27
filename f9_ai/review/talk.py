@@ -3,7 +3,9 @@ shares the work with the others, and those with which its lead gives them their 
 """
 
 import os
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from f9_ai.agents.tools import ToolError
@@ -132,6 +134,19 @@ LEAD_SPECS: dict[str, tuple[str, dict[str, Any], list[str]]] = {
 }
 
 
+def gate_file() -> Path:
+    """Return the file, in the scratch of an agent, with what its tools say while it owes an answer."""
+    return Path(os.environ.get("TMPDIR") or tempfile.gettempdir()) / "answer-first.txt"
+
+
+def gate(text: str) -> None:
+    """Have the tools of this agent do nothing and say `text`, all but message, or work again when it is empty."""
+    if text:
+        gate_file().write_text(text)
+    else:
+        gate_file().unlink(missing_ok=True)
+
+
 def line_of(post: dict[str, Any]) -> str:
     """Return the line of `post` in a list."""
     answers = f" to #{post['parent']}" if post["parent"] else ""
@@ -151,7 +166,11 @@ class TalkTools(ResourceTools):
         return {**super().sources(), **self.forum}
 
     def call(self, name: str, arguments: str) -> str:
-        """Run tool `name`, and add to the answer of one of the forum what is new there."""
+        """Run tool `name`, and add to the answer of one of the forum what is new there. While the agent owes an answer
+        that it was often reminded of, message alone runs.
+        """
+        if name != "message" and gate_file().exists():
+            return f"Error: {gate_file().read_text()}"
         answer = super().call(name, arguments)
         if name not in self.forum or name == "wait" or answer.startswith("Error: "):
             return answer
@@ -159,7 +178,9 @@ class TalkTools(ResourceTools):
         return "\n\n".join([answer, "New in the forum:", *news]) if news else answer
 
     def _news(self, waiting: bool) -> dict[str, Any]:
-        return dict(self.client.post("/api/subagents/news", {"waiting": waiting}))
+        found = dict(self.client.post("/api/subagents/news", {"waiting": waiting}))
+        gate(found["gate"])
+        return found
 
     def _post(
         self,

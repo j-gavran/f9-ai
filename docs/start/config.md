@@ -293,7 +293,7 @@ defaults of a review: who starts one may set others.
 | `poll_minutes` | `3` | how often the repositories with automatic reviews are asked for new merge requests; `0` never |
 | `remind_every` | `5` | turns of an agent between two reminders to read the forum of its review and write there, when the agents talk; `0` none |
 | `checks` | `3` | findings of others that an agent checks and answers before it reports, when the agents talk; `0` none |
-| `max_turns` | `150` | model turns of an agent; of the lead of agents that talk, its waits that brought it something do not count, up to as many again |
+| `max_turns` | `150` | model turns of an agent; the lead of agents that talk has no limit while another agent works, and this many after that |
 | `max_compactions` | `5` | handoff notes of an agent on a local or CERN model |
 | `command_minutes` | `3` | the longest an agent waits for a command, which is stopped then; a longer one, such as a build, runs in the background |
 | `time_minutes` | `180` | the agents of a review stop after this long, and what they reported is used; `0` never |

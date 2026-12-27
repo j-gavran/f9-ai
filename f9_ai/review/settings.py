@@ -13,7 +13,7 @@ class ReviewConfig:
     poll_minutes: float = 3.0  # how often the repositories with automatic reviews are asked for new ones; 0: never
     remind_every: int = 5  # turns of an agent between two reminders to read and write in their forum; 0: none
     checks: int = 3  # findings of others that an agent checks before it reports, when they talk; 0: none
-    max_turns: int = 150  # model turns of an agent of a review
+    max_turns: int = 150  # model turns of an agent; the lead of agents that talk has them once no other works
     max_compactions: int = 5  # handoff notes of an agent on a local or CERN model
     command_minutes: float = 3.0  # the longest an agent waits for a command: a longer one runs in the background
     time_minutes: float = 180.0  # a review's agents stop after this long, and what they reported is used; 0: never

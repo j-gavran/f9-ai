@@ -191,7 +191,8 @@ answer there with what you saw.
 reply_to, for or against. Settle a disagreement with evidence. Some are given to you to check: do that at once.
 - When the lead names an agent with whom you settle something, write to it early, with message: say what you saw on your \
 side, and ask what you need of its side.
-- Ask the others what they know better, and answer at once what they ask you. One whose report is in reads \
+- Ask the others what they know better, and answer at once what they ask you, with what you know so far: once \
+you were reminded of a message a few times, no other tool of yours works until you did. One whose report is in reads \
 no message: wake_agent has it go on with your question, and it knows all it did.{more}
 - What is new in the forum comes with the answer of each of its tools, post, message, board_read, board_search and wait: \
 use one now and then. Search it before you look into something another may have.
@@ -213,7 +214,8 @@ others can take it on, start_agent starts one of those that {user} put up for hi
 first whether somebody has it."""
 
 BEFORE_YOU = (
-    "This was said before you came. What is under your own name is yours, from before a restart: go on from there."
+    "This was said before you came. What is under your own name is yours, from before a restart, or of who had your "
+    "place before you: go on from there."
 )
 SAID = """# What was said in the forum
 
@@ -366,7 +368,7 @@ def lead_task(
     """Return the task of the lead of a review, who checks `reports`, each with its agent's title, and merges them;
     `on_lines` when the review goes on the lines of the change; with what the agents `said` to each other, if they talked.
     One that works with them from the start has `forum`, what `leading` tells it; and `reports` and what was `said` only
-    after a restart.
+    after a restart, or in place of a lead that ended early.
     """
     leads = forum or MERGING.format(count=len(reports))
     parts = [*rules(project, request, runs, seconds, guidance, pc), leads, *form(on_lines), *about(request, change)]

@@ -100,7 +100,8 @@ class Subagent:
     offers: int = 0  # times it was offered the files that nobody has before it reports
     leaving: bool = False  # whether it wanted to report
     rested: list[str] = field(default_factory=list)  # who reported and can go on, as the lead of its review was told
-    waits: int = 0  # of the lead: those that brought it something, which are no turns of its limit
+    free: int = 0  # of the lead: its turns while another agent of its review worked, which are none of its limit
+    asked: dict[int, int] = field(default_factory=dict)  # how often it was reminded of each message it owes an answer
     said: int = 0  # its posts and messages when it was last reminded
     now: dict[str, Any] = field(default_factory=dict)  # what an agent of a review does now, as it last told
 
@@ -376,16 +377,18 @@ class Subagents:
 
     def progress(self, token: str, data: dict[str, Any]) -> dict[str, Any]:
         """Take what the subagent whose token is `token` used so far, and tell it whether to stop: once a Claude
-        session, or the lead of a review, took the turns its hirer gave it. The waits of a lead for the others do not
-        count, up to as many again.
+        session, or the lead of a review, took the turns its hirer gave it. Those that a lead takes while another
+        agent of its review works do not count.
         """
         agent = self.of_token(token)
         if agent is None:
             raise Forbidden("No subagent has this token.")
         self.meter(agent, data)
-        turns = int(agent.limits.get("max_turns") or 0)
+        turns, took = int(agent.limits.get("max_turns") or 0), int(data.get("turns") or 0)
+        if agent.leads and any(other.forum == agent.forum and other is not agent for other in self.active()):
+            agent.free = took
         counted = agent.leads or isinstance(self.config.models[agent.model], ClaudeModel)  # not by its own loop
-        if turns and counted and int(data.get("turns") or 0) - min(agent.waits, turns) >= turns:
+        if turns and counted and took - agent.free >= turns:
             return {"stop": f"You took {turns} turns, as many as you were given: write what you have."}
         return {"stop": None}
 

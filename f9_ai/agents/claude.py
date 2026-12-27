@@ -132,14 +132,19 @@ class SessionOptions:
     notes: Path | None = None  # where it finds what it is told as it works, with the settings of `note_hook`
 
 
-def note_hook(notes: Path, before_end: str) -> dict[str, Any]:
-    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool, and
-    runs the command `before_end` each time it is about to end, which may have it go on.
+def note_hook(notes: Path, before_end: str, gate: Path) -> dict[str, Any]:
+    """Return the settings with which a session reads the file `notes`, each time there is one, after its next tool,
+    runs the command `before_end` each time it is about to end, which may have it go on, and uses no tool of Claude
+    Code's own while there is a file `gate`, but reads that instead: the MCP tools see to it themselves.
     """
     taken = shlex.quote(f"{notes}.read")
     command = f"mv {shlex.quote(str(notes))} {taken} 2>/dev/null && cat {taken} || true"
     after = {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
-    return {"hooks": {"PostToolUse": [after], "Stop": [{"hooks": [{"type": "command", "command": before_end}]}]}}
+    refuse = f"if [ -s {shlex.quote(str(gate))} ]; then cat {shlex.quote(str(gate))} >&2; exit 2; fi"
+    # ToolSearch finds the MCP tool that opens the gate, where Claude Code does not show it at once.
+    before = {"matcher": "^(?!mcp__|ToolSearch).*", "hooks": [{"type": "command", "command": refuse}]}
+    end = {"hooks": [{"type": "command", "command": before_end}]}
+    return {"hooks": {"PreToolUse": [before], "PostToolUse": [after], "Stop": [end]}}
 
 
 def leave_note(notes: Path, messages: list[str]) -> None:

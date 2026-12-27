@@ -19,6 +19,7 @@ import json
 import secrets
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -73,6 +74,7 @@ CLIENT = "Reviews"  # what started the agents, in the books
 FULL, READ = "full", "read"  # the modes of the agents: with the shell that changes their copy, or reading
 USABLE = ("done", "stopped", "full", "max_turns")  # how the run of an agent ended whose report counts
 TRIES = 3  # times a review starts, when restarts of the daemon cut it
+LEADS = 5  # times that another lead takes the place of one that ended early, while the others work
 DIFF_WAIT = 20.0  # seconds between two looks at a new merge request whose diff GitLab still prepares
 DIFF_SECONDS = 900.0  # from the start of a review to the end of its wait for that diff
 MAX_THREADS = 30  # comments of a review on lines of the change: the rest go in the comment under them
@@ -123,8 +125,11 @@ def holders(found: dict[str, Any], but: int = -1) -> dict[str, list[str]]:
 
 
 def joining(found: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the agents of review `found` that its lead started and that do not run yet."""
-    return [agent for agent in found["agents"] if agent["status"] == "waiting" and agent["role"] != LEAD]
+    """Return the agents of review `found` that join those at work and do not run yet: started by one of them, or a lead
+    in place of one that ended early. The lead of agents that do not talk starts after them.
+    """
+    talks = found["plan"].get("discuss")
+    return [agent for agent in found["agents"] if agent["status"] == "waiting" and (talks or agent["role"] != LEAD)]
 
 
 def shorter(event: dict[str, Any]) -> dict[str, Any]:
@@ -147,6 +152,17 @@ def stats_of(live: Subagent) -> dict[str, float]:
     }  # fmt: skip
 
 
+def spent_of(agent: dict[str, Any], live: Subagent) -> dict[str, Any]:
+    """Return the `usd` and `stats` of `agent` of a review, which `live` runs: those of a lead with what the leads
+    before it used, which ended early.
+    """
+    usd, stats, before = live.used[3], stats_of(live), agent["stats"]
+    if agent["role"] == LEAD and before:
+        usd += agent["usd"]
+        stats = {key: value if key == "cache_told" else before[key] + value for key, value in stats.items()}
+    return {"usd": usd, "stats": stats}
+
+
 class Reviews:
     """The reviews on the daemon: the lists of merge requests, the reviews that run, and the automatic ones."""
 
@@ -167,6 +183,7 @@ class Reviews:
         self._lock = threading.Lock()
         self._busy: set[str] = set()  # the reviews that a thread prepares or posts now
         self._crew = threading.RLock()  # held as the agents of a review change: by its lead, or as they end
+        self._leads = Counter[str]()  # by review, how often another lead took the place of one that ended early
         self._refreshing: set[str] = set()  # the projects whose list is brought up to date now
         self._polling = False
         self._looked = 0.0
@@ -356,7 +373,7 @@ class Reviews:
             live = self.subagents.agents.get(agent["agent"])
             agent["events"] = self.store.count_events(agent["agent"])
             if agent["status"] == "running" and live is not None:
-                agent.update(status=live.status, runner=live.runner, usd=live.used[3], stats=stats_of(live))
+                agent.update(status=live.status, runner=live.runner, **spent_of(agent, live))
                 agent["now"] = live.now
                 agent["steps"] = [shorter(event) for event in self.store.events(live.id, agent["events"] - STEPS)]
         return found
@@ -830,7 +847,7 @@ class Reviews:
         return status, output
 
     def _join(self, found: dict[str, Any]) -> None:
-        """Make the copies of the agents that the lead of review `found` started since, and start them."""
+        """Make the copies of the agents that join review `found`, and start them."""
         copies = {agent["position"]: secrets.token_hex(6) for agent in joining(found)}
         for position, copy in copies.items():
             self.store.change_agent(found["id"], position, copy=copy)
@@ -940,7 +957,8 @@ class Reviews:
                 continue  # it ended since this round began: the next one takes its review, and stops the others
             final = str(live.result.get("final") or "").strip()
             if agent["role"] == LEAD and not merging and not late:  # it has not read every report: another writes
-                self._take(found, agent, "failed", "", "It ended before the others had reported.", live)
+                why = "It ended before the others had reported. Another lead takes its place."
+                self._take(found, agent, "failed", "", f"{why} It said last: {final[:2000] or 'nothing'}", live)
             elif live.status != "stopped" and live.result.get("status") in USABLE and final:
                 self._take(found, agent, "done", tidy(final), "", live)
             else:
@@ -953,9 +971,14 @@ class Reviews:
             self._clean(found["user"], [agent["copy"] for agent in ours])
             self.store.change_review(review, was=found["status"], status="waiting", tries=tries, why="F9 AI restarted.")
             return
+        lead = lead_of(found)
         if any(agent["status"] in OPEN_AGENT for agent in ours if merging or agent["role"] != LEAD):
+            ended = plan.discuss and lead is not None and lead["status"] == "failed"
+            if lead is not None and ended and self._leads[review] < LEADS and not self.forums.closes(found["forum"]):
+                self._leads[review] += 1
+                self.store.change_agent(review, lead["position"], status="waiting", why="")
             return
-        reports, lead = self._reports(found), lead_of(found)
+        reports = self._reports(found)
         written = lead["report"] if lead is not None else ""
         if not (written or reports) and (lead is None or lead["status"] != "running"):
             whys = " ".join(dict.fromkeys(agent["why"] for agent in ours if agent["why"]))
@@ -989,8 +1012,7 @@ class Reviews:
         they talk. One that went on after a report has that one too.
         """
         reports = "\n\n---\n\n".join(text for text in (agent["report"], report) if text)
-        values = {"status": status, "report": reports, "why": why, "usd": live.used[3], "stats": stats_of(live),
-                  "ended": time.time()}  # fmt: skip
+        values = {"status": status, "report": reports, "why": why, "ended": time.time(), **spent_of(agent, live)}
         agent.update(values)
         self.store.change_agent(found["id"], agent["position"], **values)
         title = "The review" if agent["role"] == LEAD else f"Report: {titles_of(found)[agent['position']]}"

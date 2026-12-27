@@ -1,4 +1,5 @@
 import json
+import re
 import stat
 import subprocess
 import sys
@@ -223,7 +224,7 @@ def test_a_session_reads_what_it_is_told_after_its_next_tool_once(claude, tmp_pa
     session = ClaudeSession(config, MODEL, None, options, lambda run: Directive(messages=told.pop(0) if told else []))
     session.execute(new_run(tmp_path), RunStore(tmp_path / "runs"))
     assert told == []
-    hooks = note_hook(notes, "ask the daemon")["hooks"]
+    hooks = note_hook(notes, "ask the daemon", tmp_path / "gate.txt")["hooks"]
     assert hooks["Stop"] == [{"hooks": [{"type": "command", "command": "ask the daemon"}]}]
     [hook] = hooks["PostToolUse"]
     [command] = hook["hooks"]
@@ -234,6 +235,27 @@ def test_a_session_reads_what_it_is_told_after_its_next_tool_once(claude, tmp_pa
     said = {"hookEventName": "PostToolUse", "additionalContext": "Read it now."}
     assert json.loads(after_a_tool()) == {"hookSpecificOutput": said}
     assert after_a_tool() == ""  # and nothing after the next
+
+
+def test_a_session_uses_no_tool_of_claude_code_while_its_gate_is_shut(tmp_path):
+    gate = tmp_path / "a scratch" / "gate.txt"
+    gate.parent.mkdir()
+    [hook] = note_hook(tmp_path / "note.json", "true", gate)["hooks"]["PreToolUse"]
+    held = [name for name in ("Read", "Grep", "Bash", "WebSearch", "WebFetch") if re.search(hook["matcher"], name)]
+    assert held == ["Read", "Grep", "Bash", "WebSearch", "WebFetch"]
+    for name in ("mcp__f9-ai__message", "mcp__f9-ai__bash", "ToolSearch"):  # ours see to it themselves
+        assert not re.search(hook["matcher"], name)
+    [command] = hook["hooks"]
+
+    def before_a_tool() -> tuple[int, str]:
+        done = subprocess.run(["sh", "-c", command["command"]], capture_output=True, text=True, check=False)
+        return done.returncode, done.stderr
+
+    assert before_a_tool() == (0, "")
+    gate.write_text("Answer first.")
+    assert before_a_tool() == (2, "Answer first.")  # which refuses the tool, and tells the model why
+    gate.unlink()
+    assert before_a_tool() == (0, "")
 
 
 PRICED = ClaudeModel(name="haiku", family="claude", id="claude-test", input_usd=1.0, output_usd=5.0, cache_read_usd=0.1)
