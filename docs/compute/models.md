@@ -17,7 +17,7 @@ a pc that loads one model is not started on for another. The context of each is 
 |---|---|---|---|---|
 | `Qwen3.8-27B-72k-2-slots` | Qwen3.8-27B | Unsloth Dynamic 3.1 UD-Q4_K_XL, 17.7 GB, with its MTP head as the draft, 1.4 GB | 24 GB | two agents at once, 72k each |
 | `Qwen3.8-27B-144k` | Qwen3.8-27B | the same | 24 GB | one agent with 144k |
-| `Qwen4-35B-A3B-96k-2-slots` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM | 24 GB, and 20 GB of RAM | the default of `f9-ai run` and of `hire_agent` (`agent.models`): two agents at once, 96k each |
+| `Qwen4-35B-A3B-96k-2-slots` | Qwen4-35B-A3B | Unsloth UD-IQ4_XS of 7 December 2026, 20.2 GB on the GPU with its MTP head as the draft, and its engram, 11.5 GB, in RAM | 24 GB, and 20 GB of RAM | the default of `f9-ai run` and of `hire_agent` (`agent.models`): two agents at once, 96k each |
 | `Qwen4-35B-A3B-192k` | Qwen4-35B-A3B | the same | 24 GB, and 20 GB of RAM | one agent with 192k |
 | `gemma-4-31b-64k` | Gemma 4 31B | Unsloth QAT UD-Q4_K_XL, 17.3 GB | 24 GB | for crews that pick it |
 | `gemma-4-26b-a4b-256k` | Gemma 4 26B-A4B | Google QAT Q4_0, 14.4 GB | 24 GB | for crews that pick it, the fastest |
@@ -86,8 +86,9 @@ calls (`tool_call_format: xml`).
 Measured with [`f9-ai benchmark`](../start/commands.md#f9-ai-benchmark) on llama.cpp b13512 and pc18's 4090, of 24 GB,
 unless noted, and NemoChonk-Nano-95B-A7B on Strata 0.2.44, on pc16 and pc17. On 80d05b1e every model of llama.cpp was measured again, on pc04, pc13
 and pc14: each called its tools right, at the speeds below, in less GPU memory than its `vram_mib`. On the build in use,
-9835ebd0, only a few were checked: Qwen4-35B-A3B-96k-2-slots and Muse-Glimmer-1.5-30B-Q4-256k-3-slots call their tools
-right, and the embedding and reranking models give the answers they gave before. The speeds are those
+e87e6459, both entries of Qwen4-35B-A3B were measured again, on pc04, with the numbers below, and one entry each of
+Qwen3.8-27B, Gemma's mixture of experts, GLM, Nemotron, Inkling and Muse Glimmer on pc17: each called its tools right,
+about as fast as below. The embedding and reranking models give the answers they gave before. The speeds are those
 of an agent's coding task at its start and with a 30k-token transcript, thinking included, and of two tasks sent at once
 to a server of two slots; the GPU memory is the most its server took meanwhile, or with its context filled where the
 speed says so. A model's `vram_mib` in `config.yaml` covers its whole context. With a draft, the speed of a single task
@@ -97,8 +98,8 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
 |---|---|---|---|
 | `Qwen3.8-27B-72k-2-slots` | 144k in two slots of 72k; K cache q8_0, V q4_0; MTP drafts three tokens at a time | 23.0 GB | 111 tok/s alone, 99 with a 30k-token transcript, 68% of the drafts accepted; two at once 179 in all |
 | `Qwen3.8-27B-144k` | 144k, one slot; the same caches and draft | 23.0 GB | 113 tok/s, 95 with a 30k-token transcript, 64 at 133k; prompts read at 2,800 tok/s, one of 133k at 1,900 |
-| `Qwen4-35B-A3B-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.0 GB | 207 tok/s alone, 180 with a 30k-token transcript, 162 at 90k, 55% of the drafts accepted; two at once 281 in all |
-| `Qwen4-35B-A3B-192k` | 192k, one slot; the same caches and draft | 22.7 GB | 202 tok/s, 193 with a 30k-token transcript, 166 at 177k; prompts read at 7,300 tok/s, one of 177k at 6,100 |
+| `Qwen4-35B-A3B-96k-2-slots` | 192k in two slots of 96k; K cache q8_0, V q4_0; MTP drafts two tokens at a time | 23.0 GB | 224 tok/s alone, 193 with a 30k-token transcript, 62% of the drafts accepted; two at once 300 in all; prompts read at 7,200 tok/s |
+| `Qwen4-35B-A3B-192k` | 192k, one slot; the same caches and draft | 22.7 GB | 224 tok/s, 207 with a 30k-token transcript, 65% of the drafts accepted; prompts read at 7,700 tok/s, one of 177k at 6,400 |
 | `gemma-4-31b-64k` | 64k, one slot | 21.4 GB | 44 tok/s, 34 with a 30k-token transcript |
 | `gemma-4-26b-a4b-256k` | 256k, one slot | 18.9 GB | 192 tok/s, 146 with a 30k-token transcript |
 | `nanbeige4.3-33b` | 54k, one slot | 23.9 GB | 45 tok/s, 28 at 48k of context, on the build of November 2026 |
@@ -127,7 +128,7 @@ varies by up to a fifth from one run to the next, as the share of the drafts acc
   slot, `Muse-Glimmer-1.5-30B-Q5-256k` 192k or 128k. A server starts with the largest context the free memory holds,
   and tries the next when it runs out of memory while loading; agents read the context from their server.
   On b13512, `Qwen3.8-27B-144k`, filled to 133k, read it at 1,900 tok/s and found three codes hidden at 10%, 50% and
-  90% of it; `Qwen4-35B-A3B-192k` did the same at 177k, read at 6,100 tok/s, `nemotron-3.5-bolt-74b-a9b-256k` at
+  90% of it; `Qwen4-35B-A3B-192k` did the same at 177k, read at 6,400 tok/s, `nemotron-3.5-bolt-74b-a9b-256k` at
   235k, read at 1,900 tok/s, and `inkling-2-mini-192k` at 177k, read at 1,400 tok/s. Nanbeige4.3-33B recalled a fact
   from the first line of 48k, read in 27 s, and on b13502 `Muse-Glimmer-1.5-30B-Q4-1M`, filled to 943k, found the three
   codes, read in 15 minutes, and `Muse-Glimmer-1.5-30B-Q5-256k` at 233k, read in 2 minutes. How often
