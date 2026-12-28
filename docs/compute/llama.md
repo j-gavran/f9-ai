@@ -18,12 +18,16 @@ on the GPU (`-ngl 99`).
 
 ## Build
 
-Every model but those [on Strata](strata.md) runs on one build of llama.cpp's `master`, at commit **9835ebd0**
-(build 13721, 26 December 2026), not on a release: F9 AI follows master, and moves to its newest commit when its
+Every model but those [on Strata](strata.md) runs on one build of llama.cpp's `master`, at commit **e87e6459**
+(build 13761, 28 December 2026), not on a release: F9 AI follows master, and moves to its newest commit when its
 maintainers decide to. A new model can need a newer llama.cpp: Qwen4-35B-A3B's architecture, `qwen4exp`, came in
 b12977, NVIDIA's 24 GB build of Nemotron 3.5 Bolt keeps a number of experts for each layer, which b10455 could not read
 (`key nemotron_h_moe.expert_used_count has wrong type arr but expected type u32`), and Muse Glimmer 1.5's one slot
 of 1M ran out of memory on b13019, as its draft model took 0.35 GB more there.
+
+The checkout on ceph fetches from [our fork](https://github.com/j-gavran/llama.cpp) as `origin`, whose master has no
+changes of ours, and from llama.cpp itself as `upstream`. GitHub moves the fork's master to llama.cpp's newest commit
+with **Sync fork** on its page, so press it before an update.
 
 Build a commit of master from a worktree of the checkout on ceph, `/ceph/grid/home/atlas/jang/local_llm/llama.cpp`,
 on a pc with the CUDA toolkit in `/opt/cuda` (`ls /opt/cuda/bin/nvcc` tells), on local disk, with the
@@ -99,7 +103,8 @@ cp $new/llama-server $dir/llama-server.new && mv $dir/llama-server.new $dir/llam
 ## Upgrade
 
 When F9 AI's maintainers decide to move, build master's newest commit, which
-`git ls-remote https://github.com/ggml-org/llama.cpp refs/heads/master` names, and install it as above. One build
+`git ls-remote https://github.com/ggml-org/llama.cpp refs/heads/master` names, once our fork is synced to it, and
+install it as above. One build
 serves every model: a model that needs a newer llama.cpp moves them all to it, so that only one build is ever kept.
 
 ## Inkling 2 Mini's files
