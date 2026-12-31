@@ -3,6 +3,8 @@ name = "f9-ai"
 version = "0.1.0"
 description = "Models, sources and agents in your own Claude Code"
 readme = "README.md"
+license = "Apache-2.0 AND MIT"  # MIT: KaTeX, in f9_ai/web/katex
+license-files = ["LICENSE", "f9_ai/web/katex/LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "docling-slim[format-office,format-opendocument,format-pdf,format-web]>=2.150",
