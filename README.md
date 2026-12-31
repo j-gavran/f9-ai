@@ -79,3 +79,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy f9_ai tests &
 ```
 
 See `CLAUDE.md` for the coding guidelines.
+
+## License
+
+Copyright 2026 Jan Gavranovic. F9 AI is under the [Apache License 2.0](LICENSE). The website's copy of KaTeX is under
+its own [MIT license](f9_ai/web/katex/LICENSE).
